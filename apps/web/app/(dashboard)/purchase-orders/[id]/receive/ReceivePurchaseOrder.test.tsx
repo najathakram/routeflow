@@ -180,18 +180,17 @@ describe("ReceivePurchaseOrder", () => {
     expect(screen.getByTestId("receive-line-total")).toHaveTextContent("= 72 pcs");
     fireEvent.change(screen.getByLabelText("Arriving boxes Widget"), { target: { value: "48" } });
     expect(screen.getByTestId("receive-line-total")).toHaveTextContent("= 1,152 pcs");
-    // W-3632: said in boxes and pieces on the line; Confirm stays open and tells the server it was seen
+    // W-3632: said in boxes and pieces on the line; Confirm stays open and tells the server what was received so far
     expect(screen.getByText("45 boxes more than ordered")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     expect(post.mock.calls[0][1]).toEqual({
-      items: [{ id: "i1", receivedQty: 1152 }],
-      allowOver: true,
+      items: [{ id: "i1", receivedQty: 1152, receivedBefore: 0 }],
     });
   });
 
-  it("W-3632: a draft opens the receive page and sends no allowOver for what was ordered", async () => {
+  it("W-3632: a draft opens the receive page and sends no received figure for what was ordered", async () => {
     po = { ...plainPo, status: "DRAFT" };
     show();
     fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
@@ -210,12 +209,26 @@ describe("ReceivePurchaseOrder", () => {
     expect(screen.getByRole("button", { name: "Confirm receipt" })).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Arriving Widget"), { target: { value: "2" } });
     expect(screen.getByText("2 more than ordered")).toBeInTheDocument();
+    // said again, with the product's name, right above Confirm
+    const again = screen.getByText("Widget: 2 more than ordered.");
+    const confirm = screen.getByRole("button", { name: "Confirm receipt" });
+    expect(again.nextElementSibling).toContainElement(confirm);
     fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     expect(post.mock.calls[0][1]).toEqual({
-      items: [{ id: "i1", receivedQty: 2 }],
-      allowOver: true,
+      items: [{ id: "i1", receivedQty: 2, receivedBefore: 10 }],
     });
+  });
+
+  it("W-3632: an old order in boxes holds Confirm above the order and says what to do", () => {
+    po = { ...plainPo, items: [{ ...plainPo.items[0], costPerBox: true }] };
+    show();
+    expect(screen.getByRole("button", { name: "Confirm receipt" })).toBeEnabled();
+    fireEvent.change(screen.getByLabelText("Arriving Widget"), { target: { value: "120" } });
+    expect(screen.getByRole("button", { name: "Confirm receipt" })).toBeDisabled();
+    expect(screen.getByTestId("confirm-reason")).toHaveTextContent(
+      "This order was counted in boxes, at a price per box. Receive these pieces on a new order.",
+    );
   });
 
   it("scan: the first scan of an untouched prefilled line counts from 0, then adds 1", () => {

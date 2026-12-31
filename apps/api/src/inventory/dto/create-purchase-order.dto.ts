@@ -18,7 +18,6 @@ import {
   ValidateIf,
   ArrayNotEmpty,
   ArrayMaxSize,
-  Equals,
 } from "class-validator";
 import { Type } from "class-transformer";
 import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
@@ -124,6 +123,11 @@ export class ReceivePurchaseOrderItemDto {
   @IsOptional() @IsNumber() @Min(0) damagedQty?: number;
   @IsOptional() @IsInt() @Min(0) damagedBoxes?: number;
   @IsOptional() @IsInt() @Min(0) damagedPieces?: number;
+  /**
+   * W-3632: what the page showed as already received when the person entered more than was still to come. More is
+   * booked only while that is still true. Absent (an older page) = more is refused, as before.
+   */
+  @IsOptional() @IsNumber() @Min(0) receivedBefore?: number;
 
   @Validate(HasReceiveIdentifierAndQuantityConstraint)
   private readonly _hasIdentifierAndQuantity?: never;
@@ -137,8 +141,6 @@ export class ReceivePurchaseOrderDto {
   @IsOptional() @IsString() notes?: string;
   /** W-1482: the supplier's own reference for this delivery (stored on the receipt). */
   @IsOptional() @IsString() @MaxLength(120) vendorReference?: string;
-  /** W-3632: the person saw that more arrived than was ordered. Absent (an older page) = more is refused, as before. */
-  @IsOptional() @Equals(true) allowOver?: true;
 }
 
 /** W-1483 P4a-2: one hand-keyed share of a MANUAL charge, by PO line. */

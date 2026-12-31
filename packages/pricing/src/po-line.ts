@@ -243,3 +243,18 @@ export function isOldBoxCount(
   const pieces = normalizeBoxesPieces({ boxes: line.qtyOrdered, unitsPerBox: productPack }).qty;
   return pieces === receivedInAll;
 }
+
+/**
+ * W-3632: does a line's cost read as a BOX's, against what the product costs a piece on average? Then it is such an old
+ * order whatever part of it arrives (120 pieces at 48.00 would be 5,760.00, not 240.00). "Fits better" is by ratio, so
+ * a piece price has to grow by the square root of the pack (about 5 times for 24) before it reads as a box's.
+ */
+export function lineCostFitsBox(
+  line: { packSize?: number | null; unitLabel?: string | null; unitCost: unknown },
+  productPack: number,
+  averageCost: unknown,
+): boolean {
+  const average = Number(averageCost ?? 0);
+  if (linePack(line, 0) > 1 || !(productPack > 1) || !(average > 0)) return false;
+  return Number(line.unitCost) / average > Math.sqrt(productPack);
+}

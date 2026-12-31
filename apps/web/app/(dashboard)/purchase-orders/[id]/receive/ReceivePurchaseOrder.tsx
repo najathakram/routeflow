@@ -89,6 +89,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
       unitCost: i.unitCost,
       totalCost: i.totalCost,
       packSize: i.packSize ?? null,
+      costPerBox: i.costPerBox,
       unitsPerBox: linePack(
         i,
         Number(catalog.get(i.productId)?.unitsPerBox ?? i.product?.unitsPerBox ?? 0),
@@ -531,6 +532,18 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
           </Link>
         </p>
       )}
+      {!locked &&
+        lines.map(
+          (l, i) =>
+            statuses[i].more && (
+              <p
+                key={l.id}
+                className="break-words text-right text-sm [overflow-wrap:anywhere] font-medium text-navy"
+              >
+                {l.name}: {statuses[i].more}.
+              </p>
+            ),
+        )}
       {blocked && !unsure && (
         <p data-testid="confirm-reason" className="text-right text-xs text-navy/70">
           {blocked}

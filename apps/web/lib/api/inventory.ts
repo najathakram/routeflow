@@ -454,7 +454,7 @@ export function usePurchaseOrderPdf() {
  * the receive shape never re-scales it.
  *
  * More than the line's outstanding quantity (`qtyOrdered - qtyReceived`) is
- * booked only with `allowOver`; without it the API refuses rather than silently
+ * booked only with `receivedBefore`; without it the API refuses rather than silently
  * clamping it down. An old order counted in boxes is refused either way: its
  * pieces would be booked at a box price.
  */
@@ -463,6 +463,8 @@ export interface ReceivePurchaseOrderItemInput {
   receivedQty: number;
   /** W-1482: pieces that arrived broken (never stock); the server refuses more than `receivedQty`. */
   damagedQty?: number;
+  /** W-3632: what the page showed as received; set on a line above its order, refused when it changed since. */
+  receivedBefore?: number;
 }
 
 export function useReceivePurchaseOrder() {
@@ -479,7 +481,6 @@ export function useReceivePurchaseOrder() {
       items,
       notes,
       vendorReference,
-      allowOver,
       idempotencyKey,
     }: {
       id: string;
@@ -487,8 +488,6 @@ export function useReceivePurchaseOrder() {
       notes?: string;
       /** The supplier's own reference for this delivery (stored on the receipt). */
       vendorReference?: string;
-      /** W-3632: the person saw that more arrived than was ordered. */
-      allowOver?: true;
       /** One per receive page open: a retried post applies once. */
       idempotencyKey?: string;
     }) =>
@@ -499,7 +498,6 @@ export function useReceivePurchaseOrder() {
             items,
             ...(notes ? { notes } : {}),
             ...(vendorReference ? { vendorReference } : {}),
-            ...(allowOver ? { allowOver } : {}),
           },
           idempotencyKey ? { headers: { "Idempotency-Key": idempotencyKey } } : undefined,
         )

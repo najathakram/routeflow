@@ -47,16 +47,23 @@ describe("receive-logic", () => {
     expect(lineStatus(line({ qtyReceived: 12 }), { arriving: 0, damaged: 0 }).more).toBeNull();
   });
 
-  it("W-3632: allowOver goes along only when a line is over", () => {
-    const body = (arriving: number) =>
-      buildReceiveBody([line()], [{ arriving, damaged: 0 }], { notes: "", vendorReference: "" });
-    expect(body(10)).not.toHaveProperty("allowOver");
-    expect(body(12)).toMatchObject({ items: [{ id: "i1", receivedQty: 12 }], allowOver: true });
+  it("W-3632: only a line above its order says what the page showed as received", () => {
+    const lines = [line({ id: "a", qtyReceived: "4.000" }), line({ id: "b" })];
+    const both = [7, 10].map((arriving) => ({ arriving, damaged: 0 }));
+    expect(buildReceiveBody(lines, both, {}).items).toEqual([
+      { id: "a", receivedQty: 7, receivedBefore: 4 },
+      { id: "b", receivedQty: 10 },
+    ]);
   });
 
   it("W-3632: an old order counted in boxes, and a total too large to store, still hold Confirm", () => {
     const old = line({ unitsPerBox: 24 });
-    expect(lineStatus(old, { arriving: 240, damaged: 0 }).hold).toMatch(/more than/);
+    expect(lineStatus(old, { arriving: 240, damaged: 0 }).hold).toMatch(/counted in boxes/);
+    const perBox = line({ unitsPerBox: 24, costPerBox: true });
+    expect(lineStatus(perBox, { arriving: 120, damaged: 0 }).hold).toMatch(/counted in boxes/);
+    expect(lineStatus(perBox, { arriving: 10, damaged: 0 }).hold).toBeNull();
+    // already above its order and nothing entered: it must not hold the other lines
+    expect(lineStatus({ ...perBox, qtyReceived: 12 }, { arriving: 0, damaged: 0 }).hold).toBeNull();
     expect(lineStatus(old, { arriving: 12, damaged: 0 }).hold).toBeNull();
     // the same figures on a line that stored its pack are pieces
     const stored = line({ unitsPerBox: 24, packSize: 24 });

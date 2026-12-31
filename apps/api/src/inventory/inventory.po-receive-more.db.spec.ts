@@ -1,5 +1,5 @@
 /**
- * W-3632 part 2: more than ordered can be received (the caller says so with `allowOver`), and a draft can be received.
+ * W-3632 part 2: more than ordered can be received (the line says what the page showed as received), and a draft can be received.
  * Extra pieces go through the same writer as any receipt, so stock, average cost and the lot follow. The order keeps
  * what was ordered; the supplier's bill may then be for what arrived.
  * On master: 12 of 10 is a 400, 2 more on a fully received order is a 400, a draft is a 400, a bill for 12 is a 409.
@@ -140,17 +140,18 @@ describeDb("W-3632: receive more than ordered, or on a draft (real Postgres)", (
   const receive = async (
     id: string,
     qty: number,
-    body: { allowOver?: true; damagedQty?: number; line?: number; key?: string } = {},
+    body: { over?: true; seen?: number; damagedQty?: number; line?: number; key?: string } = {},
   ) => {
     const { items } = await row(id);
-    const { line = 0, key, damagedQty, ...rest } = body;
+    const { line = 0, key, damagedQty, over, seen } = body;
     const item = {
       itemId: items[line].id,
       receivedQty: qty,
       ...(damagedQty ? { damagedQty } : {}),
+      ...(over ? { receivedBefore: seen ?? Number(items[line].qtyReceived) } : {}),
     };
     return run(() =>
-      inventory.receivePurchaseOrder(id, { items: [item], ...rest }, userId, key),
+      inventory.receivePurchaseOrder(id, { items: [item] }, userId, key),
     ) as Promise<{ status: string }>;
   };
   const stock = async (productId: string) => {
@@ -185,7 +186,7 @@ describeDb("W-3632: receive more than ordered, or on a draft (real Postgres)", (
 
   it("ordered 10 at 2.00, 12 arrive: stock +12, received 12 of 10, the order itself stays 10 and 20.00", async () => {
     const po = await order();
-    expect((await receive(po.id, 12, { allowOver: true })).status).toBe("RECEIVED");
+    expect((await receive(po.id, 12, { over: true })).status).toBe("RECEIVED");
     const after = await row(po.id);
     expect(Number(after.items[0].qtyReceived)).toBe(12);
     expect(Number(after.items[0].qtyOrdered)).toBe(10);
@@ -200,7 +201,7 @@ describeDb("W-3632: receive more than ordered, or on a draft (real Postgres)", (
 
   it("the stock written for 12 of 10 is the stock written for 12 of 12", async () => {
     const [more, exact] = [await order(), await order({ lines: [{ qty: 12, unitCost: 2 }] })];
-    await receive(more.id, 12, { allowOver: true });
+    await receive(more.id, 12, { over: true });
     await receive(exact.id, 12);
     expect(await stock(more.productId)).toEqual(await stock(exact.productId));
   });
@@ -208,7 +209,7 @@ describeDb("W-3632: receive more than ordered, or on a draft (real Postgres)", (
   it("fully received, 2 more arrive: stock +2, still RECEIVED", async () => {
     const po = await order();
     await receive(po.id, 10);
-    expect((await receive(po.id, 2, { allowOver: true })).status).toBe("RECEIVED");
+    expect((await receive(po.id, 2, { over: true })).status).toBe("RECEIVED");
     expect((await stock(po.productId)).onHand).toBe(12);
   });
 
@@ -216,14 +217,14 @@ describeDb("W-3632: receive more than ordered, or on a draft (real Postgres)", (
     [4, undefined, "PARTIAL"],
     [10, undefined, "RECEIVED"],
     [12, true, "RECEIVED"],
-  ] as const)("a draft of 10, %s arrive: booked, never marked sent", async (qty, allowOver, to) => {
+  ] as const)("a draft of 10, %s arrive: booked, never marked sent", async (qty, over, to) => {
     const po = await order({ send: false });
-    expect((await receive(po.id, qty, allowOver ? { allowOver } : {})).status).toBe(to);
+    expect((await receive(po.id, qty, over ? { over } : {})).status).toBe(to);
     expect((await stock(po.productId)).onHand).toBe(qty);
     expect((await row(po.id)).sentAt).toBeNull();
   });
 
-  it("an older page (no allowOver) gets the answer it always got, and nothing is written", async () => {
+  it("an older page (no figure) gets the answer it always got, and nothing is written", async () => {
     const po = await order();
     await expect(receive(po.id, 12)).rejects.toThrow(/only 10 outstanding/);
     await receive(po.id, 10);
@@ -257,33 +258,97 @@ describeDb("W-3632: receive more than ordered, or on a draft (real Postgres)", (
     "%s: stock takes what was accepted",
     async (_n, opts, qty, body, onHand) => {
       const po = await order(opts);
-      await receive(po.id, qty, { ...body, allowOver: true });
+      await receive(po.id, qty, { ...body, over: true });
       expect((await stock(po.productId)).onHand).toBe(onHand);
     },
   );
 
   it("an old order counted in boxes stays stopped: 10 boxes of 24, 240 pieces, at once or in two parts", async () => {
     const po = await order({ product: { unitsPerBox: 24 } });
-    await expect(receive(po.id, 240, { allowOver: true })).rejects.toThrow(/raised in boxes/);
+    await expect(receive(po.id, 240, { over: true })).rejects.toThrow(/raised in boxes/);
     expect((await stock(po.productId)).onHand).toBe(0);
     await receive(po.id, 9);
-    await expect(receive(po.id, 231, { allowOver: true })).rejects.toThrow(/raised in boxes/);
-    await receive(po.id, 3, { allowOver: true });
+    await expect(receive(po.id, 231, { over: true })).rejects.toThrow(/raised in boxes/);
+    await receive(po.id, 3, { over: true });
     expect((await stock(po.productId)).onHand).toBe(12);
+  });
+
+  it("two people confirm the same delivery from pages opened before it: booked once", async () => {
+    const po = await order();
+    await receive(po.id, 12, { over: true, seen: 0 });
+    await receive(po.id, 12, { over: true, seen: 0 }).catch(() => undefined);
+    expect((await stock(po.productId)).onHand).toBe(12);
+    // the refreshed page shows 12 received; confirmed again, it is a second delivery
+    await receive(po.id, 12, { over: true, seen: 12 });
+    expect((await stock(po.productId)).onHand).toBe(24);
+  });
+
+  it("one line over, one exactly as ordered, confirmed twice: neither line doubles", async () => {
+    const po = await order({
+      lines: [
+        { qty: 10, unitCost: 2 },
+        { qty: 10, unitCost: 3 },
+      ],
+    });
+    const { items } = await row(po.id);
+    const both = () =>
+      run(() =>
+        inventory.receivePurchaseOrder(
+          po.id,
+          {
+            items: [
+              { itemId: items[0].id, receivedQty: 12, receivedBefore: 0 },
+              { itemId: items[1].id, receivedQty: 10 },
+            ],
+          },
+          userId,
+        ),
+      );
+    await both();
+    await both().catch(() => undefined);
+    expect((await row(po.id)).items.map((i) => Number(i.qtyReceived)).sort()).toEqual([10, 12]);
+    expect((await stock(po.productId)).onHand).toBe(22);
+  });
+
+  it.each([120, 240, 264])(
+    "an old order in boxes (10 of 24 at 48.00, 2.00 a piece known), %s pieces: nothing booked at a box price",
+    async (qty) => {
+      const po = await order({
+        lines: [{ qty: 10, unitCost: 48 }],
+        product: { unitsPerBox: 24, currentStock: 100, averageCost: 2 },
+      });
+      const read = (await run(() => inventory.getPurchaseOrder(po.id))).items[0];
+      await receive(po.id, qty, { over: true }).catch(() => undefined);
+      expect(await stock(po.productId)).toMatchObject({ onHand: 100, average: 2, rows: [] });
+      // the page is told, and never what the average cost is
+      expect(read).toMatchObject({ costPerBox: true });
+      expect(read.product).not.toHaveProperty("averageCost");
+    },
+  );
+
+  it("an order saved in pieces of a product that comes in boxes takes more, also after a price rise", async () => {
+    for (const unitCost of [2, 5]) {
+      const po = await order({
+        lines: [{ qty: 10, unitCost }],
+        product: { unitsPerBox: 24, currentStock: 100, averageCost: 2 },
+      });
+      await receive(po.id, 12, { over: true });
+      expect((await stock(po.productId)).onHand).toBe(112);
+    }
   });
 
   it("a quantity the column cannot hold (a barcode in the field) is a 400, not a crash", async () => {
     const po = await order();
-    await expect(receive(po.id, 12345678905, { allowOver: true })).rejects.toMatchObject({
+    await expect(receive(po.id, 12345678905, { over: true })).rejects.toMatchObject({
       status: 400,
     });
   });
 
-  it("a retry with the same key books once; the same key without allowOver is another request", async () => {
+  it("a retry with the same key books once; the same key without the figure is another request", async () => {
     const po = await order();
     const key = `k-${randomUUID()}`;
-    await receive(po.id, 12, { allowOver: true, key });
-    await receive(po.id, 12, { allowOver: true, key });
+    await receive(po.id, 12, { over: true, key });
+    await receive(po.id, 12, { over: true, seen: 0, key });
     expect((await stock(po.productId)).onHand).toBe(12);
     await expect(receive(po.id, 12, { key })).rejects.toMatchObject({ status: 409 });
   });
@@ -311,7 +376,7 @@ describeDb("W-3632: receive more than ordered, or on a draft (real Postgres)", (
 
   it("closed and reopened after 12 of 10: RECEIVED; after 4 with 1 damaged: PARTIAL, and 6 more finish it", async () => {
     const [more, damaged] = [await order(), await order()];
-    await receive(more.id, 12, { allowOver: true });
+    await receive(more.id, 12, { over: true });
     await receive(damaged.id, 4, { damagedQty: 1 });
     const again = async (id: string) => {
       await run(() => inventory.closePurchaseOrder(id));
@@ -331,7 +396,7 @@ describeDb("W-3632: receive more than ordered, or on a draft (real Postgres)", (
     await expect(bill(po.id, [pieces(po.productId, 10)])).rejects.toMatchObject({
       response: { code: "PO_ALREADY_BILLED" },
     });
-    await receive(po.id, 12, { allowOver: true });
+    await receive(po.id, 12, { over: true });
     expect((await stock(po.productId)).onHand).toBe(12);
     await run(() => bills.voidBill(first.id, userId));
     expect(Number((await bill(po.id, [pieces(po.productId, 12)])).totalOwed)).toBe(24);
@@ -340,7 +405,7 @@ describeDb("W-3632: receive more than ordered, or on a draft (real Postgres)", (
 
   it("editing after 12 of 10: saves as it is, at 11, and with a new cost; below 10 is refused", async () => {
     const po = await order();
-    await receive(po.id, 12, { allowOver: true });
+    await receive(po.id, 12, { over: true });
     const { items } = await row(po.id);
     const save = (qtyOrdered: number, unitCost: number, reapplyInventory: boolean) =>
       run(() =>
@@ -363,7 +428,7 @@ describeDb("W-3632: receive more than ordered, or on a draft (real Postgres)", (
 
   it("the bill follows what arrived: 13 is refused, 12 at 2.00 saves at 24.00, received reads 24.00", async () => {
     const po = await order();
-    await receive(po.id, 12, { allowOver: true });
+    await receive(po.id, 12, { over: true });
     expect(await received(po.id)).toEqual([{ qty: 12, value: 24 }]);
     await expect(bill(po.id, [pieces(po.productId, 13)])).rejects.toMatchObject({
       response: { code: "BILL_EXCEEDS_PO" },
@@ -383,7 +448,7 @@ describeDb("W-3632: receive more than ordered, or on a draft (real Postgres)", (
       lines: [{ packSize: 12, caseCost: 60, cases: 1 }],
       product: { unitsPerBox: 12 },
     });
-    await receive(po.id, 14, { allowOver: true });
+    await receive(po.id, 14, { over: true });
     const lines = billLinesFromPO(
       (await row(po.id)).items.map((i) => ({
         ...i,

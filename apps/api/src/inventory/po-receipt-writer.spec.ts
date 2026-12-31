@@ -60,10 +60,16 @@ describe("receiveRequestHash", () => {
     expect(receiveRequestHash("po-1", { items, notes: "n", vendorReference: "V1" })).not.toBe(base);
     expect(receiveRequestHash("po-2", { items, notes: "n" })).not.toBe(base);
   });
-  it("W-3632: `allowOver` changes it, and a body without it hashes as it did before the flag", () => {
+  it("W-3632: `receivedBefore` changes it, and a body without it hashes as it did before the field", () => {
     const base = receiveRequestHash("po-1", { items, notes: "n" });
-    expect(receiveRequestHash("po-1", { items, notes: "n", allowOver: true })).not.toBe(base);
-    expect(receiveRequestHash("po-1", { items, notes: "n", allowOver: undefined })).toBe(base);
+    const seen = (receivedBefore?: number) =>
+      receiveRequestHash("po-1", {
+        items: items.map((i) => ({ ...i, receivedBefore })),
+        notes: "n",
+      });
+    expect(seen(0)).not.toBe(base);
+    expect(seen(4)).not.toBe(seen(0));
+    expect(seen(undefined)).toBe(base);
     expect(base).toBe("772e6a8b611e48104fed95dd271c392a205020bec3db9bb3c3bd3ed7e5566b22");
   });
 });

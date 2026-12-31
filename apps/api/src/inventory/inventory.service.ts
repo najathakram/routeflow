@@ -60,6 +60,7 @@ import {
   billLineUnit,
   isOldBoxCount,
   linePack,
+  lineCostFitsBox,
   normalizeBoxesPieces,
   roundMoney,
 } from "@routeflow/pricing";
@@ -1940,6 +1941,7 @@ export class InventoryService {
                 name: true,
                 unit: true,
                 unitsPerBox: true,
+                averageCost: true, // read for costPerBox below, never sent
                 currentStock: true,
                 parentProductId: true,
                 variantName: true,
@@ -2061,14 +2063,16 @@ export class InventoryService {
       }
     }
     // A parent row from another tenant is never followed on a read (B1211's read-side twin).
-    const items = po.items.map((i) =>
-      i.product
-        ? {
-            ...i,
-            product: { ...i.product, parent: tenantSafeParentView(i.product.parent, tenantId) },
-          }
-        : i,
-    );
+    const items = po.items.map((i) => {
+      if (!i.product) return i;
+      const { averageCost, ...product } = i.product;
+      return {
+        ...i,
+        // W-3632: this line can take what was ordered, not more (the receive page says why)
+        costPerBox: lineCostFitsBox(i, Number(product.unitsPerBox ?? 0), averageCost),
+        product: { ...product, parent: tenantSafeParentView(product.parent, tenantId) },
+      };
+    });
     return { ...po, items, receipts, charges: (po.charges ?? []).map(toChargeRow) };
   }
 
@@ -2149,9 +2153,9 @@ export class InventoryService {
         throw new BadRequestException(
           "This purchase order was cancelled; nothing can be received against it.",
         );
-      // W-3632: more than ordered is booked when the caller says so. A draft is received like a sent order.
-      const allowOver = dto.allowOver === true;
-      if (po.status === "RECEIVED" && !allowOver)
+      // W-3632: more than ordered is booked, line by line, when the line says what the page showed as received
+      // (`receivedBefore`) and that still holds. A draft is received like a sent order.
+      if (po.status === "RECEIVED" && !dto.items?.some((i: any) => i.receivedBefore != null))
         throw new BadRequestException("PO is already fully received");
       // B1520 (SA-1324 A): every entry names exactly one line and no line twice, checked before any write.
       // `tx` and `dto` are untyped here, so the line and entry keep the `any` the loop always had.
@@ -2191,8 +2195,8 @@ export class InventoryService {
         // has a box-denominated qtyOrdered, so clamping a piece-denominated
         // receipt against it under-receives by unitsPerBox, writes a per-box
         // unitCost as if per piece, and flips the PO to RECEIVED — after which
-        // the missing pieces can never be received. Fail loudly instead, also with
-        // `allowOver` when the pieces add up to exactly such an order (W-3632).
+        // the missing pieces can never be received. Fail loudly instead, also for an entry
+        // that may go above the order when the line looks like such an order (W-3632).
         // Compare in Decimal — qtyOrdered/qtyReceived are Decimal(10,3) and
         // decimal-unit lines are real (both qty inputs step by 0.001), so a
         // float subtraction (1.2 − 0.4 = 0.7999999999999999) would reject the
@@ -2224,8 +2228,10 @@ export class InventoryService {
         const receivedInAll = item.qtyReceived.plus(actualQty);
         if (
           outstanding.lt(actualQty) &&
-          (!allowOver ||
+          (recv.receivedBefore == null ||
+            !item.qtyReceived.eq(recv.receivedBefore) ||
             receivedInAll.gt(MAX_RECEIVED_QTY) ||
+            lineCostFitsBox(item, livePack, prod?.averageCost) ||
             isOldBoxCount(item, livePack, receivedInAll.toNumber()))
         ) {
           throw new BadRequestException(

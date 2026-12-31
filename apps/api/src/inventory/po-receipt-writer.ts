@@ -53,7 +53,6 @@ export function receiveRequestHash(
     items?: readonly unknown[] | null;
     notes?: string | null;
     vendorReference?: string | null;
-    allowOver?: boolean;
   },
 ): string {
   const items = (body.items ?? []).map(stable).sort();
@@ -64,7 +63,6 @@ export function receiveRequestHash(
         items,
         notes: body.notes ?? null,
         vendorReference: body.vendorReference ?? null,
-        allowOver: body.allowOver, // absent leaves the fingerprint as it always was (`stable` drops undefined)
       }),
     )
     .digest("hex");

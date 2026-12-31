@@ -4,8 +4,10 @@ import {
   derivedCaseCost,
   keepsStoredCost,
   keptCaseCost,
+  lineCostFitsBox,
   poLineValueOf,
 } from "./po-line";
+import { roundUnitCost } from "./pricing";
 
 describe("buildPOLine: a case line's total comes from the ENTERED case cost", () => {
   it("1,000 cases of 12 at $11.00 total exactly $11,000.00 (the per-piece route gave $11,000.40)", () => {
@@ -276,5 +278,30 @@ describe("buildEditedPOLine: the one kept-line rule for the server save and the 
   it("no stored row, or a typed case cost, is built as entered", () => {
     expect(buildEditedPOLine(sent(1001, 0), null).totalCost).toBe(10007.5);
     expect(buildEditedPOLine(sent(1, 1, 12), row)).toMatchObject({ unitCost: 4, totalCost: 16 });
+  });
+});
+
+describe("lineCostFitsBox: an old order counted in boxes shows in its cost (W-3632)", () => {
+  const fits = (unitCost: number | string, pack: number, average: unknown, line: object = {}) =>
+    lineCostFitsBox({ unitCost, ...line }, pack, average);
+
+  it("a box price against a piece average", () => {
+    expect(fits(48, 24, 2)).toBe(true);
+    expect(fits("48.0000", 24, "1.5000")).toBe(true);
+    expect(fits(4, 2, 2)).toBe(true);
+  });
+
+  it("no order saved in pieces: at the average, and up or down by a third, in any pack", () => {
+    for (const pack of [2, 3, 6, 12, 24, 144])
+      for (const average of [0.05, 2, 310])
+        for (const move of [0.1, 0.67, 1, 1.33])
+          expect(fits(roundUnitCost(average * move), pack, average)).toBe(false);
+  });
+
+  it("not without an average, a boxed product, or when the line stored its pack", () => {
+    expect(fits(48, 24, null)).toBe(false);
+    expect(fits(48, 24, 0)).toBe(false);
+    expect(fits(48, 1, 2)).toBe(false);
+    expect(fits(48, 24, 2, { packSize: 24 })).toBe(false);
   });
 });
