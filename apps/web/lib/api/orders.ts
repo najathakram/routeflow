@@ -683,7 +683,11 @@ export function patchOrderItems<T = Order>(
 ): Promise<T> {
   const send = (lines: ItemUpdate[]) =>
     (total
-      ? apiClient.post<T>(`/orders/${id}/items/total`, { items: lines, ...rest })
+      ? apiClient.post<T>(
+          `/orders/${id}/items/total`,
+          { items: lines, ...rest },
+          { timeout: 10_000 },
+        )
       : apiClient.patch<T>(`/orders/${id}/items`, { items: lines, ...rest })
     ).then((r) => r.data);
   return send(items).catch((err) => {

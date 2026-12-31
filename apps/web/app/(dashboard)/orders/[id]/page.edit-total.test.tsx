@@ -129,10 +129,13 @@ const reopen = async (data: object) => {
   await edit();
 };
 
-const refuse = (status?: number) => () =>
-  act(async () =>
-    waiting[0].reject(status ? { response: { status, data: {} } } : new Error("off")),
-  );
+const WHY = "The new total can't be shown right now. Save works as usual.";
+const refuse =
+  (status?: number, n = 0) =>
+  () =>
+    act(async () =>
+      waiting[n].reject(status ? { response: { status, data: {} } } : new Error("off")),
+    );
 
 type Case = [
   what: string,
@@ -169,7 +172,7 @@ it.each<Case>([
     all("$119.08", "$114.08", "$110.00"),
     2,
   ],
-  ...[400, 403, 429, 500, undefined].map((status): Case => [
+  ...[400, 403, 500, undefined].map((status): Case => [
     `refused or failed (${status ?? "no answer"}): a dash`,
     async () => {
       qty("11");
@@ -195,8 +198,7 @@ it.each<Case>([
   expect(shown()).toEqual(want);
   expect(questions()).toHaveLength(count);
   expect(total().firstElementChild).toHaveAttribute("aria-busy", "false");
-  const why = "The new total can't be shown right now. Save works as usual.";
-  expect(screen.queryAllByText(why)).toHaveLength(want.box === "—" ? 1 : 0);
+  expect(screen.queryAllByText(WHY)).toHaveLength(want.box === "—" ? 1 : 0);
   expect(save()).toBeEnabled();
 });
 
@@ -345,6 +347,105 @@ it.each(priceAlone.rows.map((r) => [r.name, r] as const))(
     expect(patch.mock.calls[0][1].items).toEqual([entry]);
   },
 );
+
+it("an amount off above the price, which Save refuses: a dash, and no word that Save works", async () => {
+  await reopen({ ...order, lineItems: [{ ...order.lineItems[0], qty: 1, unitPrice: 40 }] });
+  const off = screen.getByRole("textbox", { name: /off \/ unit/ });
+  fireEvent.change(off, { target: { value: "45" } });
+  await quiet();
+  expect(total()).toHaveTextContent("—");
+  expect(screen.getByText("The new total can't be shown right now.")).toBeInTheDocument();
+  expect(screen.queryByText(/Save works as usual/)).toBeNull();
+  expect(questions()).toHaveLength(0);
+});
+
+describe("time limit and one quiet retry", () => {
+  const pass = (ms: number) => act(() => jest.advanceTimersByTimeAsync(ms));
+  const sentQty = () => questions().map(([, body]) => body.items[0].qty);
+  const dimmed = () => total().firstElementChild!.getAttribute("aria-busy") === "true";
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  /** As axios does: a request with a time limit fails when it is over; one without never ends. */
+  const silent = () =>
+    post.mockImplementation(
+      (_url: string, _body: unknown, config?: { timeout?: number }) =>
+        new Promise((resolve, reject) => {
+          waiting.push({ resolve, reject });
+          if (config?.timeout)
+            setTimeout(() => reject(new Error("timeout exceeded")), config.timeout);
+        }),
+    );
+
+  it("no answer in 10 s: a dash and the line, not a dimmed old total", async () => {
+    silent();
+    qty("11");
+    await pass(350 + 9_900);
+    expect(dimmed()).toBe(true);
+    await pass(200);
+    expect(shown()).toEqual(all("—", undefined, "—"));
+    expect(screen.getByText(WHY)).toBeInTheDocument();
+    await pass(20_000);
+    expect(sentQty()).toEqual([11]);
+  });
+
+  it("no answer in 10 s: the newest lines are asked for next", async () => {
+    silent();
+    qty("11");
+    await pass(350);
+    qty("12");
+    await pass(9_900);
+    expect(sentQty()).toEqual([11]);
+    await pass(200);
+    await pass(400);
+    expect(sentQty()).toEqual([11, 12]);
+    await reply(1, TWELVE);
+    expect(shown()).toEqual(all("$119.08", "$114.08", "$110.00"));
+  });
+
+  it.each([429, 503])("%s: asked once more after 2 s, without a word", async (status) => {
+    qty("11");
+    await pass(350);
+    await refuse(status)();
+    await pass(1_900);
+    expect(shown()).toEqual(STORED);
+    expect(dimmed()).toBe(true);
+    expect(screen.queryByText(WHY)).toBeNull();
+    expect(sentQty()).toEqual([11]);
+    await pass(200);
+    expect(sentQty()).toEqual([11, 11]);
+    await reply(1, ELEVEN);
+    expect(dimmed()).toBe(false);
+    expect(screen.getByText("1 free")).toBeInTheDocument();
+  });
+
+  it("a second miss is a dash and the line; there is no third question", async () => {
+    qty("11");
+    await pass(350);
+    await refuse(503)();
+    await pass(2_100);
+    await refuse(503, 1)();
+    expect(shown()).toEqual(all("—", undefined, "—"));
+    expect(screen.getByText(WHY)).toBeInTheDocument();
+    await pass(20_000);
+    expect(sentQty()).toEqual([11, 11]);
+  });
+
+  it("a newer edit takes the retry's place, and has a retry of its own", async () => {
+    qty("11");
+    await pass(350);
+    await refuse(503)();
+    await pass(1_000);
+    qty("12");
+    await pass(400);
+    expect(sentQty()).toEqual([11, 12]);
+    await pass(5_000);
+    expect(sentQty()).toEqual([11, 12]);
+    await refuse(503, 1)();
+    await pass(2_100);
+    expect(sentQty()).toEqual([11, 12, 12]);
+  });
+});
 
 it("Save goes at once while a question is out, and its late answer is not written", async () => {
   qty("11");

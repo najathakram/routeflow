@@ -1513,6 +1513,7 @@ export default function OrderDetailPage() {
                   order={order}
                   figures={figures}
                   pending={asked.pending}
+                  canSave={!!edit}
                   shippingFee={editShippingFee}
                   onShippingFee={setEditShippingFee}
                 />

@@ -18,12 +18,15 @@ export function OrderEditTotalBox({
   order,
   figures,
   pending,
+  canSave,
   shippingFee,
   onShippingFee,
 }: {
   order: Order;
   figures: OrderEditTotal | null;
   pending: boolean;
+  /** False when the page itself refuses this edit, so the line under a dash doesn't say that Save works. */
+  canSave: boolean;
   shippingFee: number;
   onShippingFee: (fee: number) => void;
 }) {
@@ -76,7 +79,7 @@ export function OrderEditTotalBox({
       </div>
       {!figures && !pending && (
         <p role="status" className="mt-1 text-xs text-navy/60">
-          The new total can&apos;t be shown right now. Save works as usual.
+          The new total can&apos;t be shown right now.{canSave && " Save works as usual."}
         </p>
       )}
     </div>
