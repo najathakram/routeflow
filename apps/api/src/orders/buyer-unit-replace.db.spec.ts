@@ -20,7 +20,7 @@ import { describeDb } from "../common/testing/db-spec";
 import { buildGlobalValidationPipe } from "../common/global-validation-pipe";
 import { buildInvoiceLedHarness } from "../invoices/correction/testing/invoice-led-db-harness";
 import { toCustomerOrder } from "../common/staff-only-fields";
-import { addChangedUnitPrices } from "./buyer-unit-price";
+import { addChangedUnitPrices, addDealFacts } from "./buyer-unit-price";
 import { UpdateOrderItemsDto } from "./dto/update-order-items.dto";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -686,6 +686,56 @@ describeDb("W-2968: buyer full-list edit of an order with a Case line, real Post
     expect(after.cases).toMatchObject({ price: 100, subtotal: 400 });
     expect(Number(after.lines[1].unitPrice)).toBe(4.5); // the promotion is live: the plain line got it
   }, 60_000);
+
+  it.each([
+    ["the list price", {}, { earnsDeals: true, category: "Drinks" }, 2, 20],
+    [
+      "a price staff set above the list",
+      { unitPrice: 7, originalPrice: 5, priceType: "MANUAL", overrideReason: "agreed by phone" },
+      { earnsDeals: false, category: "Drinks" },
+      0,
+      42,
+    ],
+  ] as const)(
+    "W-3129: the read says whether a deal may apply, and the save agrees: %s",
+    async (_what, price, facts, free, subtotal) => {
+      const s = await seed();
+      await h.prisma.product.update({ where: { id: s.tray.id }, data: { category: "Drinks" } });
+      await h.prisma.orderItem.update({ where: { id: s.plain.id }, data: price });
+      const order: any = await h.tenantCtx.run(s.tenantId, async () =>
+        addDealFacts(h.orders, toCustomerOrder(await h.orders.findOne(s.orderId, s.buyer))),
+      );
+      const shown = order.lineItems.find((l: any) => l.id === s.plain.id);
+      expect(shown).toMatchObject(facts);
+      expect(shown).not.toHaveProperty("overrideReason");
+      const promo = h.orders.promotionsService;
+      h.orders.promotionsService = {
+        activeForCatalog: async () => [
+          {
+            id: "b",
+            type: "BUY_N_GET_M",
+            value: 1,
+            minQty: 2,
+            isActive: true,
+            scope: "CATEGORY",
+            category: "Drinks",
+            productIds: [],
+          },
+        ],
+      };
+      try {
+        await save(s, [
+          { ...s.keep, qty: 36 },
+          { ...s.other, qty: 6 },
+        ]);
+      } finally {
+        h.orders.promotionsService = promo;
+      }
+      const saved = (await read(s)).lines.find((l) => l.productId === s.tray.id)!;
+      expect([Number(saved.promoFreeUnits ?? 0), Number(saved.subtotal)]).toEqual([free, subtotal]);
+    },
+    60_000,
+  );
 
   it("shown before Save = saved: a price that rounds, with loose pieces", async () => {
     const s = await seed({ loose: 8 });

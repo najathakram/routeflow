@@ -40,7 +40,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { BuyerCreateOrderDto } from "./dto/buyer-create-order.dto";
 import { UpdateBuyerProfileDto } from "./dto/update-buyer-profile.dto";
 import { OrdersService } from "../orders/orders.service";
-import { addChangedUnitPrices } from "../orders/buyer-unit-price";
+import { addChangedUnitPrices, addDealFacts } from "../orders/buyer-unit-price";
 import { assertDeliveryDateNotPast } from "../orders/delivery-date-guard";
 import { assertBuyerCreateItemsWithinCap } from "../orders/buyer-line-cap";
 import { assertFoldedBuyerLinesWithinCap } from "../orders/buyer-edit-lines";
@@ -640,6 +640,7 @@ export class BuyerController {
   async getOrder(@Param("id") id: string, @CurrentBuyerCustomer() ctx: any) {
     // findOne's CUSTOMER branch already applies this; the boundary pass keeps it independent of the role.
     const order = toCustomerOrder(await this.ordersService.findOne(id, makePseudoUser(ctx)));
+    await addDealFacts(this.ordersService, order); // W-3129
     return addChangedUnitPrices(this.ordersService, ctx.customerId, order); // W-2968
   }
 

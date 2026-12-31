@@ -110,9 +110,10 @@ interface BuyerEditLine {
   /** BUY_N_GET_M snapshot on the loaded line + the whole-unit count it was earned at. */
   promoFreeUnits?: number | null;
   promoBaseUnits?: number | null;
-  /** W-3129: the save may put today's deal on this row: no agreed or reduced price, and no Case line. */
+  /** The stored count; unset on a row added in this session. */
+  storedQty?: number;
+  /** W-3129: whether the save may put today's deal on this row (the read says so); unset = not known. */
   earnsDeal?: boolean;
-  /** Known only on a row added in this session: the order read sends no category. */
   category?: string | null;
   /** W-2968: a stored Case line: its own pack, the loose pieces the count carries, and the two saved prices. */
   unitLine?: {
@@ -175,10 +176,10 @@ function buyerLineSplit(item: BuyerEditLine): { boxes: number | null; pieces: nu
 /**
  * BUY_N_GET_M free units for the edit preview, as the save counts them
  * (buyer-replace-keep.ts). A changed count earns what the deal running today
- * gives it (W-3129). An unchanged count keeps the stored ones. With no deal that
- * is known to cover the product, the snapshot earned at `promoBaseUnits` whole
- * selling units is scaled: a shrunk line earns fewer, a grown one never MORE than
- * was agreed. Capped at units − 1: no line is ever entirely free.
+ * gives it (W-3129), or none at an agreed price. An unchanged count keeps the
+ * stored ones. With no deal running for the product, the snapshot earned at
+ * `promoBaseUnits` whole selling units is scaled: a shrunk line earns fewer, a
+ * grown one never MORE than was agreed. Capped at units − 1: no line is ever entirely free.
  */
 function buyerLineFreeUnits(
   item: BuyerEditLine,
@@ -187,7 +188,9 @@ function buyerLineFreeUnits(
 ): number {
   const units = Math.trunc(Number(boxes != null ? boxes : item.qty) || 0);
   if (units <= 0) return 0;
-  if (item.earnsDeal && units !== item.promoBaseUnits) {
+  const changed = item.qty !== item.storedQty; // pieces, as the save compares
+  if (changed && item.earnsDeal === false) return 0;
+  if (changed && item.earnsDeal) {
     const line = {
       productId: item.productId,
       category: item.category,
@@ -817,12 +820,10 @@ export default function BuyerOrderDetailPage() {
         // preview keeps the reduced subtotal the read-only row already shows.
         promoFreeUnits: li.promoFreeUnits ?? null,
         promoBaseUnits: Math.trunc(Number(li.boxes != null ? li.boxes : li.qty) || 0),
-        // SPECIAL can be staff's own price, which the save puts no deal on; the read does not say which it is.
-        // Nor does it mark an above-list price (it reads STANDARD): the save gives that one no free units.
-        earnsDeal:
-          !li.unitLabel &&
-          li.originalPrice == null &&
-          (li.priceType === "STANDARD" || li.priceType === "PROMO"),
+        storedQty: Number(li.qty),
+        // A line a price deal already reduced is priced again by the save: no free units on the reduced price.
+        earnsDeal: li.earnsDeals && !(li.priceType === "PROMO" && li.originalPrice != null),
+        category: li.category,
       })),
     );
     setEditMode(true);
