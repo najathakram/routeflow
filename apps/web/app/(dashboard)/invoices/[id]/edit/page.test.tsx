@@ -198,7 +198,7 @@ describe("invoice edit page — save-error toast (B788)", () => {
     ],
     [
       "set the box and piece count for Acme Cola 12oz to edit it",
-      "Set the boxes and pieces for Acme Cola 12oz, then save again.",
+      "Enter the pieces per box for Acme Cola 12oz, then save again.",
     ],
     [
       ["items.0.qty must not be less than 0.001"],

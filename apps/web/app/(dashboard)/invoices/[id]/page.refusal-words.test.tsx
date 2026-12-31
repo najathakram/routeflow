@@ -214,8 +214,8 @@ describe("W-3624: a refused action on the invoice page", () => {
   });
   afterEach(() => seedSession(null));
 
-  const says = async ([, over, act, title]: Row, message: string, copy: string) => {
-    mockError = { response: { status: 400, data: { message } } };
+  const says = async ([, over, act, title]: Row, message: string, copy: string, code?: string) => {
+    mockError = { response: { status: 400, data: { message, code } } };
     mockInvoice = invoice(over);
     renderWithProviders(<InvoiceDetailPage />);
     await act();
@@ -231,4 +231,15 @@ describe("W-3624: a refused action on the invoice page", () => {
   it.each(PLACES)("%s: the server's real refusal keeps its facts", (...row) =>
     says(row, ...row[5]),
   );
+
+  it("remove credit: a memo of a deleted invoice is named, with the step", () => {
+    const said =
+      "Credit memo CN-1 came from a deleted invoice. Void that credit memo first, then try again.";
+    return says(
+      PLACES.find(([place]) => place === "remove credit")!,
+      said,
+      said,
+      "CREDIT_NOTE_SOURCE_GONE",
+    );
+  });
 });

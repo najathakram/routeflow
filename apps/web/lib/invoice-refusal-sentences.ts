@@ -3,10 +3,10 @@ const AS_SENT = [
   /^Invoice(?: is already fully paid|'s remaining balance is already reserved by unconfirmed payments)$/,
   /^A mixed-pack line can only change by whole boxes\.$|^This line's components no longer match its quantity\.$/,
   /^Use the dedicated 'Apply Credit Memo' or 'Apply Advance Payment' actions for these methods so the source balance is properly debited\.$/,
-  /^This invoice is already written off\.$|^A reason is required$|^Only DRAFT invoices can be edited$/,
+  /^A reason is required$|^Only DRAFT invoices can be edited$/,
   /^(?:Payment is voided — its check status can no longer change|Check status can only be set on CHECK payments)$/,
   /^This payment's rows belong to more than one customer, so its kept credit cannot be undone as one receipt\.$/,
-  /^This credit memo has no active application to that invoice$|^Credit memo \S{1,40} came from a deleted invoice\. Void that credit memo first, then try again\.$/,
+  /^This credit memo has no active application to that invoice$/,
   /^Invoice discount \(\S+\) cannot exceed subtotal \(\S+\)\.$/,
   /^Line item "[\s\S]+" has a negative subtotal \(-[\d.]+\)\. Discount cannot exceed line total\.$/,
   /^Invoice (?:subtotal cannot be negative \(\S+\)\. Check the line discounts|total cannot be negative \(calculated: \S+\))\.$/,
@@ -35,7 +35,7 @@ const REWORDED: Record<string, string> = {
   "The invoice changed while your edit was being applied — review it and try again\\.":
     "This invoice changed while your edit was being saved. Review it, then save again.",
   "set the box and piece count for (.+) to edit it":
-    "Set the boxes and pieces for $1, then save again.",
+    "Enter the pieces per box for $1, then save again.",
   'Line "(.+)": unitsPerBox must be a whole number of 2 or more':
     "$1: the units per box must be a whole number, 2 or more.",
   'Line "(.+)": the split implies pack (\\d+) but this line\'s pack is (\\d+); .+':
@@ -50,8 +50,6 @@ const REWORDED: Record<string, string> = {
     "Line $1 has a number that isn't valid. Check its quantity, price and discount.",
   ".+ holds a stored amount that is not a valid number; .+":
     "An amount already saved here isn't a valid number and has to be repaired. Contact support.",
-  "The (\\S+) filing for this category is locked: .+":
-    "The $1 filing is locked, so nothing dated in it can change.",
 };
 const word = (status: string) =>
   status === "PARTIAL" ? "part paid" : status.toLowerCase().replace("_", " ");

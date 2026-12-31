@@ -6,7 +6,9 @@ import {
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { writtenOffLockedCopy } from "@/lib/written-off-locked";
 
-type Refusal = { response?: { status?: number; data?: { code?: unknown; reason?: unknown } } };
+type Refusal = {
+  response?: { status?: number; data?: { code?: unknown; reason?: unknown; periodKey?: unknown } };
+};
 
 /**
  * SA-814d: the fixed copy for a refused unvoid (409 ORDER_BILLING_CHANGED), chosen by the body's `reason`, never by
@@ -62,6 +64,9 @@ export function unvoidFailureCopy(err: unknown): string {
     return "An item on this invoice can't be sold to this customer, so it can't be restored. Create a new invoice without that item.";
   if (code === API_ERROR_CODES.RESTRICTION_OVERRIDE_REASON_INVALID)
     return "The reason for selling anyway wasn't accepted. Unvoid again and give a reason of 3 to 200 characters.";
+  // Rows book in the UTC month; a tenant ahead of UTC can have locked it already, for the first hours of a new month.
+  if (code === API_ERROR_CODES.LEDGER_PERIOD_LOCKED)
+    return `The ${res?.data?.periodKey ?? "last"} filing is locked. Unvoid this invoice again later today.`;
   // The one coded-less refusal: "Only VOID invoices can be unvoided" (400), the invoice was restored while the sheet was open.
   if (res?.status === 400 && !code)
     return "This invoice is no longer void. Reload it to see where it stands.";

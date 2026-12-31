@@ -1207,10 +1207,13 @@ export default function InvoiceDetailPage() {
         onError: (err: any) => {
           toast({
             title: "Failed to remove credit",
-            description: genericToastCopy(
-              err,
-              "The credit wasn't removed. Refresh to see what is applied now.",
-            ),
+            description:
+              err?.response?.data?.code === "CREDIT_NOTE_SOURCE_GONE"
+                ? `Credit memo ${cnInfo.creditNoteNumber} came from a deleted invoice. Void that credit memo first, then try again.`
+                : genericToastCopy(
+                    err,
+                    "The credit wasn't removed. Refresh to see what is applied now.",
+                  ),
             variant: "error",
           });
         },

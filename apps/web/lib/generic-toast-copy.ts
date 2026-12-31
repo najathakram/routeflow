@@ -801,7 +801,6 @@ const OWN_SENTENCE_CODES: ReadonlySet<unknown> = new Set([
   API_ERROR_CODES.INVOICE_STALE,
 ]);
 const AS_SENT: Record<string, string> = {};
-const INVOICE_DOORS: Record<string, string> = {}; // W-3624: names and amounts stay on screen
 /**
  * W-2588 rule 12: the dialog only opens where the sale was offered, so this means the switch was turned off or the invoice
  * changed while it was open. Never send them to plain Void invoice (no restock).
@@ -817,8 +816,7 @@ function sentenceForMessage(
   only?: Record<string, string>,
 ): string | null {
   const message = data.message;
-  if (only === INVOICE_DOORS) return invoiceRefusalSentence(message);
-  if (typeof message !== "string") return null;
+  if (typeof message !== "string") return only ? null : invoiceRefusalSentence(message);
   if (only === AS_SENT) return message.trim() ? message : null;
   if (only) return Object.prototype.hasOwnProperty.call(only, message) ? only[message] : null;
   if (Object.prototype.hasOwnProperty.call(KNOWN_SERVER_SENTENCES, message))
@@ -840,7 +838,7 @@ function sentenceForMessage(
   const liveBill = PO_CANCEL_LIVE_BILL.exec(message);
   if (liveBill)
     return `Supplier bill ${liveBill[1]} is linked to this purchase order. Void the bill first.`;
-  return null;
+  return invoiceRefusalSentence(message); // W-3624: after every code, so it never replaces a code's own answer
 }
 
 /** W-2588: the Void sale dialog's own words for a refusal, or null (the caller falls back to `genericToastCopy`). */
@@ -891,8 +889,6 @@ export function codedToastCopy(err: unknown): string | null {
   const code = typeof data.code === "string" ? data.code : "";
   const noInvoice = savedWithoutInvoice(err); // W-2934: the saved order, its missing invoice
   if (noInvoice) return savedWithoutInvoiceSentence(noInvoice, false);
-  const invoiceSaid = sentenceForMessage(data, INVOICE_DOORS);
-  if (invoiceSaid) return invoiceSaid;
   // W-2635: the two credit refusals that carry their own figure or kind of invoice
   if (
     (code === API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT ||
