@@ -16,6 +16,8 @@ import { Test, TestingModule } from "@nestjs/testing";
 import { PrismaService } from "../prisma/prisma.service";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { ProductsService } from "../products/products.service";
+import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
+import { writeFamilyAssigned } from "../products/product-parent";
 import { CatalogCopyModule } from "./catalog-copy.module";
 import { CatalogCopyService } from "./catalog-copy.service";
 import { exitCodeFor } from "./catalog-copy.runner";
@@ -599,6 +601,54 @@ describeDb("SA-1027 catalog copy - real Postgres", () => {
       expect(await prisma.product.count({ where: { tenantId: t.id } })).toBe(0);
     }, 60000);
   });
+
+  it("W-3743: a name whose holder joined a family by itself is skipped; one a person put there is copied, as before", async () => {
+    const s = await tenant("flavsrc");
+    const t = await tenant("flavdst");
+    await grant(t.id, "DENY");
+    const family = await product(t.id, { name: "Acme Bar", unit: "each", kind: "FAMILY" });
+    for (const [flavor, via] of [
+      ["Mint", "auto"],
+      ["Lime", "bulk_assign"],
+      ["Kiwi", "auto"],
+    ]) {
+      const name = `Acme Bar - ${flavor}`;
+      await product(s.id, { name });
+      const { id } = await product(t.id, {
+        name,
+        variantName: flavor,
+        nameIsWhole: true,
+        kind: "VARIANT",
+        parentProductId: family.id,
+      });
+      await writeFamilyAssigned(prisma as never, {
+        tenantId: t.id,
+        productId: id,
+        fromParentId: null,
+        toParentId: family.id,
+        variantName: flavor,
+        via: via as "auto",
+      });
+      if (flavor === "Kiwi") {
+        // joined by itself, and got this name from a rename of its family
+        await prisma.auditLog.create({
+          data: {
+            tenantId: t.id,
+            action: AUDIT_ACTIONS.PRODUCT_FAMILY_RENAMED,
+            entityType: "Product",
+            entityId: id,
+            meta: { linkId: randomUUID() },
+          },
+        });
+      }
+    }
+    const run = await service.run(args(t.slug, { source: s.slug, apply: true }));
+    expect([run.skippedByName, run.created, run.errors]).toEqual([1, 2, []]);
+    const alone = await prisma.product.findMany({
+      where: { tenantId: t.id, parentProductId: null, kind: { not: "FAMILY" } },
+    });
+    expect(alone.map((p) => p.name).sort()).toEqual(["Acme Bar - Kiwi", "Acme Bar - Lime"]);
+  }, 60000);
 
   it("scale: a 2,500-product source across families is read WHOLE - the dry-run and created counts equal the seeded count", async () => {
     const big = await tenant("big");

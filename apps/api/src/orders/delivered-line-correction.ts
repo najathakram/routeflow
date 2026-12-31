@@ -1,5 +1,5 @@
 import { ConflictException } from "@nestjs/common";
-import { InvoiceStatus, OrderStatus, UserRole } from "@prisma/client";
+import { InvoiceStatus, OrderStatus, UserRole, type OrderItem } from "@prisma/client";
 import { roundMoney, sumSignedMoney } from "@routeflow/pricing";
 import type { CorrectionBasis } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
@@ -206,6 +206,8 @@ export interface DeliveredLineEdit {
     held: ReadonlyArray<{ status?: unknown; deliveredQty?: unknown }>,
     status: string,
     carrier: CarrierEditGuard,
+    /** W-3683: an ask for the total goes on where the save stops to ask. */
+    ask?: boolean,
   ): {
     routedByHeldLines: boolean;
     hasCorrectEntry: boolean;
@@ -260,7 +262,10 @@ export interface DeliveredLineEdit {
     unbilled: number;
     behind: any[];
   };
-  /** SA-1544 (as): the edit tx options, `EDIT_TX_BUDGET_MS` by lock class. */
+  /**
+   * SA-1544 (as): the edit tx options, `EDIT_TX_BUDGET_MS` by lock class. Headroom over Prisma's 5 s default: the merge
+   * branch issues per-line queries inside the transaction (same shape as create()'s in-tx per-line work).
+   */
   txOptions(): { timeout: number };
   /** Send the invoice-updated emits `restateInvoices` queued; call once, after the edit transaction has committed. */
   flushAfterCommit(): void;
@@ -748,7 +753,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         ledByFacts(modes),
       );
     },
-    judgeFlags: (held, status, carrier) => {
+    judgeFlags: (held, status, carrier, ask) => {
       restatedByEdit = undefined; // one answer per attempt: judged before restateInvoices, which resets `restated`
       excess = newExcessMoves(i.user ?? {});
       fullyBilledBefore = false;
@@ -758,7 +763,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       return {
         excessToCredit: excess,
         unbilled,
-        preview: i.dto.previewReturn,
+        preview: ask || i.dto.previewReturn,
         routedByHeldLines: routedByHeldLines(status, carrier, held),
         hasCorrectEntry,
         // B1593 (R4): a sale correction restates its invoice in this tx, delivered or not; W-2592: a mirror is judged as the
@@ -1285,20 +1290,39 @@ async function assertInvoiceKeepsALine(
 }
 
 /**
- * B4: the Order's own status flip. A CONFIRMED order whose run has not dispatched goes back to PENDING on an edit, unless
- * the edit routes in place (a reopened order that holds a live delivered line, or one with the carrier), where a PENDING
- * flip would rewind a delivery the order still carries. A driver's edit never flips it.
+ * B4: the Order's own status flip. A CONFIRMED order whose run has not dispatched goes back to PENDING on an edit that
+ * changes a line's goods or price (W-3877: never for a note, a fee or a credit), unless the edit routes in place (a
+ * reopened order that holds a live delivered line, or one with the carrier), where a PENDING flip would rewind a delivery
+ * the order still carries. A driver's edit never flips it.
  */
 export function confirmedEditReverts(
-  order: { status: string },
-  runDispatched: boolean,
+  order: { status: string; routeRun?: { status: string } | null },
   user: { role?: string } | undefined,
   postDeliveryEdit: boolean,
+  [held, stored]: readonly [readonly PickLine[], readonly PickLine[]],
 ): boolean {
+  const runDispatched = order.routeRun != null && order.routeRun.status !== "SCHEDULED";
   return (
     order.status === OrderStatus.CONFIRMED &&
     !runDispatched &&
     user?.role !== UserRole.DRIVER &&
-    !postDeliveryEdit
+    !postDeliveryEdit &&
+    pickList(held) !== pickList(stored)
   );
 }
+
+type PickLine = Pick<
+  OrderItem,
+  "productId" | "name" | "unitLabel" | "boxes" | "qty" | "unitPrice" | "subtotal" | "status"
+>;
+
+/** The live lines' goods and money as stored, without ids: a customer's save re-creates its lines. */
+const pickList = (lines: readonly PickLine[]) =>
+  lines
+    .filter((l) => l.status !== "CANCELLED")
+    .map((l) => {
+      const figures = [l.qty, l.unitPrice, l.subtotal].map(Number);
+      return JSON.stringify([l.productId, l.name, l.unitLabel, l.boxes == null, ...figures]);
+    })
+    .sort()
+    .join();

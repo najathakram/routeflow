@@ -102,6 +102,7 @@ const ORDER = {
   tax: "keep",
   total: "keep",
   discountAmount: "keep",
+  shippingFee: "keep",
   customer: { plan: CUSTOMER },
   lineItems: { plan: ORDER_LINE, many: true },
   invoices: {

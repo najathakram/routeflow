@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException } from "@nestjs/common";
 import type { ProductKind } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
+import type { CatalogTx } from "./product-catalog-sync";
 import type { VariantName } from "./product-variant-name";
 
 /**
@@ -139,7 +140,7 @@ export function tenantSafeParentView<T extends { tenantId?: string | null }>(
  * `product.family_assigned` audit row. A fifth source is one union member.
  */
 export type FamilyAssignVia =
-  "editor" | "bulk_assign" | "import" | "inventory" | "family_editor" | "undo";
+  "editor" | "bulk_assign" | "import" | "inventory" | "family_editor" | "undo" | "auto";
 
 /** W-3743: what a link may change on a product, and what its Undo puts back. No price, cost or stock. */
 export interface LinkState extends VariantName {
@@ -228,6 +229,30 @@ export async function writeFamilyAssigned(
       },
     },
   });
+}
+
+/** W-3743: which of these flavors joined their family by themselves, and no person moved them or renamed them with it since. */
+export async function selfJoined(
+  tx: CatalogTx,
+  tenantId: string,
+  ids: string[],
+): Promise<Set<string>> {
+  if (!ids.length) return new Set();
+  const rows: { entityId: string; meta: { via?: FamilyAssignVia } | null }[] =
+    await tx.auditLog.findMany({
+      where: {
+        tenantId,
+        action: {
+          in: [AUDIT_ACTIONS.PRODUCT_FAMILY_ASSIGNED, AUDIT_ACTIONS.PRODUCT_FAMILY_RENAMED],
+        },
+        entityType: "Product",
+        entityId: { in: ids },
+      },
+      orderBy: { createdAt: "asc" }, // the newest one of each wins; a rename has no `via`
+      select: { entityId: true, meta: true },
+    });
+  const via = new Map(rows.map((r) => [r.entityId, r.meta?.via]));
+  return new Set(ids.filter((id) => via.get(id) === "auto"));
 }
 
 /** The narrow options of the reparent entries (assignToParent / unlinkFromParent): `via` is REQUIRED so no caller can omit it. */

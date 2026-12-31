@@ -204,6 +204,16 @@ describe("PackingSlipService.generate with invoiceIds (IF-6a)", () => {
     expect(sel.items.orderBy).toEqual([{ position: "asc" }, { createdAt: "asc" }, { id: "asc" }]);
     expect(Object.keys(sel.items.select)).not.toEqual(expect.arrayContaining(["unitPrice"]));
     expect(JSON.stringify(sel)).not.toMatch(/price|tax|discount|total|balance|creditNote/i);
+    expect(sel.shipTo).toBe(true); // W-3703
+  });
+
+  it("W-3703: an order reads the ship-to of its live invoices", async () => {
+    const { svc, findMany } = build([full("a")]);
+    await svc.generate(["a"]);
+    expect(findMany.mock.calls[0][0].select.invoices).toEqual({
+      where: { status: { not: "VOID" } },
+      select: { shipTo: true },
+    });
   });
 
   it("ROUTE order prints only behind orders.packingSlipAllPaths", async () => {

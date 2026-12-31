@@ -127,7 +127,8 @@ export interface VariantAssignResultItem {
   productId: string;
   variantName?: string | null;
   qty: number;
-  unitCost: number;
+  /** Null for a caller without cost rights. */
+  unitCost: number | null;
   created: boolean;
 }
 

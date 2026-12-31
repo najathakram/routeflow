@@ -9,7 +9,7 @@ jest.mock("@/lib/hooks/useUrlPage", () => ({
   useUrlPage: () => [1, jest.fn()],
   useClampPage: jest.fn(),
 }));
-let mockNet = 0;
+let mockNet: number | null = 0;
 jest.mock("@/lib/api/stock-count", () => ({
   useStockCountSessions: () => ({
     isLoading: false,
@@ -52,6 +52,15 @@ describe.each([
 
   it("starts shown: as before", () => {
     expect(open({ start: "shown" })().textContent).toBe(figure);
+  });
+
+  it("withheld by the server while the page may still show costs: a dash (W-3821)", () => {
+    const cell = open({ start: "shown" });
+    mockNet = null;
+    fireEvent.click(screen.getByRole("button", { name: "Hide cost" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show cost" }));
+    expect(cell()).toHaveTextContent("—Cost hidden");
+    expect(cell()).toHaveClass("text-navy/70");
   });
 
   it("no right to see costs: no eye and no figure", () => {

@@ -40,6 +40,7 @@ export const CUSTOMER_ORDER_FIELDS = [
   "tax",
   "total",
   "discountAmount",
+  "shippingFee",
   "editWindow",
   // How the order reaches the buyer and, once shipped, its carrier details (the shipment card).
   "fulfillPath",

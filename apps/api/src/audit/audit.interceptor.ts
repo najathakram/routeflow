@@ -16,9 +16,10 @@ const SELF_AUDITED_PATH = /\/invoices\/payments\/by-key\/[^/]+\/resolve\/?$/i;
 
 /**
  * IF-2p: POSTs that write nothing, so a generic mutation row would record an edit that never happened. The invoice edit
- * preview (`POST /invoices/:id/edit-preview`) is a POST only because it carries the edit body.
+ * preview (`POST /invoices/:id/edit-preview`) and the order edit's total (W-3683, staff and portal) are POSTs only because
+ * they carry the edit body.
  */
-const READ_ONLY_POST_PATH = /\/invoices\/[^/]+\/edit-preview\/?$/i;
+const READ_ONLY_POST_PATH = /\/(invoices\/[^/]+\/edit-preview|orders\/[^/]+\/items\/total)\/?$/i;
 
 /**
  * B1659 C1b (R-1600): `PATCH /orders/:id/items` carrying `invoiceUpdate.dryRun === true` is a dry run. The edit rolls

@@ -55,7 +55,9 @@ import { ListInvoicesDto } from "./dto/list-invoices.dto";
 import { KpiSummaryDto } from "./dto/kpi-summary.dto";
 import { PriceAdjustmentDto } from "./dto/price-adjustment.dto";
 import { UpdateInvoiceTermsDto } from "./dto/update-invoice-terms.dto";
+import { SaveInvoiceAddressesDto } from "./dto/save-invoice-addresses.dto";
 import { SaveInvoiceNoteDto } from "./dto/save-invoice-note.dto";
+import { saveInvoiceAddresses } from "./invoice-addresses";
 import { saveInvoiceStaffNote } from "./invoice-staff-note";
 import { UpdateShipmentDto } from "../orders/dto/update-shipment.dto";
 import { MB, uploadLimits } from "../common/upload-limits";
@@ -274,6 +276,16 @@ export class InvoicesController {
     @CurrentUser() user: JwtPayload,
   ) {
     return saveInvoiceStaffNote(this.prisma, id, dto, user);
+  }
+
+  /** W-3703: this invoice's bill-to and ship-to address, on any status; no figure moves. */
+  @Patch(":id/addresses")
+  saveAddresses(
+    @Param("id") id: string,
+    @Body() dto: SaveInvoiceAddressesDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return saveInvoiceAddresses(this.prisma, id, dto, user);
   }
 
   /**

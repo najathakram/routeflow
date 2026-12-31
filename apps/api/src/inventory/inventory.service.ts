@@ -237,6 +237,13 @@ function lineNoteWrites(
   return writes;
 }
 
+/** The PO status its received quantities say: every line in full, some of it, or null for nothing. */
+function statusFromReceived(items: { qtyReceived: Prisma.Decimal; qtyOrdered: Prisma.Decimal }[]) {
+  if (items.every((i) => Number(i.qtyReceived) >= Number(i.qtyOrdered)))
+    return PurchaseOrderStatus.RECEIVED;
+  return items.some((i) => Number(i.qtyReceived) > 0) ? PurchaseOrderStatus.PARTIAL : null;
+}
+
 @Injectable()
 export class InventoryService {
   private readonly logger = new Logger(InventoryService.name);
@@ -2254,11 +2261,7 @@ export class InventoryService {
         where: { id },
         include: { items: true },
       });
-      const allReceived = updatedPo!.items.every(
-        (i) => Number(i.qtyReceived) >= Number(i.qtyOrdered),
-      );
-      const anyReceived = updatedPo!.items.some((i) => Number(i.qtyReceived) > 0);
-      const newStatus = allReceived ? "RECEIVED" : anyReceived ? "PARTIAL" : po.status;
+      const newStatus = statusFromReceived(updatedPo!.items) ?? po.status;
       return tx.purchaseOrder.update({
         where: { id },
         data: { status: newStatus },
@@ -3357,19 +3360,7 @@ export class InventoryService {
         );
       // B1549: the supplier already has it when the PO was SENT, or was a DRAFT whose email was delivered but whose flip failed (R-610).
       const supplierEmailed =
-        po.status === PurchaseOrderStatus.SENT ||
-        Boolean(
-          await tx.emailDelivery.findFirst({
-            where: {
-              tenantId,
-              kind: "PURCHASE_ORDER_SENT",
-              entityType: "PurchaseOrder",
-              entityId: id,
-              status: "SENT",
-            },
-            select: { id: true },
-          }),
-        );
+        po.status === PurchaseOrderStatus.SENT || (await this.poEmailDelivered(tx, tenantId, id));
       const cancelled = await tx.purchaseOrder.update({
         where: { id },
         data: { status: PurchaseOrderStatus.CANCELLED, cancelledAt: new Date() },
@@ -3378,6 +3369,49 @@ export class InventoryService {
     };
     // W-2427: retried INSIDE the po-send lock (as updatePurchaseOrder is); lock order stays po-send, then the PO row.
     return retryStockTx("inventory.cancelPurchaseOrder", () => this.stockTx(cancelBody), {
+      busyMessage: PO_BUSY_MESSAGE,
+    });
+  }
+
+  private async poEmailDelivered(tx: Prisma.TransactionClient, tenantId: string, id: string) {
+    const delivered = await tx.emailDelivery.findFirst({
+      where: {
+        tenantId,
+        kind: "PURCHASE_ORDER_SENT",
+        entityType: "PurchaseOrder",
+        entityId: id,
+        status: "SENT",
+      },
+      select: { id: true },
+    });
+    return Boolean(delivered);
+  }
+
+  /**
+   * W-3632: take back a close or a cancel. Neither moved stock or money, so only the status and its dates change. The
+   * status comes from what was received; with nothing received, from whether the supplier was told. An order that is
+   * already open (a second press, another person) comes back as it is.
+   */
+  async reopenPurchaseOrder(id: string) {
+    const tenantId = this.stockTenantId();
+    const reopenBody = async (tx: Prisma.TransactionClient) => {
+      await this.lockPurchaseOrder(tx, id);
+      const po = await tx.purchaseOrder.findUnique({ where: { id }, include: { items: true } });
+      if (!po) throw new NotFoundException("PO not found");
+      const wasClosed = po.status === PurchaseOrderStatus.CLOSED;
+      if (!wasClosed && po.status !== PurchaseOrderStatus.CANCELLED) return po;
+      let status: PurchaseOrderStatus | null = null;
+      // Asked first: "every line in full" is also true of an order with no lines.
+      if (po.items.some((i) => Number(i.qtyReceived) > 0)) status = statusFromReceived(po.items);
+      // A closed order was sent: a draft can't be closed (since #4649; one closed before that can't be told apart).
+      else if (wasClosed || po.sentAt || (await this.poEmailDelivered(tx, tenantId, id)))
+        status = PurchaseOrderStatus.SENT;
+      return tx.purchaseOrder.update({
+        where: { id },
+        data: { status: status ?? PurchaseOrderStatus.DRAFT, closedAt: null, cancelledAt: null },
+      });
+    };
+    return retryStockTx("inventory.reopenPurchaseOrder", () => this.stockTx(reopenBody), {
       busyMessage: PO_BUSY_MESSAGE,
     });
   }
@@ -3947,8 +3981,13 @@ export class InventoryService {
   async upsertStockCountLine(
     sessionId: string,
     dto: UpsertStockCountLineDto,
-    user: { sub: string },
+    user: { sub: string } & Partial<PermissionPrincipal>,
   ) {
+    // W-3821: a null from a page that was given no cost is not a cleared cost, so the stored one stays.
+    const keepCost =
+      dto.unitCostOverride === null &&
+      !dto.clearUnitCost &&
+      !(await this.costVisibleFor(user as PermissionPrincipal));
     const line = await this.prisma.tenantTransaction(async (tx) => {
       // The shared `stock-count` lock, then the status / movements checks (SA-767 L-2.4 B).
       await this.enterSessionEdit(tx, sessionId);
@@ -3988,7 +4027,7 @@ export class InventoryService {
         boxes: fromSplit ? fromSplit.boxes : (dto.boxes ?? existing?.boxes ?? null),
         pieces: fromSplit ? fromSplit.pieces : (dto.pieces ?? existing?.pieces ?? null),
         countedById: user.sub,
-        ...(dto.unitCostOverride !== undefined
+        ...(dto.unitCostOverride !== undefined && !keepCost
           ? {
               unitCostOverride:
                 dto.unitCostOverride === null ? null : costDecimal(dto.unitCostOverride),
