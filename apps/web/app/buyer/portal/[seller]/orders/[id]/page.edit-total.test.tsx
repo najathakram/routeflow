@@ -75,6 +75,7 @@ const answer = (...lines: Answered[]) => {
 };
 
 const QUESTION = "/buyer/orders/ord-1/items/total";
+const LIMIT = { timeout: 10_000 };
 /** Each question waits here until the test answers it. */
 let waiting: { resolve: (r: unknown) => void; reject: (e: unknown) => void }[] = [];
 const reply = (n: number, data: unknown) => act(async () => waiting[n]?.resolve({ data }));
@@ -188,10 +189,23 @@ it.each([400, 403, 409, 429, 503, undefined])(
     open(line("A", "p-1", 3, 60, 1));
     qty(0, "4");
     await quiet();
-    await act(async () =>
-      waiting[0]?.reject(status ? { response: { status, data: {} } } : new Error("off")),
-    );
-    await quiet();
+    const fail = (n: number) =>
+      act(async () =>
+        waiting[n]?.reject(status ? { response: { status, data: {} } } : new Error("off")),
+      );
+    await fail(0);
+    if (status === 429 || status === 503) {
+      // a busy server is asked once more after 2 s; until then the old figures stay, dimmed
+      expect(shown()).toEqual(["$120.00", "$120.00 1 free"]);
+      expect(total().firstElementChild).toHaveAttribute("aria-busy", "true");
+      expect(save()).toBeEnabled();
+      await waitFor(() => expect(waiting).toHaveLength(2), { timeout: 3_000 });
+      expect(post.mock.calls[1]).toEqual(post.mock.calls[0]);
+      await fail(1);
+    }
+    const questions = waiting.length;
+    await act(() => new Promise((r) => setTimeout(r, 2_200)));
+    expect(waiting).toHaveLength(questions); // and never again for the same lines
     expect(shown()).toEqual(["—", "—"]);
     expect(cells(0)[2]).toHaveTextContent("—");
     expect(tiles()).toEqual(["—", "—", "—", "—"]);
@@ -202,6 +216,27 @@ it.each([400, 403, 409, 429, 503, undefined])(
   },
 );
 
+it("no answer in 10 s: a dash and the line, not a dimmed old total", async () => {
+  // as axios does: a request with a time limit fails when it is over; one without never ends
+  post.mockImplementation(
+    (_url: string, _body: unknown, config?: { timeout?: number }) =>
+      new Promise((_resolve, reject) => {
+        if (config?.timeout) setTimeout(() => reject(new Error("timeout")), config.timeout);
+      }),
+  );
+  open(line("A", "p-1", 3, 60));
+  jest.useFakeTimers();
+  try {
+    qty(0, "4");
+    await act(() => jest.advanceTimersByTimeAsync(10_400));
+    expect(shown()).toEqual(["—", "—"]);
+    expect(screen.getByText(WHY)).toBeInTheDocument();
+    expect(save()).toBeEnabled();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 it("asks with the save's own body; the answered price is shown and never sent", async () => {
   open(line("A", "p-1", 3, 60));
   await addSoda();
@@ -211,7 +246,7 @@ it("asks with the save's own body; the answered price is shown and never sent", 
   expect(cells(0)[2]).toHaveTextContent("$55.00");
   fireEvent.click(save());
   await waitFor(() => expect(patch).toHaveBeenCalled());
-  expect(post.mock.calls).toEqual([[QUESTION, patch.mock.calls[0][1]]]);
+  expect(post.mock.calls).toEqual([[QUESTION, patch.mock.calls[0][1], LIMIT]]);
   expect(patch.mock.calls[0]).toEqual([
     "/buyer/orders/ord-1/items",
     {
@@ -399,7 +434,7 @@ it.each(ROWS.flatMap((row) => row.by.map((steps) => ({ what: row.what, steps, ro
     openRow(row);
     for (const step of steps) await take(step);
     await quiet();
-    expect(post.mock.calls).toEqual([[QUESTION, row.sends]]);
+    expect(post.mock.calls).toEqual([[QUESTION, row.sends, LIMIT]]);
     const { lines, ...head } = row.answer;
     await reply(0, { ...head, lines: lines.map((l, i) => ({ ...l, id: `new-${i}` })) });
     const mine = lines.filter((l) => l.productId); // an unlisted line has no row to edit

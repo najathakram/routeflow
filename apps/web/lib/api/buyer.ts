@@ -563,7 +563,9 @@ const orderEditBody = ({ items, expectedRevisionNumber }: BuyerOrderEdit) => ({
 /** W-3129: what the save of this edit would store. The same body as the save's; nothing is kept. */
 export const askBuyerOrderEditTotal = (edit: BuyerOrderEdit) =>
   buyerApiClient
-    .post<OrderEditTotal>(`/buyer/orders/${edit.orderId}/items/total`, orderEditBody(edit))
+    .post<OrderEditTotal>(`/buyer/orders/${edit.orderId}/items/total`, orderEditBody(edit), {
+      timeout: 10_000,
+    })
     .then((r) => r.data);
 
 export function useBuyerUpdateOrderItems() {
