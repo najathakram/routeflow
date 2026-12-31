@@ -240,7 +240,7 @@ export function CreditAmountPane({
             {`This is more than ${customer.businessName} owes (${fmt(owed)}).`}
           </p>
         )}
-        <div className="flex justify-end gap-2">
+        <div className="sticky bottom-0 flex justify-end gap-2 bg-white py-1">
           <Button
             variant="secondary"
             onClick={() => setConfirming(false)}
@@ -394,7 +394,7 @@ export function CreditAmountPane({
           {refusal}
         </p>
       )}
-      <div className="flex justify-end gap-2">
+      <div className="sticky bottom-0 flex justify-end gap-2 bg-white py-1">
         <Button variant="secondary" onClick={onCancel}>
           Cancel
         </Button>

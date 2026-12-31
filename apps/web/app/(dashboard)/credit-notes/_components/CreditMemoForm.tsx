@@ -28,11 +28,15 @@ import {
   type CreditMemoQuote,
 } from "@/lib/api/credit-memos";
 import { openCreditBalance, useCreditNote } from "@/lib/api/credit-notes";
+import { AnchoredList } from "@/components/AnchoredList";
 import { useCustomer, useCustomers } from "@/lib/api/customers";
 import { useInvoice, useInvoiceSettings, useInvoices } from "@/lib/api/invoices";
 import type { useInlineReturnQuote } from "@/lib/api/inline-returns";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { fmt } from "@/lib/formatting";
+import { closeListFirst, keepScreenFillingWindow } from "@/lib/keep-screen-filling-window";
+import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
+import { useListboxNav } from "@/lib/use-listbox-nav";
 import {
   InlineReturnSection,
   type InlineReturnSectionState,
@@ -147,6 +151,8 @@ export function CreditMemoForm({
   const [picked, setPicked] = React.useState<MemoCustomer | null>(customer ?? null);
   const [term, setTerm] = React.useState("");
   const [debounced, setDebounced] = React.useState("");
+  const [listOpen, setListOpen] = React.useState(false);
+  const customerAnchorRef = React.useRef<HTMLDivElement>(null);
   const [mode, setMode] = React.useState<"products" | "amount">("products");
   const [noProducts, setNoProducts] = React.useState<
     keyof typeof NO_PRODUCTS_WORDS | "unknown" | null
@@ -423,7 +429,25 @@ export function CreditMemoForm({
   }
 
   const openBalance = picked?.openBalance ?? fullCustomer?.openBalance;
-  const shown = customersData?.data ?? [];
+  const shown: MemoCustomer[] = (customersData?.data ?? []).slice(0, 8);
+  const customerList = listOpen && !!term && !!debounced;
+  const pickCustomer = (c: MemoCustomer) => {
+    setPicked(c);
+    setTerm("");
+    setDebounced("");
+  };
+  const nav = useListboxNav({
+    items: shown,
+    open: customerList,
+    onPick: pickCustomer,
+    onClose: () => setListOpen(false),
+    resetKey: term,
+    idPrefix: "memo-customer",
+  });
+  const leave = useDismissOnLeave(setListOpen);
+  React.useEffect(() => {
+    document.getElementById(nav.optionId(nav.highlight))?.scrollIntoView?.({ block: "nearest" });
+  }, [nav.highlight]); // eslint-disable-line react-hooks/exhaustive-deps
   const modeButton = (value: "products" | "amount", label: string) => (
     <button
       type="button"
@@ -457,7 +481,9 @@ export function CreditMemoForm({
       onClose={onClose}
       title="New credit memo"
       footer={footer}
-      scroll={false} // B1444: CLIP
+      onInteractOutside={keepScreenFillingWindow}
+      onEscapeKeyDown={closeListFirst}
+      className="supports-[height:100dvh]:max-h-[92dvh]"
     >
       {!modes.products && !modes.amount ? (
         <p className="text-sm text-navy">Credit memos need Finance access. Ask your manager.</p>
@@ -574,45 +600,63 @@ export function CreditMemoForm({
               )}
             </div>
           ) : (
-            <div className="relative">
+            <div ref={customerAnchorRef} className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-navy/30" />
               <input
                 type="search"
                 placeholder="Search by business name…"
                 value={term}
-                onChange={(e) => setTerm(e.target.value)}
+                onChange={(e) => {
+                  setTerm(e.target.value);
+                  setListOpen(true);
+                }}
+                onClick={() => setListOpen(true)}
+                onBlur={leave.inputProps.onBlur}
+                onKeyDown={(e) => {
+                  leave.inputProps.onKeyDown(e); // Tab closes
+                  if (e.key === "ArrowDown") setListOpen(true);
+                  nav.onKeyDown(e);
+                }}
+                {...nav.inputProps}
                 className="h-10 w-full rounded-lg border border-surface-border bg-white pl-9 pr-3 text-sm text-navy"
               />
-              {term && debounced && (
-                <ul className="absolute left-0 right-0 top-full z-10 mt-1 max-h-56 overflow-y-auto rounded-lg border border-surface-border bg-white shadow-dropdown">
-                  {shown.length === 0 && (
-                    <li className="px-3 py-2 text-sm text-navy/70">No customers found.</li>
-                  )}
-                  {shown.slice(0, 8).map((c: MemoCustomer) => (
-                    <li key={c.id}>
-                      <button
-                        type="button"
-                        className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-navy hover:bg-surface-raised"
-                        onClick={() => {
-                          setPicked(c);
-                          setTerm("");
-                          setDebounced("");
-                        }}
+              <AnchoredList anchorRef={customerAnchorRef} open={customerList} maxHeight={224}>
+                <div {...leave.listProps}>
+                  <ul id={nav.listId} role="listbox" aria-label="Customers">
+                    {shown.length === 0 && (
+                      <li role="status" className="px-3 py-2 text-sm text-navy/70">
+                        No customers found.
+                      </li>
+                    )}
+                    {shown.map((c, i) => (
+                      <li
+                        key={c.id}
+                        role="option"
+                        id={nav.optionId(i)}
+                        aria-selected={i === nav.highlight}
+                        className="aria-selected:bg-surface-raised"
                       >
-                        <span className="font-medium">{c.businessName}</span>
-                        {c.contactName && (
-                          <span className="text-xs text-navy/70">{c.contactName}</span>
-                        )}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
+                        <button
+                          type="button"
+                          tabIndex={-1}
+                          className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-navy hover:bg-surface-raised"
+                          onClick={() => pickCustomer(c)}
+                        >
+                          <span className="font-medium">{c.businessName}</span>
+                          {c.contactName && (
+                            <span className="text-xs text-navy/70">{c.contactName}</span>
+                          )}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </AnchoredList>
             </div>
           )}
 
           {picked && (
-            <div className="max-h-[65vh] space-y-4 overflow-y-auto pr-1">
+            <div className="space-y-4">
               <div>
                 <label htmlFor="memo-for-invoice" className="mb-1 block text-sm text-navy">
                   For invoice
