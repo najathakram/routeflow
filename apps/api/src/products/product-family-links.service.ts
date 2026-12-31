@@ -6,6 +6,7 @@ import { effectiveCategoryIdsUnder } from "../product-labels/keep-labels-on-repa
 import type { BulkAssignParentDto, UndoFamilyLinkDto } from "./dto/bulk-assign-parent.dto";
 import type { CatalogTx } from "./product-catalog-sync";
 import { MAX_ROWS, ProductFamiliesService } from "./product-families.service";
+import { RENAME_ENTITY } from "./family-rename";
 import { assertValidParent, isAsLinked, LINK_STATE_SELECT, type LinkState } from "./product-parent";
 import { ProductsService } from "./products.service";
 
@@ -24,6 +25,7 @@ type Linked = {
  * W-3743: product families in bulk, and the one Undo of a whole press. Every product moves through ProductsService (its
  * bulk loop, and update() for the Undo), each in its own transaction; this service writes only the heading, through its
  * one maker, and one history row a request (entityType ProductLink, entityId = the link id).
+ * A family's rename has the same rows (family-rename.ts), so the same Undo takes it back.
  */
 @Injectable()
 export class ProductFamilyLinksService {
@@ -178,7 +180,7 @@ export class ProductFamilyLinksService {
     const log = this.prisma.forTenant().auditLog;
     const presses = (
       await log.findMany({
-        where: { tenantId, entityType: "ProductLink", entityId: linkId },
+        where: { tenantId, entityType: { in: ["ProductLink", RENAME_ENTITY] }, entityId: linkId },
         select: { meta: true },
       })
     ).map((r) => r.meta as unknown as Press);
@@ -187,7 +189,9 @@ export class ProductFamilyLinksService {
         tenantId,
         entityType: "Product",
         entityId: { in: [...new Set(presses.flatMap((p) => p.productIds))] },
-        action: AUDIT_ACTIONS.PRODUCT_FAMILY_ASSIGNED,
+        action: {
+          in: [AUDIT_ACTIONS.PRODUCT_FAMILY_ASSIGNED, AUDIT_ACTIONS.PRODUCT_FAMILY_RENAMED],
+        },
       },
       orderBy: { createdAt: "asc" },
       select: { entityId: true, meta: true },

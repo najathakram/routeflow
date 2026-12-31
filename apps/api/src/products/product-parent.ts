@@ -183,7 +183,7 @@ export function assertAsLinked(now: LinkState | null, link?: FamilyLinkStep): vo
   if (!isMoved && (!back || (now && isAsLinked(now, back.after)))) return;
   throw new ConflictException({
     code: API_ERROR_CODES.PRODUCT_CHANGED_CONCURRENTLY,
-    message: "It was changed after it joined the family, so it stays as it is.",
+    message: "It was changed after that, so it stays as it is.",
   });
 }
 

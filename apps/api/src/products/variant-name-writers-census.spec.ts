@@ -49,6 +49,10 @@ const GUARDED: Record<string, { calls: number; why: string }> = {
     calls: 7,
     why: "createFamily (the grid's variants), updateVariants add rows and update (rename) rows; variantNameWrite then gives an added row its complete name and a renamed row its name, flavor and mark (the grid's cell is the flavor); stripParentPrefix only orders the name locks",
   },
+  "products/family-rename.ts": {
+    calls: 4,
+    why: "W-3743: planFamilyRename (the lock pass and the write pass) asks followFamily, which changes the beginning of a flavor's complete name with its family's; stripParentPrefix only words the name locks",
+  },
   "inventory/inventory.service.ts": {
     calls: 3,
     why: "the stock split's new variant: the collision check and the created row both use the bare label, and variantNameWrite makes the complete name of it",
@@ -207,6 +211,10 @@ const BLOCKS: Record<string, BlockPin> = {
       "updateVariants:update+": 1,
     },
     why: "the grid's variants (createFamily) and added and renamed rows (updateVariants); the variants this editor creates, in createFamily and as updateVariants' added rows, each write a product.family_assigned row (via family_editor, SA-823b) through writeFamilyAssigned: bareRowNames runs before each function builds its rows, and variantNameWrite gives name, flavor and mark (W-3743). createFamilyContainer is the ONE FAMILY writer: a bare container name, parentProductId null, never a variant label; its callers ran assertSafeProductNames and reserveFamilyName",
+  },
+  "src/products/family-rename.ts": {
+    blocks: { "renameFlavors:updateMany+": 1 },
+    why: "W-3743: inside the family's own save; each name comes from planFamilyRename, which asks followFamily; flavor and mark stay as they are",
   },
   "src/inventory/inventory.service.ts": {
     blocks: {
