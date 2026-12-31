@@ -19,6 +19,7 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { Button, Card, Modal, cn, TAP_TARGET, useToast, Badge } from "@routeflow/ui/web";
+import { displayProductName } from "@/lib/product-display";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useTenantToday } from "@/lib/tenant-timezone";
 import { codedToastCopy, genericToastCopy } from "@/lib/generic-toast-copy";
@@ -562,8 +563,8 @@ function ReceiveBillModal({
               return (
                 <li key={item.id} className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="truncate text-sm text-navy">
-                      {item.product?.name ?? item.description}
+                    <p className="break-words text-sm text-navy">
+                      {item.product ? displayProductName(item.product) : item.description}
                     </p>
                     <p className="text-xs text-navy/60">
                       {received > 0 && `${received} of ${item.qty} already received · `}
@@ -585,7 +586,7 @@ function ReceiveBillModal({
                       "h-9 w-24 shrink-0 rounded border bg-white px-2 text-sm text-right text-navy focus:outline-none focus:ring-1 focus:ring-brand-500",
                       invalid ? "border-red-400" : "border-surface-border",
                     )}
-                    aria-label={`Quantity to receive for ${item.product?.name ?? item.description}`}
+                    aria-label={`Quantity to receive for ${item.product ? displayProductName(item.product) : item.description}`}
                   />
                 </li>
               );
@@ -1809,10 +1810,10 @@ export default function VendorBillDetailPage() {
                                         title="Review selling prices"
                                         className="inline-flex min-h-[44px] items-center text-brand-600 underline sm:min-h-0"
                                       >
-                                        {item.product.name}
+                                        {displayProductName(item.product)}
                                       </Link>
                                     ) : (
-                                      item.product.name
+                                      displayProductName(item.product)
                                     )}
                                   </span>
                                   {showVariantHint && (

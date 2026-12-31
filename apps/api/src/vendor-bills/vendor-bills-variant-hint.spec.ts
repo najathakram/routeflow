@@ -64,6 +64,19 @@ describe("VendorBillsService.findOne — variant hint (PR-D WP2)", () => {
     service = module.get<VendorBillsService>(VendorBillsService);
   });
 
+  it("reads what a complete name needs, and never another business's family (W-3743)", async () => {
+    const flavor = { id: "p1", name: "Mint", variantName: "Mint", nameIsWhole: false };
+    const parent = { name: "Acme Bar", tenantId: "other" };
+    prisma.vendorBill.findUnique.mockResolvedValue({
+      id: "bill-1",
+      items: [{ id: "i1", product: { ...flavor, parentProductId: "f", parent } }],
+    });
+    const bill = await service.findOne("bill-1");
+    const read = prisma.vendorBill.findUnique.mock.calls[0][0].include.items.include.product.select;
+    expect(read).toMatchObject({ variantName: true, nameIsWhole: true, parentProductId: true });
+    expect(bill.items[0].product).toMatchObject({ ...flavor, parent: null });
+  });
+
   it("requests an ACTIVE-only _count.variants and parentProductId on the line item's product select", async () => {
     prisma.vendorBill.findUnique.mockResolvedValue({
       id: "bill-1",

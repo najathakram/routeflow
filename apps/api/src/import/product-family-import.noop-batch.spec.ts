@@ -81,6 +81,6 @@ describe("currentFamilyNoops reads in batches (row 700)", () => {
       { index: 5, family: "Acme Cola", sku: "S1", variantCell: "Zero" }, // a Variant Name cell is never a no-op
       { index: 6, family: "Other", id: "v1" }, // a different family is a real regroup
     ]);
-    expect([...out].sort()).toEqual([0, 2, 4]);
+    expect([...out.keys()].sort()).toEqual([0, 2, 4]);
   });
 });

@@ -437,8 +437,8 @@ describe("InventoryService.assignToVariants", () => {
     const createData = prisma.product.create.mock.calls[0][0].data;
     expect(createData.parentProductId).toBe("parent-1");
     expect(createData.variantName).toBe("Zero");
-    // B1: a variant stores its BARE label in both columns; the display name is composed at read time.
-    expect(createData.name).toBe("Zero");
+    // W-3743: a new variant stores its complete name; the bare flavor sits beside it.
+    expect(createData.name).toBe("Cola 24pk - Zero");
     expect(createData.category).toBe("Beverages");
     expect(createData.unitsPerBox).toBe(12);
     expect(createData.costingMethod).toBe("AVCO");
@@ -449,7 +449,7 @@ describe("InventoryService.assignToVariants", () => {
     expect(result.assignments[0].productId).toBe("new-variant-1");
   });
 
-  it("B1: a new variant typed as '<parent> - <label>' (any case) is stored bare and collision-checked bare", async () => {
+  it("B1: a new variant typed as '<parent> - <label>' (any case) gets one family prefix and a bare flavor, and is collision-checked as shown", async () => {
     prisma.product.findUnique.mockResolvedValue(parent());
     prisma.product.findFirst.mockResolvedValue(null);
     prisma.product.create.mockResolvedValue(
@@ -465,7 +465,7 @@ describe("InventoryService.assignToVariants", () => {
     );
 
     const createData = prisma.product.create.mock.calls[0][0].data;
-    expect(createData.name).toBe("Zero");
+    expect(createData.name).toBe("Cola 24pk - Zero");
     expect(createData.variantName).toBe("Zero");
     // legacy rows of this writer stored the composed spelling in `name`: it still counts as taken
     const probe = prisma.product.findFirst.mock.calls
@@ -473,11 +473,31 @@ describe("InventoryService.assignToVariants", () => {
       .find((w: any) => w?.OR);
     expect(probe.OR).toEqual(
       expect.arrayContaining([
-        { name: { equals: "Zero", mode: "insensitive" } },
+        { name: { equals: "Zero", mode: "insensitive" }, nameIsWhole: false },
         { name: { equals: "Cola 24pk - Zero", mode: "insensitive" } },
-        { variantName: { equals: "Zero", mode: "insensitive" } },
       ]),
     );
+  });
+
+  it("W-3743: an archived variant does not block a new one of the same flavor", async () => {
+    prisma.product.findUnique.mockResolvedValue(parent());
+    // the archived "Zero" is found only by a check that forgets to ask for active products
+    prisma.product.findFirst.mockImplementation(async ({ where }: any) =>
+      where?.isActive === true ? null : { id: "archived-zero" },
+    );
+    prisma.product.create.mockResolvedValue(variant({ id: "new-variant-3", variantName: "Zero" }));
+    await service.assignToVariants(
+      {
+        parentProductId: "parent-1",
+        assignments: [{ newVariant: { name: "Zero" }, qty: 1 }],
+      } as any,
+      "user-1",
+    );
+    expect(prisma.product.create.mock.calls[0][0].data).toMatchObject({
+      name: "Cola 24pk - Zero",
+      variantName: "Zero",
+      nameIsWhole: true,
+    });
   });
 
   it("B1 R3: a new variant that is only the parent prefix is a coded 400; nothing is created", async () => {

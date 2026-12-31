@@ -234,6 +234,7 @@ export function CreateFamilyModal({ open, onClose }: { open: boolean; onClose: (
         )}
         <FamilyVariantsGrid
           rows={form.rows}
+          familyName={form.name.trim()}
           onChange={setRows}
           cellMessages={cellMessages}
           onCodeBlur={onCodeBlur}
