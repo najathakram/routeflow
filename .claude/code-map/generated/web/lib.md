@@ -230,6 +230,7 @@
 - `apps/web/lib/price-qty-hint.ts`: `priceQtyHint(args)`
 - `apps/web/lib/price-rights-copy.ts`: `PRICE_RIGHTS_COPY`, `isPriceEditRefusal(err)`, `priceRightsRefusalCopy(err)`
 - `apps/web/lib/print-pdf-blob.ts`: `printPdfBlob(blob)`
+- `apps/web/lib/print-sheet.ts`: `PRINT_SHEET_CLASS`, `usePrintOnlySheet(open)`
 - `apps/web/lib/product-count-error.ts`: `COUNT_FRACTIONAL_PACK_COPY`, `countErrorText(err)`
 - `apps/web/lib/product-count.ts`: `interface CountUnitOption`, `COUNT_WHOLE_NUMBER_COPY`, `type CountMode`, `interface CountForm`, `interface CountLadderRow`, `countUnitOptions(product, ladder?)`, `formatStockQty(n)`, `baseWord(options)`, `stockWithWord(n, options)`, `countParts(form, options)`, `resultingStock(form, options, currentStock)`, `previewLines(form, options, currentStock)`, `rowProblem(option, text, options)`, `reasonHint(form)`, `noteHint(form)`, `belowZeroWarning(form, options, currentStock)`, `validateCount(form, options)`, `buildCountRequest(form, options)`, `todayISO(now)`
 - `apps/web/lib/product-display.ts`: `{displayProductName, PRODUCT_NAME_SEPARATOR}`, `{DisplayProductLike}`, `nameInFamily(product)`, `orderLineName(line)`, `invoiceLineLabel(line)`, `splitProductName(name)`
