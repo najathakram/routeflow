@@ -16,12 +16,7 @@ export async function addDealFacts<T extends object>(svc: OrdersService, order: 
   try {
     const stored = await svc.prisma.forTenant().orderItem.findMany({
       where: { id: { in: lines.map((l) => l.id) } },
-      select: {
-        id: true,
-        priceType: true,
-        overrideReason: true,
-        product: { select: { category: true } },
-      },
+      include: { product: { select: { category: true } } },
     });
     for (const line of lines) {
       const held = stored.find((s) => s.id === line.id);
