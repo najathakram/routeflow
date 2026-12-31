@@ -16,6 +16,7 @@ const refetch = jest.fn();
 const sendMutate = jest.fn();
 const closeMutate = jest.fn();
 const cancelMutate = jest.fn();
+const reopenMutate = jest.fn();
 const pdfMutateAsync = jest.fn();
 const toast = jest.fn();
 let poState: { data?: unknown; isLoading: boolean; isError: boolean; error?: unknown } = {
@@ -30,6 +31,7 @@ jest.mock("@/lib/api/inventory", () => ({
   useSendPurchaseOrder: () => ({ mutate: sendMutate, isPending: false }),
   useClosePurchaseOrder: () => ({ mutate: closeMutate, isPending: false }),
   useCancelPurchaseOrder: () => ({ mutate: cancelMutate, isPending: false }),
+  useReopenPurchaseOrder: () => ({ mutate: reopenMutate, isPending: false }),
   usePurchaseOrderPdf: () => ({ mutateAsync: pdfMutateAsync, isPending: false }),
   useReceivePurchaseOrder: () => ({ mutate: jest.fn(), isPending: false }),
   useUpdatePurchaseOrder: () => ({ mutate: jest.fn(), isPending: false }),
@@ -97,12 +99,27 @@ beforeEach(() => {
 
 describe("poActions (status to actions)", () => {
   it.each([
-    ["DRAFT", { edit: true, send: true, receive: false, close: false, cancel: true }],
-    ["SENT", { edit: true, send: false, receive: true, close: true, cancel: true }],
-    ["PARTIAL", { edit: true, send: false, receive: true, close: true, cancel: false }],
-    ["RECEIVED", { edit: true, send: false, receive: false, close: true, cancel: false }],
-    ["CLOSED", { edit: false, send: false, receive: false, close: false, cancel: false }],
-    ["CANCELLED", { edit: false, send: false, receive: false, close: false, cancel: false }],
+    [
+      "DRAFT",
+      { edit: true, send: true, receive: false, close: false, cancel: true, reopen: false },
+    ],
+    ["SENT", { edit: true, send: false, receive: true, close: true, cancel: true, reopen: false }],
+    [
+      "PARTIAL",
+      { edit: true, send: false, receive: true, close: true, cancel: false, reopen: false },
+    ],
+    [
+      "RECEIVED",
+      { edit: true, send: false, receive: false, close: true, cancel: false, reopen: false },
+    ],
+    [
+      "CLOSED",
+      { edit: false, send: false, receive: false, close: false, cancel: false, reopen: true },
+    ],
+    [
+      "CANCELLED",
+      { edit: false, send: false, receive: false, close: false, cancel: false, reopen: true },
+    ],
   ])("%s", (status, expected) => {
     expect(poActions(status as never)).toEqual(expected);
   });
@@ -160,7 +177,7 @@ describe("PurchaseOrderDetail", () => {
     expect(screen.queryByRole("button", { name: "Cancel PO" })).toBeNull();
   });
 
-  it("W-1477 S2b: a CANCELLED PO shows its badge and date and offers no action", () => {
+  it("W-1477 S2b: a CANCELLED PO shows its badge and date and offers only Reopen", () => {
     show(
       po({
         status: "CANCELLED",
@@ -175,6 +192,53 @@ describe("PurchaseOrderDetail", () => {
     expect(screen.getByTestId("po-lifecycle")).toHaveTextContent(
       `Sent ${fmtDate("2026-12-01T09:00:00.000Z")} · Cancelled ${fmtDate("2026-12-02T15:00:00.000Z")}`,
     );
+  });
+
+  describe("W-3632: Reopen", () => {
+    const press = (over: Record<string, unknown>) => {
+      show(po(over));
+      fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
+      expect(reopenMutate).toHaveBeenCalledWith("po1", expect.anything());
+      return reopenMutate.mock.calls[0]?.[1] as {
+        onSuccess: (r: unknown) => void;
+        onError: (e: unknown) => void;
+      };
+    };
+
+    it.each([
+      ["CLOSED", "SENT", "PO reopened."],
+      ["CLOSED", "PARTIAL", "PO reopened."],
+      ["CANCELLED", "DRAFT", "PO reopened."],
+      [
+        "CANCELLED",
+        "SENT",
+        "PO-0007 reopened. The supplier may think it's cancelled, so let them know it's on again.",
+      ],
+    ])("a %s order that comes back %s: one press, no question", (status, after, title) => {
+      const opts = press({ status });
+      opts.onSuccess({ status: after });
+      expect(toast).toHaveBeenCalledWith({ title, variant: "success" });
+    });
+
+    it("a failure says what to do", () => {
+      press({ status: "CLOSED" }).onError({ response: { status: 400, data: { message: "x" } } });
+      expect(toast).toHaveBeenCalledWith({
+        title: "Couldn't reopen the purchase order. Refresh and try again.",
+        variant: "error",
+      });
+    });
+
+    it.each(["DRAFT", "SENT", "PARTIAL", "RECEIVED"])("a %s order offers no Reopen", (status) => {
+      show(po({ status }));
+      expect(screen.queryByRole("button", { name: "Reopen" })).toBeNull();
+    });
+
+    it("the cancel question says the order can be reopened", () => {
+      show(po());
+      fireEvent.click(screen.getByRole("button", { name: "Cancel PO" }));
+      expect(screen.getByText(/You can reopen it later\./)).toBeInTheDocument();
+      expect(screen.queryByText(/cannot be undone/)).toBeNull();
+    });
   });
 
   it("renders the header, notes, expected date, total and the lines", () => {

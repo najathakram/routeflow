@@ -24,6 +24,7 @@ import {
   useClosePurchaseOrder,
   usePurchaseOrder,
   usePurchaseOrderPdf,
+  useReopenPurchaseOrder,
   useSendPurchaseOrder,
   useSuppliers,
 } from "@/lib/api/inventory";
@@ -69,6 +70,7 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
   const sendPO = useSendPurchaseOrder();
   const closePO = useClosePurchaseOrder();
   const cancelPO = useCancelPurchaseOrder();
+  const reopenPO = useReopenPurchaseOrder();
   const [confirmingCancel, setConfirmingCancel] = React.useState(false);
   const pdf = usePurchaseOrderPdf();
   const [editing, setEditing] = React.useState(false);
@@ -270,6 +272,35 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
                 }
               >
                 Close
+              </Button>
+            )}
+            {actions.reopen && (
+              <Button
+                size="sm"
+                variant="secondary"
+                loading={reopenPO.isPending}
+                onClick={() =>
+                  reopenPO.mutate(po.id, {
+                    onSuccess: (reopened: { status: string }) =>
+                      toast({
+                        title:
+                          po.status === "CANCELLED" && reopened.status === "SENT"
+                            ? `${po.poNumber} reopened. The supplier may think it's cancelled, so let them know it's on again.`
+                            : "PO reopened.",
+                        variant: "success",
+                      }),
+                    onError: (e: unknown) =>
+                      toast({
+                        title: genericToastCopy(
+                          e,
+                          "Couldn't reopen the purchase order. Refresh and try again.",
+                        ),
+                        variant: "error",
+                      }),
+                  })
+                }
+              >
+                Reopen
               </Button>
             )}
             {canCancel && !editing && (
@@ -485,7 +516,7 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
           })
         }
         title="Cancel this purchase order?"
-        description={`${po.poNumber} will be marked cancelled. Nothing was received against it, so no stock moves.${po.status === "SENT" ? " The supplier already has this PO by email." : ""} This cannot be undone.`}
+        description={`${po.poNumber} will be marked cancelled. Nothing was received against it, so no stock moves.${po.status === "SENT" ? " The supplier already has this PO by email." : ""} You can reopen it later.`}
         confirmLabel="Yes, cancel PO"
         cancelLabel="Keep PO"
         variant="danger"
