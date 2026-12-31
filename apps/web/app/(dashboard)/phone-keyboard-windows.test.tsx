@@ -27,11 +27,12 @@ jest.mock("@/components/ReAuthProvider", () => ({
 jest.mock("@/components/PlanGateNotice", () => ({ PlanGateNotice: () => null }));
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
 const mockGet = jest.fn();
+const mockPost = jest.fn();
 jest.mock("@/lib/api-client", () => ({
   ...jest.requireActual("@/lib/api-client"),
   apiClient: {
     get: (...a: unknown[]) => mockGet(...a),
-    post: jest.fn(),
+    post: (...a: unknown[]) => mockPost(...a),
     patch: jest.fn(),
     delete: jest.fn(),
   },
@@ -82,6 +83,18 @@ const ANSWERS: [RegExp, unknown][] = [
     },
   ],
   [/^\/customers\/c1\/statement$/, { transactions: [], creditExposure: 0 }],
+  [
+    /^\/invoices\/i1$/,
+    {
+      id: "i1",
+      items: [1, 2, 3, 4, 5, 6].map((n) => ({
+        id: `l${n}`,
+        description: `Acme line ${n}`,
+        qty: "1",
+        subtotal: "10.00",
+      })),
+    },
+  ],
   [/^\/policies$/, { policies: [] }],
 ];
 
@@ -91,6 +104,7 @@ const onClose = jest.fn();
 beforeEach(() => {
   Element.prototype.scrollIntoView = jest.fn();
   onClose.mockReset();
+  mockPost.mockReset().mockReturnValue(new Promise(() => {}));
   mockGet.mockImplementation((url: string) =>
     Promise.resolve({ data: ANSWERS.find(([re]) => re.test(url))?.[1] ?? [] }),
   );
@@ -243,6 +257,105 @@ describe("windows on a phone with the keyboard open (W-2975)", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByRole("dialog", { name: w.name })).toBe(dialog);
+  });
+
+  it.each(LISTS)("$name: a second Escape closes the window", async (w) => {
+    const { user, dialog } = await openList(w);
+    await user.keyboard("{Escape}{Escape}");
+    if (w.name === "Add Address") await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    else expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(WINDOWS)("$name: a tap beside it closes it on a wide screen", async (w) => {
+    const dialog = await openWindow(w);
+    const body = dialog.querySelector(":scope > .overflow-y-auto")!;
+    Object.defineProperty(dialog, "offsetWidth", { configurable: true, value: 512 });
+    Object.defineProperty(body, "scrollHeight", { configurable: true, value: 900 });
+    await new Promise((r) => setTimeout(r, 0)); // Radix listens for outside taps from the next task
+    fireEvent.pointerDown(document.querySelector("[data-modal-overlay]")!);
+    if (["New promotion", "Add Address"].includes(w.name))
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    else await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it("Add Address: a street typed by hand is saved without a pick", async () => {
+    mockPost.mockResolvedValue({ data: {} });
+    const { user, dialog, field } = await openList(WINDOWS[1]);
+    await user.clear(field);
+    await user.type(field, "9 Acme Way");
+    await user.type(within(dialog).getByLabelText("City"), "Austin");
+    await user.type(within(dialog).getByPlaceholderText("TX"), "TX");
+    await user.type(within(dialog).getByLabelText("ZIP Code"), "78701");
+    await user.click(within(dialog).getByRole("button", { name: "Save Address" }));
+    await waitFor(() =>
+      expect(mockPost).toHaveBeenCalledWith(
+        "/customers/c1/addresses",
+        expect.objectContaining({ line1: "9 Acme Way", city: "Austin" }),
+      ),
+    );
+  });
+
+  describe("credit memo, just an amount, for a 6-line invoice", () => {
+    const openPane = async () => {
+      const user = userEvent.setup(TAP);
+      renderWithProviders(
+        <CreditMemoForm
+          open
+          onClose={onClose}
+          onSuccess={jest.fn()}
+          customer={{ id: "c1", businessName: "Acme Foods", openBalance: 1 }}
+          invoice={{ id: "i1", invoiceNumber: "INV-1" }}
+          initialAmount={5}
+        />,
+      );
+      await screen.findByText("Acme line 6");
+      const cont = () => user.click(screen.getByRole("button", { name: "Continue" }));
+      return { user, cont, why: () => screen.getByPlaceholderText("Reason for credit…") };
+    };
+    const centred = () =>
+      jest
+        .mocked(Element.prototype.scrollIntoView)
+        .mock.instances.filter(
+          (_, i) =>
+            (jest.mocked(Element.prototype.scrollIntoView).mock.calls[i][0] as any)?.block ===
+            "center",
+        );
+
+    it("Continue with no reason moves to Why?", async () => {
+      const { user, cont, why } = await openPane();
+      await user.click(screen.getAllByRole("checkbox")[0]);
+      await cont();
+      await waitFor(() => expect(document.activeElement).toBe(why()));
+      expect(centred()).toContain(why());
+      expect(screen.getByText("Reason is required.")).toBeInTheDocument();
+    });
+
+    it("Continue with a wrong line amount moves to that line, and says so there", async () => {
+      const { user, cont } = await openPane();
+      await user.click(screen.getAllByRole("checkbox")[1]);
+      const amount = screen.getAllByRole("spinbutton")[1];
+      await user.clear(amount);
+      await user.type(amount, "11");
+      await cont();
+      await waitFor(() => expect(document.activeElement).toBe(amount));
+      expect(centred()).toContain(amount);
+      expect(screen.getByText("A line credit can't exceed its line total.").parentElement).toBe(
+        screen.getByText("Acme line 2").parentElement!.parentElement,
+      );
+    });
+
+    it("the confirm question, then a refused Give credit, come into view", async () => {
+      mockPost.mockRejectedValue({ response: { status: 400, data: { message: "No" } } });
+      const { user, cont, why } = await openPane();
+      await user.type(why(), "Short");
+      await cont();
+      const ask = await screen.findByText(/^Give Acme Foods \$5\.00 credit/);
+      expect(centred()).toContain(ask.parentElement);
+      expect(ask.parentElement).toContainElement(screen.getByText(/This is more than Acme Foods/));
+      await user.click(screen.getByRole("button", { name: "Give credit" }));
+      const refusal = await screen.findByRole("alert");
+      expect(centred()).toContain(refusal);
+    });
   });
 
   it("credit memo: a search with no match says so over the window", async () => {
