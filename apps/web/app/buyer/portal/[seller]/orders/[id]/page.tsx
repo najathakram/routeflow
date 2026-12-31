@@ -709,11 +709,14 @@ export default function BuyerOrderDetailPage() {
     expectedRevisionNumber: openedRevision.current,
   };
   const changed = editMode && JSON.stringify(edit.items) !== openedItems.current;
-  const asked = useOrderEditTotal(
+  const live = useOrderEditTotal(
     changed ? edit : null,
     askBuyerOrderEditTotal,
     updateItems.isPending,
   );
+  // A save's figures stay until the order has been read again: a saved edit always gives another `order`.
+  const [saved, setSaved] = React.useState<typeof live & { order?: BuyerOrder }>();
+  const asked = saved && !editMode && saved.order === order ? saved : live;
 
   const enterEditMode = () => {
     if (!order) return;
@@ -763,6 +766,7 @@ export default function BuyerOrderDetailPage() {
     setActionError(null);
     try {
       await updateItems.mutateAsync(edit);
+      if (changed) setSaved({ ...live, order });
       setEditMode(false);
       // The numbers changing was the only sign the save worked; say it.
       toast({ title: "Changes saved", variant: "success" });
@@ -1088,7 +1092,7 @@ export default function BuyerOrderDetailPage() {
           )}
         </div>
 
-        {!figures && !stale && (
+        {editMode && !figures && !stale && (
           <p
             role="status"
             className="border-b border-surface-border bg-surface-raised px-4 py-2 text-xs text-navy/70"

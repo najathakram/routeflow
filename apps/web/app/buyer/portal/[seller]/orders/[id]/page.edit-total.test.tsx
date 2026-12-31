@@ -275,6 +275,38 @@ it("an answer that comes after Edit was left is not shown", async () => {
   expect(post).toHaveBeenCalledTimes(1);
 });
 
+it.each([
+  ["answered: the answer stays", "yes", ["$240.00", "$5.00", "$0.00", "$245.00"]],
+  ["not answered yet: the old one stays dimmed", "", ["$180.00", "$0.00", "$0.00", "$180.00"]],
+  ["it could not be told: a dash", "failed", ["—", "—", "—", "—"]],
+])("after Save, until the order is read again, %s", async (_what, answered, want) => {
+  mockOrder = order([line("A", "p-1", 3, 60)]);
+  const { rerender } = renderWithProviders(<BuyerOrderDetailPage />);
+  edit();
+  qty(0, "4");
+  await asked(1);
+  if (answered === "yes") await reply(0, answer(["p-1", 4, 240]));
+  if (answered === "failed") await act(async () => waiting[0].reject(new Error("off")));
+  fireEvent.click(save());
+  expect(await screen.findByText("Changes saved")).toBeInTheDocument();
+  expect(screen.queryByRole("spinbutton")).toBeNull();
+  expect(screen.queryByText(WHY)).toBeNull();
+  expect(tiles()).toEqual(want);
+  expect(total().firstElementChild).toHaveAttribute("aria-busy", String(!answered));
+  // the read lands, a little different from the answer
+  mockOrder = { ...order([line("new-0", "p-1", 4, 60)]), tax: 6, total: 246, revisionNumber: 4 };
+  rerender(<BuyerOrderDetailPage />);
+  expect(tiles()).toEqual(["$240.00", "$6.00", "$0.00", "$246.00"]);
+  expect(total().firstElementChild).toHaveAttribute("aria-busy", "false");
+  // and the next edit starts from it; leaving it brings it back
+  edit();
+  qty(0, "5");
+  expect(total()).toHaveTextContent("$246.00");
+  press(/discard changes/i);
+  expect(total()).toHaveTextContent("$246.00");
+  expect(total().firstElementChild).toHaveAttribute("aria-busy", "false");
+});
+
 it("the tiles show the answer; a discount of 0 reads $0.00", async () => {
   open(line("A", "p-1", 3, 60));
   expect(tiles()).toEqual(["$180.00", "$0.00", "$0.00", "$180.00"]);
