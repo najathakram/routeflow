@@ -741,7 +741,7 @@ describe("W-1989: the activity page", () => {
         charges: 50,
         payments: 50,
         credits: 0,
-        adjustments: { returnedPayments: 0, writtenOff: 0, overpaid: 0 },
+        adjustments: { returnedPayments: 0, writtenOff: 0, writeOffsTakenBack: 0, overpaid: 0 },
         closing: 100,
         lines: [
           line({}),
@@ -791,6 +791,7 @@ describe("W-1989: the activity page", () => {
       line({ kind: "credit", method: "CREDIT_NOTE", signed: -10 }),
       line({ kind: "returned_payment", signed: 10 }),
       line({ kind: "written_off", signed: -5 }),
+      line({ kind: "write_off_taken_back", signed: 5 }),
       line({ kind: "marked_paid", signed: -4 }),
       line({ kind: "overpaid", signed: 3 }),
     ];
@@ -799,6 +800,7 @@ describe("W-1989: the activity page", () => {
       "Credit applied · INV-1001",
       "Returned payment · INV-1001",
       "Written off · INV-1001",
+      "Write-off taken back · INV-1001",
       "Marked paid · INV-1001",
       "Overpaid on INV-1001",
     ]);

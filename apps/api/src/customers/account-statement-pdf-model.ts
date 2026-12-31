@@ -145,6 +145,7 @@ const LEDGER_WORDS = {
   credit: () => "Credit applied",
   returned_payment: () => "Returned payment",
   written_off: () => "Written off",
+  write_off_taken_back: () => "Write-off taken back",
   marked_paid: () => "Marked paid",
 } as const;
 type LedgerEvent = StatementActivityView["ledger"]["lines"][number];
