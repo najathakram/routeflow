@@ -9,16 +9,24 @@ jest.mock("../invoices/invoice-pdf.service", () => ({
 }));
 jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { ForbiddenException, INestApplication, Logger } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { sumSignedMoney } from "@routeflow/pricing";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import request from "supertest";
+import { AuditService } from "../audit/audit.service";
+import { EntitlementsService } from "../billing/entitlements.service";
+import { FeatureConfigService } from "../billing/feature-config.service";
+import { FeatureConfigStore } from "../billing/feature-config.store";
+import { FeatureOverrideService } from "../billing/feature-override.service";
+import { PlanCatalogService } from "../billing/plan-catalog.service";
 import { BuyerController } from "../buyer/buyer.controller";
 import { BuyerJwtAuthGuard } from "../buyer/guards/buyer-jwt-auth.guard";
 import { BuyerSellerContextGuard } from "../buyer/guards/buyer-seller-context.guard";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
+import { EncryptionService } from "../common/encryption.service";
 import { buildGlobalValidationPipe } from "../common/global-validation-pipe";
 import { describeDb, waitForBlockedSession } from "../common/testing/db-spec";
 import { listenOnLoopback } from "../common/testing/listen-loopback";
@@ -28,8 +36,11 @@ import { INVOICE_EDIT_MOVES_STOCK_KEY } from "../invoices/invoice-led";
 import { InvoicesService } from "../invoices/invoices.service";
 import { UpdateFromOrderService } from "../invoices/update-from-order";
 import { PrismaService } from "../prisma/prisma.service";
+import { CommissionEngineService } from "../sales-agents/commission-engine.service";
+import { SystemConfigService } from "../system-config/system-config.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { attachLineEditModes } from "./delivered-line-facts";
+import { isRawLockTimeout } from "./merge-contention";
 import { saveNotesAlone, type NotesEdit } from "./note-alone";
 import { askEditTotal } from "./order-edit-total";
 import { orderStockReference } from "./order-stock";
@@ -135,6 +146,29 @@ describeDb("W-3683: the answer is what the Save stores", () => {
     });
     stranger = { ...w.jwt, sub: other.id, role: "CUSTOMER" };
   }, 120_000);
+  /** A plan of this spec's own for the tenant: without one no plan flag can be read, let alone kept. */
+  const planned = async () => {
+    const { id } = await w.prisma.planVersion.create({
+      data: {
+        version: 1_900_000_000 + Math.floor(Math.random() * 99_999_999),
+        notes: "order-edit-total.db.spec.ts (spec-owned, deleted at its end)",
+        definitions: {
+          create: ["STARTER", "GROWTH", "SCALE"].map((planKey) => ({
+            planKey,
+            name: planKey,
+            isCustom: false,
+            featureFlags: ["flag.sales_agents", "flag.units_v1"],
+          })),
+        },
+      },
+    });
+    await w.prisma.tenant.update({ where: { id: w.tenantId }, data: { planVersionId: id } });
+    return async () => {
+      await w.prisma.tenant.update({ where: { id: w.tenantId }, data: { planVersionId: null } });
+      await w.prisma.planDefinition.deleteMany({ where: { planVersionId: id } });
+      await w.prisma.planVersion.delete({ where: { id } });
+    };
+  };
   afterAll(async () => {
     await w?.prisma.invoicePayment.deleteMany({ where: T });
     await w?.prisma.productUnit.deleteMany({ where: T });
@@ -1159,12 +1193,14 @@ describeDb("W-3683: the answer is what the Save stores", () => {
               saved.status === 200
                 ? asked.status === 200 &&
                   JSON.stringify(noIds(asked.body)) === JSON.stringify(await stored(o))
-                : asked.status === 200 || asked.body.code === saved.body.code;
+                : asked.status === 200 ||
+                  (!!asked.body.code && asked.body.code === saved.body.code);
             if (!same)
               wrong.push(`${how}: save ${saved.status} ${code}, ask ${JSON.stringify(asked.body)}`);
           }
       process.stdout.write(`W-3683 table:\n${seen.join("\n")}\n`);
       expect(wrong).toEqual([]);
+      expect(seen.filter((row) => row.includes(": save 200 ")).length).toBeGreaterThanOrEqual(100);
     }, 240_000);
     it("the customer: boxes and pieces that don't add up get the save's own 400", async () => {
       const http = request(app.getHttpServer());
@@ -1250,7 +1286,7 @@ describeDb("W-3683: the answer is what the Save stores", () => {
       expect((await ask(o, { items: [{ id, qty: 9 }] })).total).toBe(90);
     });
     it("ten asks at once on ten orders, then a Save on another: every ask answers, the Save lands", async () => {
-      const open10 = [];
+      const open10: Awaited<ReturnType<typeof open>>[] = [];
       for (let i = 0; i < 10; i++) {
         const made = await open();
         await bill(made.o, [made.id]);
@@ -1266,6 +1302,106 @@ describeDb("W-3683: the answer is what the Save stores", () => {
       expect((await Promise.all(all)).map((a) => a.total ?? a.message)).toEqual(Array(10).fill(70));
       expect(took).toBeLessThan(3_000); // 5.3 s when an ask waited for a second connection
     });
+    /** The settings as the API builds them, caches empty: what the stubs of `beforeAll` hide (W-3683 cold start). */
+    const coldSettings = () => {
+      const db = w.prisma;
+      const audit = new AuditService(db);
+      const overrides = new FeatureOverrideService(db);
+      const catalog = new PlanCatalogService(db);
+      const entitlements = new EntitlementsService(db, catalog, overrides);
+      const featureConfig = new FeatureConfigService(
+        db,
+        new FeatureConfigStore(db),
+        audit,
+        {} as any,
+        entitlements,
+        overrides,
+      );
+      const systemConfig = new SystemConfigService(
+        db,
+        new EncryptionService({ get: () => undefined } as any),
+      );
+      const commissionEngine = new CommissionEngineService(db, entitlements, audit);
+      return { entitlements, featureConfig, systemConfig, commissionEngine };
+    };
+    it("ten asks and a Save right after a restart: all eleven answer, each on one connection, and ten Saves", async () => {
+      const open11: Awaited<ReturnType<typeof open>>[] = [];
+      for (let i = 0; i < 12; i++) {
+        const made = await open();
+        await w.prisma.order.update({ where: { id: made.o }, data: { status: "DELIVERED" } });
+        await w.prisma.orderItem.updateMany({
+          where: { orderId: made.o },
+          data: { status: "DELIVERED", deliveredQty: 1 } as any,
+        });
+        await bill(made.o, [made.id], { status: "SENT", sentAt: new Date() });
+        open11.push(made);
+      }
+      const unplan = await planned();
+      const first = open11.pop()!;
+      const last = open11.pop()!;
+      const orders = w.orders as Row;
+      const before = [{ ...orders }, { ...invoices }];
+      const keys = Object.keys(coldSettings());
+      const pool = (w.prisma as any).pgPool;
+      const query = pool.query;
+      const inTx = new AsyncLocalStorage<boolean>();
+      const tenantTransaction = w.prisma.tenantTransaction;
+      const second = new Set<string>();
+      try {
+        (w.prisma as any).tenantTransaction = (fn: any, o: any) =>
+          tenantTransaction.call(w.prisma, (tx: any) => inTx.run(true, () => fn(tx)), o);
+        pool.query = (...a: any[]) => {
+          if (inTx.getStore()) {
+            const at = (new Error().stack ?? "").split("\n").filter((l) => /api.src/.test(l));
+            second.add(`${String(a[0]?.text ?? a[0]).slice(0, 90)} ${at[0] ?? ""}`);
+          }
+          return query.apply(pool, a);
+        };
+        Error.stackTraceLimit = 60;
+        const one = coldSettings();
+        Object.assign(orders, one);
+        Object.assign(invoices, one);
+        await ask(first.o, { items: [{ id: first.id, qty: 7 }] });
+        const cold = coldSettings();
+        Object.assign(orders, cold);
+        Object.assign(invoices, cold);
+        const timed = async (run: Promise<any>) => {
+          const from = Date.now();
+          const got = await run.catch((e) => e);
+          return { got: got.total ?? got.message, took: Date.now() - from };
+        };
+        const all = await Promise.all([
+          ...open11.map(({ o, id }) => timed(ask(o, { items: [{ id, qty: 7 }] }))),
+          timed(save(last.o, { items: [{ id: last.id, qty: 3 }], ackSentRevert: true })),
+        ]);
+        process.stdout.write(`W-3683 timing: cold ${all.map((a) => a.took).join(" ")} ms\n`);
+        expect(all.slice(0, 10).map((a) => a.got)).toEqual(Array(10).fill(70));
+        expect((await stored(last.o)).total).toBe(30);
+        expect(Math.max(...all.map((a) => a.took))).toBeLessThan(2_000);
+        const again = coldSettings();
+        Object.assign(orders, again);
+        Object.assign(invoices, again);
+        const saves = await Promise.all(
+          open11.map(({ o, id }) =>
+            timed(save(o, { items: [{ id, qty: 7 }], ackSentRevert: true })),
+          ),
+        );
+        process.stdout.write(
+          `W-3683 timing: cold Saves ${saves.map((a) => a.took).join(" ")} ms\n`,
+        );
+        for (const { o } of open11) expect((await stored(o)).total).toBe(70);
+        expect(Math.max(...saves.map((a) => a.took))).toBeLessThan(3_000);
+        expect([...second]).toEqual([]);
+      } finally {
+        pool.query = query;
+        (w.prisma as any).tenantTransaction = tenantTransaction;
+        for (const k of keys) {
+          orders[k] = before[0][k];
+          invoices[k] = before[1][k];
+        }
+        await unplan();
+      }
+    }, 60_000);
     it("a Save that meets an ask holding the order and its sent invoice waits and lands", async () => {
       const { o, id } = await open();
       await bill(o, [id], { status: "SENT", sentAt: new Date() });
@@ -1302,7 +1438,9 @@ describeDb("W-3683: the answer is what the Save stores", () => {
       try {
         await c.query("BEGIN");
         await c.query(`SELECT id FROM "Order" WHERE id = $1 FOR UPDATE`, [o]);
-        await expect(ask(o, { items: [{ id, qty: 7 }] })).rejects.toBeDefined();
+        expect(isRawLockTimeout(await ask(o, { items: [{ id, qty: 7 }] }).catch((e) => e))).toBe(
+          true,
+        );
       } finally {
         await c.query("ROLLBACK");
         c.release();
