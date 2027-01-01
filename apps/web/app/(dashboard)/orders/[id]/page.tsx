@@ -689,7 +689,7 @@ export default function OrderDetailPage() {
       return;
     }
 
-    if (sentEdit.ask(() => handleSaveItems())) return; // B1372 K2: an already-sent invoice turns back into a draft
+    if (sentEdit.ask(() => handleSaveItems(), { ...body, inlineReturn })) return; // B1372 K2: back into a draft
     saveLatchRef.current = true;
     const onSaved = (res?: Parameters<typeof orderEditSavedToast>[1]) => {
       markLinesSaved(); // r5 N10: bring the saved lines into view once the editor closes
@@ -1625,7 +1625,8 @@ export default function OrderDetailPage() {
                                 doPublish();
                               }
                             };
-                            if (!sentEdit.ask(saveThenPublish)) saveThenPublish(); // B1372 K2
+                            if (!sentEdit.ask(saveThenPublish, { ...body, inlineReturn }))
+                              saveThenPublish(); // K2
                           }}
                           disabled={layerBlocked}
                           loading={updateItems.isPending || updateStatus.isPending}
