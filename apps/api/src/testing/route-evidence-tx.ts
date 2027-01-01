@@ -6,7 +6,7 @@
  * logged IN ORDER: lock-order and "nothing written on refusal" are asserted from the one log.
  *
  * Supported `where` shapes (exactly what the predicate and the delete paths use): scalar equality,
- * `null`, `{ in }`, `{ equals }`, `{ not: null | <value> | Prisma.AnyNull }`, `{ isEmpty }`, `{ gt }`,
+ * `null`, `{ in }`, `{ notIn }` (null never matches, as in SQL), `{ equals }`, `{ not: null | <value> | Prisma.AnyNull }`, `{ isEmpty }`, `{ gt }`,
  * `{ startsWith }`, `OR`, `AND`, and a relation filter (`orderItem.where.order = {...}` reads the row's
  * embedded `order` object). An unsupported operator throws, so a new clause can never silently match.
  *
@@ -39,7 +39,7 @@ export function emptyEvidenceDb(seed: Partial<EvidenceDb> = {}): EvidenceDb {
   return db;
 }
 
-const OPERATORS = new Set(["in", "equals", "not", "isEmpty", "gt", "startsWith"]);
+const OPERATORS = new Set(["in", "notIn", "equals", "not", "isEmpty", "gt", "startsWith"]);
 const nullish = (v: unknown) => v === null || v === undefined;
 
 export function matchesWhere(row: Row, where: any): boolean {
@@ -57,6 +57,7 @@ export function matchesWhere(row: Row, where: any): boolean {
       return typeof val === "object" && val !== null && matchesWhere(val, c);
     }
     if ("in" in c && !(c.in as unknown[]).includes(val)) return false;
+    if ("notIn" in c && (nullish(val) || (c.notIn as unknown[]).includes(val))) return false;
     if ("equals" in c && val !== c.equals) return false;
     if ("not" in c) {
       const n = c.not;
