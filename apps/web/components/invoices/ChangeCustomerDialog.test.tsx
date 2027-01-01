@@ -1365,22 +1365,35 @@ describe("W-1909 PR-3: an admin moves a sent, unpaid invoice in one step", () =>
     return onNextStep;
   };
 
-  it("W1: an admin on a SENT invoice gets the picker and a required reason; Move stays disabled until a reason is typed", async () => {
-    openSent(true);
-    await pickNew();
-    expect(screen.getByText("Reason")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "This invoice goes back to draft under the new customer. Review it, then issue it again.",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Add a reason to continue.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeDisabled();
-    fireEvent.change(screen.getByPlaceholderText("For example: billed to the wrong account"), {
-      target: { value: "wrong account" },
-    });
-    expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeEnabled();
-  });
+  it.each(["SENT", "PAID"])(
+    "W-3911: an admin moves a %s invoice with the reason box left empty",
+    async (status) => {
+      mutate.mockClear();
+      renderWithProviders(
+        <ChangeCustomerDialog
+          open
+          onClose={jest.fn()}
+          invoice={{ ...(sentInvoice as object), status } as never}
+          onNextStep={jest.fn()}
+          canMoveSent
+        />,
+      );
+      await pickNew();
+      if (status === "SENT")
+        expect(
+          screen.getByText(
+            "This invoice goes back to draft under the new customer. Review it, then issue it again.",
+          ),
+        ).toBeInTheDocument();
+      if (status === "PAID") fireEvent.click(screen.getByRole("radio", { name: "Acme New paid" }));
+      expect(screen.getByLabelText("Reason (optional)")).toHaveValue("");
+      expect(screen.queryByText("Add a reason to continue.")).toBeNull();
+      expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeEnabled();
+      fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
+      expect(mutate.mock.calls[0][0]).toMatchObject({ customerId: "c-new" });
+      expect(mutate.mock.calls[0][0].reason).toBeUndefined();
+    },
+  );
 
   it("W-3620: a sent invoice's result, which stays open, says the order needs a new stop", async () => {
     mutate.mockImplementation((_dto: unknown, h: { onSuccess: (r: unknown) => void }) =>
@@ -1490,17 +1503,12 @@ describe("W-1909 PR-3: an admin moves a sent, unpaid invoice in one step", () =>
     ).toBeInTheDocument();
   });
 
-  it("W4: AUDIT_REASON_REQUIRED shows its sentence; a refusal still shows the usual words and next step", async () => {
-    mutate.mockImplementation((_dto: unknown, h: { onError: (e: unknown) => void }) =>
-      h.onError({ response: { data: { code: "AUDIT_REASON_REQUIRED" } } }),
-    );
+  it("W4: a refusal shows the usual words and next step", async () => {
     openSent(true);
     await pickNew();
     fireEvent.change(screen.getByPlaceholderText("For example: billed to the wrong account"), {
       target: { value: "x" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("Add a reason for this change.");
     mutate.mockImplementation((_dto: unknown, h: { onError: (e: unknown) => void }) =>
       h.onError({
         response: {
@@ -1573,6 +1581,19 @@ describe("W-1913 PR-A: an admin moves a PAID invoice when the new customer paid"
       paidBy: "NEW_CUSTOMER",
       reason: "wrong account",
     });
+  });
+
+  it("W-3911: X clears the who-paid answer with the picked customer", async () => {
+    openPaid();
+    await pickNew();
+    fireEvent.click(screen.getByRole("radio", { name: "Acme New paid" }));
+    fireEvent.click(screen.getByRole("button", { name: "Pick a different customer" }));
+    await pickNew();
+    expect(screen.getByRole("radio", { name: "Acme New paid" })).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+    expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeDisabled();
   });
 
   it("the bounce sentence shows only for a check that has not cleared", async () => {
@@ -1677,33 +1698,14 @@ describe("W-1913 PR-A: an admin moves a PAID invoice when the new customer paid"
   });
 });
 
-describe("W-1913 PR-B: a route order's move records a reason", () => {
-  it("a routed DRAFT shows Reason and keeps Move disabled until one is typed; Move back sends none", async () => {
-    mutate.mockClear();
-    renderWithProviders(
-      <ChangeCustomerDialog
-        open
-        routed
-        onClose={jest.fn()}
-        invoice={invoice}
-        onNextStep={jest.fn()}
-      />,
-    );
-    await pickNew();
-    expect(screen.getByLabelText("Reason")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Reason (optional)")).toBeNull();
-    expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "wrong account" } });
-    expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeEnabled();
-  });
-
+describe("W-1913 PR-B / W-3911: a route order's move takes an optional reason", () => {
   it("a DRAFT that is not routed still has an optional reason", async () => {
     open();
     await pickNew();
     expect(screen.getByLabelText("Reason (optional)")).toBeInTheDocument();
   });
 
-  it("invoice page: a routed DRAFT requires a reason for an admin; an operator sees no Change on it", async () => {
+  it("invoice page: a routed DRAFT moves with no reason for an admin; an operator sees no Change on it", async () => {
     const routed = { ...(invoice as object), routed: true } as never;
     mockRole = "OPERATOR";
     const { unmount } = renderWithProviders(
@@ -1727,8 +1729,7 @@ describe("W-1913 PR-B: a route order's move records a reason", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Change" }));
     await pickNew();
-    expect(screen.getByLabelText("Reason")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeEnabled();
     mockRole = undefined;
   });
 
@@ -1814,7 +1815,7 @@ describe("W-2616: Change customer on an invoice-led sale", () => {
     );
     show(sale({}), true);
     await pickNew();
-    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "wrong" } });
+    fireEvent.change(screen.getByLabelText("Reason (optional)"), { target: { value: "wrong" } });
     fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
     expect(screen.getByRole("alert")).toHaveTextContent("Ask an admin to change the customer.");
     expect(screen.queryByRole("button", { name: "Revert to draft" })).toBeNull();
@@ -1872,4 +1873,11 @@ describe("W-3620: the licence question a new order for this customer gets", () =
   it("a person who can't answer it reads what is missing", () => {
     expect(moveFailureCopy(refused)).toContain("no verified license on file");
   });
+});
+
+it("W-3911: an older API still asking for a reason says so, in the move window's words", () => {
+  const err = {
+    response: { status: 400, data: { code: "AUDIT_REASON_REQUIRED", message: "server text" } },
+  };
+  expect(moveFailureCopy(err)).toBe("Add a reason for this change.");
 });

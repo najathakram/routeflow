@@ -104,6 +104,9 @@ describeDb("W-3743: families in bulk, and one Undo (real Postgres)", () => {
   });
 
   async function cleanupTenant(tenantId: string): Promise<void> {
+    await prisma.invoiceItem.deleteMany({ where: { tenantId } });
+    await prisma.invoice.deleteMany({ where: { tenantId } });
+    await prisma.customer.deleteMany({ where: { tenantId } });
     await prisma.stockMovement.deleteMany({ where: { tenantId } });
     await prisma.stockLot.deleteMany({ where: { tenantId } });
     await prisma.auditLog.deleteMany({ where: { tenantId } });
@@ -496,6 +499,114 @@ describeDb("W-3743: families in bulk, and one Undo (real Postgres)", () => {
     expect((await link(t, [grape], randomUUID())).failed).toEqual([]);
     expect((await make(again)).parentProductId).toBeNull();
   });
+
+  // The product page's own write: PATCH { parentProductId }, null for out and the family's id for its Undo.
+  it.each([
+    [
+      "a whole name",
+      "FAMILY",
+      { name: `${FAMILY} - Mint`, variantName: "Mint", nameIsWhole: true },
+    ],
+    ["an old short name", "FAMILY", { name: "Mint", variantName: "Mint", nameIsWhole: false }],
+    ["no flavor", "FAMILY", { name: "Acme Pod - Mint", variantName: null, nameIsWhole: true }],
+    [
+      "a family that is sold itself, its last flavor",
+      "STANDARD",
+      { name: `${FAMILY} - Mint`, variantName: "Mint", nameIsWhole: true },
+    ],
+    [
+      "a product that is switched off",
+      "FAMILY",
+      { name: `${FAMILY} - Mint`, variantName: "Mint", nameIsWhole: true, isActive: false },
+    ],
+  ])(
+    "W-3607: out of its family and back changes no price, stock, code or invoice line: %s",
+    async (_case, kind, names) => {
+      const t = await seedTenant("out");
+      const family = await mk(t, FAMILY, { kind });
+      const { id } = await prisma.product.create({
+        data: {
+          ...names,
+          tenantId: t,
+          unit: "box",
+          pricePerUnit: "41.00",
+          priceTier2: "39.00",
+          standardCost: "30.0000",
+          unitsPerBox: 5,
+          currentStock: 7,
+          sku: "ACME-1",
+          barcode: "00012345678905",
+          unitSku: "ACME-1-EA",
+          kind: kind === "FAMILY" ? "VARIANT" : "STANDARD",
+          parentProductId: family.id,
+        } as never,
+      });
+      const user = await prisma.user.create({
+        data: {
+          tenantId: t,
+          username: `acme-${RUN_SUFFIX}-${tenantSeq}`,
+          email: `acme-${RUN_SUFFIX}-${tenantSeq}@example.test`,
+          password: "x",
+          role: "CUSTOMER",
+        } as never,
+      });
+      const customer = await prisma.customer.create({
+        data: {
+          tenantId: t,
+          userId: user.id,
+          businessName: "Acme Shop",
+          contactName: "A",
+        } as never,
+      });
+      const invoice = await prisma.invoice.create({
+        data: {
+          tenantId: t,
+          customerId: customer.id,
+          invoiceNumber: `INV-${RUN_SUFFIX}-${tenantSeq}`,
+          status: "SENT",
+          issueDate: new Date("2026-12-01T00:00:00.000Z"),
+          subtotal: 82,
+          taxAmount: 0,
+          total: 82,
+        } as never,
+      });
+      await prisma.invoiceItem.create({
+        data: {
+          tenantId: t,
+          invoiceId: invoice.id,
+          productId: id,
+          description: `${FAMILY} - Mint`,
+          qty: 2,
+          unitPrice: 41,
+          subtotal: 82,
+        } as never,
+      });
+      const read = async () => {
+        const p = await prisma.product.findUniqueOrThrow({ where: { id } });
+        const { name, variantName, nameIsWhole, kind: k, parentProductId, updatedAt, ...rest } = p;
+        const line = await prisma.invoiceItem.findFirstOrThrow({ where: { productId: id } });
+        const shown = nameIsWhole ? name : `${FAMILY} - ${name}`;
+        return {
+          at: { shown, variantName, kind: k, parentProductId },
+          rest: JSON.stringify([rest, line]),
+        };
+      };
+      const move = (parentProductId: string | null) =>
+        tenantCtx.run(t, () =>
+          products.update(id, { parentProductId } as never, {
+            packPrecondition: "client",
+            reparentVia: "editor",
+          }),
+        );
+      const before = await read();
+      await move(null);
+      const out = await read();
+      expect(out.at).toMatchObject({ shown: before.at.shown, parentProductId: null });
+      expect(out.rest).toBe(before.rest);
+      await move(family.id);
+      expect(await read()).toEqual(before);
+    },
+  );
 
   it("another business sees nothing of it: not the products, not the Undo", async () => {
     const [t, stranger] = [await seedTenant("mine"), await seedTenant("theirs")];

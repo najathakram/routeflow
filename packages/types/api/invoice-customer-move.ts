@@ -261,13 +261,13 @@ export const INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY: {
     "A payment on this invoice hasn't cleared yet. Use Void payment on it first, then try again.",
   nextStep: null,
 };
-/** A written-off invoice is locked and cannot be voided, so the only way out is a new invoice. */
+/** A written-off invoice is locked: the way out is to take the write-off back (W-3625). */
 export const INVOICE_CUSTOMER_MOVE_WRITTEN_OFF_COPY: {
   message: string;
   nextStep: InvoiceCustomerMoveNextStep | null;
 } = {
   message:
-    "This invoice is written off, so its customer can't change. Create a new invoice for the right customer.",
+    "This invoice is written off, so its customer can't change. To change that, take the write-off back on the invoice first.",
   nextStep: null,
 };
 
@@ -608,9 +608,8 @@ export const INVOICE_CUSTOMER_MOVE_ONE_STEP_NOTICE =
   "This invoice goes back to draft under the new customer. Review it, then issue it again.";
 /** For staff who are not admins, after the sent sentence (apple-ux P11). Dialog copy only. */
 export const INVOICE_CUSTOMER_MOVE_ADMIN_HINT = "An admin can move it in one step.";
-/** The reason field of the one-step move: required (apple-ux P10). */
+/** The example in the optional reason field of a move (apple-ux P10). */
 export const INVOICE_CUSTOMER_MOVE_REASON_EXAMPLE = "For example: billed to the wrong account";
-export const INVOICE_CUSTOMER_MOVE_REASON_HINT = "Add a reason to continue.";
 
 /** W-1913: Who paid (asked with no default); only NEW_CUSTOMER moves a PAID invoice. */
 export const invoiceCustomerMoveWhoPaidQuestion = (amount: string): string => `Who paid ${amount}?`;
@@ -641,15 +640,3 @@ export interface InvoiceMovedFrom {
   customerId: string;
   businessName: string;
 }
-
-/**
- * W-1913 PR-B: the ONE rule for "this move needs a typed reason" (the dialog shows "Reason (required)" and keeps Move
- * disabled while it is blank): a sent one-step move, a paid move, or a route order's move; never an exact Undo, which
- * the server records as "Undo of move <id>". The API's `moveNeedsReason` is the same rule over its facts (parity-pinned).
- */
-export const invoiceCustomerMoveNeedsReason = (i: {
-  oneStep: boolean;
-  paid: boolean;
-  routed: boolean;
-  undo: boolean;
-}): boolean => !i.undo && (i.oneStep || i.paid || i.routed);

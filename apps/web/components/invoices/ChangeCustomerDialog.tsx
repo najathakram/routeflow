@@ -7,7 +7,6 @@ import { Button, Card, Modal, useToast } from "@routeflow/ui/web";
 import {
   API_ERROR_CODES,
   INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY,
-  invoiceCustomerMoveNeedsReason,
   INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY,
   INVOICE_CUSTOMER_MOVE_PAID_REOPEN_COPY,
   INVOICE_CUSTOMER_MOVE_PAID_REOPEN_ORDER_COPY,
@@ -22,7 +21,6 @@ import {
   INVOICE_CUSTOMER_MOVE_WHO_PAID_NO_AMOUNT,
   INVOICE_CUSTOMER_MOVE_PAID_BY_VALUES,
   INVOICE_CUSTOMER_MOVE_REASON_EXAMPLE,
-  INVOICE_CUSTOMER_MOVE_REASON_HINT,
   MAX_INVOICE_CUSTOMER_MOVE_REASON,
   invoiceCustomerMoveCheckNotice,
   invoiceCustomerMovePaidByLabel,
@@ -136,9 +134,6 @@ function refusalOf(
       : undefined;
   return {
     message:
-      (body.code === API_ERROR_CODES.AUDIT_REASON_REQUIRED
-        ? "Add a reason for this change."
-        : null) ??
       copy?.message ??
       moveFailureCopy(e, targetName) ??
       "The customer could not be changed. Try again.",
@@ -175,7 +170,6 @@ export function ChangeCustomerDialog({
   onReopen,
   from,
   canMoveSent = false,
-  routed = false,
   onGiveCredit,
 }: {
   open: boolean;
@@ -193,8 +187,6 @@ export function ChangeCustomerDialog({
   >;
   /** W-1909 PR-3: a tenant admin may move a SENT, unpaid invoice in one step (the server decides; this only shows the picker). */
   canMoveSent?: boolean;
-  /** W-1913 PR-B: the invoice's order sits on a delivery stop; that move records a reason (the server asks for it). */
-  routed?: boolean;
   /** W-1913: opens the Give credit form for this invoice; absent where the tenant cannot issue credit memos. */
   onGiveCredit?: () => void;
   /** W-2588: false where the page offers no plain void, so no "Void this invoice" button either. */
@@ -261,12 +253,6 @@ export function ChangeCustomerDialog({
     revertable(invoice.status) &&
     (invoice.payments ?? []).every((p) => sale && p.status === "VOID");
   const paidAdmin = canMoveSent && invoice.status === "PAID";
-  const reasonRequired = invoiceCustomerMoveNeedsReason({
-    oneStep,
-    paid: paidAdmin,
-    routed,
-    undo: false, // Move back and the toast Undo send no reason; the server records "Undo of move <id>"
-  });
   const canMove = invoice.status === "DRAFT" || isVoid || oneStep || paidAdmin;
   const livePaid = (invoice.payments ?? []).filter((p) => p.status !== "VOID");
   const paidTotal = roundMoney(livePaid.reduce((sum, p) => sum + Number(p.amount), 0));
@@ -505,9 +491,7 @@ export function ChangeCustomerDialog({
             <Button
               variant="primary"
               onClick={submit}
-              disabled={
-                !picked || (reasonRequired && !reason.trim()) || (paidAdmin && paidBy === null)
-              }
+              disabled={!picked || (paidAdmin && paidBy === null)}
               loading={move.isPending}
             >
               {picked ? `Move to ${picked.businessName}` : "Move"}
@@ -628,7 +612,10 @@ export function ChangeCustomerDialog({
                 title="Pick a different customer"
                 aria-label="Pick a different customer"
                 className="rounded p-1 text-navy/70 hover:text-danger"
-                onClick={() => setPicked(null)}
+                onClick={() => {
+                  setPicked(null);
+                  setPaidBy(null);
+                }}
               >
                 <X className="h-4 w-4" />
               </button>
@@ -728,21 +715,16 @@ export function ChangeCustomerDialog({
             </p>
           )}
           <label className="block">
-            <span className="mb-1 block text-xs font-medium text-navy/70">
-              {reasonRequired ? "Reason" : "Reason (optional)"}
-            </span>
+            <span className="mb-1 block text-xs font-medium text-navy/70">Reason (optional)</span>
             <input
               type="text"
-              placeholder={reasonRequired ? INVOICE_CUSTOMER_MOVE_REASON_EXAMPLE : undefined}
+              placeholder={INVOICE_CUSTOMER_MOVE_REASON_EXAMPLE}
               value={reason}
               maxLength={MAX_INVOICE_CUSTOMER_MOVE_REASON}
               onChange={(e) => setReason(e.target.value)}
               className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy"
             />
           </label>
-          {picked && reasonRequired && !reason.trim() ? (
-            <p className="-mt-2 text-xs text-navy/70">{INVOICE_CUSTOMER_MOVE_REASON_HINT}</p>
-          ) : null}
           {refusal && (
             <div
               role="alert"
@@ -890,7 +872,6 @@ export function ChangeCustomerAction({
           onUnvoid={onUnvoid}
           onReopen={onReopen}
           canMoveSent={canMoveSent}
-          routed={routed}
           onGiveCredit={
             invoiceTakesCredit(invoice.status) && (modes.products || modes.amount)
               ? () => setGiveCredit(true)

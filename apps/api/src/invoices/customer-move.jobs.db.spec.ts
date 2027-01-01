@@ -515,10 +515,7 @@ describeDb("W-3620: the customer was wrong, and the person can still finish the 
         expect(sent).toMatchObject({ customers: [t.a], invoice: "SENT", live: 1, total: 100 });
         expect(sent.order).not.toBe("DELIVERED");
 
-        await expect(t.move(s, t.b, { reason: undefined })).rejects.toMatchObject({
-          response: { code: "AUDIT_REASON_REQUIRED" },
-        });
-        await t.move(s, t.b);
+        await t.move(s, t.b, { reason: undefined }); // W-3911: no reason needed
         expect(await t.book(s)).toEqual({ ...sent, customers: [t.b], invoice: "DRAFT" });
 
         const final = { stage: "FINAL", to: "acme-b" };

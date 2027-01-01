@@ -772,6 +772,7 @@ export default function AdminCreateTenantPage() {
         />
 
         <form
+          method="post"
           onSubmit={onSubmit}
           className="flex flex-col gap-4 rounded-xl bg-slate-800 p-6 ring-1 ring-white/5"
         >

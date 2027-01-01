@@ -143,7 +143,7 @@ describe("the protected-tenant hold in the all-tenants path", () => {
 });
 
 describe("a rerun writes 0", () => {
-  const invoice = (events: Array<{ id: string }>) => ({
+  const invoice = (events: Array<{ amount: number }>) => ({
     id: "inv-1",
     tenantId: "t1",
     total: 107,
@@ -159,7 +159,7 @@ describe("a rerun writes 0", () => {
 
   it("the plan picks an unevented write-off and skips one that already has its event", async () => {
     expect((await planWriteOffBackfill(dbOf([invoice([])]))).invoiceIds).toEqual(["inv-1"]);
-    const rerun = await planWriteOffBackfill(dbOf([invoice([{ id: "ev-1" }])]));
+    const rerun = await planWriteOffBackfill(dbOf([invoice([{ amount: 107 }])]));
     expect(rerun.invoiceIds).toEqual([]);
     expect(rerun.scanned).toBe(1);
   });
@@ -180,7 +180,7 @@ describe("a rerun writes 0", () => {
         }),
       },
       invoiceWriteOffEvent: {
-        findFirst: jest.fn().mockResolvedValue({ id: "ev-1" }),
+        aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 107, preTax: 100 } }),
         create,
       },
     };

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { screen, renderWithProviders } from "@/test-utils/render";
+import { fireEvent, screen, renderWithProviders } from "@/test-utils/render";
 import ExpensesPage from "./page";
 
 /**
@@ -34,5 +34,18 @@ describe("Other expenses on a phone (W-2753)", () => {
     renderWithProviders(<ExpensesPage />);
     const box = screen.getByRole("table").parentElement!;
     expect(box).toHaveClass("overflow-x-auto", "print:overflow-visible");
+  });
+
+  // W-2960: the trash and its question share one 44 px column, so neither is cut off at the table's edge.
+  it("the trash button asks Delete or Cancel inside its own width", () => {
+    renderWithProviders(<ExpensesPage />);
+    const trash = screen.getByRole("button", { name: "Delete expense" });
+    expect(trash).toHaveClass("touch-reveal", "focus:opacity-100", "h-11", "w-11");
+    fireEvent.click(trash);
+    const box = screen.getByRole("button", { name: "Delete" }).parentElement!;
+    expect(box).toHaveClass("w-11", "flex-col");
+    expect(box).toContainElement(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Delete expense" })).toBeInTheDocument();
   });
 });

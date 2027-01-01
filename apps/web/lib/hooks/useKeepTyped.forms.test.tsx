@@ -120,7 +120,7 @@ const FORMS: Record<string, Form> = {
   "credit memo by amount": {
     el: (s, open) => memo({ amount: s.a, reason: String(s.b) }, open),
     a: () => screen.getByLabelText("Credit amount"),
-    b: () => screen.getByLabelText("Reason"),
+    b: () => screen.getByLabelText("Reason (optional)"),
   },
   "credit memo by lines": {
     el: memoLines,

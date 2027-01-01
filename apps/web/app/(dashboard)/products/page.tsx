@@ -715,7 +715,7 @@ function makeTableColumns(
             {onEditPrice && (
               <button
                 onClick={() => onEditPrice(p)}
-                className="opacity-0 group-hover:opacity-100 transition-opacity text-navy/70 hover:text-brand-500"
+                className="touch-reveal opacity-0 group-hover:opacity-100 transition-opacity text-navy/70 hover:text-brand-500"
                 title="Edit price"
               >
                 <Pencil className="h-3 w-3" />

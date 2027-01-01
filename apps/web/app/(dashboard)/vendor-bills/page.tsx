@@ -4,6 +4,8 @@ import { API_ERROR_CODES, PREF } from "@routeflow/types";
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
+  OldBillDraftsLine,
+  STATUS_OPTIONS,
   SupplierFilterChip,
   SupplierFilterSelect,
   useSupplierBills,
@@ -43,7 +45,6 @@ import {
   useBulkDeleteVendorBills,
   getDuplicateVendorBillError,
   type VendorBill,
-  type VendorBillStatus,
   type CreateVendorBillItem,
   type DuplicateVendorBillInfo,
 } from "@/lib/api/vendor-bills";
@@ -133,24 +134,6 @@ import {
   paymentMethodLabel,
 } from "@/lib/payment-methods";
 import { billLineUnit, roundMoney } from "@routeflow/pricing";
-
-// ─── Helpers ──────────────────────────────────────────────────────────────────
-
-// ─── Status filter options ─────────────────────────────────────────────────────
-
-// Typed against the shared `VendorBillStatus` (same import the suppliers detail page uses for
-// its STATUS_LABELS/STATUS_VARIANTS records), so a status added to the schema-pinned union can
-// no longer go missing from this filter unnoticed — which is exactly how `OVERDUE` was absent
-// while the table below renders an "Overdue" badge for it.
-const STATUS_OPTIONS: Array<{ value: "" | VendorBillStatus; label: string }> = [
-  { value: "", label: "All statuses" },
-  { value: "DRAFT", label: "Draft" },
-  { value: "RECEIVED", label: "Received" },
-  { value: "PARTIAL", label: "Partial" },
-  { value: "PAID", label: "Paid" },
-  { value: "OVERDUE", label: "Overdue" },
-  { value: "VOID", label: "Void" },
-];
 
 // ─── Create Bill Modal ────────────────────────────────────────────────────────
 
@@ -1141,6 +1124,16 @@ function InventoryPurchasesTab() {
     return { outstanding, unpaidCount, dueThisWeekCount, dueThisWeekAmount, spend30d };
   }, [all, today]);
 
+  const oldDraftsTo = today ? addDaysIso(today, -8) : ""; // W-3665: the newest day older than a week
+  const showOldDrafts = () => {
+    setSearch("");
+    setSupplier("", true); // also drops the page
+    setDateFrom("");
+    setNeedsMappingOnly(false);
+    setStatusFilter("DRAFT");
+    setDateTo(oldDraftsTo);
+  };
+
   const totalPages = meta?.totalPages ?? 1;
 
   const sortedBills = React.useMemo(() => {
@@ -1471,6 +1464,11 @@ function InventoryPurchasesTab() {
       </div>
 
       <SupplierFilterChip fallbackName={bills[0]?.supplier?.name} />
+      <OldBillDraftsLine
+        dateTo={oldDraftsTo}
+        shown={statusFilter === "DRAFT" && dateTo === oldDraftsTo}
+        onShow={showOldDrafts}
+      />
       <BillsList
         show={columns.show}
         bills={bills}
@@ -2076,19 +2074,18 @@ function OtherExpensesTab() {
                   <td className="px-5 py-3 text-right font-semibold text-navy">
                     {fmt(Number(e.amount))}
                   </td>
-                  <td className="px-5 py-3">
+                  <td className="px-1.5">
                     {confirmDelete === e.id ? (
-                      <div className="flex items-center gap-1">
+                      <div className="flex w-11 flex-col">
                         <button
                           onClick={() => handleDelete(e.id)}
-                          className="text-xs text-danger hover:underline"
+                          className="py-3.5 text-xs text-danger hover:underline md:py-1"
                         >
                           Delete
                         </button>
-                        <span className="text-navy/30">|</span>
                         <button
                           onClick={() => setConfirmDelete(null)}
-                          className="text-xs text-navy/70 hover:underline"
+                          className="py-3.5 text-xs text-navy/70 hover:underline md:py-1"
                         >
                           Cancel
                         </button>
@@ -2096,7 +2093,8 @@ function OtherExpensesTab() {
                     ) : (
                       <button
                         onClick={() => setConfirmDelete(e.id)}
-                        className="opacity-0 group-hover:opacity-100 transition-opacity text-navy/30 hover:text-danger"
+                        aria-label="Delete expense"
+                        className="touch-reveal flex h-11 w-11 items-center justify-center opacity-0 focus:opacity-100 group-hover:opacity-100 transition-opacity text-navy/30 hover:text-danger"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>

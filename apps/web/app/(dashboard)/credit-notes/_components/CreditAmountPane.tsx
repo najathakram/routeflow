@@ -148,7 +148,6 @@ export function CreditAmountPane({
     }
     if (Object.keys(e).length === 0 && bound && amount > bound.max)
       e[selectedLines[0]?.id ?? "amount"] = `The most you can credit here is ${fmt(bound.max)}.`;
-    if (!form.reason.trim()) e.reason = "Reason is required.";
     if (form.expiresAt) {
       const d = new Date(form.expiresAt);
       if (isNaN(d.getTime()) || d.getTime() <= Date.now()) {
@@ -182,7 +181,7 @@ export function CreditAmountPane({
               amount: Number((parseFloat(lineAmt[it.id] ?? "0") || 0).toFixed(2)),
             }))
           : undefined,
-        reason: form.reason.trim(),
+        reason: form.reason.trim() || undefined,
         // issueDate/notes are deliberately NOT sent: they have no CreditNote columns and
         // the server only tolerates them so in-flight old bundles don't 400. Sending them
         // from new code would keep that deprecation alive forever.
@@ -380,7 +379,7 @@ export function CreditAmountPane({
       {/* Reason */}
       <div>
         <label htmlFor="memo-reason" className="mb-1.5 block text-sm font-medium text-navy/80">
-          Why?
+          Why? <span className="text-navy/70">(optional)</span>
         </label>
         <textarea
           id="memo-reason"
@@ -388,13 +387,8 @@ export function CreditAmountPane({
           placeholder="Reason for credit…"
           value={form.reason}
           onChange={(e) => setForm((f) => ({ ...f, reason: e.target.value }))}
-          aria-invalid={!!errors.reason}
-          className={cn(
-            "w-full resize-none rounded-lg border bg-white px-3 py-2 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
-            errors.reason ? "border-danger" : "border-surface-border",
-          )}
+          className="w-full resize-none rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
         />
-        {errors.reason && <p className="mt-1 text-xs text-danger">{errors.reason}</p>}
       </div>
 
       {/* Expires (optional) */}
