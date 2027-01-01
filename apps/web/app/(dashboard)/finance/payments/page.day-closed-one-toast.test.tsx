@@ -23,6 +23,9 @@ import { pickPaymentCustomer } from "./pick-customer.helper";
  */
 const mockToast = jest.fn(); // the page-local toast (useToast)
 const mockGlobalToast = jest.fn(); // the app-wide MutationCache handler
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
   useToast: () => ({ toast: mockToast }),

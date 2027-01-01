@@ -31,6 +31,7 @@
 - `apps/web/components/CustomerAccountStrip.tsx`: `ACCOUNT_STRIP_FAILED_COPY`, `CustomerAccountStrip({…})`
 - `apps/web/components/CustomerRecordPaymentModal.tsx`: `interface CustomerRecordPaymentModalProps`, `interface PaymentStart`, `CustomerRecordPaymentModal({…})`
 - `apps/web/components/DateRangePicker.tsx`: `interface DateRangeValue`, `interface DateRangePickerProps`, `DateRangePicker({…})`
+- `apps/web/components/DiscountUsed.tsx`: `DiscountUsed({…})`
 - `apps/web/components/DocumentLetterhead.tsx`: `DocumentLetterhead({…})`
 - `apps/web/components/DraftDock.tsx`: `DraftDock()`
 - `apps/web/components/DraftDockSlot.tsx`: `DraftDockSlot({…})`

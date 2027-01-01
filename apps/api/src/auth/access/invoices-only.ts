@@ -127,6 +127,7 @@ export const OPEN_HANDLERS: Readonly<Record<string, { payments?: true }>> = {
   "CustomersController.listTags": {},
   "CustomersController.getCustomerPrices": {},
   "CustomerPriceLayerController.layer": {},
+  "CustomerPriceHistoryController.getPriceSummary": {}, // W-3924: the last price only; the history itself is closed
   // own unfinished forms (DraftsService reads and writes by the signed-in user)
   "DraftsController.list": {},
   "DraftsController.create": {},

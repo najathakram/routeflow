@@ -53,7 +53,7 @@
 - `apps/web/lib/client-switches.ts`: `useChangeCustomerOn()`, `useSaleActiveCustomersOnly()`
 - `apps/web/lib/common-units.ts`: `COMMON_UNITS`, `UNIT_CHIPS`, `MORE_UNIT_CHIPS`
 - `apps/web/lib/contact-person-payload.ts`: `clearableField(next, loaded)`, `interface ContactPersonForm`, `contactPersonPayload(form, stored)`
-- `apps/web/lib/cost-entry.ts`: `interface CostUnitProduct`, `interface CostSize`, `interface CostEntry`, `costSizes(product, units, pieceCost?)`, `sizeOf(entry, sizes)`, `typedFor(figure, size, confirmed?)`, `pieceCostOf(entry, sizes)`, `isStored(e, sizes)`, `costFields(entry, sizes)`, `costAskOf(err)`, `costReadings(entry, ask, sizes)`, `pieceMoney(n)`
+- `apps/web/lib/cost-entry.ts`: `interface CostUnitProduct`, `interface CostSize`, `interface CostEntry`, `costSizes(product, units, pieceCost?)`, `sizeOf(entry, sizes)`, `typedFor(figure, size, confirmed?)`, `pieceCostOf(entry, sizes)`, `isStored(e, sizes)`, `costFields(entry, sizes)`, `costAskOf(err)`, `putBackNowOf(err)`, `costReadings(entry, ask, sizes)`, `pieceMoney(n)`
 - `apps/web/lib/costing-method-options.ts`: `COSTING_METHOD_OPTIONS`
 - `apps/web/lib/counter-back-guard.ts`: `useCounterBackGuard(active, onNoPreviousPage)`
 - `apps/web/lib/counter-cart-signal.ts`: `getCounterCartHasLines()`, `setCounterCartHasLines(next)`, `subscribeCounterCart(fn)`, `getCounterCartBusy()`, `setCounterCartBusy(next)`, `COUNTER_LEAVE_BLOCKED_COPY`, `getCounterLeaveNotice()`, `getCounterLeaveRequest()`, `setCounterDiscardHook(fn)`, `setCounterAutoParkHook(fn)`, `confirmCounterLeave()`, `cancelCounterLeave()`, `guardCounterLeave(proceed?)`
@@ -112,7 +112,7 @@
 - `apps/web/lib/e2e-setup-guard.ts`: `type SetupGuardCheck`, `interface SetupTargetInput`, `type SetupTargetResult`, `SetupGuardError`, `evaluateSetupTarget(input)`, `assertSafeSetupTarget(input)`, `requireBaseUrl(env)`, `envInput(env)`
 - `apps/web/lib/e2e-suites.ts`: `E2E_SUITES`, `type E2ESuite`, `MARKETING_PROJECTS`, `MARKETING_LOCAL_ONLY`, `suiteFromEnv(env)`, `selectSuite(projects, suite)`
 - `apps/web/lib/edit-line-derived-unit.ts`: `interface DerivedEditLine`, `derivedUnitPatch(current, option, refresh)`
-- `apps/web/lib/edit-reverts-sent.ts`: `EDIT_REVERTS_SENT_TITLE`, `EDIT_REVERTS_SENT_CONFIRM`, `editRevertsSentCopy(numbers)`
+- `apps/web/lib/edit-reverts-sent.ts`: `EDIT_REVERTS_SENT_TITLE`, `EDIT_REVERTS_SENT_CONFIRM`, `editRevertsSentCopy(numbers)`, `carriesOnlyNotes(edit)`
 - `apps/web/lib/email-change-copy.ts`: `EMAIL_CHANGE_PENDING_COPY`, `EMAIL_CHANGE_SENT_COPY`, `EMAIL_CHANGE_REFUSAL_COPY`, `emailEditRefusalCopy(error)`, `emailChangeRefusalCopy(code)`
 - `apps/web/lib/email-receipt.ts`: `RECEIPT_EMAIL_COPY`, `isValidReceiptEmail(raw)`, `receiptEmailPrefill(customer)`, `type ReceiptEmailFailure`, `isFinalReceiptEmailPhase(phase)`, `receiptEmailFailureOf(err)`
 - `apps/web/lib/entry-from.ts`: `useTrackEntry()`, `useCameFrom()`
@@ -278,6 +278,7 @@
 - `apps/web/lib/run-settlement-controls.ts`: `runHoldsMoney(run)`, `type DriverRunFooter`, `driverRunFooter(run)`, `interface OfficeSettlementControls`, `officeSettlementControls(run, isOperator)`
 - `apps/web/lib/run-stop-counts.ts`: `NO_STOPS`, `isEmptiedByMove(s)`, `runStopCounts(run)`
 - `apps/web/lib/safe-text-error-copy.ts`: `SAFE_TEXT_FIELD_LABELS`, `OVERRIDE_REASON_FORMULA_COPY`, `safeTextBodyCopy(body)`, `safeTextErrorCopy(err)`
+- `apps/web/lib/sale-changed-meanwhile.ts`: `saleChangedMeanwhile(err)`
 - `apps/web/lib/sale-dto.ts`: `interface SaleDtoInput`, `type SaleBody`, `adjustmentWire(adjustment)`, `buildSaleDto(i)`
 - `apps/web/lib/sale-line-pricing.ts`: `interface SaleLinePricing`, `saleLinePricing(product, tier, linePrice?)`, `saleLineStaffPriced(li)`
 - `apps/web/lib/sale-lines.ts`: `interface CartLine`, `interface CartCategory`, `saleLinesOf(lines, categories?)`

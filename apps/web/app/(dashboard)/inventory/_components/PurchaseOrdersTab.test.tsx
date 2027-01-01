@@ -22,6 +22,9 @@ import {
 } from "./purchase-orders-shared";
 
 // W-1482 D3: marks a next/link Link (a plain anchor has no marker), so a full reload is detectable.
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("next/link", () => ({
   __esModule: true,
   default: ({ href, children, ...rest }: any) => (
