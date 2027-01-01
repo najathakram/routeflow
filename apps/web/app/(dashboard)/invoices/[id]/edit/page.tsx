@@ -1791,14 +1791,10 @@ export default function EditInvoicePage() {
                 </p>
               )}
               {saleEdit && (
-                <ReadOnlyWhy>
-                  Wording, line discount and tax stay as billed on a sent sale.
-                </ReadOnlyWhy>
+                <ReadOnlyWhy>Wording and tax stay as billed on a sent sale.</ReadOnlyWhy>
               )}
               {mirrorEdit && !short && (
-                <ReadOnlyWhy>
-                  Wording, line discount and tax can&apos;t be changed from the invoice.
-                </ReadOnlyWhy>
+                <ReadOnlyWhy>Wording and tax can&apos;t be changed from the invoice.</ReadOnlyWhy>
               )}
               {!orderLines && items.some((it) => it.productId) && (
                 <ReadOnlyWhy>
@@ -2140,7 +2136,15 @@ export default function EditInvoicePage() {
                           <MobileField label="Disc. $" className="col-span-2 md:col-span-1">
                             <MoneyInput
                               aria-label="Disc. $"
-                              disabled={orderLines}
+                              // W-3164: a stored order line's discount is changed by whoever may change its price
+                              disabled={
+                                orderLines &&
+                                !(
+                                  item.keepsDiscount &&
+                                  priceEditAllowed &&
+                                  (saleEdit || mirrorEdit)
+                                )
+                              }
                               min={0}
                               value={item.discount}
                               onChange={(v) => updateItem(item.key, { discount: v ?? 0 })}

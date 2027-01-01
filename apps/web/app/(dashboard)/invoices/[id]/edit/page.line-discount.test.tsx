@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import EditInvoicePage from "./page";
 
-/** W-3647: a sent sale's line shows the discount its order line keeps, works with it and never sends it. */
+/** W-3647, W-3164: a sent sale's line shows the discount its order line keeps, works with it and sends it as shown. */
 let mockInvoice: Record<string, unknown>;
 let mockFresh: Record<string, unknown> | undefined;
 /** The re-read after a failed save: the page then renders what it read. */
@@ -134,12 +134,15 @@ describe("W-3647 T20: a line discount on a sent sale", () => {
   it.each([
     [10, "$170.00"],
     [0, "$180.00"], // nothing records a discount: the save bills it so
-  ])("a row that recorded %s, price 18.00: %s, and nothing is sent", async (discount, total) => {
-    open({ discount, lineDiscount: undefined });
-    await typePrice("18");
-    figures(total);
-    expect(await sent()).toMatchObject({ unitPrice: 18, discount: undefined });
-  });
+  ])(
+    "a row that recorded %s, price 18.00: %s, and it goes back as it was",
+    async (discount, total) => {
+      open({ discount, lineDiscount: undefined });
+      await typePrice("18");
+      figures(total);
+      expect(await sent()).toMatchObject({ unitPrice: 18, discount });
+    },
+  );
 
   it.each([
     ["10.00", "$170.00"],
@@ -154,7 +157,7 @@ describe("W-3647 T20: a line discount on a sent sale", () => {
     open();
     await typePrice("0.5");
     figures("$0.00");
-    expect(await sent()).toMatchObject({ unitPrice: 0.5, discount: undefined });
+    expect(await sent()).toMatchObject({ unitPrice: 0.5, discount: 10 });
     expect(screen.queryByText(/discount cannot exceed/i)).not.toBeInTheDocument();
   });
 
@@ -192,6 +195,71 @@ describe("W-3647 T20: a line discount on a sent sale", () => {
     expect(await screen.findByText(/discount cannot exceed/i)).toBeInTheDocument();
     figures("$0.00");
     expect(screen.getByText("Discount can be $5.00 at most")).toBeInTheDocument();
+  });
+});
+
+describe("W-3164: the discount typed on a sent sale", () => {
+  const box = () => screen.getByLabelText("Disc. $");
+  const typeDiscount = async (to: string) => {
+    await user.clear(box());
+    if (to) await user.type(box(), to);
+    await user.tab();
+  };
+  /** 10 x 5.00, no discount. */
+  const plain = { unitPrice: 5, discount: 0, lineDiscount: 0, subtotal: 50 };
+
+  it("5.00 off 50.00 shows 45.00 and is sent as 5", async () => {
+    open(plain);
+    expect(box()).toBeEnabled();
+    await typeDiscount("5");
+    figures("$45.00");
+    expect(await sent()).toMatchObject({ id: "li-1", qty: 10, unitPrice: 5, discount: 5 });
+  });
+
+  it("cleared: 200.00, and 0 is sent", async () => {
+    open();
+    await typeDiscount("");
+    figures("$200.00");
+    expect((await sent()).discount).toBe(0);
+  });
+
+  it("an answer that carried no discount: none is sent", async () => {
+    open({ discount: undefined, lineDiscount: undefined });
+    await typePrice("18");
+    expect((await sent()).discount).toBeUndefined();
+  });
+
+  it("more than the line: Save says so, nothing is sent", async () => {
+    open(plain);
+    await typeDiscount("60");
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(await screen.findByText(/discount cannot exceed/i)).toBeInTheDocument();
+    expect(previewMutate).not.toHaveBeenCalled();
+  });
+
+  it("closed without the right to change prices", () => {
+    mockPriceAllowed = false;
+    open();
+    expect(box()).toBeDisabled();
+  });
+
+  it("closed on the returned-check fee", () => {
+    open({ orderItemId: null, productId: null, systemKind: "NSF_FEE" });
+    expect(box()).toBeDisabled();
+  });
+
+  it("closed on a line with another product: the order has no such line yet", async () => {
+    open();
+    const name = screen.getByDisplayValue("Cola");
+    await user.clear(name);
+    await user.type(name, "Mint");
+    await user.click(await screen.findByRole("button", { name: /^mint/i }));
+    expect(box()).toBeDisabled();
+  });
+
+  it("the note no longer names the discount", () => {
+    open();
+    expect(screen.getByText("Wording and tax stay as billed on a sent sale.")).toBeInTheDocument();
   });
 });
 

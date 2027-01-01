@@ -9,6 +9,7 @@ const line = (id: string, qty: number, unitPrice = 10) => ({
   qty,
   unitPrice,
   notes: undefined as string | undefined,
+  discount: undefined as number | undefined,
 });
 const server = (extra: Partial<RebaseServer<ReturnType<typeof line>>> = {}) => ({
   updatedAt: "t1",
@@ -47,6 +48,23 @@ describe("rebaseInvoiceEdit", () => {
       ["b2", 7],
     ]);
     expect(out.state.header).toEqual({ notes: "their note", terms: "Net 30" });
+  });
+
+  it("W-3164: a payment and someone's line discount: theirs is kept, and my own on that line is named", () => {
+    const off = (n: number) => ({ ...line("b", 3), discount: n });
+    const payments = [{ amount: 50, status: "PAID" }];
+    const fresh = server({ updatedAt: "t2", payments, lines: [line("a", 2), off(3)] });
+    const theirs = rebaseInvoiceEdit(base, mine, fresh);
+    expect(theirs.kind === "changed" && theirs.state.lines[1].discount).toBe(3);
+    const both = rebaseInvoiceEdit(base, { ...mine, lines: [line("a", 2), off(5)] }, fresh);
+    expect(both).toMatchObject({ kind: "changed", clash: ["B"] });
+  });
+
+  it("W-3164: a line discount whose answer was lost is found saved", () => {
+    const lines = [{ ...line("a", 2), discount: 5 }, line("b", 3)];
+    const fresh = server({ updatedAt: "t2", lines });
+    const typed = { header: { ...base.header }, lines };
+    expect(rebaseInvoiceEdit(base, typed, fresh, true)).toEqual({ kind: "saved" });
   });
 
   it("a line note is the other person's: every rebased line carries the stored one", () => {

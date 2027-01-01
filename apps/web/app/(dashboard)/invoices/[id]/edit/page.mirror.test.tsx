@@ -149,12 +149,11 @@ describe("pending mirror: lines editable", () => {
     expect(screen.queryByText(/can't be changed here before delivery/i)).toBeNull();
   });
 
-  it("locks the issue date with its reason; the discount and the shipping are open (W-3150)", () => {
+  it("locks the issue date with its reason; the discounts and the shipping are open (W-3150, W-3164)", () => {
     renderWithProviders(<EditInvoicePage />);
-    for (const name of [/invoice discount/i, /shipping fee/i])
+    for (const name of [/invoice discount/i, /shipping fee/i, "Disc. $"])
       expect(screen.getByLabelText(name)).toBeEnabled();
-    for (const name of [/issue date/i, "Disc. $", "Tax %"])
-      expect(screen.getByLabelText(name)).toBeDisabled();
+    for (const name of [/issue date/i, "Tax %"]) expect(screen.getByLabelText(name)).toBeDisabled();
     expect(
       screen.getByText(/issue date can't be changed until the order is delivered/i),
     ).toBeVisible();
