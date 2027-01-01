@@ -1,7 +1,8 @@
 import { BadRequestException } from "@nestjs/common";
 import { roundMoney } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { discountModeOf } from "../common/discount-tax-mode";
+import { discountModeOf, stampDiscountMode } from "../common/discount-tax-mode";
+import { isPaidBackCharge } from "../common/invoiced-sales";
 import { sumInvoiceTotalsStrict } from "../common/money-invariants.util";
 import { resolveLineUnits } from "../products/line-units";
 import { giveWay } from "../orders/line-discounts";
@@ -15,6 +16,7 @@ import {
   type EditedLine,
 } from "./invoice-edit-plan";
 import { zeroExemptCategoryTax } from "./manual-invoice-context";
+import { isNsfLine } from "./nsf-line";
 
 /**
  * IF-2p (invoice-first PR 18): the figure steps of an invoice items edit, in ONE writer-free module, so the save (under its
@@ -134,8 +136,10 @@ export function isFigureFreeEdit(
   editLines: EditedLine[] | null,
   storedRows: any[],
   invoice: any,
-  dto: { discount?: number | null; shippingFee?: number | null },
+  dto: SentEdit,
 ): boolean {
+  const same = (l: EditedLine[]) => payOutLinesOf(storedRows, l, dto).length === l.length;
+  if (editLines && isPaidBackCharge(invoice) && !same(editLines)) return false;
   const discount = intakeMoney(dto.discount, invoice.discount);
   const shipping = intakeMoney(dto.shippingFee, invoice.shippingFee);
   return editLines
@@ -165,4 +169,77 @@ export function editedItemsTotals(
     discountBase: discountModeOf(invoice),
   });
   return { discount, shipping, subtotal, tax, total };
+}
+
+interface SentEdit {
+  discount?: number | null;
+  shippingFee?: number | null;
+  items?: ReadonlyArray<{ id?: string | null }>;
+}
+
+/**
+ * The pay-out lines of an edit: a stored fee line, still with no product. A line sent with no id can claim a stored row by its
+ * figures alone (`matchEditLines`), so that one must also read the same.
+ */
+export const payOutLinesOf = <L extends Pick<EditedLine, "rowId" | "data">>(
+  storedRows: any[],
+  lines: L[],
+  dto: SentEdit,
+): L[] =>
+  lines.filter(({ rowId, data }) => {
+    const row = storedRows.find((r) => r.id === rowId);
+    if (!row || data.productId || !isNsfLine(row)) return false;
+    return data.description === row.description || !!dto.items?.some((i) => i.id === rowId);
+  });
+
+/**
+ * W-3415: an invoice that bills paid-out credit is left out of sales, so it only ever holds its pay-out lines (a stored fee
+ * line with no product). What an edit adds, and the shipping fee, go on their own invoice (`own` and `goods` are the two
+ * halves, `sum` what the staff sees). With no pay-out line left it becomes an ordinary invoice. Null: nothing to split.
+ * `lines` null: the header alone was sent.
+ */
+export function splitPaidBack(
+  of: { invoice: any; storedRows: any[]; isTaxExempt: boolean },
+  lines: EditedLine[] | null,
+  dto: SentEdit,
+) {
+  const { invoice, storedRows, isTaxExempt } = of;
+  if (!isPaidBackCharge(invoice)) return null;
+  const all = lines ?? storedRows.map((r) => ({ rowId: r.id, data: { ...r }, untouched: true }));
+  const paidOut = payOutLinesOf(storedRows, all, dto);
+  const added = all.filter((l) => !paidOut.includes(l));
+  const shippingFee = intakeMoney(dto.shippingFee, invoice.shippingFee);
+  if (!added.length && !shippingFee) return null;
+  const keep = paidOut.map((l) => l.rowId);
+  const discount = intakeMoney(dto.discount, invoice.discount);
+  // the sum owed and each amount are as stored, so no money moves: judged as before W-3415
+  const sameBill = !!lines && !orderSyncLines(lines, storedRows, invoice, discount, shippingFee);
+  if (!keep.length) return { keep, sameBill, write: { feeForPaymentId: null } };
+  const { createdAt } = stampDiscountMode();
+  const half = (part: typeof all, doc: any, off: number, shipping = 0) => {
+    const data = part.map((l) => l.data);
+    return editedItemsTotals(data, doc, { discount: off, shippingFee: shipping }, isTaxExempt);
+  };
+  // The discount this save adds goes with the goods, up to their subtotal; what was there stays on the pay-out.
+  const stays = Math.min(Number(invoice.discount ?? 0), half(paidOut, invoice, 0).subtotal);
+  const extra = Math.max(discount - stays, 0);
+  const off = roundMoney(Math.min(half(added, { createdAt }, 0).subtotal, extra));
+  const own = half(paidOut, invoice, roundMoney(discount - off));
+  const goods = half(added, { createdAt }, off, shippingFee);
+  const { subtotal, tax: taxAmount, total } = own;
+  return {
+    keep,
+    sameBill,
+    sum: {
+      discount,
+      shipping: shippingFee,
+      subtotal: roundMoney(subtotal + goods.subtotal),
+      tax: roundMoney(taxAmount + goods.tax),
+      total: roundMoney(total + goods.total),
+      cut: undefined,
+    },
+    own,
+    goods: { ...goods, createdAt },
+    write: { subtotal, taxAmount, discount: own.discount, shippingFee: 0, total },
+  };
 }

@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from "@nestjs/comm
 import { PrismaService } from "../prisma/prisma.service";
 import { writePriceLines } from "../products/price-audit";
 import { ProductsService } from "../products/products.service";
+import { recordKeptPack } from "../products/pack-intro-apply";
 import { ProductAliasService } from "./product-alias.service";
 import { effectiveCostingMethod } from "../inventory/costing-method-policy";
 import { roundMoney } from "@routeflow/pricing";
@@ -192,6 +193,12 @@ export class VariantResolutionService {
           ...(dto.category !== undefined && { category: dto.category }),
           detailsIncomplete: false,
         },
+      });
+      await recordKeptPack(tx, {
+        tenantId,
+        productId: id,
+        from: product.unitsPerBox,
+        to: dto.unitsPerBox,
       });
       if (dto.pricePerUnit !== undefined)
         await writePriceLines(tx, tenantId, [{ productId: id, before: product, after: row }]);

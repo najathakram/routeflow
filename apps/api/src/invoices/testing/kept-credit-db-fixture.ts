@@ -108,6 +108,16 @@ export async function buildInvoicesService(
   return module.get(InvoicesService);
 }
 
+/** The real credit-note service over a spec's database, in place of the stub above: applied credit moves as it does live. */
+export const realCreditNotes = (prisma: any) =>
+  new CreditNotesService(
+    prisma,
+    { emitInvoiceUpdated: jest.fn() } as any,
+    {} as any,
+    { syncInvoiceCommissionSafe: jest.fn().mockResolvedValue(undefined) } as any,
+    {} as any,
+  );
+
 /**
  * Seeds one fixture row by model name. These rows are test data written straight into the test database, not a payment
  * or advance writer of the product, so they stay out of the writer censuses.

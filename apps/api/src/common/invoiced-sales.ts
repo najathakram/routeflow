@@ -1,7 +1,18 @@
 import { CostingMethod, CreditNoteStatus, InvoiceStatus, Prisma } from "@prisma/client";
-import { badDebtPreTax, roundMoney, toPieces } from "@routeflow/pricing";
+import {
+  badDebtPreTax,
+  roundMoney,
+  soldLineCost,
+  type StoredCost,
+  toPieces,
+} from "@routeflow/pricing";
 import { effectiveUnitCost, standardUnitCost } from "../inventory/effective-unit-cost";
 import { CONFIRMED_PAYMENT } from "../invoices/payment-predicates";
+import {
+  costAnswersIn,
+  PACK_ANSWER_COST_NOTE,
+  type PackIntroRow,
+} from "../products/pack-intro-undo";
 import { attributeCreditNote, attributeExternalRefund } from "../sales-facts/sales-facts.rules";
 import { startOfLocalDay, tenantPeriod, tenantTodayDay } from "./calendar-date";
 import {
@@ -12,6 +23,7 @@ import {
   splitTax,
   sumSplitTax,
 } from "./refund-net-terms";
+import { SOLD_UNITS_SELECT, type SoldUnits, answersForCost, salePieces } from "./sale-line-pieces";
 
 /**
  * Invoiced-sales sourcing for the analytics / forecasting / COGS readers.
@@ -34,8 +46,8 @@ import {
  * `analytics.service.ts getProductDemand` and `bookkeeping getSalesByItem`.
  *
  * Conventions (see @routeflow/pricing):
- * - units = `Number(item.qty)` AS-IS — the same denomination order-create
- *   decrements `Product.currentStock` by; never re-derive from boxes/pieces.
+ * - units = `Number(item.qty)` AS-IS, the line's own unit: BOXES on an unsplit
+ *   line of a boxed product. Cost and stock math read pieces (`salePieces`, `pieces`).
  * - revenue = `Number(item.subtotal)` — NEVER `qty × unitPrice` (re-introduces
  *   the boxed-line overcharge by unitsPerBox).
  * - Ad-hoc lines (`productId = null`) are excluded from per-product
@@ -72,13 +84,29 @@ export const ACCRUAL_REVENUE_STATUSES = {
   notIn: [InvoiceStatus.DRAFT, InvoiceStatus.VOID],
 } as const;
 
+/** IF-3c: an opening balance alone. Only the credit limit uses it as it is: there a paid-back charge counts. */
+export const EXCLUDE_OPENING_INVOICES_ONLY = { legacyDocumentId: null } as const;
+
+/**
+ * W-3415: `Invoice.feeForPaymentId` starts with this on an invoice that bills kept credit which was paid back before its
+ * check bounced or its payment was voided. The rest is the id of that payment (or of the check kept whole as credit). A
+ * returned-check fee holds the bare payment id and stays a sale.
+ */
+export const PAID_BACK_CHARGE_PREFIX = "paid-back:";
+
 /**
  * IF-3c PR 23a: the sales predicate for opening-balance invoices. An invoice posted from a staged opening item carries the
  * marker `legacyDocumentId` (shape owned by legacy-import/post/opening-marker.ts); it is a receivable, not a sale. Spread this
  * into the `where` of every SALES, TAX, COMMISSION and ANALYTICS read of Invoice. Receivables, statements, aging and the
  * account block do NOT spread it: the customer still owes the money.
+ *
+ * W-3415: a paid-back charge is the same (owed, never a sale), so it is left out here too. The `not: null` keeps every
+ * ordinary invoice in: a NULL never matches a bare NOT LIKE.
  */
-export const EXCLUDE_OPENING_INVOICES = { legacyDocumentId: null } as const;
+export const EXCLUDE_OPENING_INVOICES = {
+  ...EXCLUDE_OPENING_INVOICES_ONLY,
+  NOT: { feeForPaymentId: { not: null, startsWith: PAID_BACK_CHARGE_PREFIX } },
+} as const;
 
 /**
  * IF-3c: credit notes against an opening-balance invoice come off neither net sales nor buyer spend (the invoice was never
@@ -87,15 +115,20 @@ export const EXCLUDE_OPENING_INVOICES = { legacyDocumentId: null } as const;
  * `where` of the net-sales and buyer-spend credit-note reads.
  */
 export const EXCLUDE_OPENING_CREDIT_NOTES = {
-  OR: [{ invoiceId: null }, { invoice: { legacyDocumentId: null } }],
+  OR: [{ invoiceId: null }, { invoice: EXCLUDE_OPENING_INVOICES }],
 } as const;
 
 /** The same predicate for a raw `FROM "Invoice"` query (unaliased table). */
-export const EXCLUDE_OPENING_INVOICES_SQL = Prisma.sql`AND "legacyDocumentId" IS NULL`;
+export const EXCLUDE_OPENING_INVOICES_SQL = Prisma.sql`AND "legacyDocumentId" IS NULL AND ("feeForPaymentId" IS NULL OR "feeForPaymentId" NOT LIKE ${`${PAID_BACK_CHARGE_PREFIX}%`})`;
 
 /** The same predicate for an invoice already in memory (a read by id, where there is no `where` to spread into). */
 export function isOpeningInvoice(invoice: { legacyDocumentId?: string | null }): boolean {
   return invoice.legacyDocumentId != null;
+}
+
+/** W-3415: this invoice bills credit that was paid out. */
+export function isPaidBackCharge(invoice: { feeForPaymentId?: string | null }): boolean {
+  return !!invoice.feeForPaymentId?.startsWith(PAID_BACK_CHARGE_PREFIX);
 }
 
 /**
@@ -155,6 +188,8 @@ export interface InvoicedSaleLine {
    * (forecasting) reads this, never `qty`.
    */
   pieces: number;
+  /** The stored line and its product's pack, for its cost (`lineCost`). */
+  sold: SoldUnits;
   /** `Number(item.subtotal)` — authoritative, never qty × unitPrice. */
   subtotal: number;
   productName: string | null;
@@ -190,12 +225,7 @@ export async function fetchInvoicedSaleLines(
       items: {
         select: {
           productId: true,
-          qty: true,
-          subtotal: true,
-          boxes: true,
-          pieces: true,
-          unitsPerBox: true,
-          unitLabel: true,
+          ...SOLD_UNITS_SELECT,
           product: { select: { name: true, isTobacco: true, unitsPerBox: true } },
         },
       },
@@ -209,6 +239,7 @@ export async function fetchInvoicedSaleLines(
         productId: item.productId ?? null,
         qty: Number(item.qty),
         pieces: toPieces(item, item.qty, item.product?.unitsPerBox),
+        sold: item,
         subtotal: Number(item.subtotal),
         productName: item.product?.name ?? null,
         isTobacco: item.product?.isTobacco ?? false,
@@ -824,18 +855,37 @@ export function soldProductIds(lines: { productId: string | null }[]): string[] 
 // write-once insertion time) — a backdated receipt sits at its own date. FIFO/LIFO/LAST_COST cannot be honored retroactively — this is an
 // AVCO-style estimate regardless of the product's costing method.
 
-/** productId → ascending `[{ t: epochMs, cost }]` built from avgCostAfter snapshots at `effectiveAt`. */
-export type CostIndex = Map<string, { t: number; cost: number }[]>;
+/** productId → ascending `[{ t: epochMs, cost, … }]` built from avgCostAfter snapshots at `effectiveAt`. */
+export type CostIndex = Map<string, ({ t: number } & StoredCost)[]>;
+
+const COST_ROW_SELECT = {
+  productId: true,
+  effectiveAt: true,
+  createdAt: true,
+  avgCostAfter: true,
+  notes: true,
+} as const;
 
 /** Pure: group + sort snapshot rows (rows with null avgCostAfter are skipped). */
 export function buildCostIndex(
-  rows: { productId: string; effectiveAt: Date; avgCostAfter: unknown }[],
+  rows: {
+    productId: string;
+    effectiveAt: Date;
+    createdAt: Date;
+    avgCostAfter: unknown;
+    notes?: string | null;
+  }[],
 ): CostIndex {
   const index: CostIndex = new Map();
   for (const r of rows) {
     if (r.avgCostAfter == null) continue;
     const arr = index.get(r.productId) ?? [];
-    arr.push({ t: r.effectiveAt.getTime(), cost: Number(r.avgCostAfter) });
+    arr.push({
+      t: r.effectiveAt.getTime(),
+      cost: Number(r.avgCostAfter),
+      writtenAt: r.createdAt,
+      byAnswer: PACK_ANSWER_COST_NOTE.test(r.notes ?? ""),
+    });
     index.set(r.productId, arr);
   }
   for (const arr of index.values()) arr.sort((a, b) => a.t - b.t);
@@ -843,7 +893,7 @@ export function buildCostIndex(
 }
 
 /** Pure: binary search — latest snapshot with `t <= at` (inclusive); null when none. */
-export function costAt(index: CostIndex, productId: string, at: Date): number | null {
+function costRowAt(index: CostIndex, productId: string, at: Date): StoredCost | null {
   const arr = index.get(productId);
   if (!arr || arr.length === 0) return null;
   const t = at.getTime();
@@ -859,8 +909,12 @@ export function costAt(index: CostIndex, productId: string, at: Date): number | 
       hi = mid - 1;
     }
   }
-  return ans >= 0 ? arr[ans].cost : null;
+  return ans >= 0 ? arr[ans] : null;
 }
+
+/** The cost of `costRowAt`, as stored. */
+export const costAt = (index: CostIndex, productId: string, at: Date): number | null =>
+  costRowAt(index, productId, at)?.cost ?? null;
 
 export interface ProductCostFacts {
   costingMethod: CostingMethod;
@@ -886,22 +940,58 @@ export function resolveUnitCost(
   return effectiveUnitCost(facts) ?? 0;
 }
 
+/** What goods usually cost of what they sell for: 80 %, the middle of a margin from 0 to 40 %. */
+const USUAL_COST_SHARE = 0.8;
+
 /**
- * Pure: Σ qty × unit cost over lines, each costed at its own issueDate.
- * Ad-hoc lines (productId = null) contribute $0. Caller wraps in roundMoney.
+ * W-1999: what one sold line cost, at the cost in force on its sale day (`soldLineCost`); with no cost from that day, at
+ * today's. Both profit reports and `returnedCost` price a line here. A bare line of a product nobody answered for may be
+ * loose pieces sold before its pack was set, so it stays at its qty: nothing on record says it was boxes.
  */
-export function estimateCogs(
-  lines: Pick<InvoicedSaleLine, "productId" | "qty" | "issueDate" | "isTobacco">[],
+export function lineCost(
+  line: { productId: string; issueDate: Date; sold: SoldUnits },
   index: CostIndex,
   facts: Map<string, ProductCostFacts>,
+  intros: Map<string, PackIntroRow[]>,
+): number {
+  const { productId, issueDate, sold } = line;
+  const row = costRowAt(index, productId, issueDate);
+  const unit = resolveUnitCost(index, productId, issueDate, facts.get(productId));
+  const costSince = (since: Date) => {
+    const answers = answersForCost(sold, intros.get(productId) ?? [], since);
+    const pieces = salePieces(sold, answers, answers.length > 0 ? undefined : null);
+    return row ? soldLineCost(pieces, row, costAnswersIn(answers)) : pieces * unit;
+  };
+  const cost = costSince(sold.createdAt);
+  const sale = Number(sold.subtotal);
+  if (sold.boxes == null && sold.pieces == null && !sold.unitLabel?.trim()) {
+    // Nothing on a bare line says what its stored cost counts: of the two readings, the one nearer to a usual cost.
+    const asStored = Number(sold.qty) * unit;
+    const off = (c: number) => Math.abs(c - USUAL_COST_SHARE * sale);
+    return off(cost) < off(asStored) ? cost : asStored;
+  }
+  // Any other line at over twice what it sold for got its pack in a later edit: the answers up to that edit count too.
+  const later = costSince(sold.updatedAt);
+  return cost > 2 * sale && later <= sale && 2 * later > sale ? later : cost;
+}
+
+/**
+ * Pure: Σ `lineCost` over lines, each costed at its own issueDate. `intros` are the products' pack answers
+ * (`packIntrosByProduct`). Ad-hoc lines (productId = null) contribute $0. Caller wraps in roundMoney.
+ */
+export function estimateCogs(
+  lines: Pick<InvoicedSaleLine, "productId" | "sold" | "issueDate" | "isTobacco">[],
+  index: CostIndex,
+  facts: Map<string, ProductCostFacts>,
+  intros: Map<string, PackIntroRow[]>,
   opts?: { excludeTobacco?: boolean },
 ): number {
   let total = 0;
   for (const line of lines) {
-    if (!line.productId) continue;
+    const { productId, issueDate, sold } = line;
+    if (!productId) continue;
     if (opts?.excludeTobacco && line.isTobacco) continue;
-    total +=
-      line.qty * resolveUnitCost(index, line.productId, line.issueDate, facts.get(line.productId));
+    total += lineCost({ productId, issueDate, sold }, index, facts, intros);
   }
   return total;
 }
@@ -924,7 +1014,7 @@ export async function fetchCostIndex(
       avgCostAfter: { not: null },
       effectiveAt: { lte: until },
     },
-    select: { productId: true, effectiveAt: true, avgCostAfter: true },
+    select: COST_ROW_SELECT,
     // Ties on effectiveAt keep insertion order (buildCostIndex's sort is stable).
     orderBy: [{ effectiveAt: "asc" }, { createdAt: "asc" }, { id: "asc" }],
   });
@@ -946,7 +1036,7 @@ export async function fetchCostIndexBetween(
   from: Date,
   until: Date,
 ): Promise<CostIndex> {
-  const select = { productId: true, effectiveAt: true, avgCostAfter: true } as const;
+  const select = COST_ROW_SELECT;
   const [opening, span] = await Promise.all([
     db.stockMovement.findFirst({
       where: { productId, avgCostAfter: { not: null }, effectiveAt: { lt: from } },

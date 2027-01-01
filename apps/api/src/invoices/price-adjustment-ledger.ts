@@ -49,6 +49,7 @@ import { giveWay } from "../orders/line-discounts";
 import { AfterCommit } from "../common/after-commit";
 import { RECONCILE_PARTIALS } from "./invoice-partition";
 import type { InvoicesService } from "./invoices.service";
+import { repriced } from "../orders/priced-at";
 
 const logger = new Logger("PriceAdjustment");
 
@@ -283,7 +284,8 @@ export function buildPriceAdjustmentUpdates(args: {
     if (!moved && to[i] === held) continue;
     const newSubtotal = to[i];
     const discount = roundMoney(worth - newSubtotal);
-    const data: Record<string, any> = { unitPrice: newPrice, subtotal: newSubtotal };
+    const price = { unitPrice: newPrice, ...repriced(item, { unitPrice: newPrice }) };
+    const data: Record<string, any> = { ...price, subtotal: newSubtotal };
     if (moved) Object.assign(data, args.label?.(item, newPrice));
     if (discount !== Number(item.discount ?? 0)) data.discount = discount;
     // recorded from the move that can't take all of it, so it comes back with the price

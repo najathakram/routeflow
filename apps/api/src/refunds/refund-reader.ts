@@ -45,15 +45,23 @@ export async function paidRefundIdsOfAdvances(
   return (await paidRefundsOfAdvances(db, tenantId, advanceIds)).map((r) => r.id);
 }
 
+export interface PaidBackRefund {
+  id: string;
+  advancePaymentId: string;
+  amount: unknown;
+  tender: string | null;
+  refundedAt: Date;
+}
+
 /** The same rows with the advance each drew from and how much: the frozen-credit figure subtracts them (W-2034). */
 export async function paidRefundsOfAdvances(
   db: any,
   tenantId: string,
   advanceIds: ReadonlyArray<string>,
-): Promise<Array<{ id: string; advancePaymentId: string; amount: unknown }>> {
+): Promise<PaidBackRefund[]> {
   return db.customerRefund.findMany({
     where: { tenantId, advancePaymentId: { in: [...advanceIds] }, status: "PAID" },
-    select: { id: true, advancePaymentId: true, amount: true },
+    select: { id: true, advancePaymentId: true, amount: true, tender: true, refundedAt: true },
     orderBy: { id: "asc" },
   });
 }

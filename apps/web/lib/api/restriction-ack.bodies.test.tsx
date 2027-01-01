@@ -1,6 +1,7 @@
 import * as React from "react";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
+import { ToastProvider } from "@routeflow/ui/web";
 import { createTestQueryClient } from "@/test-utils/render";
 import {
   useCreateOrder,
@@ -41,7 +42,9 @@ const ack = {
   warningHash: "rw1:abc",
 };
 const wrapper = ({ children }: { children: React.ReactNode }) => (
-  <QueryClientProvider client={createTestQueryClient()}>{children}</QueryClientProvider>
+  <QueryClientProvider client={createTestQueryClient()}>
+    <ToastProvider>{children}</ToastProvider>
+  </QueryClientProvider>
 );
 
 beforeEach(() => {
@@ -165,7 +168,10 @@ describe("staff write hooks carry the ack as top-level body fields", () => {
     const { result } = renderHook(hook, { wrapper });
     act(() => result.current.mutate(vars.id));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
-    expect(post.mock.calls[0]).toEqual([url]);
+    // W-3715: a copy and a convert carry the one-time key; the body is still empty
+    const keyed = ["invoice duplicate", "estimate convert"].includes(_name);
+    const key = { headers: { "Idempotency-Key": expect.any(String) } };
+    expect(post.mock.calls[0]).toEqual(keyed ? [url, undefined, key] : [url]);
   });
 
   it("W-2594: recurring Run now posts the period seen, on the first press too", async () => {

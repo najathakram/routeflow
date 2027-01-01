@@ -77,6 +77,8 @@ export const HELD_LINE_SELECT = {
   deliveredQty: true,
   invoicedQty: true,
   unitPrice: true,
+  pricedAt: true, // W-3965
+  createdAt: true,
   subtotal: true, // SA-1097: the stored money that vouches for a split line's pack when the line can't say
   promoFreeUnits: true,
   overrideReason: true,

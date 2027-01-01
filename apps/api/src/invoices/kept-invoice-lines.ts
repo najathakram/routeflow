@@ -130,7 +130,8 @@ function same(x: unknown, y: unknown): boolean {
 }
 
 function sameLine(row: Record<string, any>, data: Record<string, any>): boolean {
-  return Object.entries(data).every(([k, v]) => k in row && same(row[k], v));
+  // W-3965: a time alone is no change; it goes along with a new price
+  return Object.entries(data).every(([k, v]) => k === "pricedAt" || (k in row && same(row[k], v)));
 }
 
 /**

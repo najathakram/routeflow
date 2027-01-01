@@ -15,6 +15,7 @@ import { assertSellableLines } from "../products/sellable-lines";
 import { EstimateStatus, PriceType } from "@prisma/client";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
 import { PrismaService } from "../prisma/prisma.service";
+import { repriced } from "../orders/priced-at";
 import {
   computeLineSubtotal,
   decideStaffOverride,
@@ -343,7 +344,11 @@ export class EstimatesService {
       }
       await tx.estimateItem.deleteMany({ where: { estimateId: id } });
       await tx.estimateItem.createMany({
-        data: priced.itemsData.map((it) => ({ ...it, estimateId: id })),
+        // W-3965: a line made again at its old price is as old as it was
+        data: priced.itemsData.map((it, i) => {
+          const was = held.items.find((h) => h.id === items[i].id);
+          return { ...it, estimateId: id, createdAt: repriced(was, it).pricedAt };
+        }),
       });
     });
     return this.findOne(id);
@@ -846,6 +851,7 @@ export class EstimatesService {
         resolved,
       });
       itemsData.forEach((it, idx) => {
+        Object.assign(it, { pricedAt: est.items[idx].createdAt }); // W-3965: the quote's price, not today's
         const pid = lines[idx].productId;
         it.msrp = pid ? (msrpMap.get(pid) ?? null) : null;
       });

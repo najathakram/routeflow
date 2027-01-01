@@ -695,6 +695,7 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     "orders/order-cancel-impact.ts#lockOrderAndInvoicesInTx": "Order > Invoice",
     "orders/order-cancel-impact.ts#lockOrderForCancel": "Order > Invoice",
     "orders/order-cancel-tx.ts#cancelOrderInTx": "Order > Invoice",
+    "orders/order-dates-edit.ts#changeOrderDates": "Order > Invoice", // W-3627: lockOrderRow first, then lockInvoiceRow(tx, id, null) by id
     "orders/order-merge-fold.ts#forceConsolidateCustomerImpl": "Order > Invoice", // SA-1162: moved out of orders.service.ts
     "orders/orders.service.ts#approveChangeRequestAtStop": "Order > Invoice",
     "orders/orders.service.ts#deleteOrder": "Order > Invoice",
@@ -755,11 +756,12 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     for (const why of Object.values(KNOWN_INVERSE)) expect(why).toMatch(/^W-\d+/);
   });
 
-  it("SA-898: restoreCreditFromPaymentInTx has exactly its 6 classified callers, each holding the Order first", () => {
+  it("SA-898: restoreCreditFromPaymentInTx has exactly its 7 classified callers, each holding the Order first", () => {
     const CS = "credit-notes/credit-notes.service.ts";
     // W-757 verified all six: each holds the payment's Order before the restore takes its Invoice, then the note.
     const callers = [
       "cancelStandaloneInTx", // InlineReturnsService.cancel: one sorted pass incl. the payment targets (W-757)
+      "giveAppliedBackInTx", // W-3415: an invoice with no order; its edit holds the invoice before the notes
       "pullBackOrderCreditPair", // syncOrderCreditSelections: the caller's lockOrderRow
       "releaseCreditsInTx", // order cancel (lockOrderAndInvoicesInTx), delete (lockDeleteLines), wallet release
       "settleOrderCreditsInTx", // lockOrderCreditSettle: the Order, its invoices, then the notes
@@ -768,7 +770,7 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     ].map((m) => `${CS}#${m}`);
     expect(callSites("restoreCreditFromPaymentInTx")).toEqual(callers);
     const src = strip(fs.readFileSync(path.join(SRC, CS), "utf8"));
-    expect(src.match(/\bthis\.restoreCreditFromPaymentInTx\(/g)).toHaveLength(6);
+    expect(src.match(/\bthis\.restoreCreditFromPaymentInTx\(/g)).toHaveLength(7);
   });
 });
 

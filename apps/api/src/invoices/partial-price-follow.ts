@@ -203,6 +203,7 @@ export async function planPartialPriceFollow(
           id,
           data: {
             unitPrice: f.unitPrice,
+            pricedAt: f.pricedAt,
             msrp: f.msrp,
             promoFreeUnits: f.promoFreeUnits,
             originalPrice: f.originalPrice,

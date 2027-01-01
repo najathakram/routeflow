@@ -19,6 +19,7 @@ import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { buildOrderStockWorld, type OrderStockWorld } from "../inventory/testing/order-stock-world";
 import { writeInvoicePayment } from "../invoices/invoice-payments";
 import { CustomersService } from "../customers/customers.service";
+import { NumberingService } from "../import/numbering.service";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -90,6 +91,8 @@ describeDb("W-1897: order delete vs a payment committed by a second client", () 
           prisma: w.prisma,
           gateway: { emitInvoiceUpdated: () => undefined } as any,
           commissionEngine: { syncInvoiceCommissionSafe: async () => undefined } as any,
+          numbering: new NumberingService(w.prisma),
+          creditNotes: (w.orders as any).creditNotes,
           svc: {
             requirePaymentTenant: () => ({ tenantId: w.tenantId, tenantShort: "W97" }),
           } as any,
