@@ -436,7 +436,9 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
     const discountOf = (worth: () => number) =>
       keepsDiscount ? roundMoney(Math.min(box, worth()) - (ctx.give?.[i] ?? 0)) : box;
     const typed = recorded && !keepsDiscount;
-    const lineDiscount = recorded ? box : null;
+    // a row that records none does from the save that can't take all of it: the box goes on showing it in full
+    const lineDiscountOf = (taken: unknown) =>
+      recorded || (keepsDiscount && Number(taken) < box) ? box : null;
     if (product && unitRes && isUnitAware(unitRes)) {
       // VU-4a (D3): the SAME builder create() uses for a unit line; a changed line writes its whole data.
       const category = product.trackedCategoryId
@@ -473,7 +475,7 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
           : (product.trackedSubcategoryId ?? null),
         categoryTaxAmount: levy.amount,
         ...levy.categoryTrio,
-        lineDiscount,
+        lineDiscount: lineDiscountOf(built.discount),
       };
       return { rowId: row?.id ?? null, untouched: false, typed, data };
     }
@@ -575,7 +577,7 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
         qty,
         unitPrice: item.unitPrice,
         discount,
-        lineDiscount,
+        lineDiscount: lineDiscountOf(discount),
         taxRate: item.taxRate ?? 0,
         subtotal: lineSub,
         boxes,
