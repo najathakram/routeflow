@@ -158,13 +158,16 @@ export function usePostBatch() {
       duplicates: number;
       /** CLEAN items that still held an unconfirmed product guess and went back to review. */
       backToReview: number;
+      /** Items that stay CLEAN with the reason on them. */
+      failed?: number;
       batchStatus: string;
     },
     Error,
     { id: string }
   >({
     mutationFn: ({ id }) => apiClient.post(`/import/batch/${id}/post`).then((r) => r.data),
-    onSuccess: (_d, { id }) => {
+    // Also after a refusal: its reason is on the row by then.
+    onSettled: (_d, _e, { id }) => {
       qc.invalidateQueries({ queryKey: [...KEY, id] });
       qc.invalidateQueries({ queryKey: ["vendor-bills"] });
     },
@@ -177,19 +180,25 @@ export function postBatchToast(r: {
   adopted: number;
   duplicates: number;
   backToReview: number;
+  failed?: number;
 }) {
+  const failed = r.failed ?? 0;
   // A retry that adopts an unfinished bill receives it, so stock moves there too.
   const parts = [
     r.posted > 0 || r.adopted > 0 ? "Stock and costs updated" : "",
     r.backToReview > 0 ? `${r.backToReview} sent back to review (product not confirmed)` : "",
     r.adopted > 0 ? `${r.adopted} linked to existing bills` : "",
     r.duplicates > 0 ? `${r.duplicates} held as duplicates` : "",
+    failed > 0
+      ? `${failed} couldn't be posted (the reason is on ${failed === 1 ? "its" : "each"} row)`
+      : "",
   ].filter(Boolean);
   return {
     title: r.posted > 0 ? `Posted ${r.posted} bill${r.posted === 1 ? "" : "s"}` : "No bills posted",
     description: parts.join(" \u00b7 "),
-    // Nothing went through and something was held back: not a success.
-    variant: (r.posted === 0 && r.adopted === 0 && r.backToReview > 0 ? "warning" : "success") as
-      "warning" | "success",
+    // A refused bill, or nothing went through and something was held back: not a success.
+    variant: (failed > 0 || (r.posted === 0 && r.adopted === 0 && r.backToReview > 0)
+      ? "warning"
+      : "success") as "warning" | "success",
   };
 }

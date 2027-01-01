@@ -16,7 +16,7 @@ import {
   type ImportFileStatus,
   type ImportQueueItem,
 } from "@/lib/api/batch-import";
-import { Cost, CostEye } from "@/components/cost/CostDisplay";
+import { Cost, CostEye, useCostDisplay } from "@/components/cost/CostDisplay";
 import { BatchItemReviewModal } from "@/components/BatchItemReviewModal";
 
 const STATUS_META: Record<
@@ -297,6 +297,7 @@ function QueueRow({
   onResolve: () => void;
   resolving: boolean;
 }) {
+  const { shown } = useCostDisplay();
   const meta = STATUS_META[item.status];
   const Icon = meta.icon;
   const readyToResolve =
@@ -329,6 +330,10 @@ function QueueRow({
             : ""}
           {(item.status === "FAILED" || item.status === "CLEAN") && item.errorMessage
             ? ` · ${item.errorMessage}`
+            : ""}
+          {/* The tax that was left out; its amount is a cost */}
+          {item.status === "POSTED" && item.errorMessage
+            ? ` · ${shown ? item.errorMessage : item.errorMessage.replace(/^Tax [\d.]+/, "Tax")}`
             : ""}
         </p>
       </div>

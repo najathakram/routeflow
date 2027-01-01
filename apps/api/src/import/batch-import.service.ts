@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
   Injectable,
   Logger,
   NotFoundException,
@@ -8,6 +9,7 @@ import {
 import { ImportFileStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import { PrismaService } from "../prisma/prisma.service";
+import { billLinesTotal } from "../vendor-bills/bill-lines-total";
 import { VendorBillsService } from "../vendor-bills/vendor-bills.service";
 import {
   DuplicateMatchService,
@@ -79,6 +81,16 @@ function canDismiss(invoiceNumber: string | null, bill: HeldBill | undefined): b
 export function packSizeOf(raw: unknown): { packSize?: number } {
   const n = Number(raw);
   return raw != null && Number.isInteger(n) && n > 1 ? { packSize: n } : {};
+}
+
+/**
+ * W-3478: the read tax that is owed on top of the lines, else 0. The printed total decides: the tax counts when it
+ * brings the bill nearer to that total. Without one, the printed subtotal must equal the lines.
+ */
+function taxOnTop(tax: number, lines: number, total: number, subtotal: number): number {
+  if (tax <= 0 || tax > (total || lines)) return 0;
+  const nearer = Math.abs(roundMoney(total - lines - tax)) < Math.abs(roundMoney(total - lines));
+  return (total ? nearer : subtotal === lines) ? tax : 0;
 }
 
 /** The date the scan read, or null when it read none or an unreadable one. */
@@ -507,8 +519,11 @@ export class BatchImportService {
    *
    * `posted` counts bills this run actually created; `adopted` counts items
    * resolved onto a bill that already existed, and `duplicates` counts items
-   * handed back for a human decision. The three are reported separately so the
+   * handed back for a human decision. They are reported separately so the
    * client never claims to have posted a bill it did not write.
+   *
+   * W-3478: a row that throws stays CLEAN with its reason, is counted in `failed`, and the others
+   * go on. When nothing else came of the run, its error is still the answer.
    */
   async postBatch(id: string, performedById?: string) {
     const tenantId = requireTenantContext(this.prisma);
@@ -521,8 +536,10 @@ export class BatchImportService {
     let adopted = 0;
     let duplicates = 0;
     let backToReview = 0;
+    let failed = 0;
+    let refusal: Error | undefined;
     const zone = await tenantTimeZone(this.prisma);
-    for (const item of clean) {
+    const postRow = async (item: (typeof clean)[number]) => {
       const payload = (item.extractedPayload ?? {}) as ExtractedInvoice;
       // W-2016: items made CLEAN before this rule (or by any path that skipped it) are re-checked here.
       if ((payload.items ?? []).some(lineNeedsReview)) {
@@ -532,7 +549,7 @@ export class BatchImportService {
           data: { status: "NEEDS_REVIEW" },
         });
         backToReview += count;
-        continue;
+        return;
       }
       // Map scan lines to the vendor-bill item shape: the scanner emits the
       // resolved product under `matchedProductId`, which create() expects as
@@ -556,6 +573,14 @@ export class BatchImportService {
       const notes = item.invoiceNumber
         ? formatSupplierInvoiceNote(item.invoiceNumber)
         : "Batch import";
+      const total = Number(item.total);
+      const readTax = roundMoney(Number(payload.tax));
+      const lines = billLinesTotal(billItems);
+      const tax = billItems.length
+        ? taxOnTop(readTax, lines, total, roundMoney(Number(payload.subtotal)))
+        : 0;
+      const owed = billItems.length ? roundMoney(lines + tax) : total;
+      const taxLeftOut = readTax > 0 && !tax && !(total && owed === total);
       let billId: string;
       let existing: DuplicateVendorBill | null = null;
       // W-3087: one bill per row. The row remembers its bill; the key covers two posts at once.
@@ -575,6 +600,7 @@ export class BatchImportService {
                   supplierId: item.supplierMatchId ?? undefined,
                   supplierInvoiceNumber: item.invoiceNumber ?? undefined,
                   totalOwed: item.total != null ? Number(item.total) : undefined,
+                  taxAmount: tax || undefined,
                   billDate,
                   items: billItems,
                   notes,
@@ -625,7 +651,7 @@ export class BatchImportService {
             },
           });
           duplicates += count;
-          continue;
+          return;
         }
         billId = existing.billId;
         this.logger.warn(
@@ -650,7 +676,8 @@ export class BatchImportService {
               where: { id: item.id },
               data: { errorMessage: BILL_GONE_MESSAGE },
             });
-            continue;
+            failed++;
+            return;
           }
           if (!isAlreadyReceived(err)) throw err;
         }
@@ -661,16 +688,40 @@ export class BatchImportService {
         data: {
           status: "POSTED",
           vendorBillId: billId,
-          errorMessage: null,
+          // A bill found by its number is another one: what tax it holds is not this row's to say.
+          errorMessage:
+            taxLeftOut && existing?.matchedBy !== "number"
+              ? `Tax ${roundMoney(readTax).toFixed(2)} was read but not added`
+              : null,
           ...(existing ? { duplicateOfInvoiceId: existing.billId } : {}),
         },
       });
       if (existing) adopted++;
       else posted++;
+    };
+    for (const item of clean) {
+      try {
+        await postRow(item);
+      } catch (err) {
+        refusal ??= err as Error;
+        this.logger.warn(`postBatch: queue item ${item.id} not posted: ${String(err)}`);
+        // Only while it waits: another post may have posted it. A fault that is no refusal can name tables: logged only.
+        const { count } = await this.prisma.forTenant().importQueueItem.updateMany({
+          where: { id: item.id, tenantId, status: "CLEAN" },
+          data: {
+            errorMessage:
+              err instanceof HttpException
+                ? err.message
+                : "This bill couldn't be posted. Post it again.",
+          },
+        });
+        failed += count;
+      }
     }
 
     const batch = await this.recomputeBatch(id);
-    return { posted, adopted, duplicates, backToReview, batchStatus: batch.status };
+    if (refusal && posted + adopted + duplicates + backToReview === 0) throw refusal;
+    return { posted, adopted, duplicates, backToReview, failed, batchStatus: batch.status };
   }
 
   // ── internals ──────────────────────────────────────────────────────────────

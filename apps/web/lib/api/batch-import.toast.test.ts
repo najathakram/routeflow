@@ -34,3 +34,22 @@ describe("postBatchToast stock line and style", () => {
     expect(postBatchToast({ ...base, posted: 1, backToReview: 2 }).variant).toBe("success");
   });
 });
+
+describe("postBatchToast: a bill that couldn't be posted (W-3478)", () => {
+  const base = { posted: 0, adopted: 0, duplicates: 0, backToReview: 0 };
+
+  it.each([
+    [
+      { posted: 2, failed: 1 },
+      "Posted 2 bills",
+      "Stock and costs updated \u00b7 1 couldn't be posted (the reason is on its row)",
+    ],
+    [
+      { duplicates: 1, failed: 2 },
+      "No bills posted",
+      "1 held as duplicates \u00b7 2 couldn't be posted (the reason is on each row)",
+    ],
+  ])("%j: says so, and not in green", (run, title, description) => {
+    expect(postBatchToast({ ...base, ...run })).toEqual({ title, description, variant: "warning" });
+  });
+});

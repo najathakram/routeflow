@@ -1,0 +1,379 @@
+/**
+ * W-3478 on a real Postgres: what a scanned bill owes when the scan read a tax, and one refused bill that doesn't stop
+ * the others. The real VendorBillsService, InventoryService and DuplicateMatchService post rows stored as the scan
+ * stores them; only the AI reader is left out.
+ */
+import { Test } from "@nestjs/testing";
+import { randomUUID } from "crypto";
+import { BatchImportService } from "./batch-import.service";
+import { DuplicateMatchService } from "./duplicate-match.service";
+import { ProductAliasService } from "./product-alias.service";
+import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { IdempotencyService } from "../common/idempotency.service";
+import { InventoryService } from "../inventory/inventory.service";
+import { PlatformConfigService } from "../platform-admin/platform-config.service";
+import { PrismaService } from "../prisma/prisma.service";
+import { StockAlertService } from "../stock-alerts/stock-alert.service";
+import { StorageService } from "../storage/storage.service";
+import { SystemConfigService } from "../system-config/system-config.service";
+import { TenantContextService } from "../tenant/tenant-context.service";
+import { lineFingerprint } from "../vendor-bills/invoice-scan.fingerprint";
+import { VendorBillsService } from "../vendor-bills/vendor-bills.service";
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
+
+type Read = {
+  /** [qty, price] of each line the scan read. */
+  lines: [number, number][];
+  tax?: number;
+  subtotal?: number;
+  total?: number;
+};
+
+const left = (amount: string) => `Tax ${amount} was read but not added`;
+
+/** `master` is what the same row owed before W-3478. */
+const TABLE: [string, Read, { master: number; owed: number; tax?: number; note?: string }][] = [
+  [
+    "tax on top of the lines",
+    { lines: [[10, 10]], tax: 8, total: 108 },
+    { master: 100, owed: 108, tax: 8 },
+  ],
+  [
+    "the lines already hold the tax",
+    { lines: [[10, 10.8]], tax: 8, total: 108 },
+    { master: 108, owed: 108 },
+  ],
+  [
+    "tax and freight on top",
+    { lines: [[10, 10]], tax: 8, total: 113 },
+    { master: 100, owed: 108, tax: 8 },
+  ],
+  [
+    "lines a few cents above the paper",
+    { lines: [[144, 0.7]], tax: 8, total: 108 },
+    { master: 100.8, owed: 108.8, tax: 8 },
+  ],
+  [
+    "no total, subtotal = lines",
+    { lines: [[10, 10]], tax: 8, subtotal: 100 },
+    { master: 100, owed: 108, tax: 8 },
+  ],
+  [
+    "no total, lines that hold the tax, subtotal below them",
+    { lines: [[10, 10.8]], tax: 8, subtotal: 100 },
+    { master: 108, owed: 108, note: left("8.00") },
+  ],
+  [
+    "no total, no subtotal",
+    { lines: [[10, 10]], tax: 8 },
+    { master: 100, owed: 100, note: left("8.00") },
+  ],
+  [
+    "misread tax 200, total 108",
+    { lines: [[10, 10]], tax: 200, total: 108 },
+    { master: 100, owed: 100, note: left("200.00") },
+  ],
+  [
+    "misread tax 200, no total, subtotal = lines",
+    { lines: [[10, 10]], tax: 200, subtotal: 100 },
+    { master: 100, owed: 100, note: left("200.00") },
+  ],
+  [
+    "a tax above the total",
+    { lines: [[1, 5]], tax: 60, total: 50 },
+    { master: 5, owed: 5, note: left("60.00") },
+  ],
+  [
+    "a discount of 10 the scan can't read",
+    { lines: [[10, 10]], tax: 7.2, total: 97.2 },
+    { master: 100, owed: 100, note: left("7.20") },
+  ],
+  [
+    "a tie: the tax read as double",
+    { lines: [[10, 10]], tax: 8, total: 104 },
+    { master: 100, owed: 100, note: left("8.00") },
+  ],
+  ["no lines", { lines: [], tax: 8, total: 108 }, { master: 108, owed: 108 }],
+  [
+    "no lines, no total",
+    { lines: [], tax: 8, subtotal: 100 },
+    { master: 0, owed: 0, note: left("8.00") },
+  ],
+  ["no tax read", { lines: [[10, 10]], total: 108 }, { master: 100, owed: 100 }],
+];
+
+describeDb("W-3478 scanned bills: the tax, and one refused bill", () => {
+  let prisma: PrismaService;
+  let tenantCtx: TenantContextService;
+  let bills: VendorBillsService;
+  let batches: BatchImportService;
+  const tenantIds: string[] = [];
+  let n = 0;
+
+  beforeAll(async () => {
+    requireLocalDatabaseUrl();
+    tenantCtx = new TenantContextService();
+    prisma = new PrismaService(tenantCtx);
+    await prisma.$connect();
+    const module = await Test.createTestingModule({
+      providers: [
+        VendorBillsService,
+        InventoryService,
+        DuplicateMatchService,
+        BatchImportService,
+        IdempotencyService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: TenantContextService, useValue: tenantCtx },
+        {
+          provide: StockAlertService,
+          useValue: { fireForProducts: jest.fn().mockResolvedValue(undefined) },
+        },
+        { provide: PlatformConfigService, useValue: {} },
+        {
+          provide: SystemConfigService,
+          useValue: {
+            get: jest.fn().mockResolvedValue(null),
+            getAll: jest.fn().mockResolvedValue({}),
+          },
+        },
+        { provide: StorageService, useValue: {} },
+        { provide: ProductAliasService, useValue: {} },
+      ],
+    }).compile();
+    bills = module.get(VendorBillsService);
+    batches = module.get(BatchImportService);
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  afterAll(async () => {
+    for (const tenantId of tenantIds) {
+      const where = { where: { tenantId } };
+      await prisma.importQueueItem.deleteMany(where);
+      await prisma.importBatch.deleteMany(where);
+      await prisma.invoiceScan.deleteMany(where);
+      await prisma.vendorBillItem.deleteMany({ where: { vendorBill: { tenantId } } });
+      await prisma.vendorBill.deleteMany(where);
+      await prisma.stockLot.deleteMany(where);
+      await prisma.stockMovement.deleteMany(where);
+      await prisma.tobaccoReport.deleteMany(where);
+      await prisma.product.deleteMany(where);
+      await prisma.supplier.deleteMany(where);
+      await prisma.tenant.delete({ where: { id: tenantId } }).catch(() => undefined);
+    }
+    await prisma?.$disconnect();
+  });
+
+  async function world() {
+    const slug = assertTestTenant(
+      `qa-w3478-${randomUUID().slice(0, 8)}`,
+      "batch-bill-tax.w3478.db.spec.ts",
+    );
+    const { id: tenantId } = await prisma.tenant.create({ data: { slug, name: slug } });
+    tenantIds.push(tenantId);
+    const supplier = await prisma.supplier.create({ data: { tenantId, name: "Acme Foods" } });
+    const product = (name: string, isTobacco = false) =>
+      prisma.product.create({
+        data: { tenantId, name, unit: "ea", pricePerUnit: 40, isTobacco, costingMethod: "AVCO" },
+      });
+    const goods = await product("Acme Cola");
+    const batch = await prisma.importBatch.create({ data: { tenantId, kind: "BATCH_BILLS" } });
+    const run = <T>(fn: () => Promise<T>) => tenantCtx.run(tenantId, fn);
+    return {
+      tenantId,
+      supplierId: supplier.id,
+      goods,
+      product,
+      /** A Clean row, as the scan stores it. */
+      row: (read: Read, extra: { productId?: string; supplierId?: null; date?: string } = {}) => {
+        const { lines, total, ...printed } = read;
+        const items = lines.map(([qty, unitCost]) => ({
+          extractedName: "Acme Cola",
+          matchedProductId: extra.productId ?? goods.id,
+          confidence: "high",
+          qty,
+          unitCost,
+        }));
+        return prisma.importQueueItem.create({
+          data: {
+            tenantId,
+            batchId: batch.id,
+            status: "CLEAN",
+            supplierMatchId: extra.supplierId === null ? null : supplier.id,
+            invoiceNumber: `A-${++n}`,
+            total: total ?? 0,
+            extractedPayload: {
+              ...printed,
+              total: total ?? null,
+              invoiceDate: extra.date ?? "2026-03-10",
+              items,
+            },
+          },
+        });
+      },
+      post: () => run(() => batches.postBatch(batch.id)),
+      run,
+      rows: () =>
+        prisma.importQueueItem.findMany({
+          where: { tenantId },
+          orderBy: { invoiceNumber: "asc" },
+        }),
+      bills: () => prisma.vendorBill.findMany({ where: { tenantId } }),
+      lots: () => prisma.stockLot.findMany({ where: { tenantId } }),
+    };
+  }
+  const hundred: Read = { lines: [[10, 10]], total: 100 };
+
+  it.each(TABLE)("%s", async (_name, read, want) => {
+    const w = await world();
+    await w.row(read);
+    await w.post();
+    const [bill] = await w.bills();
+    const [row] = await w.rows();
+    expect({
+      owed: Number(bill.totalOwed),
+      tax: bill.taxAmount && Number(bill.taxAmount),
+      status: row.status,
+      note: row.errorMessage,
+    }).toEqual({
+      owed: want.owed,
+      tax: want.tax ?? null,
+      status: "POSTED",
+      note: want.note ?? null,
+    });
+    // The tax is owed, never part of what the goods cost.
+    expect((await w.lots()).map((l) => Number(l.unitCost))).toEqual(
+      read.lines.map(([, price]) => price),
+    );
+    // Never further from the printed total than master.
+    if (read.total)
+      expect(Math.abs(read.total - want.owed)).toBeLessThanOrEqual(
+        Math.abs(read.total - want.master),
+      );
+  });
+
+  it.each(["when it is made", "when its goods come in"])(
+    "the middle bill is refused %s: the others post, it keeps its reason, and posts later",
+    async (when) => {
+      const w = await world();
+      const late = when !== "when it is made";
+      const cigars = await w.product("Acme Cigars", true);
+      // This month's tobacco report is filed already, so these goods can't come in now.
+      const now = new Date();
+      const report = await prisma.tobaccoReport.create({
+        data: {
+          tenantId: w.tenantId,
+          ...{ periodYear: now.getUTCFullYear(), periodMonth: now.getUTCMonth() + 1, rows: [] },
+          periodStart: new Date(Number(now) - 40 * 86_400_000),
+          periodEnd: new Date(Number(now) + 40 * 86_400_000),
+        },
+      });
+      await w.row(hundred);
+      const refused = await w.row(
+        hundred,
+        late
+          ? { productId: cigars.id, date: now.toISOString().slice(0, 10) }
+          : { productId: randomUUID() },
+      );
+      await w.row(hundred);
+
+      // Pressed twice at once.
+      const [first] = await Promise.all([w.post(), w.post()]);
+      expect(first).toHaveProperty("failed");
+      const find = () => prisma.importQueueItem.findUniqueOrThrow({ where: { id: refused.id } });
+      const kept = await find();
+      expect(kept.status).toBe("CLEAN");
+      expect(kept.errorMessage).toMatch(late ? /filed/i : /^Product not found$/);
+      expect((await w.rows()).filter((r) => r.status === "POSTED")).toHaveLength(2);
+      expect(await w.bills()).toHaveLength(late ? 3 : 2);
+      expect(await w.lots()).toHaveLength(2);
+
+      if (late) await prisma.tobaccoReport.delete({ where: { id: report.id } });
+      else
+        await prisma.importQueueItem.update({
+          where: { id: refused.id },
+          data: {
+            extractedPayload: {
+              ...(kept.extractedPayload as object),
+              items: [{ matchedProductId: w.goods.id, confidence: "high", qty: 10, unitCost: 10 }],
+            },
+          },
+        });
+      await Promise.all([w.post(), w.post()]);
+      await w.post();
+      const done = await find();
+      expect(done).toMatchObject({ status: "POSTED", errorMessage: null });
+      if (late) expect(done.vendorBillId).toBe(kept.vendorBillId);
+      expect(await w.bills()).toHaveLength(3);
+      expect(await w.lots()).toHaveLength(3);
+    },
+    30_000,
+  );
+
+  it("counts: two posted, one not; a fault that is no refusal is not shown in its own words", async () => {
+    const w = await world();
+    for (let i = 0; i < 3; i++) await w.row(hundred);
+    const real = bills.receive.bind(bills);
+    let calls = 0;
+    jest.spyOn(bills, "receive").mockImplementation(async (...args: any[]) => {
+      if (++calls === 2) throw new Error('column "secret" does not exist');
+      return (real as any)(...args);
+    });
+    await expect(w.post()).resolves.toMatchObject({ posted: 2, adopted: 0, failed: 1 });
+    const kept = (await w.rows()).filter((r) => r.status === "CLEAN");
+    expect(kept.map((r) => r.errorMessage)).toEqual([
+      "This bill couldn't be posted. Post it again.",
+    ]);
+  });
+
+  it("every bill refused: the answer is the refusal, as on master, and each row has its reason", async () => {
+    const w = await world();
+    for (let i = 0; i < 2; i++) await w.row(hundred, { productId: randomUUID() });
+    await expect(w.post()).rejects.toThrow("Product not found");
+    expect((await w.rows()).map((r) => [r.status, r.errorMessage])).toEqual([
+      ["CLEAN", "Product not found"],
+      ["CLEAN", "Product not found"],
+    ]);
+  });
+
+  it("the same invoice posted before its tax was added is linked, not made twice", async () => {
+    const w = await world();
+    const taxed: Read = { lines: [[10, 10]], tax: 8, total: 108 };
+    const row = await w.row(taxed, { supplierId: null });
+    await w.run(() =>
+      bills.create({
+        requireSupplier: false,
+        supplierInvoiceNumber: row.invoiceNumber,
+        billDate: new Date("2026-03-10"),
+        items: [{ name: "Acme Cola", productId: w.goods.id, qty: 10, unitCost: 10 }],
+      }),
+    );
+    await expect(w.post()).resolves.toMatchObject({ posted: 0, adopted: 1 });
+    expect((await w.bills()).map((b) => Number(b.totalOwed))).toEqual([100]);
+  });
+
+  it("a repeat order with the same lines and tax posts without a question, as on master", async () => {
+    const w = await world();
+    const first = await w.run(() =>
+      bills.create({
+        ...{ supplierId: w.supplierId, billDate: new Date("2026-03-03"), taxAmount: 8 },
+        items: [{ name: "Acme Cola", productId: w.goods.id, qty: 10, unitCost: 10 }],
+      }),
+    );
+    await prisma.invoiceScan.create({
+      data: {
+        tenantId: w.tenantId,
+        supplierId: w.supplierId,
+        vendorBillId: (first as { id: string }).id,
+        fileHash: randomUUID(),
+        extractedPayload: {},
+        status: "POSTED",
+        lineFingerprint: lineFingerprint([{ qty: 10, unitCost: 10 }], 108),
+      },
+    });
+    await w.row({ lines: [[10, 10]], tax: 8, total: 108 });
+    await expect(w.post()).resolves.toMatchObject({ posted: 1, duplicates: 0 });
+  });
+});
