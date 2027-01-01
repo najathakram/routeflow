@@ -3,6 +3,7 @@
  * the others. The real VendorBillsService, InventoryService and DuplicateMatchService post rows stored as the scan
  * stores them; only the AI reader is left out.
  */
+import { ConflictException } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { randomUUID } from "crypto";
 import { BatchImportService } from "./batch-import.service";
@@ -243,6 +244,10 @@ describeDb("W-3478 scanned bills: the tax, and one refused bill", () => {
         });
       },
       post: () => run(() => batches.postBatch(batch.id)),
+      scan: () =>
+        run(() =>
+          batches.scanAndRecord(batch.id, [{ buffer: Buffer.from(""), mimeType: "image/jpeg" }]),
+        ),
       run,
       rows: () =>
         prisma.importQueueItem.findMany({
@@ -371,9 +376,87 @@ describeDb("W-3478 scanned bills: the tax, and one refused bill", () => {
     ]);
   });
 
+  const taxed: Read = { lines: [[10, 10]], tax: 8, total: 108 };
+  const OWN: [string, Read, number | null, string | null][] = [
+    ["made without the tax", taxed, null, left("8.00")],
+    [
+      "made without the tax, no total printed",
+      { lines: [[10, 10]], tax: 8, subtotal: 100 },
+      null,
+      left("8.00"),
+    ],
+    ["made with the tax", taxed, 8, null],
+    ["its lines hold the tax", { lines: [[10, 10.8]], tax: 8, total: 108 }, null, null],
+  ];
+  describe.each([
+    ["the row knows its bill", true],
+    ["only the key of its post knows its bill", false],
+  ])("a row whose own bill is there already, its goods not in; %s", (_way, linked) => {
+    it.each(OWN)("%s", async (_name, read, taxAmount, note) => {
+      const w = await world();
+      const row = await w.row(read);
+      const [[qty, unitCost]] = read.lines;
+      const bill = (await w.run(() =>
+        bills.create(
+          {
+            ...{ requireSupplier: false, supplierId: w.supplierId },
+            supplierInvoiceNumber: row.invoiceNumber,
+            billDate: new Date("2026-03-10"),
+            ...(taxAmount ? { taxAmount } : {}),
+            items: [{ name: "Acme Cola", productId: w.goods.id, qty, unitCost }],
+          },
+          undefined,
+          `batch-item:${row.id}:`,
+        ),
+      )) as { id: string; totalOwed: unknown };
+      if (linked)
+        await prisma.importQueueItem.update({
+          where: { id: row.id },
+          data: { vendorBillId: bill.id },
+        });
+      await expect(w.post()).resolves.toMatchObject({ posted: 0, adopted: 1, failed: 0 });
+      expect(await w.rows()).toMatchObject([
+        { status: "POSTED", vendorBillId: bill.id, errorMessage: note },
+      ]);
+      // No amount changes, and the goods come in once.
+      expect((await w.bills()).map((b) => Number(b.totalOwed))).toEqual([Number(bill.totalOwed)]);
+      expect(await w.lots()).toHaveLength(1);
+    });
+  });
+
+  it("a bill made here with its tax and refused at receiving posts later without the sentence", async () => {
+    const w = await world();
+    await w.row(taxed);
+    jest.spyOn(bills, "receive").mockRejectedValueOnce(new ConflictException("The month is filed"));
+    await expect(w.post()).rejects.toThrow("The month is filed");
+    expect(await w.rows()).toMatchObject([{ status: "CLEAN", errorMessage: "The month is filed" }]);
+    await w.post();
+    expect(await w.rows()).toMatchObject([{ status: "POSTED", errorMessage: null }]);
+    expect((await w.bills()).map((b) => Number(b.totalOwed))).toEqual([108]);
+  });
+
+  it("the same paper scanned again, no number: one question, one press, a second bill of 108", async () => {
+    const w = await world();
+    jest.spyOn(bills, "scanInvoice").mockResolvedValue({
+      ...{ supplier: "Acme Foods", invoiceDate: "2026-03-10", tax: 8, total: 108 },
+      items: [
+        {
+          ...{ extractedName: "Acme Cola", matchedProductId: w.goods.id },
+          ...{ confidence: "high", qty: 10, unitCost: 10 },
+        },
+      ],
+    } as never);
+    expect(await w.scan()).toMatchObject({ status: "CLEAN" });
+    await expect(w.post()).resolves.toMatchObject({ posted: 1 });
+    const again = await w.scan();
+    expect(again.status).toBe("DUPLICATE");
+    await w.run(() => batches.resolveItem(again.id));
+    await expect(w.post()).resolves.toMatchObject({ posted: 1, duplicates: 0, failed: 0 });
+    expect((await w.bills()).map((b) => Number(b.totalOwed))).toEqual([108, 108]);
+  });
+
   it("the same invoice posted before its tax was added is linked, not made twice", async () => {
     const w = await world();
-    const taxed: Read = { lines: [[10, 10]], tax: 8, total: 108 };
     const row = await w.row(taxed, { supplierId: null });
     await w.run(() =>
       bills.create({

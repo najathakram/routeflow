@@ -588,8 +588,6 @@ export class BatchImportService {
       const tax = billItems.length
         ? taxOnTop(readTax, lines, total, roundMoney(Number(payload.subtotal)), billItems.length)
         : 0;
-      const owed = billItems.length ? roundMoney(lines + tax) : total;
-      const taxLeftOut = readTax > 0 && !tax && !(total && owed === total);
       let billId: string;
       let existing: DuplicateVendorBill | null = null;
       // W-3087: one bill per row. The row remembers its bill; the key covers two posts at once.
@@ -692,16 +690,25 @@ export class BatchImportService {
         }
       }
 
+      // W-3478: the row's own bill decides, for an earlier post may have made it without the tax. A bill
+      // found by its number is another one: what tax it holds is not this row's to say.
+      const made =
+        readTax > 0 && existing?.matchedBy !== "number"
+          ? await this.prisma.forTenant().vendorBill.findFirst({
+              where: { id: billId },
+              select: { taxAmount: true, totalOwed: true },
+            })
+          : null;
+      const taxLeftOut =
+        made && !Number(made.taxAmount) && !(total && Number(made.totalOwed) === total);
       await this.prisma.forTenant().importQueueItem.update({
         where: { id: item.id },
         data: {
           status: "POSTED",
           vendorBillId: billId,
-          // A bill found by its number is another one: what tax it holds is not this row's to say.
-          errorMessage:
-            taxLeftOut && existing?.matchedBy !== "number"
-              ? `Tax ${roundMoney(readTax).toFixed(2)} was read but not added`
-              : null,
+          errorMessage: taxLeftOut
+            ? `Tax ${roundMoney(readTax).toFixed(2)} was read but not added`
+            : null,
           ...(existing ? { duplicateOfInvoiceId: existing.billId } : {}),
         },
       });
