@@ -23,6 +23,8 @@ export interface ReceiveLine {
 export interface ReceiveEntry {
   arriving: number;
   damaged: number;
+  /** The line's received figure when this count was started: the order may be read again before Confirm. */
+  seen?: number;
 }
 
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -96,7 +98,9 @@ export function buildReceiveBody(
       receivedQty: entries[i].arriving,
       ...(entries[i].damaged > 0 ? { damagedQty: entries[i].damaged } : {}),
       // W-3632: more than ordered is booked only while this is still what the order says
-      ...(lineStatus(l, entries[i]).more ? { receivedBefore: Number(l.qtyReceived ?? 0) } : {}),
+      ...(lineStatus(l, entries[i]).more
+        ? { receivedBefore: entries[i].seen ?? Number(l.qtyReceived ?? 0) }
+        : {}),
     })),
     ...(notes ? { notes } : {}),
     ...(vendorReference ? { vendorReference } : {}),

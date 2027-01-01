@@ -26,8 +26,10 @@ jest.mock("@/components/record-kit/record-leave-guard", () => ({
 let getFailed = false;
 const refetch = jest.fn();
 const post = jest.fn();
+const get = jest.fn();
+let realRead = false; // true: the order comes through the real query, so an added cost or a reconnect re-reads it
 jest.mock("@/lib/api-client", () => ({
-  apiClient: { post: (...a: unknown[]) => post(...a), get: jest.fn() },
+  apiClient: { post: (...a: unknown[]) => post(...a), get: (...a: unknown[]) => get(...a) },
 }));
 
 let po: any = {
@@ -49,7 +51,10 @@ let po: any = {
 };
 jest.mock("@/lib/api/inventory", () => ({
   ...jest.requireActual("@/lib/api/inventory"),
-  usePurchaseOrder: () => ({ data: po, isLoading: false, isError: getFailed, refetch }),
+  usePurchaseOrder: (id: string) =>
+    realRead
+      ? jest.requireActual("@/lib/api/inventory").usePurchaseOrder(id)
+      : { data: po, isLoading: false, isError: getFailed, refetch },
 }));
 jest.mock("@/lib/api/products", () => ({
   useProductsByIds: () => ({ data: [{ id: "p1", name: "Widget", sku: "W-1" }] }),
@@ -101,6 +106,7 @@ beforeEach(() => {
   refetch.mockReset();
   po = plainPo;
   getFailed = false;
+  realRead = false;
   refetch.mockImplementation(async () => ({ data: po }));
 });
 
@@ -816,6 +822,151 @@ describe("ReceivePurchaseOrder", () => {
       await said();
       expect(toast.mock.calls[0][0].title).toMatch(/refreshed/i);
       expect(val("Arriving Widget")).toBe("12");
+    });
+  });
+
+  describe("W-3632: the page reads the order again between the count and Confirm", () => {
+    let stock = 0;
+    /** The server's rule: more than is still to come goes in only on the received figure it has now. */
+    const receiveAtServer = (items: any[]) => {
+      const over = (i: any, n: number) =>
+        i.receivedQty > Math.max(0, 10 - Number(po.items[n].qtyReceived)) &&
+        i.receivedBefore !== Number(po.items[n].qtyReceived);
+      if (items.some(over)) throw { response: { status: 400, data: { message: "only 0" } } };
+      const now = (i: any, n: number) => Number(po.items[n].qtyReceived) + i.receivedQty;
+      stock += items.reduce((t, i) => t + i.receivedQty, 0);
+      po = {
+        ...po,
+        items: po.items.map((i: any, n: number) => ({ ...i, qtyReceived: `${now(items[n], n)}` })),
+      };
+    };
+    const colleague = (qty: number) => receiveAtServer([{ receivedQty: qty, receivedBefore: 0 }]);
+    const val = (name: string) => (screen.getByLabelText(name) as HTMLInputElement).value;
+    const type = (name: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(name), { target: { value } });
+    const press = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
+      await waitFor(() => expect(toast).toHaveBeenCalled());
+    };
+    const receipts = () => post.mock.calls.filter(([url]) => !/charges/.test(url));
+    const open = async (pack?: number) => {
+      const item = { ...plainPo.items[0], packSize: pack ?? null };
+      po = { ...plainPo, status: "PARTIAL", items: [item] };
+      show();
+      await screen.findByText("Receive PO-0007");
+    };
+    const addCost = async () => {
+      const reads = get.mock.calls.length;
+      fireEvent.click(screen.getByRole("button", { name: "Add cost" }));
+      type("Cost label", "Freight");
+      type("Cost amount", "5");
+      fireEvent.click(screen.getByRole("button", { name: /^Add/ }));
+      await waitFor(() => expect(get.mock.calls.length).toBeGreaterThan(reads));
+      await waitFor(() => expect(screen.queryByLabelText("Cost amount")).toBeNull());
+      toast.mockClear();
+    };
+    const reconnect = async () => {
+      const reads = get.mock.calls.length;
+      act(() => onlineManager.setOnline(false));
+      act(() => onlineManager.setOnline(true));
+      await waitFor(() => expect(get.mock.calls.length).toBeGreaterThan(reads));
+    };
+    const left = (text: RegExp) => screen.findByText(text);
+
+    beforeEach(() => {
+      realRead = true;
+      stock = 0;
+      get.mockReset();
+      get.mockImplementation(async () => ({ data: po }));
+      post.mockImplementation(async (url: string, body: any) => {
+        if (!/charges/.test(url)) receiveAtServer(body.items);
+        return { data: {} };
+      });
+    });
+    afterEach(() => act(() => onlineManager.setOnline(true)));
+
+    it.each([
+      ["an extra cost is added", addCost],
+      ["the connection comes back", reconnect],
+    ])("12 typed, a colleague confirms 12, %s: Confirm books nothing", async (_n, reRead) => {
+      await open();
+      type("Arriving Widget", "12");
+      colleague(12);
+      await reRead();
+      await left(/, 0 left/);
+      await press();
+      expect(stock).toBe(12);
+      expect(val("Arriving Widget")).toBe("0");
+      expect(toast.mock.calls[0][0].title).toMatch(/received .*just now/i);
+    });
+
+    it("only damaged typed before the order is read again: the count beside it is as old", async () => {
+      await open();
+      type("Damaged Widget", "1");
+      colleague(10);
+      await reconnect();
+      await left(/, 0 left/);
+      await press();
+      expect(stock).toBe(10);
+    });
+
+    it("scans before and after it make one count, which is as old as its first scan", async () => {
+      await open();
+      fireEvent.click(screen.getByText("scan on order x3"));
+      colleague(10);
+      await reconnect();
+      await left(/, 0 left/);
+      fireEvent.click(screen.getByText("scan on order"));
+      await press();
+      expect(stock).toBe(10);
+      expect(val("Arriving Widget")).toBe("0");
+    });
+
+    it("boxes typed before it stay old when only the pieces change", async () => {
+      await open(2);
+      type("Arriving boxes Widget", "6");
+      colleague(12);
+      await reconnect();
+      await left(/, 0 .*left/);
+      type("Arriving pieces Widget", "1");
+      await press();
+      expect(stock).toBe(12);
+    });
+
+    it.each([
+      ["a piece line", undefined, "Arriving Widget", "2"],
+      ["a box line", 2, "Arriving boxes Widget", "1"],
+    ])("%s: a count typed after it goes in with one press", async (_n, pack, field, value) => {
+      await open(pack);
+      type(field, "6");
+      colleague(12);
+      await reconnect();
+      await left(/, 0 .*left/);
+      type(field, value);
+      await press();
+      expect(receipts()).toHaveLength(1);
+      expect(stock).toBe(14);
+    });
+
+    it("a lost answer never reads the colleague's receipt as this one", async () => {
+      await open();
+      type("Arriving Widget", "12");
+      colleague(12);
+      await reconnect();
+      await left(/, 0 left/);
+      post.mockRejectedValueOnce(new Error("timeout"));
+      fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled());
+      expect(replace).not.toHaveBeenCalled();
+    });
+
+    it("nobody else received: an extra cost, then Confirm, goes in with one press", async () => {
+      await open();
+      type("Arriving Widget", "12");
+      await addCost();
+      await press();
+      expect(receipts()).toHaveLength(1);
+      expect(stock).toBe(12);
     });
   });
 

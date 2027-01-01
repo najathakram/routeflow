@@ -108,11 +108,15 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
     entriesRef.current[l.id] ?? {
       arriving: scanModeRef.current ? 0 : outstandingOf(l),
       damaged: 0,
+      seen: Number(l.qtyReceived ?? 0),
     };
   const [scanMode, setScanMode] = React.useState(false);
-  const set = (l: ReceiveLine, patch: Partial<ReceiveEntry>) => {
+  // W-3632: a whole new count is as new as the order on screen; one that builds on an older count stays as old as that.
+  const set = (l: ReceiveLine, patch: Partial<ReceiveEntry>, buildsOn = 0) => {
     if (patch.arriving !== undefined) arrivingSet.current.add(l.id);
-    const next = { ...entriesRef.current, [l.id]: { ...entryOf(l), ...patch } };
+    const seen =
+      patch.arriving === undefined || buildsOn > 0 ? entryOf(l).seen : Number(l.qtyReceived ?? 0);
+    const next = { ...entriesRef.current, [l.id]: { ...entryOf(l), ...patch, seen } };
     entriesRef.current = next;
     setEntries(next);
   };
@@ -202,7 +206,8 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
     entriesRef.current = next;
     scanModeRef.current = true;
     setScanMode(true);
-    set(l, { arriving: touched ? entryOf(l).arriving + step : step });
+    const counted = touched ? entryOf(l).arriving : 0;
+    set(l, { arriving: counted + step }, counted);
     return { created: false };
   };
 
@@ -259,7 +264,10 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
             frozenRef.current = null;
             setUnsure(false);
             setChecking(true);
-            const moved = await receivedSince(sent.before);
+            // The page may have read the order again before Confirm: then a count is older than what it showed.
+            const moved =
+              (await receivedSince(sent.before)) ||
+              sent.body.items.some((i) => (i.receivedBefore ?? Infinity) < sent.before.get(i.id)!);
             setChecking(false);
             if (moved) {
               // W-3632: this delivery may be the one just received, so what was counted for it never goes in twice.
@@ -373,10 +381,14 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
             const en = list[i];
             const boxed = l.unitsPerBox > 1;
             const split = normalizeBoxesPieces({ qty: en.arriving, unitsPerBox: l.unitsPerBox });
-            const setSplit = (boxes: number, pieces: number) =>
-              set(l, {
-                arriving: normalizeBoxesPieces({ boxes, pieces, unitsPerBox: l.unitsPerBox }).qty,
-              });
+            const setSplit = (boxes: number, pieces: number) => {
+              const arriving = normalizeBoxesPieces({
+                boxes,
+                pieces,
+                unitsPerBox: l.unitsPerBox,
+              }).qty;
+              set(l, { arriving }, boxes === (split.boxes ?? 0) ? boxes : pieces); // the part not typed now
+            };
             const num = (v: string) => Math.max(0, Number(v) || 0);
             return (
               <li key={l.id} className="rounded-lg border border-surface-border p-3">
