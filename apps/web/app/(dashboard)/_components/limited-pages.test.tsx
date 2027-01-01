@@ -79,7 +79,7 @@ const OPEN = new RegExp(
   `^/(users/me(/permissions|/preferences)?|app-links|tenants/(branding|me/addons|me/features)|settings(/invoice|/pricing-tier-labels)?` +
     `|tracked-categories|places/.*|invoices|invoices/sold|invoices/${U}|orders/stock-availability` +
     `|products|products/${U}|products/barcode/.*|products/categories|product-categories(/labels)?|products/${U}/units|product-units.*|units` +
-    `|customers|customers/tags|customers/${U}(/contacts|/prices|/price-layer)?|drafts(/.*)?)$`,
+    `|customers|customers/tags|customers/${U}(/contacts|/prices|/price-layer|/price-summary)?|drafts(/.*)?)$`,
 );
 const closedReads = () => [...new Set(mockAsked)].filter((u) => !OPEN.test(u));
 
@@ -945,6 +945,33 @@ describe("New invoice", () => {
       expect(closedReads()).toEqual([]);
     },
   );
+  const LAST = {
+    [PROD]: {
+      last3: [{ date: "2026-12-12", unitPrice: 18, unitLabel: "Each", unitsPerBox: null, salePack: 1 }],
+    },
+  }; // prettier-ignore
+  it.each([
+    ["the switch", I_PRICES, 18],
+    ["the switch and payments", { ...P, pricesOpen: true }, 18],
+    ["no switch", I, 50],
+  ])("the last price this customer paid (W-3924), %s", async (_, access, sold) => {
+    const may = sold === 18;
+    if (may) switchOn();
+    mockAnswers[`/customers/${CUST}/price-summary`] = LAST;
+    const body = await sell(async () => {
+      const text = await screen.findByText(/Last \$18\.00/);
+      expect(text).toHaveTextContent(/^Last \$18\.00 · Dec 12/);
+      expect(price()).toHaveValue("50.00"); // nothing is written by itself
+      await userEvent.click(text);
+      expect(price()).toHaveValue(`${sold}.00`);
+      expect(text.closest("button") !== null).toBe(may);
+      fireEvent.keyDown(price(), { key: "h", altKey: true });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.body.textContent).not.toMatch(/cost|margin|profit/i);
+    }, access);
+    expect(body.items[0].unitPrice).toBe(sold);
+    expect(closedReads()).toEqual([]);
+  });
   it.each([
     [I, true, "No price yet, so this line is free. Ask your admin to set one."],
     [I_PRICES, false, "This line is free."],
@@ -1075,6 +1102,25 @@ describe("Edit", () => {
     switchOn();
     expect(await save(I_PRICES, "50.00", "Unit price", "10")).toEqual([true, true, 10]);
     expect(await save(I_PRICES, "10.00", "Qty", "3")).toEqual([true, true, 10]);
+    expect(closedReads()).toEqual([]);
+  });
+  it.each([
+    [I, 50],
+    [I_PRICES, 18],
+  ])("the last price on his own draft (W-3924), %j: saves %d", async (access, saved) => {
+    if (access === I_PRICES) switchOn();
+    mockAnswers[`/invoices/${ID}`] = own;
+    mockAnswers[`/customers/${CUST}/price-summary`] = {
+      [PROD]: { last3: [{ date: "2026-12-12", unitPrice: 18, unitLabel: "ea", unitsPerBox: null, salePack: 1 }] },
+    }; // prettier-ignore
+    show(<EditInvoicePage />, access);
+    const text = await screen.findByText(/Last \$18\.00/);
+    await userEvent.click(text);
+    expect(document.body.textContent).not.toMatch(/cost|margin|floor/i);
+    fireEvent.change(screen.getByLabelText("Qty"), { target: { value: "3" } });
+    await userEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() => expect(mockSend).toHaveBeenCalled());
+    expect(mockSend.mock.calls[0][2].items[0].unitPrice).toBe(saved);
     expect(closedReads()).toEqual([]);
   });
   it("the switch (W-3599): an admin's fields but Change customer; an emptied note and a discount of 0 are sent", async () => {
