@@ -72,7 +72,12 @@ export default function BuyerForgotPasswordPage() {
           <p className="text-sm text-navy/70 mb-4">
             This also works if you signed up with Google and want to add a password.
           </p>
-          <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-4" noValidate>
+          <form
+            method="post"
+            onSubmit={handleSubmit(onSubmit)}
+            className="flex flex-col gap-4"
+            noValidate
+          >
             <Input
               label="Email"
               type="email"
