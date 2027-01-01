@@ -576,6 +576,7 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "OrdersController.batchShip": "ORDERS|DISPATCH",
   "OrdersController.bulkDelete": "ORDERS",
   "OrdersController.cancelImpact": "ORDERS",
+  "OrdersController.changeDates": "ORDERS",
   "OrdersController.changeStatus": "ORDERS|DISPATCH",
   "OrdersController.create": "ORDERS",
   "OrdersController.createChangeRequest": "ORDERS",

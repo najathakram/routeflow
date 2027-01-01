@@ -44,10 +44,11 @@ describe("OrdersService.create(): inline-return call order (#2094)", () => {
     expect(body.split("reserveReturnNo(").length - 1).toBe(1);
   });
 
-  it("the customer advisory lock is the FIRST statement of the order tx: before the order number, the stock rows and the order write", () => {
+  it("the customer advisory lock is the FIRST statement of the order tx: before the stock rows and the order write; the order number is taken before that tx", () => {
     const lock = at("lockInlineReturnCustomer(");
     expect(lock).toBeGreaterThan(at("for (let attempt"));
-    expect(lock).toBeLessThan(at("nextOrderNumberFor("));
+    expect(at("nextOrderNumberFor(")).toBeLessThan(lock);
+    expect(at("nextOrderNumberFor(")).toBeGreaterThan(at("for (let attempt"));
     expect(lock).toBeLessThan(at("decrementStockForSale("));
     expect(lock).toBeLessThan(at("tx.order.create("));
   });

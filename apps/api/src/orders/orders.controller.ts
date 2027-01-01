@@ -59,6 +59,7 @@ import { ResolveChangeRequestDto } from "./dto/resolve-change-request.dto";
 import { backToDelivered } from "./back-to-delivered";
 import { foldTarget } from "./fold-target";
 import { joinedHeader } from "./merge-header";
+import { changeOrderDates, OrderDatesDto } from "./order-dates-edit";
 import { foldMergeItems } from "./merge-items";
 import { assertNoUnitAwareLines } from "./unit-aware-guard";
 import { mergeRequestHash } from "./merge-idempotency";
@@ -990,6 +991,18 @@ export class OrdersController {
     @CurrentUser() user: JwtPayload,
   ) {
     return this.ordersService.updateShipment(id, dto, user);
+  }
+
+  // W-3627: the order day and the delivery day of a saved order (right: ORDERS, from the class).
+  @Patch(":id/dates")
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.OPERATOR, UserRole.TENANT_ADMIN)
+  changeDates(
+    @Param("id") id: string,
+    @Body() dto: OrderDatesDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return changeOrderDates(this.ordersService, id, dto, user);
   }
 
   // Ad-hoc trips + fulfillment mode: staff-only ROUTE/SHIP switch. Locked once

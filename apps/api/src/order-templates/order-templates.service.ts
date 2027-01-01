@@ -20,6 +20,7 @@ import { customerPricing, stickyFor } from "../orders/units-prices-v2";
 import { resolveFulfilPath } from "../orders/fulfil-path-resolver";
 import { syncOrderLineCompositions } from "../orders/order-composition";
 import { orderTotalsOf } from "../orders/order-totals";
+import { nextOrderNumberFor } from "../orders/order-number";
 import { standingOrderLine } from "../orders/order-status-lines";
 import { stripHtml } from "../common/transforms/strip-html.transform";
 import { stampDiscountMode } from "../common/discount-tax-mode";
@@ -73,6 +74,7 @@ import { startOfCalendarDay } from "../common/calendar-date";
 import { IdempotencyService } from "../common/idempotency.service";
 import { countSuppressedByRemoval } from "../common/suppressed-by-removal";
 import { TENANT_ZONE_SELECT, tenantTimeZone, zoneFromConfig } from "../common/tenant-time-zone";
+import { uniqueViolationOn } from "../common/prisma-unique";
 import { retryStockTx } from "../common/tx-retry";
 import { STOCK_TX_OPTIONS } from "../common/product-locks";
 import {
@@ -1007,6 +1009,19 @@ export class OrderTemplatesService {
     }
   }
 
+  /** One transaction with its order number, taken before it opens; a number in use after all: again with a fresh one, 3 tries. */
+  private async numberedTx<T>(run: (tx: any, orderNumber: string) => Promise<T>): Promise<T> {
+    for (let left = 2; ; left--) {
+      const orderNumber = await nextOrderNumberFor(this.prisma, this.prisma.getTenantId());
+      try {
+        return await this.prisma.tenantTransaction((tx) => run(tx, orderNumber), STOCK_TX_OPTIONS);
+      } catch (err) {
+        if (!left || !uniqueViolationOn(err, "Order_tenantId_orderNumber_key", { exact: true }))
+          throw err;
+      }
+    }
+  }
+
   private async createOrderFromTemplate(
     template: {
       id: string;
@@ -1404,7 +1419,6 @@ export class OrderTemplatesService {
       total,
     });
 
-    const orderNumber = `ORD-${Date.now()}`;
     const skipNote =
       (skippedCount > 0
         ? ` (${skippedCount} regulated line(s) skipped — license not verified)`
@@ -1439,10 +1453,10 @@ export class OrderTemplatesService {
     // SA-767 r-note 3 (b): the generation tx (order write + locked decrement) inside retryStockTx: a lock
     // wait that gave up, a deadlock or an expired budget re-runs the WHOLE body (3 attempts, then the coded
     // 503; the 06:00 cron logs it per template like any other failure). Replay-safe: the order id is
-    // minted by the insert, the number/total are computed before the tx, the only state it sets outside
+    // minted by the insert, the total is computed before the tx, the only state it sets outside
     // (`replayed`, `ctx.replayed`) is reset below, and every notice / the merge run after the commit.
     const created = await retryStockTx("orderTemplates.generate", () =>
-      this.prisma.tenantTransaction(async (tx) => {
+      this.numberedTx(async (tx, orderNumber) => {
         replayed = false;
         if (ctx?.replayed) ctx.replayed = false;
         if (replaySince) {
@@ -1554,7 +1568,7 @@ export class OrderTemplatesService {
           },
         );
         return order;
-      }, STOCK_TX_OPTIONS),
+      }),
     );
 
     if (replayed) return created; // B1054: nothing was placed by THIS call: no notice, no merge

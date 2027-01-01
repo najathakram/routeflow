@@ -138,7 +138,7 @@ export function useBuyerNotifications(sellerTenantId?: string | null, live = tru
     // refresh fails the portal shows the expired state instead of failing silently.
     setSessionExpired(false);
     const socket = connectSocket(getBuyerAccessToken, {
-      refresh: async () => (await buyerRefreshTokens().catch(() => null)) !== null, // no answer = not refreshed
+      refresh: async () => (await buyerRefreshTokens()) !== null,
       onSessionExpired: () => setSessionExpired(true),
     });
 
