@@ -20,8 +20,15 @@ const OPEN = [
   // PR 3
   "lib/api/bookkeeping.ts bookkeeping/transactions/:/payments",
 ];
-/** The key in the call itself, by postWithKey, by the stock windows' `header(body)` or by sendWithPaymentKey's `config`. */
-const KEYED = /Idempotency-Key|postWithKey|\bheader\(|\.\.\.config\b/;
+const KEYED = /Idempotency-Key|postWithKey/;
+/** Read by hand: here the key comes in by sendWithPaymentKey's `config` or the stock windows' `header(body)`. */
+const HANDED = [
+  "lib/api/customers.ts customers/:/advance-payments",
+  "lib/api/inventory.ts inventory/movements/purchase",
+  "lib/api/inventory.ts inventory/products/:/count",
+  "lib/api/invoices.ts invoices/:/payments",
+  "lib/api/invoices.ts invoices/payments/record",
+];
 /** Doors the server takes no header for: one key a row in the body, and a route that gets its key in PR 3. */
 const NO_HEADER = {
   "bookkeeping/expenses/bulk": /rowKey/,
@@ -57,7 +64,9 @@ function keyless(file: string, code: string, doors: Set<string>): string[] {
     if (!doors.has(door)) return [];
     const call = code.slice(m.index, code.indexOf(";", m.index));
     const key = NO_HEADER[door as keyof typeof NO_HEADER] ?? KEYED;
-    return key.test(call) ? [] : [`${file} ${door}`];
+    const at = `${file} ${door}`;
+    const handed = HANDED.includes(at) && /\bheader\(|\.\.\.config\b/.test(call);
+    return handed || key.test(call) ? [] : [at];
   });
 }
 
@@ -84,7 +93,14 @@ describe("W-3715: every web create door sends a one-time key, or is named as ope
       apiClient.post(\`/invoices/\${id}/payments\`, data, { ...config });
       apiClient.post("/inventory/movements/purchase", data, header(data));
       apiClient.post("/invoices/preview", dto);`;
-    expect(keyless("x.ts", code, DOORS)).toEqual(["x.ts invoices/:/duplicate"]);
+    expect(keyless("x.ts", code, DOORS)).toEqual([
+      "x.ts invoices/:/duplicate",
+      "x.ts invoices/:/payments", // `config` and `header(` count only where they were read
+      "x.ts inventory/movements/purchase",
+    ]);
+    expect(keyless("lib/api/invoices.ts", code, DOORS)).not.toContain(
+      "lib/api/invoices.ts invoices/:/payments",
+    );
     expect(routes.length).toBeGreaterThan(30);
   });
 });
