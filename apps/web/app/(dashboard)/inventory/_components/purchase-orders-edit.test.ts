@@ -1,4 +1,7 @@
 import {
+  bulkChangeCost,
+  bulkSetCost,
+  bulkSetQuantity,
   buildUpdateItems,
   emptyEditLine,
   explainEditError,
@@ -102,6 +105,15 @@ describe("validateEditLines", () => {
     expect(msg).toMatch(/recording a return/);
   });
 
+  it("W-3632: a line that got more than ordered may stay at its ordered quantity, not below", () => {
+    const over = toEditLine(item({ qtyOrdered: "10", qtyReceived: "12" }), 0);
+    expect(validateEditLines([over], p)).toBeNull();
+    expect(validateEditLines([{ ...over, qty: "11" }], p)).toBeNull();
+    expect(validateEditLines([{ ...over, qty: "9" }], p)).toMatch(/already ordered \(10\)/);
+    expect(bulkSetQuantity([over], new Set([0]), 10, p).skipped).toEqual([]);
+    expect(bulkSetQuantity([over], new Set([0]), 9, p).skipped).toHaveLength(1);
+  });
+
   it("allows raising a received line and adding a new one", () => {
     const raised = { ...toEditLine(item({ qtyReceived: "8" }), 0), qty: "20" };
     const fresh = { ...emptyEditLine(), productId: "p2", boxes: "1", pieces: "0", unitCost: "24" };
@@ -142,6 +154,37 @@ describe("buildUpdateItems", () => {
       // a boxed line: the ENTERED case figures (the server computes pieces, per-piece cost and the total)
       { productId: "p2", packSize: 12, caseCost: 24, cases: 2, loosePieces: 3 },
     ]);
+  });
+});
+
+describe("W-3632: a bulk cost change says nothing about the box", () => {
+  const picked = new Set([0]);
+  const unstated = () => toEditLine(item({ unitCost: "48", totalCost: "480" }), 24);
+  const sent = (l: ReturnType<typeof unstated>) => buildUpdateItems([l], () => 24)[0];
+
+  it("+5% on 10 at 48.00 with no pack, a box of 24 today: 1,209.60 a box, and the pack stays as stored", () => {
+    const [l] = bulkChangeCost([unstated()], picked, 5).lines;
+    expect(sent(l)).toMatchObject({ caseCost: 1209.6, cases: 0, loosePieces: 10 });
+    expect(sent(l)).not.toHaveProperty("packStated");
+    expect(sent({ ...l, costTyped: true })).toMatchObject({ caseCost: 1209.6, packStated: true });
+    expect(resolvePOLineAmounts(l, 24)).toMatchObject({ unitCost: 50.4, totalCost: 504 });
+  });
+
+  it("Set cost on the picked line: the same", () => {
+    const [l] = bulkSetCost([unstated()], picked, 1200).lines;
+    expect(sent(l)).toMatchObject({ caseCost: 1200 });
+    expect(sent(l)).not.toHaveProperty("packStated");
+  });
+
+  it("a line that states its pack, and a new line, send exactly what they sent before", () => {
+    const stated = toEditLine(
+      item({ qtyOrdered: "240", unitCost: "2", totalCost: "480", packSize: 24 }),
+      24,
+    );
+    const fresh = { ...emptyEditLine(), productId: "p1", boxes: "10", unitCost: "48" };
+    const [a, b] = bulkChangeCost([stated, fresh], new Set([0, 1]), 5).lines;
+    const line = { productId: "p1", packSize: 24, caseCost: 50.4, cases: 10, loosePieces: 0 };
+    expect(buildUpdateItems([a, b], () => 24)).toEqual([{ ...line, id: "i1", sku: null }, line]);
   });
 });
 

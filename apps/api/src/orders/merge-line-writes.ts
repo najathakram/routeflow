@@ -6,6 +6,12 @@
  * contributing lines disagree on pack never folds across that disagreement.
  */
 import { allocateSplitFreeUnits } from "./merge-split-promo";
+import {
+  keepsDiscount,
+  lessDiscount,
+  orderLineDiscount,
+  type HeldOrderLine,
+} from "./line-discounts";
 import { PriceType } from "@prisma/client";
 import {
   copyCategoryTaxSnapshot,
@@ -27,7 +33,8 @@ import type { UnlistedMergeItem } from "./merge-unlisted-lines";
 
 export { compositionStampOf };
 
-export interface MergeLine extends PackCandidate, Partial<OverrideStamp> {
+export interface MergeLine
+  extends PackCandidate, Partial<OverrideStamp>, Pick<HeldOrderLine, "invoiceItems"> {
   /** Set only on the winner's own existing OrderItem row — identity distinguishes it in a group. */
   id?: string;
   productId: string | null;
@@ -76,6 +83,7 @@ export interface MergeLineWriteData extends OverrideStamp {
   unitsPerBox: number | null;
   unitPrice: number;
   subtotal: number;
+  lineDiscount: number;
   promoFreeUnits: number | null;
   priceType: PriceType;
   originalPrice: number | null;
@@ -100,7 +108,7 @@ export interface MergeLineWriteData extends OverrideStamp {
 
 type MergeLineUpdateData = Pick<
   MergeLineWriteData,
-  "qty" | "boxes" | "pieces" | "unitsPerBox" | "subtotal"
+  "qty" | "boxes" | "pieces" | "unitsPerBox" | "subtotal" | "lineDiscount"
 > & {
   promoFreeUnits?: number | null;
   backorderedPieces?: number;
@@ -265,6 +273,7 @@ export function buildMergeLineWrites(
             unitsPerBox: packForWrite(group.pack, c.boxes),
             unitPrice: Number(c.unitPrice),
             subtotal: Number(c.subtotal),
+            lineDiscount: orderLineDiscount(c),
             promoFreeUnits: c.promoFreeUnits != null ? Number(c.promoFreeUnits) : null,
             priceType: c.priceType,
             originalPrice: c.originalPrice != null ? Number(c.originalPrice) : null,
@@ -309,6 +318,9 @@ export function buildMergeLineWrites(
           pricePromoApplied: primary.priceType === PriceType.PROMO && primary.originalPrice != null,
         },
       );
+      const all = [primary, ...others];
+      const kept = all.every(keepsDiscount) ? all.reduce((n, c) => n + orderLineDiscount(c), 0) : 0; // W-3647: each brings its own
+      const money = lessDiscount(merged.subtotal, kept);
       const unitsPerBox = packForWrite(group.pack, merged.boxes);
 
       if (group.isWinnerGroup) {
@@ -323,7 +335,7 @@ export function buildMergeLineWrites(
             boxes: merged.boxes,
             pieces: merged.pieces,
             unitsPerBox,
-            subtotal: merged.subtotal,
+            ...money,
             // Untouched (key omitted, not re-written) when no contribution ever carried a
             // free-unit snapshot — mirrors the pre-fix conditional spread exactly.
             ...(merged.freeUnits > 0 || merged.storedFreeUnits > 0
@@ -350,7 +362,7 @@ export function buildMergeLineWrites(
             pieces: merged.pieces,
             unitsPerBox,
             unitPrice: Number(primary.unitPrice),
-            subtotal: merged.subtotal,
+            ...money,
             promoFreeUnits: merged.freeUnits > 0 ? merged.freeUnits : null,
             priceType: primary.priceType,
             originalPrice: primary.originalPrice != null ? Number(primary.originalPrice) : null,

@@ -1,3 +1,4 @@
+import { lessDiscount, recordedDiscount, takenDiscount } from "../orders/line-discounts";
 import {
   computeLineSubtotal,
   normalizeBoxesPieces,
@@ -205,8 +206,14 @@ export async function repriceShortLine(
     prorateLineSubtotal(Number(sum), agg.qty, qty, freeUnits, line.boxes != null ? pack : 1);
   if (sameValue(line.unitPrice, unitPrice) && backTo(line.subtotal) === billed) return false;
   const full = computeLineSubtotal({ ...line, unitPrice, qty, unitsPerBox: pack, freeUnits });
-  const subtotal = backTo(full) === billed ? full : roundMoney((billed * qty) / agg.qty);
-  const data = { unitPrice, subtotal, ...movedPriceLabel(line, agg, invoices) };
+  // W-3647: the line of a bill that records its discount is its own figure less that
+  const money =
+    recordedDiscount(line) != null && agg.lineDiscount != null
+      ? lessDiscount(full, agg.lineDiscount)
+      : { subtotal: backTo(full) === billed ? full : roundMoney((billed * qty) / agg.qty) };
+  if (sameValue(line.unitPrice, unitPrice) && money.subtotal === Number(line.subtotal))
+    return false;
+  const data = { unitPrice, ...money, ...movedPriceLabel(line, agg, invoices) };
   Object.assign(line, data); // the caller sums the lines it was handed
   await db.orderItem.update({ where: { id: line.id }, data });
   const exempt = await customerIsTaxExempt(db, customerId);
@@ -231,9 +238,14 @@ export async function putBackRaise(
   if (!(qty < was - QTY_EPSILON)) return false;
   const { boxes, pieces, unitsPerBox } = orderLineShape(line, { ...agg, qty, n: 2 });
   const part = (sum: unknown) => roundMoney((Number(sum ?? 0) * qty) / was);
+  const own = recordedDiscount(line); // W-3647: per piece before the discount, which stays
+  const { subtotal } = lessDiscount(
+    part(Number(line.subtotal) + takenDiscount(line, own ?? 0)),
+    own ?? 0,
+  );
   const data = {
     ...{ qty, boxes, pieces, unitsPerBox },
-    subtotal: part(line.subtotal),
+    subtotal,
     categoryTaxAmount: part(line.categoryTaxAmount),
   };
   Object.assign(line, data);

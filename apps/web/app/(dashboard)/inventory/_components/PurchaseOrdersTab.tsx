@@ -29,6 +29,7 @@ import type { POStatus, PurchaseOrder, Supplier } from "./purchase-orders-shared
 import { CreatePOModal } from "./PurchaseOrdersCreateModal";
 import { PurchaseOrdersEditModal } from "./PurchaseOrdersEditModal";
 import { isEditable } from "./purchase-orders-edit";
+import { poActions } from "../../purchase-orders/[id]/po-detail-logic";
 import { PurchaseOrderReadOnlyLines } from "./PurchaseOrderReadOnlyLines";
 import { SendPurchaseOrderDialog, type SendablePurchaseOrder } from "./SendPurchaseOrderDialog";
 
@@ -103,7 +104,7 @@ function PODetailRow({
             {po.status === "DRAFT" && !costHidden(po) && (
               <SendPOButton po={po as PurchaseOrder} labelled />
             )}
-            {(po.status === "SENT" || po.status === "PARTIAL") && (
+            {poActions(po.status).receive && (
               <Link
                 href={`/purchase-orders/${po.id}/receive`}
                 className={cn(buttonVariants({ size: "sm", variant: "secondary" }), "min-h-[44px]")}
@@ -404,7 +405,7 @@ export function PurchaseOrdersTab({
                           </button>
                         )}
                         {po.status === "DRAFT" && !costHidden(po) && <SendPOButton po={po} />}
-                        {(po.status === "SENT" || po.status === "PARTIAL") && (
+                        {poActions(po.status).receive && (
                           <Link
                             href={`/purchase-orders/${po.id}/receive`}
                             title="Receive"

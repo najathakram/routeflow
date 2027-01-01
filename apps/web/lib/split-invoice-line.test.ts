@@ -128,3 +128,9 @@ describe("previewSplitLineTotal — the server's partial-bill formula", () => {
     expect(previewSplitLineTotal(line({ qty: 0, subtotal: 5 }), 3)).toBe(0);
   });
 });
+
+// W-3647: 10 at 20.00 less 10.00 billed whole, then the order to 12: the line's own 230.00 would show 38.33
+it("shows what the server says the next bill has its part of (toShare)", () => {
+  const li = { id: "x", qty: 12, unitPrice: 20, subtotal: 230, invoicedQty: 10, toShare: 240 };
+  expect(previewSplitLineTotal(toSplitInvoiceLine(li, "Cola"), 2)).toBe(40);
+});

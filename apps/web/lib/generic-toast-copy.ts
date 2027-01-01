@@ -299,6 +299,7 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.IMPERSONATION_NOT_ALLOWED]:
     "This action isn't available in a support session. Ask the account admin to do it.",
   // W-3531: same sentences as the server's.
+  [API_ERROR_CODES.AUDIT_REASON_REQUIRED]: "Add a reason for this change.",
   [API_ERROR_CODES.ACCESS_NOT_INCLUDED]: "This isn't part of your access. Ask your account admin.",
   [API_ERROR_CODES.ACCESS_FIELD_NOT_INCLUDED]:
     "Your access doesn't include this change. Ask your account admin to make it.",
@@ -454,7 +455,7 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.INVOICE_SALE_HAS_SIBLINGS]:
     "This sale is billed on more than one invoice, so it can't be changed from one of them. Open the order to handle it.",
   [API_ERROR_CODES.INVOICE_ALREADY_WRITTEN_OFF]:
-    "An invoice for this order was written off, so the order can't be changed.",
+    "An invoice for this order was written off, so the order can't be changed. To change that, take the write-off back on the invoice first.",
   // SA-750r3: the end-of-day close refusals. The FALLBACK for any dialog with no copy of its own (a void-payment, a bookkeeping
   // payment, a refund): a surface with a better next step (Void: Return, Refund: store credit) says it itself.
   [API_ERROR_CODES.COUNTER_SALE_DAY_CLOSED]: COUNTER_SALE_DAY_CLOSED_COPY,

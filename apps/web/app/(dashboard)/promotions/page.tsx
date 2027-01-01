@@ -14,6 +14,7 @@ import {
 } from "@routeflow/ui/web";
 import { keepScreenFillingWindow } from "@/lib/keep-screen-filling-window";
 import { usePageTitle } from "@/lib/page-title-context";
+import { useRevealFirst } from "@/lib/use-reveal-first";
 import { useProducts, type ApiProduct } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
 import { sellableOnly } from "@/lib/product-search-groups";
@@ -346,8 +347,13 @@ function PromotionFormModal({
     setConfirmZeroPrice(false);
   }, [form.type, form.value, form.minQty, form.scope, form.category, productIdsKey]);
 
+  // The window scrolls: a reason at its top is brought to the person who pressed Save.
+  const bodyRef = React.useRef<HTMLDivElement>(null);
+  const reveal = useRevealFirst(bodyRef);
+
   const handleSubmit = async () => {
     setError(null);
+    reveal(); // covers every check below
     // Client-side guards mirroring the API's validateRule so the operator gets
     // an inline message instead of a 400 toast.
     if (!form.name.trim()) return setError("Name is required.");
@@ -416,6 +422,7 @@ function PromotionFormModal({
           e?.message ??
           "Failed to save promotion.",
       );
+      reveal();
     }
   };
 
@@ -447,9 +454,12 @@ function PromotionFormModal({
         </>
       }
     >
-      <div className="space-y-4">
+      <div ref={bodyRef} className="space-y-4">
         {error && (
-          <div className="rounded-lg border border-danger/30 bg-danger-bg px-3 py-2 text-sm text-danger">
+          <div
+            role="alert"
+            className="rounded-lg border border-danger/30 bg-danger-bg px-3 py-2 text-sm text-danger"
+          >
             {error}
           </div>
         )}

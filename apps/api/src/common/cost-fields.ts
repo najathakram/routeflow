@@ -1,6 +1,7 @@
 import { ForbiddenException, SetMetadata } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
 import type { OperatorPermissionGroup } from "@prisma/client";
+import { effectiveUnitCost, type UnitCostFacts } from "../inventory/effective-unit-cost";
 import { API_ERROR_CODES } from "./api-error-codes";
 
 /**
@@ -114,19 +115,27 @@ export const redactMovement = <T extends object>(m: T, costVisible: boolean): T 
 export const redactMovementsPage = <T extends { data: object[] }>(page: T, costVisible: boolean) =>
   redactPage(page, costVisible, (m) => redactMovement(m, costVisible));
 
+/** W-3902: is a cost saved (0 counts), never the figure? Left out where the row lacks a field the cost rule reads. */
+const costSaved = (p: Row): { hasCost?: boolean } =>
+  [p.costingMethod, p.averageCost, p.standardCost].includes(undefined)
+    ? {}
+    : { hasCost: effectiveUnitCost(p as unknown as UnitCostFacts) !== null };
+
 /**
  * W-2207: product reads (list, detail, barcode) follow the shared cost rule. A caller `maySeeCost` refuses gets `null`
  * `averageCost` and `standardCost` on the row, its parent and its variants; prices and pack size stay. The row also
- * says `hasStandardCost` (stored and above 0), so the costing method picker offers Standard without the figure.
+ * says `hasStandardCost` (stored and above 0), so the costing method picker offers Standard without the figure, and it
+ * and its variants say `hasCost`, so Set cost can ask before it replaces one.
  */
 export function redactProductCost<T extends object>(product: T, costVisible: boolean): T {
   if (costVisible) return product;
   const keys = ["averageCost", "standardCost"] as const;
-  const row = nullKeys(product as Row, keys);
+  const row: Row = { ...nullKeys(product as Row, keys), ...costSaved(product as Row) };
   const { standardCost } = product as Row;
   if (standardCost !== undefined) row.hasStandardCost = Number(standardCost) > 0;
   if (row.parent && typeof row.parent === "object") row.parent = nullKeys(row.parent as Row, keys);
-  if ("variants" in row) row.variants = mapRows(row.variants, keys);
+  if (Array.isArray(row.variants))
+    row.variants = row.variants.map((v: Row) => ({ ...nullKeys(v, keys), ...costSaved(v) }));
   return row as T;
 }
 

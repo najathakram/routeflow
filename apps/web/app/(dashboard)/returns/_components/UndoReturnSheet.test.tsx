@@ -156,7 +156,7 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
     const sheet = within(await screen.findByRole("dialog"));
     expect(
       sheet.getByText(
-        "This credit was used on a written-off invoice (INV-4). Contact support to undo this return.",
+        "This credit was used on a written-off invoice (INV-4), so the return can't be undone. To change that, take the write-off back on the invoice first.",
       ),
     ).toBeInTheDocument();
     expect(sheet.queryByRole("button", { name: "Undo return" })).not.toBeInTheDocument();

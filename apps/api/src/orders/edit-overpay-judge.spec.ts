@@ -415,6 +415,7 @@ describe("assertEditCannotOverpay", () => {
       },
       invoiceItem: { findMany: async () => [{ ...doorLine, product: null }] },
       orderItem: { findMany: async (): Promise<unknown[]> => [] },
+      orderRevision: { findFirst: async (): Promise<unknown> => null },
     });
     const doorLine = { id: "ii-1", orderItemId: "oi-1", productId: "p", qty: 10, unitPrice: 10 };
     const judgeDoor = (

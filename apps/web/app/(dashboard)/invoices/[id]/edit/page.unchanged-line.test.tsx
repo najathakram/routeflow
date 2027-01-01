@@ -114,6 +114,12 @@ describe("invoice edit: a unit line nobody changed shows its stored amount (W-38
     ],
     ["80 pieces stored at 72.00", { subtotal: 72 }, "$72.00", "$92.00"],
     ["3 Cases + 8 pcs stored at 75.00", { pieces: 8, subtotal: 75 }, "$75.00", "$95.00"],
+    [
+      "10.00 taken of a discount of 30.00 (W-3647)",
+      { lineDiscount: 30, discount: 10, subtotal: 70 },
+      "$70.00",
+      "$90.00",
+    ],
   ])("%s: its stored amount, and the total with it", (_name, line, amount, total) => {
     open(line);
     expect(shown()).toEqual([amount, total]);

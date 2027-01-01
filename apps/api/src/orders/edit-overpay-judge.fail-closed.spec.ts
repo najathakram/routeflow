@@ -32,6 +32,7 @@ function fakeTx(invoices: Inv[], payments: Pay[], orderTotal: number) {
       ),
     },
     order: { findUnique: jest.fn().mockResolvedValue({ total: orderTotal }) },
+    orderItem: { findMany: jest.fn().mockResolvedValue([]) },
   };
 }
 
