@@ -1,8 +1,8 @@
 /**
- * W-3898 PR 1 (money), real Postgres. Acme Soda was sold one by one at 0.50; standing order and recurring invoice say 10.
+ * W-3898 (money), real Postgres. Acme Soda was sold one by one at 0.50; standing order and recurring invoice say 10.
  * It then got a box of 24 at 12.00. A line marked "Piece" still means 10 pieces: 0 boxes and 10 pieces, 5.00, 10 off the
  * shelf. On master the mark is ignored: 10 boxes, 120.00, 240 off the shelf. A line without the mark keeps today's figures.
- * Nobody writes the mark yet, so the rows are seeded with it. SAFETY: throwaway `qa-w3898-<run>-<n>` tenants.
+ * The last block writes the mark as the product save does: the box size's prices answered "for one piece". SAFETY: throwaway `qa-w3898-<run>-<n>` tenants.
  */
 jest.mock("../invoices/invoice-pdf.service", () => ({
   InvoicePdfService: jest.fn().mockImplementation(() => ({
@@ -31,6 +31,7 @@ import { NotificationsService } from "../notifications/notifications.service";
 import { OrdersService } from "../orders/orders.service";
 import { PolicyService } from "../policy/policy.service";
 import { PrismaService } from "../prisma/prisma.service";
+import { ProductsService } from "../products/products.service";
 import { RecurringInvoicesService } from "../recurring-invoices/recurring-invoices.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
@@ -48,6 +49,7 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
   let h: Awaited<ReturnType<typeof buildInvoiceLedHarness>>;
   let templates: OrderTemplatesService;
   let recurring: RecurringInvoicesService;
+  let products: ProductsService;
   const tenantIds: string[] = [];
 
   beforeAll(async () => {
@@ -74,6 +76,7 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
     const moduleRef = await Test.createTestingModule({
       providers: [
         RecurringInvoicesService,
+        ProductsService,
         { provide: PrismaService, useValue: h.prisma },
         { provide: TenantContextService, useValue: h.tenantCtx },
         { provide: InvoicesService, useValue: h.invoicesService },
@@ -83,8 +86,18 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
         { provide: EntitlementsService, useValue: { hasFlag: async () => true } },
         { provide: SellingRestrictionsService, useValue: restrictions },
       ],
-    }).compile();
+    })
+      .useMocker(() => ({
+        // what a product save asks of the modules it doesn't change here: nothing is on, nothing is listed
+        get: async () => null,
+        getAll: async () => ({}),
+        hasAddon: async () => false,
+        presignedUrls: async () => [],
+        emitProductUpdated: () => undefined,
+      }))
+      .compile();
     recurring = moduleRef.get(RecurringInvoicesService);
+    products = moduleRef.get(ProductsService);
   }, 120_000);
 
   afterAll(async () => {
@@ -97,6 +110,7 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
     await h.prisma.invoice.deleteMany(w);
     await h.prisma.recurringInvoice.deleteMany(w);
     await h.prisma.numberingSequence.deleteMany(w);
+    await h.prisma.customerUnitPrice.deleteMany(w);
     await deleteTestTenants(h.prisma, tenantIds);
     await h.prisma.$disconnect();
   }, 120_000);
@@ -454,6 +468,284 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
       ];
       await s.as(() => recurring.update(ri.id, { notes: "Back door", items }, s.staff));
       expect((await s.bill(ri.id)).total).toBe(29);
+    });
+  });
+
+  /** The owner's question (PR 2a): a box of 24 is made, and the 0.50 was for one piece. */
+  describe("the box size changes and the prices are answered", () => {
+    type Save = Record<string, unknown>;
+    async function shop(o: { size?: number | null; price?: number } = {}) {
+      const s = await seed({ size: o.size ?? null, price: o.price ?? 0.5 });
+      const admin = { ...s.staff, role: "TENANT_ADMIN" } as JwtPayload;
+      const save = (dto: Save, viewer: JwtPayload = admin) =>
+        s.as(() =>
+          products.update(s.product.id, { packReading: "piece", ...dto } as never, {
+            packPrecondition: "internal",
+            costVia: "STAFF",
+            actorId: viewer.sub,
+            viewer,
+          }),
+        ) as Promise<Record<string, any>>;
+      const p = h.prisma;
+      const where = { productId: s.product.id };
+      return {
+        ...s,
+        save,
+        admin,
+        piece: (unitsPerBox: number | null) => save({ unitsPerBox, priceAnswer: "piece" }),
+        typed: (price: number, unitRef = "pack") =>
+          p.customerUnitPrice.create({
+            data: {
+              tenantId: s.tenantId,
+              customerId: s.customer.id,
+              productId: s.product.id,
+              unitRef,
+              price,
+            },
+          }),
+        /** Retail, levels 2 and 3, then each customer's own box price. */
+        prices: async () => {
+          const r = await p.product.findUniqueOrThrow({ where: { id: s.product.id } });
+          const own = await p.customerUnitPrice.findMany({ where: { ...where, unitRef: "pack" } });
+          return [r.pricePerUnit, r.priceTier2, r.priceTier3, ...own.map((c) => c.price)].map(n);
+        },
+        lists: async () => ({
+          standing: (await p.orderTemplateItem.findMany({ where, orderBy: { qty: "asc" } })).map(
+            (i) => [i.qty, i.unitLabel],
+          ),
+          recurring: (
+            await p.recurringInvoiceItem.findMany({ where, orderBy: { qty: "asc" } })
+          ).map((i) => [Number(i.qty), i.unitLabel, Number(i.unitPrice)]),
+        }),
+        levels: (data: Record<string, number>) =>
+          p.product.update({ where: { id: s.product.id }, data }),
+      };
+    }
+
+    it("for one piece: 0.50 / 0.45 / 0.40 become 12.00 / 10.80 / 9.60, a blank level stays blank, one box bills 12.00", async () => {
+      const s = await shop();
+      await s.levels({ priceTier2: 0.45 });
+      await s.typed(0.4);
+      const unit = await h.prisma.productUnit.create({
+        data: {
+          tenantId: s.tenantId,
+          productId: s.product.id,
+          label: "Six",
+          factorToBase: 6,
+          price: 3,
+        },
+      });
+      await s.typed(2.9, unit.id);
+      const saved = await s.piece(24);
+      expect(await s.prices()).toEqual([12, 10.8, 0, 9.6]);
+      expect(saved.priceReading).toBe("piece");
+      // a unit with its own price says its own size: it stays, and so does a customer's price for it
+      const six = await h.prisma.productUnit.findUniqueOrThrow({ where: { id: unit.id } });
+      const cell = await h.prisma.customerUnitPrice.findFirstOrThrow({
+        where: { productId: s.product.id, unitRef: { not: "pack" } },
+      });
+      expect([Number(six.price), Number(cell.price)]).toEqual([3, 2.9]);
+      await h.prisma.customerUnitPrice.deleteMany({ where: { productId: s.product.id } });
+      expect((await s.generate((await s.standing([{ qty: 1 }])).id)).total).toBe(12);
+      const lines = await h.prisma.auditLog.findMany({
+        where: { entityId: s.product.id, entityType: "Product" },
+      });
+      expect(lines.map((l) => l.action).sort()).toEqual([
+        "product.customer-price-changed-part",
+        "product.pack_introduced",
+        "product.price-changed",
+        "product.prices-per-piece",
+      ]);
+    });
+
+    it.each([
+      ["no answer, as a page from before sends it", {}],
+      ["for a box", { priceAnswer: "box" }],
+    ])("%s: every price, list and amount is today's", async (_name, answer) => {
+      const s = await shop();
+      await s.levels({ priceTier2: 0.45 });
+      await s.typed(0.4);
+      const t = await s.standing([{ qty: 10 }]);
+      const ri = await s.schedule([{ qty: 10, price: 0.5 }]);
+      const saved = await s.save({ unitsPerBox: 24, ...answer });
+      expect([saved.priceReading, await s.prices()]).toEqual(["box", [0.5, 0.45, 0, 0.4]]);
+      expect(await s.lists()).toEqual({ standing: [[10, null]], recurring: [[10, null, 0.5]] });
+      expect([(await s.generate(t.id)).total, await s.taken()]).toEqual([5, 240]);
+      expect((await s.bill(ri.id)).total).toBe(5);
+      const plain = await s.save({ description: "Cold" });
+      expect(plain).not.toHaveProperty("priceReading");
+    });
+
+    it("10 on a standing order stays 10 pieces: 5.00 and 10 off the shelf (it was 240)", async () => {
+      const s = await shop();
+      const t = await s.standing([{ qty: 10 }]);
+      await s.piece(24);
+      const made = await s.generate(t.id);
+      expect([made.total, made.lines, await s.taken()]).toEqual([5, [TEN_PIECES], 10]);
+    });
+
+    it("a recurring line with its own price keeps it: 10 at 0.48 is 4.80, and 2.5 at 0.50 is 1.25", async () => {
+      const s = await shop();
+      const own = await s.schedule([{ qty: 10, price: 0.48 }]);
+      const half = await s.schedule([{ qty: 2.5, price: 0.5 }]);
+      await s.piece(24);
+      expect((await s.lists()).recurring).toEqual([
+        [2.5, MARK, 12],
+        [10, MARK, 11.52],
+      ]);
+      const made = await s.bill(own.id);
+      expect([made.total, made.lines]).toEqual([4.8, [{ ...TEN_PIECES, subtotal: 4.8 }]]);
+      expect((await s.bill(half.id)).total).toBe(1.25);
+    });
+
+    it.each([
+      ["24 becomes 12", 12, 6, 5.5],
+      ["the size is removed", null, 0.5, 0.46],
+    ])(
+      "%s: 10 boxes become 240 pieces and every list keeps its amount",
+      async (_name, size, price, own) => {
+        const s = await shop({ size: 24, price: 12 });
+        const t = await s.standing([{ qty: 10 }]);
+        const mixed = await s.standing([{ qty: 1 }, { qty: 10, unitLabel: MARK }]);
+        const ri = await s.schedule([{ qty: 10, price: 12 }]);
+        const half = await s.schedule([{ qty: 2.5, price: 12 }]);
+        const agreed = await s.schedule([{ qty: 1, price: 11 }]);
+        await s.piece(size);
+        expect((await s.prices())[0]).toBe(price);
+        expect(await s.lists()).toEqual({
+          standing: [
+            [10, MARK],
+            [24, MARK],
+            [240, MARK],
+          ],
+          recurring: [
+            [24, MARK, own],
+            [60, MARK, price],
+            [240, MARK, price],
+          ],
+        });
+        expect([(await s.generate(t.id)).total, await s.taken()]).toEqual([120, 240]);
+        expect([(await s.bill(ri.id)).total, (await s.bill(half.id)).total]).toEqual([120, 30]);
+        // 11.00 for 24 is 0.4583 a piece: with no box left, 24 pieces at whole cents are 11.04
+        expect((await s.bill(agreed.id)).total).toBe(size ? 11 : 11.04);
+        expect((await s.generate(mixed.id)).total).toBe(137); // folds into the open order: 120 + 12 + 5
+      },
+    );
+
+    it("a second press converts nothing, an unchanged price sent along is not a typed one, a typed one stays", async () => {
+      const s = await shop();
+      await s.levels({ priceTier2: 0.45 });
+      await s.save({
+        unitsPerBox: 24,
+        priceAnswer: "piece",
+        pricePerUnit: "0.50",
+        priceTier2: "11.00",
+      });
+      expect(await s.prices()).toEqual([12, 11, 0]);
+      const again = await s.piece(24);
+      expect([again.priceReading, await s.prices()]).toEqual([undefined, [12, 11, 0]]);
+    });
+
+    it("two presses at once convert once, on the lists too", async () => {
+      const s = await shop({ size: 24, price: 12 });
+      await s.standing([{ qty: 10 }]);
+      await s.schedule([{ qty: 10, price: 12 }]);
+      await Promise.all([s.piece(12), s.piece(12)]);
+      expect((await s.prices())[0]).toBe(6);
+      expect(await s.lists()).toEqual({ standing: [[240, MARK]], recurring: [[240, MARK, 6]] });
+    });
+
+    it("a price that can't be stored changes nothing at all", async () => {
+      const s = await shop();
+      await s.typed(0.4);
+      await s.standing([{ qty: 10 }]);
+      await s.schedule([{ qty: 1, price: 9_000_000 }]);
+      const before = [await s.prices(), await s.lists()];
+      await expect(s.piece(24)).rejects.toMatchObject({
+        response: { code: "PACK_CONVERSION_TOO_LARGE" },
+      });
+      expect([await s.prices(), await s.lists()]).toEqual(before);
+      const row = await h.prisma.product.findUniqueOrThrow({ where: { id: s.product.id } });
+      expect(row.unitsPerBox).toBeNull();
+    });
+
+    it("a person without price rights: saved, and every price stays as it is", async () => {
+      const s = await shop();
+      await h.prisma.user.update({
+        where: { id: s.staff.sub },
+        data: { deniedPermissionGroups: ["PRICING"] },
+      });
+      const saved = await s.save({ unitsPerBox: 24, priceAnswer: "piece" }, s.staff);
+      expect([saved.priceReading, (await s.prices())[0]]).toEqual(["box", 0.5]);
+    });
+
+    it("open orders and draft invoices keep their lines", async () => {
+      const s = await shop();
+      const made = await s.generate((await s.standing([{ qty: 10 }])).id);
+      const bill = await s.bill((await s.schedule([{ qty: 10, price: 0.5 }])).id);
+      await s.piece(24);
+      const order = await h.prisma.order.findUniqueOrThrow({
+        where: { id: made.order.id },
+        include: { lineItems: true },
+      });
+      const invoice = await h.prisma.invoice.findUniqueOrThrow({
+        where: { id: bill.invoice.id },
+        include: { items: true },
+      });
+      expect([Number(order.total), order.lineItems.map(shape)]).toEqual([5, made.lines]);
+      expect([Number(invoice.total), invoice.items.map(shape)]).toEqual([5, bill.lines]);
+    });
+
+    it.each([
+      ["answered", false],
+      ["answered, and the list saved again", true],
+    ])("a run that loaded its lists before the size was %s: 5.00", async (_name, resaved) => {
+      const s = await shop();
+      const t = await s.standing([{ qty: 10 }]);
+      const ri = await s.schedule([{ qty: 10, price: 0.5 }]);
+      const loaded = {
+        t: await h.prisma.orderTemplate.findUniqueOrThrow({
+          where: { id: t.id },
+          include: { items: true, customer: true },
+        }),
+        ri: await h.prisma.recurringInvoice.findUniqueOrThrow({
+          where: { id: ri.id },
+          include: { items: true, customer: true },
+        }),
+      };
+      await s.piece(24);
+      if (resaved) {
+        const line = { productId: s.product.id, qty: 10, unitLabel: MARK };
+        await s.as(() => templates.updateForUser(t.id, { items: [line] }, s.staff));
+        const items = [{ ...line, description: s.product.name, unitPrice: 12 }];
+        await s.as(() => recurring.update(ri.id, { items }, s.admin));
+      }
+      const order = (await s.as(() =>
+        (templates as any).createOrderFromTemplate(loaded.t, new Date("2026-07-01"), true, true),
+      )) as any;
+      expect([Number(order.total), await s.taken()]).toEqual([5, 10]);
+      const invoice = (await s.as(() =>
+        (recurring as any).generateInvoiceFromTemplate(loaded.ri),
+      )) as any;
+      expect(Number(invoice.total)).toBe(5);
+    });
+
+    it("a remembered 12.60 for 24 is not taken for a box of 12: 6.00", async () => {
+      const s = await shop({ size: 24, price: 12 });
+      const sold = await s.generate((await s.standing([{ qty: 1 }])).id);
+      await h.prisma.orderItem.updateMany({
+        where: { orderId: sold.order.id },
+        data: { unitPrice: 12.6, originalPrice: 12, priceType: "MANUAL", subtotal: 12.6 },
+      });
+      await h.prisma.order.update({ where: { id: sold.order.id }, data: { status: "DELIVERED" } });
+      const before = await s.generate((await s.standing([{ qty: 1 }])).id);
+      expect(before.total).toBe(12.6); // remembered, as on master
+      await h.prisma.order.update({
+        where: { id: before.order.id },
+        data: { status: "DELIVERED" },
+      });
+      await s.piece(12);
+      expect((await s.generate((await s.standing([{ qty: 1 }])).id)).total).toBe(6);
     });
   });
 });

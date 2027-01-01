@@ -53,6 +53,7 @@ import { taxRateFractionFrom } from "../common/tax-rate";
 import { decrementStockForSale } from "../orders/order-stock";
 import { resolveOversellAllowed } from "../orders/oversell-policy";
 import { PolicyOversellReader } from "../orders/policy-oversell-reader";
+import { linesAsStored } from "../products/price-reading";
 import { assertSellableLines } from "../products/sellable-lines";
 import { RegulatedVisibilityService } from "../buyer/regulated-visibility.service";
 import { assertBuyerMayListProducts } from "./buyer-template-products";
@@ -1155,6 +1156,11 @@ export class OrderTemplatesService {
       where: { id: { in: productIds } },
     });
     assertSellableLines(products); // WS8: a FAMILY line would become a SALE StockMovement
+    // W-3898: read after the products. A box size answered in between has changed the line with the price.
+    const stored = await this.prisma.forTenant().orderTemplateItem.findMany({
+      where: { templateId: template.id },
+    });
+    template = { ...template, items: linesAsStored(template.items, stored) };
     const productMap = new Map(products.map((p) => [p.id, p]));
 
     // B1025: a DEACTIVATED (archived) product is never ordered — the interactive create path refuses it
