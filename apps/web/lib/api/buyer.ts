@@ -161,6 +161,8 @@ export interface BuyerOrderTemplate {
     productId: string;
     qty: number;
     notes: string | null;
+    /** "Piece" when the line counts pieces, whatever box size the product has now (W-3898). */
+    unitLabel?: string | null;
     /** Set when the seller suspended this line — a manual reorder never places it. */
     suspendedAt?: string | null;
     product: {
