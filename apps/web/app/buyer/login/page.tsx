@@ -117,7 +117,12 @@ function BuyerLoginInner() {
         </p>
       }
     >
-      <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-4" noValidate>
+      <form
+        method="post"
+        onSubmit={handleSubmit(onSubmit)}
+        className="flex flex-col gap-4"
+        noValidate
+      >
         {presence.op && (
           <p
             role="status"

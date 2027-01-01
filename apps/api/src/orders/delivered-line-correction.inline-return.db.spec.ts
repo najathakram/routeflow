@@ -14,7 +14,7 @@ import { randomUUID } from "crypto";
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
-import { Logger } from "@nestjs/common";
+import { ConflictException, Logger } from "@nestjs/common";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
@@ -27,6 +27,8 @@ import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { InlineReturnsQuoteService } from "../returns/inline-returns-quote.service";
 import { InlineReturnsService } from "../returns/inline-returns.service";
 import { InvoicesService } from "../invoices/invoices.service";
+import { UpdateFromOrderService } from "../invoices/update-from-order";
+import { EditDryRun } from "./edit-dry-run";
 import { OrdersService } from "./orders.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 
@@ -396,5 +398,804 @@ describeDb(
       expect(shape(q8)).toEqual([[false, 8]]);
       expect(billed).toBe(8);
     }, 120_000);
+
+    /** W-3747: the same order on the shelf's way back: DELIVERED, X at 50.00 (500.00) and Y (50.00), one unpaid invoice. */
+    async function delivered(tag: string) {
+      const f = await fixture(tag);
+      const x = { unitPrice: "50.00", subtotal: "500.00" };
+      const sums = { subtotal: "550.00", total: "550.00" };
+      await raw.orderItem.update({ where: { id: f.lineX }, data: x });
+      await raw.order.update({ where: { id: f.orderId }, data: { ...sums, status: "DELIVERED" } });
+      await raw.invoiceItem.updateMany({ where: { orderItemId: f.lineX }, data: x });
+      await raw.invoice.update({ where: { id: f.invoiceId }, data: sums });
+      return f;
+    }
+    const save = (f: F, body: object) =>
+      tenantCtx.run(tenantId, () =>
+        orders.updateOrderItems(f.orderId, { replaceAll: false, ...body }, admin()),
+      );
+    const twoBack = (f: F) => ({
+      items: [{ productId: f.x, boxes: 0, pieces: 2 }],
+      returnKey: `k-${f.orderId}`,
+    });
+    /** The figure on the edit screen: the save itself, asked with `previewReturn` and rolled back. */
+    const screen = (f: F, items: object[], back: object[]): Promise<number> =>
+      save(f, {
+        items: items.map((i) => ({ ...i })), // the save rewrites the entries it is given
+        inlineReturn: { items: back, returnKey: `pv-${f.orderId}` },
+        previewReturn: true,
+      }).then(
+        () => Promise.reject(new Error("the preview saved")),
+        (e: unknown) => (e instanceof EditDryRun ? (e.result as any).total : Promise.reject(e)),
+      );
+    const preview = (f: F, items: object[] = []) => screen(f, items, twoBack(f).items);
+    /** Order, invoice, credit given, what the customer still owes, X on the shelf. */
+    async function figures(f: F) {
+      const order = await raw.order.findUniqueOrThrow({ where: { id: f.orderId } });
+      const invs = await raw.invoice.findMany({ where: { orderId: f.orderId } });
+      const credits = await raw.creditNote.findMany({ where: { customerId: f.customerId } });
+      const used = await raw.invoicePayment.findMany({
+        where: { invoice: { orderId: f.orderId }, status: "PAID" },
+      });
+      const x = await raw.product.findUniqueOrThrow({ where: { id: f.x } });
+      const sum = (rows: any[], key: string) => rows.reduce((t, r) => t + Number(r[key]), 0);
+      const invoiced = sum(invs, "total");
+      return {
+        order: Number(order.total),
+        invoiced,
+        credit: sum(credits, "amount"),
+        owes: invoiced - sum(used, "amount"),
+        shelf: Number(x.currentStock),
+      };
+    }
+
+    describe.each([
+      [45, { order: 500, invoiced: 500, credit: 90, owes: 410, shelf: 1002 }],
+      [55, { order: 600, invoiced: 600, credit: 110, owes: 490, shelf: 1002 }],
+    ])("W-3747: 10 at 50.00 become %s.00 and 2 come back", (unitPrice, right) => {
+      it("in one save: the credit is at the new price", async () => {
+        const f = await delivered(`w3747-one-${unitPrice}`);
+        expect(await preview(f, [{ id: f.lineX, unitPrice }])).toBe(right.credit);
+        expect(await preview(f)).toBe(100); // nothing typed: today's price
+        await save(f, { items: [{ id: f.lineX, unitPrice }], inlineReturn: twoBack(f) });
+        expect(await figures(f)).toEqual(right);
+      }, 120_000);
+      it("with tax and an order discount, the preview is the credit the save gives", async () => {
+        const rate = { tenantId, key: "settings.taxRate" };
+        await raw.systemConfig.updateMany({ where: rate, data: { value: "8.25" } });
+        try {
+          const f = await delivered(`w3747-tax-${unitPrice}`);
+          const sums = { discount: "20.00", taxAmount: "45.38", total: "575.38" };
+          await raw.order.update({
+            where: { id: f.orderId },
+            data: { discountAmount: "20.00", tax: "45.38", total: "575.38" },
+          });
+          await raw.invoice.update({ where: { id: f.invoiceId }, data: sums });
+          await raw.invoiceItem.updateMany({
+            where: { invoiceId: f.invoiceId },
+            data: { taxRate: "0.0825" },
+          });
+          const shown = await preview(f, [{ id: f.lineX, unitPrice }]);
+          await save(f, { items: [{ id: f.lineX, unitPrice }], inlineReturn: twoBack(f) });
+          const got = await figures(f);
+          expect(shown).toBe(got.credit);
+          expect(got.order).toBe(got.invoiced);
+          expect(got.credit).toBe(unitPrice === 45 ? 93.53 : 115.1);
+        } finally {
+          await raw.systemConfig.updateMany({ where: rate, data: { value: "0" } });
+        }
+      }, 120_000);
+      it("the price first, then the return: the same figures", async () => {
+        const f = await delivered(`w3747-two-${unitPrice}`);
+        await save(f, { items: [{ id: f.lineX, unitPrice }] });
+        await save(f, { items: [], inlineReturn: twoBack(f) });
+        expect(await figures(f)).toEqual(right);
+      }, 120_000);
+      it("already paid: one save leaves the same money as two", async () => {
+        const run = async (steps: "one" | "two") => {
+          const f = await delivered(`w3747-paid-${steps}-${unitPrice}`);
+          const amount = Math.min(550, right.invoiced); // more than the new total is refused, with a return or without
+          const paid = { invoiceId: f.invoiceId, amount, method: "CASH", tenantId };
+          await raw.invoicePayment.create({ data: { ...paid, status: "PAID" } as any });
+          await raw.invoice.update({
+            where: { id: f.invoiceId },
+            data: { status: amount === 550 ? "PAID" : "PARTIAL" },
+          });
+          const items = [{ id: f.lineX, unitPrice }];
+          if (steps === "two") await save(f, { items });
+          await save(f, { items: steps === "one" ? items : [], inlineReturn: twoBack(f) });
+          const kept = await raw.advancePayment.findMany({ where: { customerId: f.customerId } });
+          const { status } = await raw.invoice.findUniqueOrThrow({ where: { id: f.invoiceId } });
+          return { ...(await figures(f)), status, kept: kept.map((a: any) => Number(a.amount)) };
+        };
+        const one = await run("one");
+        expect(one).toEqual(await run("two"));
+        expect(one.credit).toBe(right.credit);
+      }, 120_000);
+      it("in one save, Y not billed yet: the draft and the credit are at the new price", async () => {
+        const f = await delivered(`w3747-part-${unitPrice}`);
+        await raw.invoiceItem.deleteMany({ where: { invoiceId: f.invoiceId, productId: f.y } });
+        await raw.orderItem.update({ where: { id: f.lineX }, data: { invoicedQty: 10 } });
+        await raw.invoice.update({
+          where: { id: f.invoiceId },
+          data: { status: "DRAFT", subtotal: "500.00", total: "500.00" },
+        });
+        expect(await preview(f, [{ id: f.lineX, unitPrice }])).toBe(right.credit);
+        await save(f, { items: [{ id: f.lineX, unitPrice }], inlineReturn: twoBack(f) });
+        const got = await figures(f);
+        expect([got.order, got.invoiced, got.credit]).toEqual([
+          right.order,
+          right.invoiced - 50,
+          right.credit,
+        ]);
+      }, 120_000);
+    });
+
+    describe("W-3747 round 2: the credit on the screen is the credit saved", () => {
+      type Row = Record<string, unknown>;
+      /** One X line as sold, on the order and on its invoice; Y stays 50.00. `rate` is the tax rate of the sale. */
+      async function sold(
+        tag: string,
+        line: Row,
+        o: { rate?: number; off?: number; invoiceLine?: Row } = {},
+      ) {
+        const f = await delivered(tag);
+        const subtotal = Number(line.subtotal ?? 500) + 50;
+        const tax = Math.round(subtotal * (o.rate ?? 0) * 100) / 100;
+        const levy = Number(line.categoryTaxAmount ?? 0);
+        const total = subtotal + tax + levy - (o.off ?? 0);
+        const qty = line.qty ? { deliveredQty: line.qty } : {};
+        await raw.orderItem.update({ where: { id: f.lineX }, data: { ...line, ...qty } as any });
+        await raw.order.update({
+          where: { id: f.orderId },
+          data: { subtotal, tax: tax + levy, discountAmount: o.off ?? 0, total },
+        });
+        await raw.invoiceItem.updateMany({
+          where: { orderItemId: f.lineX },
+          data: { ...line, ...o.invoiceLine } as any,
+        });
+        await raw.invoiceItem.updateMany({
+          where: { invoiceId: f.invoiceId },
+          data: { taxRate: o.invoiceLine?.taxRate ?? o.rate ?? 0 } as any,
+        });
+        const sums = { subtotal, taxAmount: tax + levy, discount: o.off ?? 0, total };
+        await raw.invoice.update({ where: { id: f.invoiceId }, data: sums });
+        return f;
+      }
+      /** 5 of X came back and were refunded before the order was invoiced: the credit memo names no invoice. */
+      async function earlier(f: F, tag: string, amount: number) {
+        const own = { tenantId, customerId: f.customerId };
+        const note = await raw.creditNote.create({
+          data: {
+            ...own,
+            creditNoteNumber: `CN-R2-${run}-${tag}`,
+            amount,
+            status: "ISSUED",
+          } as any,
+        });
+        const item = { tenantId, productId: f.x, qty: 5, sourceOrderItemId: f.lineX };
+        const returned = {
+          ...own,
+          orderId: f.orderId,
+          returnNumber: `R2-${run}-${tag}`,
+          status: "REFUNDED",
+          kind: "STANDARD",
+          reason: "EXCESS_ORDER",
+          creditNoteId: note.id,
+          items: { create: [item] },
+        };
+        await raw.return.create({ data: returned as any });
+      }
+      /** The screen's credit, then the save: the two are one figure, and a second plain save moves nothing. */
+      async function screenAndSave(
+        f: F,
+        back: Row | Row[],
+        o: { typed?: number; items?: Row[] } = {},
+      ) {
+        const before = await figures(f);
+        const backs = [back].flat().map((b) => ({ productId: f.x, ...b }));
+        const typed = o.typed === undefined ? [] : [{ id: f.lineX, unitPrice: o.typed }];
+        const items = [...typed, ...(o.items ?? [])];
+        const shown = await screen(f, items, backs);
+        expect(await figures(f)).toEqual(before);
+        await save(f, {
+          items: items.map((i) => ({ ...i })),
+          inlineReturn: { items: backs, returnKey: `r2-${f.orderId}` },
+        });
+        const got = await figures(f);
+        expect(shown).toBeCloseTo(got.credit - before.credit, 6);
+        await save(f, { items: [], orderNotes: "nothing moves" });
+        expect(await figures(f)).toEqual(got);
+        return got;
+      }
+      const two = { boxes: 0, pieces: 2 };
+      /** The business's tax rate while `run` runs; no tax before and after. */
+      async function atRate<T>(percent: number, run: () => Promise<T>): Promise<T> {
+        const where = { tenantId, key: "settings.taxRate" };
+        await raw.systemConfig.updateMany({ where, data: { value: String(percent) } });
+        try {
+          return await run();
+        } finally {
+          await raw.systemConfig.updateMany({ where, data: { value: "0" } });
+        }
+      }
+
+      it.each([
+        ["5 at 40.00", 5, 40],
+        ["2 free", 2, 0],
+      ])(
+        "1: X also on a second line, %s: the first line's new price",
+        async (_t, qty, price) => {
+          const f = await delivered(`r2-twice-${qty}`);
+          const more = qty * price;
+          const line = { tenantId, productId: f.x, qty, unitPrice: price, subtotal: more };
+          const second = await raw.orderItem.create({
+            data: { ...line, orderId: f.orderId, deliveredQty: qty },
+          });
+          await raw.invoiceItem.create({
+            data: { ...line, invoiceId: f.invoiceId, orderItemId: second.id, description: "x" },
+          });
+          const sums = { subtotal: 550 + more, total: 550 + more };
+          await raw.order.update({ where: { id: f.orderId }, data: sums });
+          await raw.invoice.update({ where: { id: f.invoiceId }, data: sums });
+          const got = await screenAndSave(f, two, { typed: 45 });
+          expect(got).toMatchObject({ credit: 90, order: 500 + more, owes: 410 + more });
+        },
+        120_000,
+      );
+      it("1: the free line is added in the same save", async () => {
+        const f = await delivered("r2-added");
+        const items = [{ productId: f.x, qty: 2, unitPrice: 0 }];
+        const got = await screenAndSave(f, two, { typed: 45, items });
+        expect(got).toMatchObject({ credit: 90, order: 500, owes: 410 });
+      }, 120_000);
+      it("2: an old box back and a new box of another size in one save", async () => {
+        const box = { qty: 24, boxes: 2, pieces: 0, unitsPerBox: 12, subtotal: 100 };
+        const f = await sold("r2-exchange", box);
+        await raw.product.update({ where: { id: f.x }, data: { unitsPerBox: 24 } });
+        const items = [{ productId: f.x, boxes: 1, pieces: 0, unitPrice: 90 }];
+        const got = await screenAndSave(f, { boxes: 1, pieces: 0 }, { items });
+        expect(got).toMatchObject({ credit: 50, order: 240 });
+      }, 120_000);
+      it.each([
+        ["a price of their own drops the free units", 60, 90, 590],
+        ["the customer's own price keeps them", 45, 75, 500],
+      ])(
+        "3: 12 with 2 free, %s",
+        async (_t, list, credit, order) => {
+          const f = await sold(`r2-free-${list}`, { qty: 12, promoFreeUnits: 2, subtotal: 500 });
+          await raw.product.update({ where: { id: f.x }, data: { pricePerUnit: list } });
+          expect(await screenAndSave(f, two, { typed: 45 })).toMatchObject({ credit, order });
+        },
+        120_000,
+      );
+      it.each([
+        ["no price typed: the rate of the sale", undefined, 107],
+        ["45.00 typed: the rate the same save bills", 45, 97.43],
+      ])(
+        "4: the tax rate went up after the sale, %s",
+        async (_t, typed, credit) => {
+          const rate = { tenantId, key: "settings.taxRate" };
+          await raw.systemConfig.updateMany({ where: rate, data: { value: "8.25" } });
+          try {
+            const f = await sold(`r2-rate-${credit}`, {}, { rate: 0.07 });
+            expect((await screenAndSave(f, two, { typed })).credit).toBe(credit);
+          } finally {
+            await raw.systemConfig.updateMany({ where: rate, data: { value: "0" } });
+          }
+        },
+        120_000,
+      );
+      it("4: no price typed, the other line names no pack and its product has one: the rate of the sale", async () => {
+        const f = await sold("r3-packless", {}, { rate: 0.07 });
+        await raw.product.update({ where: { id: f.y }, data: { unitsPerBox: 24 } });
+        expect((await atRate(8.25, () => screenAndSave(f, two))).credit).toBe(107);
+      }, 120_000);
+      it.each([
+        [0, 90],
+        [10, 99],
+      ])(
+        "4: an old invoice with its tax on the total alone, 45.00 typed, the business at %s% now",
+        async (now, credit) => {
+          const f = await sold(
+            `r2-on-total-${now}`,
+            {},
+            { rate: 0.1, invoiceLine: { taxRate: 0 } },
+          );
+          const got = await atRate(now, () => screenAndSave(f, two, { typed: 45 }));
+          expect(got.credit).toBe(credit);
+        },
+        120_000,
+      );
+      it.each([
+        ["a return refunded before the invoice", 45, 0, 250, 200],
+        ["the same, with tax the business no longer charges", 45, 0.1, 275, 175],
+        ["the same, and the new price is worth less than that", 20, 0, 250, 0],
+      ])(
+        "5: %s: the other 5 are credited what is left",
+        async (_t, typed, rate, given, left) => {
+          const f = await sold(`r2-left-${typed}-${rate}`, {}, { rate });
+          await earlier(f, `${typed}-${rate}`, given);
+          const got = await screenAndSave(f, { boxes: 0, pieces: 5 }, { typed });
+          expect(got.credit).toBe(given + left);
+          expect(got.order).toBe(typed * 10 + 50); // the business charges no tax today
+        },
+        120_000,
+      );
+      it("6: boxes on an invoice row with no pack of its own", async () => {
+        const box = { qty: 24, boxes: 2, pieces: 0, unitsPerBox: 12, subtotal: 100 };
+        const f = await sold("r2-nopack", box, { invoiceLine: { unitsPerBox: null } });
+        const got = await screenAndSave(f, { boxes: 1, pieces: 0 }, { typed: 45 });
+        expect(got).toMatchObject({ credit: 45, order: 140 });
+      }, 120_000);
+      it.each([
+        [45, 48, 90], // master and the first build: 96, more than the goods cost
+        [55, 52, 104],
+      ])(
+        "7: the new price is %s.00 and a person types a credit of %s.00",
+        async (typed, own, credit) => {
+          const f = await delivered(`r2-own-${own}`);
+          const back = { ...two, creditUnitPrice: own, overrideReason: "agreed" };
+          expect((await screenAndSave(f, back, { typed })).credit).toBe(credit);
+        },
+        120_000,
+      );
+      it("7: all 10 back at a typed 48.00 give back no more than the goods now cost", async () => {
+        const f = await delivered("r2-own-all");
+        const back = { boxes: 0, pieces: 10, creditUnitPrice: 48, overrideReason: "agreed" };
+        const got = await screenAndSave(f, back, { typed: 45 });
+        expect(got).toMatchObject({ credit: 450, order: 500, owes: 50 });
+      }, 120_000);
+      it("7: 5 came back before the invoice, a typed 48.00 credits only what is left", async () => {
+        const f = await sold("r2-own-left", {});
+        const back = { boxes: 0, pieces: 5, creditUnitPrice: 48, overrideReason: "agreed" };
+        await earlier(f, "own", 250);
+        const got = await screenAndSave(f, back, { typed: 45 });
+        expect(got).toMatchObject({ credit: 450, order: 500 });
+      }, 120_000);
+      // Read on master's code first: a return saved without a new price leaves exactly what it left there.
+      const levy = {
+        categoryTaxType: "PERCENT_OF_SALE",
+        categoryTaxRate: 10,
+        categoryTaxAmount: 50,
+      };
+      it.each([
+        [
+          "part",
+          {},
+          {},
+          [3],
+          "credit 150 order 550 owes 400 shelf 1003 | invoice 550 0 0 550 PARTIAL | line 10 50 500 0 | 3 150 0 0",
+        ],
+        [
+          "full",
+          {},
+          {},
+          [10],
+          "credit 500 order 550 owes 50 shelf 1010 | invoice 550 0 0 550 PARTIAL | line 10 50 500 0 | 10 500 0 0",
+        ],
+        [
+          "two returns",
+          {},
+          {},
+          [3, 4],
+          "credit 350 order 550 owes 200 shelf 1007 | invoice 550 0 0 550 PARTIAL | line 10 50 500 0 | 3 150 0 0 | 4 200 0 0",
+        ],
+        [
+          "free units",
+          { qty: 12, promoFreeUnits: 2, subtotal: 500 },
+          {},
+          [3],
+          "credit 125 order 550 owes 425 shelf 1003 | invoice 550 0 0 550 PARTIAL | line 12 50 500 0 | 3 125 0 0",
+        ],
+        [
+          "tax",
+          {},
+          { rate: 0.0825 },
+          [3],
+          "credit 162.38 order 550 owes 387.62 shelf 1003 | invoice 550 0 0 550 PARTIAL | line 10 50 500 0 | 3 150 12.38 0",
+        ],
+        [
+          "category tax",
+          levy,
+          {},
+          [3],
+          "credit 165 order 600 owes 435 shelf 1003 | invoice 550 50 0 600 PARTIAL | line 10 50 500 50 | 3 150 0 15",
+        ],
+        [
+          "discount",
+          {},
+          { off: 55 },
+          [3],
+          "credit 135 order 495 owes 360 shelf 1003 | invoice 550 0 55 495 PARTIAL | line 10 50 500 0 | 3 135 0 0",
+        ],
+        [
+          "tax on the total alone",
+          {},
+          { rate: 0.1, invoiceLine: { taxRate: 0 } },
+          [3],
+          "credit 165 order 550 owes 385 shelf 1003 | invoice 550 0 0 550 PARTIAL | line 10 50 500 0 | 3 150 15 0",
+        ],
+      ] as Array<
+        [string, Row, { rate?: number; off?: number; invoiceLine?: Row }, number[], string]
+      >)(
+        "no new price, %s: credit, stock and invoice as on master",
+        async (tag, line, o, returns, right) => {
+          const f = await sold(`r2-same-${tag.replace(/ /g, "-")}`, line, o);
+          for (const pieces of returns) {
+            const items = [{ productId: f.x, boxes: 0, pieces }];
+            const returnKey = `r2-${pieces}-${f.orderId}`;
+            await save(f, { items: [], inlineReturn: { items, returnKey } });
+          }
+          const inv = await raw.invoice.findUniqueOrThrow({
+            where: { id: f.invoiceId },
+            include: { items: { where: { orderItemId: f.lineX } } },
+          });
+          const rows = await raw.returnItem.findMany({
+            where: { return: { orderId: f.orderId } },
+            orderBy: { return: { createdAt: "asc" } },
+          });
+          const n = (o: any, keys: string[]) => keys.map((k) => Number(o[k])).join(" ");
+          const back = rows.map((r: any) => n(r, ["qty", "subtotal", "taxAmount", "categoryTax"]));
+          const { credit, owes, shelf, order } = await figures(f);
+          expect(
+            [
+              `credit ${credit} order ${order} owes ${owes} shelf ${shelf}`,
+              `invoice ${n(inv, ["subtotal", "taxAmount", "discount", "total"])} ${inv.status}`,
+              `line ${n(inv.items[0], ["qty", "unitPrice", "subtotal", "categoryTaxAmount"])}`,
+              ...back,
+            ].join(" | "),
+          ).toBe(right);
+        },
+        120_000,
+      );
+      it("8: all 10 come back at a higher price", async () => {
+        const f = await delivered("r2-all");
+        const got = await screenAndSave(f, { boxes: 0, pieces: 10 }, { typed: 55 });
+        expect(got).toMatchObject({ credit: 550, order: 600, owes: 50 });
+      }, 120_000);
+
+      const unit = (f: F, label: string, factorToBase: number, price: number) =>
+        raw.productUnit.create({ data: { tenantId, productId: f.x, label, factorToBase, price } });
+      const inUnit = (f: F, unitLabel: string, qty: number, unitPrice: number): Row => ({
+        id: f.lineX,
+        action: "UPDATE",
+        productId: f.x,
+        correctDelivered: true,
+        unitLabel,
+        qty,
+        unitPrice,
+      });
+      it("9: 10 boxes of 24 become 1 Pallet, 2 boxes come back: counted in pieces, and the order stays open to edits", async () => {
+        const f = await sold("r3-pallet", { unitsPerBox: 24 });
+        await raw.product.update({ where: { id: f.x }, data: { unitsPerBox: 24 } });
+        await unit(f, "Pallet", 240, 480);
+        const items = [inUnit(f, "Pallet", 1, 480)];
+        const got = await screenAndSave(f, { boxes: 2, pieces: 0 }, { items });
+        expect(got).toMatchObject({ credit: 96, order: 530, invoiced: 530 });
+      }, 120_000);
+      it("9: 1 Pallet becomes 20 Cases of 12, 120 pieces come back", async () => {
+        const pallet = { qty: 240, boxes: 1, pieces: 0, unitsPerBox: 240, unitLabel: "Pallet" };
+        const f = await sold("r3-cases", { ...pallet, unitPrice: 480, subtotal: 480 });
+        await raw.product.update({ where: { id: f.x }, data: { unitsPerBox: 24 } });
+        await unit(f, "Pallet", 240, 480);
+        await unit(f, "Case", 12, 25);
+        const items = [inUnit(f, "Case", 20, 25)];
+        const got = await screenAndSave(f, { boxes: 0, pieces: 120 }, { items });
+        expect(got).toMatchObject({ credit: 250, order: 550, invoiced: 550 });
+      }, 120_000);
+      it("9: tax on the invoice total alone and a levy of 5.00", async () => {
+        const levy5 = { categoryTaxType: "PERCENT_OF_SALE", categoryTaxRate: 1 };
+        const line = { ...levy5, categoryTaxAmount: 5 };
+        const f = await sold("r3-levy", line, { rate: 0.1, invoiceLine: { taxRate: 0 } });
+        const got = await atRate(10, () => screenAndSave(f, two, { typed: 45 }));
+        expect(got.credit).toBe(100);
+      }, 120_000);
+      const all = { boxes: 0, pieces: 10 };
+      const own48 = { creditUnitPrice: 48, overrideReason: "agreed" };
+      const sixAndFour = [6, 4].map((pieces) => ({ boxes: 0, pieces, ...own48 }));
+      it.each([
+        [8.25, 7, 55, "all 10", all, 588.5],
+        [10, 0, 55, "all 10", all, 550],
+        [7, 8.25, 45, "2", two, 97.43],
+        [8.25, 7, 45, "rows of 6 and 4 typed 48.00", sixAndFour, 481.5],
+      ] as Array<[number, number, number, string, Row | Row[], number]>)(
+        "9: the rate went from %s to %s, X to %s.00, %s back: never more than the goods cost now",
+        async (was, now, typed, _t, back, credit) => {
+          const f = await sold(`r3-rate-${was}-${typed}-${credit}`, {}, { rate: was / 100 });
+          const got = await atRate(now, () => screenAndSave(f, back, { typed }));
+          expect(got.credit).toBe(credit);
+        },
+        120_000,
+      );
+      /** X alone on its own bill, the sale taxed at 8.25% with a levy of 50.00 and 20.00 off the order. */
+      async function everyTax(tag: string, bill: "whole" | "DRAFT" | "SENT") {
+        const f = await sold(tag, levy, { rate: 0.0825, off: 20 });
+        if (bill === "whole") return f;
+        await raw.invoiceItem.deleteMany({ where: { invoiceId: f.invoiceId, productId: f.y } });
+        await raw.orderItem.update({ where: { id: f.lineX }, data: { invoicedQty: 10 } });
+        const sums = { subtotal: 500, discount: 18.18, taxAmount: 91.25, total: 573.07 };
+        await raw.invoice.update({ where: { id: f.invoiceId }, data: { ...sums, status: bill } });
+        return f;
+      }
+      it.each(
+        (["whole", "DRAFT", "SENT"] as const).flatMap((bill) =>
+          [45, 55].map((typed) => [bill, typed] as const),
+        ),
+      )(
+        "10: tax, levy, order discount, X billed %s, to %s.00: one save leaves what two leave",
+        async (bill, typed) => {
+          await atRate(8.25, async () => {
+            const one = await everyTax(`r3-one-${bill}-${typed}`, bill);
+            const got = await screenAndSave(one, two, { typed });
+            const f = await everyTax(`r3-two-${bill}-${typed}`, bill);
+            await save(f, { items: [{ id: f.lineX, unitPrice: typed }] });
+            await save(f, { items: [], inlineReturn: twoBack(f) });
+            expect(got).toEqual(await figures(f));
+          });
+        },
+        120_000,
+      );
+      it.each([45, 55])(
+        "10: a line with 20.00 off, X to %s.00: one save leaves what two leave",
+        async (typed) => {
+          const off = { invoiceLine: { discount: 20 } };
+          const one = await sold(`r3-off-one-${typed}`, { subtotal: 480 }, off);
+          const got = await screenAndSave(one, two, { typed });
+          const f = await sold(`r3-off-two-${typed}`, { subtotal: 480 }, off);
+          await save(f, { items: [{ id: f.lineX, unitPrice: typed }] });
+          await save(f, { items: [], inlineReturn: twoBack(f) });
+          expect(got).toEqual(await figures(f));
+        },
+        120_000,
+      );
+
+      /** Everything a save could leave behind: the figures, and every row and counter of the tenant. */
+      const everything = async (f: F) => ({
+        ...(await figures(f)),
+        lines: await raw.orderItem.findMany({
+          where: { orderId: f.orderId },
+          orderBy: { id: "asc" },
+        }),
+        order_: await raw.order.findUnique({ where: { id: f.orderId } }),
+        invoice: await raw.invoice.findUnique({
+          where: { id: f.invoiceId },
+          include: { items: true },
+        }),
+        rows: await Promise.all([
+          raw.auditLog.count({ where: { tenantId } }),
+          raw.orderRevision.count({ where: { orderId: f.orderId } }),
+          raw.stockMovement.count({ where: { productId: f.x } }),
+          raw.return.count({ where: { customerId: f.customerId } }),
+          raw.creditNote.count({ where: { tenantId } }),
+          raw.numberingSequence.findMany({ where: { tenantId }, orderBy: { id: "asc" } }),
+        ]),
+      });
+      const codeOf = (p: Promise<unknown>) =>
+        p.then(
+          () => "saved",
+          (e: any) => e?.getResponse?.()?.code ?? e?.getStatus?.() ?? String(e?.message),
+        );
+      const as = (f: F, user: JwtPayload, body: object) =>
+        tenantCtx.run(tenantId, () => orders.updateOrderItems(f.orderId, body, user));
+      it("11: goods that already came back: the preview says so, the save asks why", async () => {
+        const f = await delivered("r3-again");
+        const all = {
+          items: [{ productId: f.x, boxes: 0, pieces: 10 }],
+          returnKey: `all-${f.orderId}`,
+        };
+        await save(f, { items: [], inlineReturn: all });
+        const items = [{ id: f.lineX, notes: "again" }];
+        const asked = { items: twoBack(f).items, returnKey: "preview" };
+        const e: any = await save(f, { items, inlineReturn: asked, previewReturn: true }).catch(
+          (err: unknown) => err,
+        );
+        expect(e).toBeInstanceOf(EditDryRun);
+        expect(e.result.chunks).toEqual([expect.objectContaining({ alreadyReturned: true })]);
+        await expect(save(f, { items, inlineReturn: twoBack(f) })).rejects.toMatchObject({
+          response: { code: "INLINE_RETURN_ALREADY_RETURNED_REASON_REQUIRED" },
+        });
+      }, 120_000);
+      it("11: a preview leaves order, invoice, memos, stock, log and number counters as they were", async () => {
+        const f = await delivered("r3-dry");
+        const before = await everything(f);
+        expect(await preview(f, [{ id: f.lineX, unitPrice: 45 }])).toBe(90);
+        expect(await everything(f)).toEqual(before);
+      }, 120_000);
+      it("11: an earlier memo of 100.00 without lines and Y at half its price: refused, and the screen says so", async () => {
+        const f = await sold("r3-memo", {});
+        const y = { qty: 10, unitPrice: 10, subtotal: 100 };
+        const lineY = await raw.orderItem.findFirstOrThrow({
+          where: { orderId: f.orderId, productId: f.y },
+        });
+        await raw.orderItem.update({ where: { id: lineY.id }, data: { ...y, deliveredQty: 10 } });
+        await raw.invoiceItem.updateMany({ where: { orderItemId: lineY.id }, data: y });
+        const sums = { subtotal: 600, total: 600 };
+        await raw.order.update({ where: { id: f.orderId }, data: sums });
+        await raw.invoice.update({ where: { id: f.invoiceId }, data: sums });
+        const memo = { creditNoteNumber: `CN-R3-${run}`, amount: 100, status: "ISSUED" };
+        const own = { tenantId, customerId: f.customerId, invoiceId: f.invoiceId };
+        await raw.creditNote.create({ data: { ...own, ...memo } as any });
+        const before = await everything(f);
+        const items = () => [
+          { id: f.lineX, unitPrice: 55 },
+          { id: lineY.id, unitPrice: 5 },
+        ];
+        const back = [{ productId: f.x, ...all }];
+        const said = await codeOf(screen(f, items(), back));
+        const inlineReturn = { items: back, returnKey: `r3-${f.orderId}` };
+        expect(await codeOf(save(f, { items: items(), inlineReturn }))).toBe(said);
+        expect(said).toBe("ORDER_EDIT_BELOW_CREDIT");
+        const { rows, ...after } = await everything(f);
+        expect(after).toEqual({ ...before, rows: undefined });
+        expect(rows.slice(0, 5)).toEqual(before.rows.slice(0, 5)); // a refused save may burn a number, as on master
+      }, 120_000);
+      it("11: the whole list sent on a delivered order: refused, so new line ids cannot hide a price", async () => {
+        const f = await delivered("r3-list");
+        const items = [
+          { productId: f.x, qty: 10, unitPrice: 45 },
+          { productId: f.y, qty: 5, unitPrice: 10 },
+        ];
+        const body = { items, replaceAll: true, inlineReturn: twoBack(f) };
+        expect(await codeOf(as(f, admin(), body))).toBe("LINES_REPLACE_AFTER_DELIVERY");
+        expect((await figures(f)).credit).toBe(0);
+      }, 120_000);
+      it("11: invoice first, Delivered, price and return in one save: refused as on master, nothing written", async () => {
+        const f = await delivered("r3-led");
+        const ship = orders.featureConfig;
+        const mode = async (_t: string, k: string) =>
+          k === "invoice_edit_moves_stock" ? "on" : "ship";
+        orders.featureConfig = (quoteService as any).featureConfig = { getEffectiveMode: mode };
+        try {
+          const before = await figures(f);
+          const items = [{ id: f.lineX, unitPrice: 45 }];
+          const refused = await codeOf(save(f, { items, inlineReturn: twoBack(f) }));
+          expect(refused).toBe("LINE_ALREADY_DELIVERED");
+          expect(await figures(f)).toEqual(before);
+        } finally {
+          orders.featureConfig = (quoteService as any).featureConfig = ship;
+        }
+      }, 120_000);
+      const Z = async (f: F) => {
+        const own = { tenantId, unit: "each", pricePerUnit: "60.00", currentStock: 1000 };
+        const z = await raw.product.create({ data: { ...own, name: `z ${run} ${++seq}` } as any });
+        productIds.push(z.id);
+        return { f, z: z.id, items: () => [{ productId: z.id, qty: 1, unitPrice: 60 }] };
+      };
+      const allBack = (f: F) => ({
+        items: [{ productId: f.x, boxes: 0, pieces: 10 }],
+        returnKey: `all-${f.orderId}`,
+      });
+      /** What the Returns box gets: the credit and each line's flags, or the refusal's code. */
+      const box = (f: F, items: object[], back: object[], more: object = {}) =>
+        save(f, {
+          items,
+          ...more,
+          inlineReturn: { items: back, returnKey: `pv-${f.orderId}` },
+          previewReturn: true,
+        }).then(
+          () => "saved",
+          (e: any) => (e instanceof EditDryRun ? (e.result as any) : e?.getResponse?.()?.code),
+        );
+      it("12: a product with a selling warning beside the return: the preview shows both flags, the save still asks", async () => {
+        const { f, z, items } = await Z(await delivered("r4-warn"));
+        await save(f, { items: [], inlineReturn: allBack(f) });
+        const never = (await Z(f)).z;
+        const plain = orders.sellingRestrictions;
+        orders.sellingRestrictions = {
+          getPolicy: async () => ({ enabled: true, staffChannelEnabled: true }),
+          assertLinesSellable: async (p: any) => {
+            if (p.lines.some((l: any) => l.productId === z) && !p.ack?.warningHash)
+              throw new ConflictException({ code: "RESTRICTION_WARNING", message: "asks" });
+          },
+        };
+        try {
+          const before = await everything(f);
+          expect(await box(f, items(), twoBack(f).items)).toMatchObject({
+            total: 20, // beyond what was sold: at the list price
+            chunks: [{ alreadyReturned: true }],
+          });
+          const y = [{ productId: never, boxes: 0, pieces: 1 }];
+          expect(await box(f, items(), y)).toMatchObject({
+            total: 60,
+            chunks: [{ neverSold: true }],
+          });
+          expect(await everything(f)).toEqual(before);
+          const back = twoBack(f).items.map((i) => ({
+            ...i,
+            alreadyReturnedReason: "came back twice",
+          }));
+          const body = { inlineReturn: { items: back, returnKey: `w-${f.orderId}` } };
+          expect(await codeOf(save(f, { ...body, items: items() }))).toBe("RESTRICTION_WARNING");
+          const yes = { warningHash: "a".repeat(64) };
+          expect(await codeOf(save(f, { ...body, ...yes, items: items() }))).toBe("saved");
+          expect((await figures(f)).credit).toBe(520);
+        } finally {
+          orders.sellingRestrictions = plain;
+        }
+      }, 120_000);
+      it("12: an invoice the save must bring in step first: the preview shows the flag and figure of 'Update invoice and save'", async () => {
+        const { f, items } = await Z(await delivered("r4-step"));
+        await earlier(f, "step", 250);
+        await raw.invoice.update({ where: { id: f.invoiceId }, data: { status: "DRAFT" } });
+        await raw.orderItem.update({ where: { id: f.lineX }, data: { invoicedQty: 10 } }); // Y's count says not billed
+        orders.fromOrder = new UpdateFromOrderService(prisma, orders.invoicesService);
+        try {
+          const back = [{ ...allBack(f).items[0], alreadyReturnedReason: "came back twice" }];
+          const before = await everything(f);
+          const shown = await box(f, items(), back);
+          expect(shown.chunks).toContainEqual(expect.objectContaining({ alreadyReturned: true }));
+          const typed = [...items(), { id: f.lineX, unitPrice: 45 }];
+          expect(await box(f, typed, back)).toBe("ORDER_INVOICES_NEED_REVIEW"); // the sheet asks which price: no figure yet
+          expect(await everything(f)).toEqual(before);
+          const body = { inlineReturn: { items: back, returnKey: `u-${f.orderId}` } };
+          const asked = save(f, { ...body, items: items() });
+          const { code, invoicePreview: p } = await asked.catch((e: any) => e.getResponse());
+          expect(code).toBe("ORDER_INVOICES_NEED_REVIEW");
+          const invoiceUpdate = {
+            invoiceId: f.invoiceId,
+            choices: {},
+            expectedUpdatedAt: p.updatedAt,
+            expectedNewTotal: p.newInvoiceTotal,
+            expectedOrderTotal: p.orderTotalAfter,
+          };
+          expect(await codeOf(save(f, { ...body, invoiceUpdate, items: items() }))).toBe("saved");
+          expect((await figures(f)).credit).toBe(250 + shown.total);
+        } finally {
+          orders.fromOrder = undefined;
+        }
+      }, 120_000);
+      it("12: a paid invoice the new price would leave overpaid: the preview shows the credit, the save refuses as before", async () => {
+        const f = await delivered("r4-paid");
+        const paid = { tenantId, invoiceId: f.invoiceId, amount: 550, method: "CASH" };
+        await raw.invoicePayment.create({ data: { ...paid, status: "PAID" } as any });
+        const before = await everything(f);
+        const items = () => [{ id: f.lineX, unitPrice: 45 }];
+        expect(await box(f, items(), twoBack(f).items)).toMatchObject({ total: 90 });
+        expect(await codeOf(save(f, { items: items(), inlineReturn: twoBack(f) }))).toBe(
+          "ORDER_EDIT_WOULD_OVERPAY",
+        );
+        expect({ ...(await everything(f)), rows: 0 }).toEqual({ ...before, rows: 0 });
+      }, 120_000);
+      it("12: a missing license or a credit limit the save must ask about: the preview shows the credit", async () => {
+        const f = await delivered("r4-ask");
+        const where = { id: f.customerId };
+        await raw.customer.update({ where, data: { creditLimit: 100 } });
+        const refuse = async () => {
+          throw new ConflictException({ code: "REGULATED_AUTH_REQUIRED", message: "asks" });
+        };
+        const { authGuard } = orders;
+        for (const [guard, mode, code] of [
+          [{ assertAuthorizedOrThrow: refuse }, "off", "REGULATED_AUTH_REQUIRED"],
+          [authGuard, "block", "CREDIT_LIMIT_EXCEEDED"],
+        ] as const) {
+          Object.assign(orders, { authGuard: guard, resolveCreditMode: async () => ({ mode }) });
+          try {
+            const items = () => [{ id: f.lineX, unitPrice: 55 }];
+            expect(await box(f, items(), twoBack(f).items)).toMatchObject({ total: 110 });
+            const now = save(f, { items: items(), inlineReturn: twoBack(f) });
+            expect(await codeOf(now)).toBe(code);
+          } finally {
+            delete orders.resolveCreditMode;
+            orders.authGuard = authGuard;
+          }
+        }
+      }, 120_000);
+      it.each(["CUSTOMER", "DRIVER"])(
+        "11: `previewReturn` from a %s, or without a return: refused, nothing written",
+        async (role) => {
+          const f = await delivered(`r3-role-${role}`);
+          const { userId } = await raw.customer.findUniqueOrThrow({ where: { id: f.customerId } });
+          const before = await everything(f);
+          const items = [{ id: f.lineX, unitPrice: 45 }];
+          const body = { items, replaceAll: false, previewReturn: true };
+          for (const p of [principal(role, userId!), admin()])
+            for (const inlineReturn of p.role === role ? [twoBack(f), undefined] : [undefined])
+              expect(await codeOf(as(f, p, { ...body, inlineReturn }))).not.toBe("saved");
+          expect(await everything(f)).toEqual(before);
+        },
+        120_000,
+      );
+    });
   },
 );

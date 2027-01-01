@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Loader2 } from "lucide-react";
+import { pieceCountSplit } from "@routeflow/pricing";
 import { Button, Modal } from "@routeflow/ui/web";
 import {
   useBuyerProducts,
@@ -98,8 +99,12 @@ function ReviewBody({
   const { activeSeller } = useBuyerAuth();
   const activeOrder = useBuyerActiveOrder();
   const quoteItems = React.useMemo(
-    () => liveTemplateItems(template).map((i) => ({ productId: i.productId, qty: i.qty })),
-    [template],
+    () =>
+      liveTemplateItems(template).map((i) => {
+        const pack = products.data?.data.find((p) => p.id === i.productId)?.unitsPerBox;
+        return { productId: i.productId, qty: i.qty, ...pieceCountSplit(i, pack) };
+      }),
+    [template, products.data],
   );
   const { quote, busy: quoteBusy } = useBuyerCartQuote(
     activeSeller?.tenant.slug ?? "",

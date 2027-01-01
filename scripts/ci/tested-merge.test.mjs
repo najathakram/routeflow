@@ -299,3 +299,59 @@ test("RF_TESTED_MERGE: a conflict with the base fails clean and names both shas"
   );
   assert.equal(git(dir, "status", "--porcelain"), "", "the merge was aborted");
 });
+
+// ─── W-2844: the migration replay lane builds the same tested merge ─────────────────────────────────
+const REPLAY = fs
+  .readFileSync(new URL("../../.github/workflows/db-migrations.yml", import.meta.url), "utf8")
+  .replace(/\r\n/g, "\n");
+const replayJob = (id) =>
+  REPLAY.split(/^(?= {2}[a-z0-9_-]+:\n)/m).find((t) => t.startsWith(`  ${id}:\n`)) ?? "";
+
+test("db-migrations reads RF_TESTED_MERGE out of ci.yml, whole and unchanged (W-2844)", () => {
+  const program = /^ {2}RF_MERGE_AWK: '(.+)'$/m.exec(REPLAY)?.[1];
+  assert.ok(program, "db-migrations.yml sets RF_MERGE_AWK");
+  const r = spawnSync("awk", [program], { input: CI, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trimEnd(), script().trimEnd());
+  assert.equal(REPLAY.match(/awk "\$RF_MERGE_AWK" \.github\/workflows\/ci\.yml/g)?.length, 2);
+  assert.equal(REPLAY.match(/test -n "\$script"/g)?.length, 2, "an empty script must not pass");
+});
+
+test("db-migrations: one resolve; every shard rebuilds its sha and lints against its base (W-2844)", () => {
+  const resolve = replayJob("resolve");
+  for (const k of ["sha", "base", "head"])
+    assert.ok(resolve.includes(`      ${k}: \${{ steps.resolve.outputs.${k} }}\n`), `output ${k}`);
+  assert.match(
+    resolve,
+    /refs\/remotes\/origin\/\$\{BASE_REF\}/,
+    "base = the branch as fetched now",
+  );
+  const shard = replayJob("replay-shard");
+  assert.match(shard, /^ {4}needs: resolve$/m);
+  const all = steps(shard);
+  const at = all.findIndex(isCheckout);
+  assert.equal(refOf(all[at]), "${{ needs.resolve.outputs.head || github.sha }}");
+  assert.match(all[at], /^ {10}fetch-depth: 0$/m);
+  const next = all[at + 1];
+  assert.match(next, /^ {8}if: needs\.resolve\.outputs\.base != ''$/m, next);
+  for (const [k, out] of [
+    ["BASE", "base"],
+    ["HEAD_SHA", "head"],
+    ["WANT", "sha"],
+  ])
+    assert.ok(next.includes(`          ${k}: \${{ needs.resolve.outputs.${out} }}\n`), k);
+  // the range is <base>...HEAD: the PR's event base would count master's newer migrations as the PR's own
+  assert.ok(
+    shard.includes(
+      `--base "\${{ needs.resolve.outputs.base || github.event.pull_request.base.sha || 'origin/master' }}"`,
+    ),
+  );
+});
+
+test("the replay database's password is not a word the log would blank everywhere (W-1190)", () => {
+  const password = /^ {10}POSTGRES_PASSWORD: (\S+)$/m.exec(REPLAY)?.[1];
+  assert.ok(password && !/^(test|pass|password|postgres|secret)$/i.test(password), password);
+  const urls = [...REPLAY.matchAll(/postgresql:\/\/test:([^@]+)@localhost/g)].map((m) => m[1]);
+  assert.equal(urls.length, 3);
+  assert.deepEqual([...new Set(urls)], [password]);
+});

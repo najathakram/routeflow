@@ -36,6 +36,7 @@ const mockResult = {
       id: "c1",
       businessName: "Acme Market",
       contactName: "Ada Acme",
+      customerNumber: "1001",
       phone: "555-0100",
       email: "ada@acme.test",
       openBalance: 1234.5,
@@ -92,6 +93,12 @@ describe("customers list: the business's columns", () => {
     expect(headers()).toEqual(CUSTOMER_COLUMNS.map((c) => c.label));
   });
 
+  it("shows the customer number in the table and, after the business name, on the card (W-3827)", async () => {
+    const { container } = renderWithProviders(<CustomersPage />);
+    expect(await screen.findByRole("cell", { name: "1001" })).toBeInTheDocument();
+    expect(card(container)).toHaveTextContent("Acme Market · #1001");
+  });
+
   it("hides the stored columns from table, card and name line, never Name or Business name", async () => {
     stored = ["contactName", "businessName", ...ALL];
     const { container } = renderWithProviders(<CustomersPage />);
@@ -101,7 +108,9 @@ describe("customers list: the business's columns", () => {
     for (const where of [row, card(container)]) {
       expect(where).toHaveTextContent("Ada Acme");
       expect(where).toHaveTextContent("Acme Market");
-      expect(where).not.toHaveTextContent(/555-0100|Dairy|1,234|\$25|ada@acme|Active|Open balance/);
+      expect(where).not.toHaveTextContent(
+        /1001|555-0100|Dairy|1,234|\$25|ada@acme|Active|Open balance/,
+      );
     }
   });
 

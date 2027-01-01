@@ -126,6 +126,7 @@ export const API_ERROR_CODES = {
   CREDIT_NOTE_NOTHING_TO_APPLY: "CREDIT_NOTE_NOTHING_TO_APPLY",
   CUSTOMER_EMAIL_OR_USERNAME_TAKEN: "CUSTOMER_EMAIL_OR_USERNAME_TAKEN",
   CUSTOMER_SALES_AGENT_UNKNOWN: "CUSTOMER_SALES_AGENT_UNKNOWN",
+  CUSTOMER_NUMBER_TAKEN: "CUSTOMER_NUMBER_TAKEN",
   CUSTOMER_NOT_LINKED: "CUSTOMER_NOT_LINKED",
   BILL_STATE_CHANGED: "BILL_STATE_CHANGED",
   BILL_VOID: "BILL_VOID",
@@ -174,6 +175,7 @@ export const API_ERROR_CODES = {
   INLINE_RETURN_PACK_CONFLICT: "INLINE_RETURN_PACK_CONFLICT",
   INLINE_RETURN_PACK_UNKNOWN: "INLINE_RETURN_PACK_UNKNOWN",
   INLINE_RETURN_USE_INLINE_ENDPOINTS: "INLINE_RETURN_USE_INLINE_ENDPOINTS",
+  INLINE_RETURN_PREVIEW_NOT_ALLOWED: "INLINE_RETURN_PREVIEW_NOT_ALLOWED",
   /** W-2258 (B765): the credit-issue link lost a race with another writer; nothing was written, retry with the same key. 409. */
   INLINE_RETURN_STATE_RACE_RETRY: "INLINE_RETURN_STATE_RACE_RETRY",
   /** SA-740: a walk-in return names the sale it is from (the quote requires it; the capture defaults to the carrying order). 400. */
@@ -185,8 +187,8 @@ export const API_ERROR_CODES = {
   UNIT_AWARE_LINE: "UNIT_AWARE_LINE",
   MERGE_PACK_MISMATCH: "MERGE_PACK_MISMATCH",
   ORDER_CHANGED_DURING_EDIT: "ORDER_CHANGED_DURING_EDIT",
-  /** W-2627: 400 from POST /orders/sell `asDraft` with a tracked-category product; nothing written. */
-  REGULATED_SALE_ISSUES_NOW: "REGULATED_SALE_ISSUES_NOW",
+  /** W-3736: 400 from POST /orders/sell `asDraft` with a return on it; nothing written. */
+  SALE_DRAFT_HAS_RETURN: "SALE_DRAFT_HAS_RETURN",
   /** W-2627: 409 from POST /invoices/:id/issue-sale: not a saved invoice-first draft; nothing written or sent. */
   INVOICE_ISSUE_NOT_AVAILABLE: "INVOICE_ISSUE_NOT_AVAILABLE",
   ORDER_EDIT_NEEDS_LINE_IDS: "ORDER_EDIT_NEEDS_LINE_IDS",
@@ -1197,6 +1199,8 @@ export const API_ERROR_CODES = {
   BILL_PAYMENT_NOT_CASH: "BILL_PAYMENT_NOT_CASH",
   /** 409 from move-to-credit: the bill has no supplier, so there is no account to hold the credit. */
   BILL_PAYMENT_NO_SUPPLIER: "BILL_PAYMENT_NO_SUPPLIER",
+  /** 409 from PATCH and DELETE /vendor-bills/:id/payments/:paymentId (W-3629): one payment over several bills. */
+  BILL_PAYMENT_IN_GROUP: "BILL_PAYMENT_IN_GROUP",
   /** 400 from PUT /platform-admin/app-links: a link is not an https URL with a host; body carries `field`. */
   APP_LINK_URL_INVALID: "APP_LINK_URL_INVALID",
   /** 400 from POST /customers/merge: the two customers are not both of the session's one business (W-763). Names no tenant. */

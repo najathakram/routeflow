@@ -1,8 +1,8 @@
 import { apiClient } from "./api-client";
 
 /** W-3592: scans without an end key. The clock only says "the keys have stopped"; the catalog says what is a code. */
-const PIECE_GAP_MS = 100; // a longer pause between two keys starts a new piece
-const REST_MS = 300; // no key for this long: ask
+export const PIECE_GAP_MS = 100; // a longer pause between two keys starts a new piece
+export const REST_MS = 300; // no key for this long: ask
 export const PRESS_ENTER = "Press Enter to add it.";
 export const PRESS_ALL = "Press Enter to look up all that is in the box.";
 /** Worth a question without Enter: 6 characters or more (the API takes 64), a digit, no space. */

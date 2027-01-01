@@ -31,6 +31,8 @@ const VALUE_FIELDS: { key: string; label: string; money: boolean }[] = [
   { key: "amount", label: "Amount", money: true },
   { key: "remaining", label: "Remaining", money: true },
   { key: "amountUsed", label: "Amount used", money: true },
+  { key: "billTo", label: "Bill to", money: false },
+  { key: "shipTo", label: "Ship to", money: false },
   { key: "agent", label: "Sales agent", money: false },
   { key: "ratePct", label: "Commission rate", money: false },
 ];
@@ -125,12 +127,76 @@ function dateLines({ before, after }: AuditHistoryEntry): string[] {
     });
 }
 
+/** W-3628: a posted supplier bill's edited fields, in words. */
+const BILL_DETAILS: Record<string, string> = {
+  supplierInvoiceNumber: "Supplier's invoice no.",
+  termsLabel: "Terms",
+  dueDate: "Due date",
+  notes: "Note",
+};
+
+function billDetailLines({ before, after }: AuditHistoryEntry): string[] {
+  const text = (key: string, v: unknown) =>
+    !v ? "empty" : key === "dueDate" ? fmtCalendarDate(String(v)) : String(v);
+  return Object.keys(BILL_DETAILS)
+    .filter((key) => after && key in after)
+    .map(
+      (key) =>
+        `${BILL_DETAILS[key]} changed from ${text(key, before?.[key])} to ${text(key, after?.[key])}`,
+    );
+}
+
+/** W-3629: a supplier payment that was corrected (what changed) or removed (what it was), and the bills that owe again. */
+function paymentLines(
+  { action, before, after, refs }: AuditHistoryEntry,
+  hideMoney: boolean,
+): string[] {
+  const text = (key: string, v: unknown) =>
+    !v
+      ? "empty"
+      : key === "amount"
+        ? formatMoney(v as number)
+        : key === "method"
+          ? paymentMethodLabel(String(v))
+          : key === "paidAt"
+            ? fmtCalendarDate(String(v))
+            : String(v);
+  const changed = action === "supplier-bill.payment-edited" ? (after ?? {}) : null;
+  return (
+    Object.entries({
+      amount: "Amount",
+      method: "Method",
+      paidAt: "Payment date",
+      reference: "Reference",
+      notes: "Note",
+    })
+      .filter(([key]) => !(hideMoney && key === "amount"))
+      .flatMap(([key, label]) => {
+        if (changed)
+          return key in changed
+            ? `${label} changed from ${text(key, before?.[key])} to ${text(key, changed[key])}`
+            : [];
+        return before?.[key] ? `${label}: ${text(key, before[key])}` : [];
+      })
+      // the first ref is the bill itself
+      .concat(
+        refs
+          .slice(1)
+          .filter((r) => r.type === "VendorBill")
+          .map((r) => `Bill ${r.label} owes again`),
+      )
+  );
+}
+
 function valueLines(entry: AuditHistoryEntry, hideMoney = false): string[] {
   const facts = factLines(entry);
   if (facts) return facts;
   // before the legacy check: the price table's rows are older-shaped rows with added values
   if (isPriceLine(entry.action)) return priceLines(entry);
   if (entry.action === "invoice.revised") return dateLines(entry);
+  if (entry.action === "supplier-bill.details-edited") return billDetailLines(entry);
+  if (/^supplier-bill\.payment-(edited|removed)$/.test(entry.action))
+    return paymentLines(entry, hideMoney);
   if (entry.legacy) return [];
   const before: AuditSnapshot = entry.before ?? {};
   const after: AuditSnapshot = entry.after ?? {};

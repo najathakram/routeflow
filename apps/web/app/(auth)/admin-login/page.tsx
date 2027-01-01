@@ -146,7 +146,7 @@ export default function AdminLoginPage() {
             boxShadow: "inset 0 1px 1px #fff, inset 0 -1px 1px #54718e17, 0 14px 45px #284a7210",
           }}
         >
-          <form onSubmit={onSubmit} className="flex flex-col gap-4" noValidate>
+          <form method="post" onSubmit={onSubmit} className="flex flex-col gap-4" noValidate>
             {returnTo && (
               <div
                 role="status"

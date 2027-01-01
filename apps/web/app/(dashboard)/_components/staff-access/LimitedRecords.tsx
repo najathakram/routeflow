@@ -58,7 +58,7 @@ export function RecordState({ query, what, back }: { query: Read; what: string; 
   );
 }
 
-type FactRow = [label: string, value: React.ReactNode];
+export type FactRow = [label: string, value: React.ReactNode];
 
 /** A record's facts. An absent one has no row. */
 export function Facts({ facts }: { facts: FactRow[] }) {

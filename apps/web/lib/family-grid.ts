@@ -1,4 +1,5 @@
 import { roundMoney } from "@routeflow/pricing";
+import { nameAfterSave, type StoredProductName } from "./name-after-save";
 import type {
   CreateFamilyRequest,
   FamilyVariantInput,
@@ -22,6 +23,8 @@ export interface GridRow {
   key: string;
   /** Present for a saved variant; absent for a row not yet created. */
   id?: string;
+  /** What a saved variant's name is now (W-3743); the `name` cell holds its flavor. */
+  stored?: StoredProductName;
   name: string;
   sku: string;
   barcode: string;
@@ -74,7 +77,7 @@ const norm = (s: string) => s.trim().toLowerCase();
 /** The row rules alone: used by the create dialog (with the family fields) and the detail edit. */
 export function validateRows(
   rowsIn: GridRow[],
-  opts: { original?: GridRow[]; capRows?: boolean } = {},
+  opts: { original?: GridRow[]; capRows?: boolean; family?: string } = {},
 ): Pick<FamilyValidation, "valid" | "rows" | "formError"> {
   const capRows = opts.capRows ?? true;
   const savedById = new Map(
@@ -116,7 +119,12 @@ export function validateRows(
   for (const field of ["name", "sku", "barcode", "unitSku"] as const) {
     const seen = new Map<string, number[]>();
     rowsIn.forEach((r, i) => {
-      const v = norm(r[field]);
+      const cell = norm(r[field]);
+      // Names are compared as people see them: two flavors of one label may both stay (W-3743).
+      const v =
+        cell && field === "name"
+          ? norm(nameAfterSave(r.stored ?? null, opts.family ?? "", { variantName: cell }))
+          : cell;
       if (v) seen.set(v, [...(seen.get(v) ?? []), i]);
     });
     for (const idxs of seen.values())

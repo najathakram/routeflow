@@ -73,6 +73,7 @@ import {
 } from "@/components/RoutePlanningControls";
 import { RouteVariantsPanel } from "@/components/RouteVariantsPanel";
 import { RunSettlementForm } from "@/components/RunSettlementForm";
+import { NO_STOPS, runStopCounts } from "@/lib/run-stop-counts";
 import { officeSettlementControls } from "@/lib/run-settlement-controls";
 import { LONG_TOAST_MS, codedToastCopy, genericToastCopy } from "@/lib/generic-toast-copy";
 import { buildGoogleMapsLegs, type GmapsPoint } from "@/lib/gmaps-export";
@@ -882,8 +883,7 @@ export default function RouteRunDetailPage() {
   }
 
   const stops = localStops.length ? localStops : (run.stops ?? []);
-  const stopsDone = stops.filter((s) => s.status === "COMPLETED" || s.status === "SKIPPED").length;
-  const total = stops.length;
+  const { done: stopsDone, total } = runStopCounts({ stops });
   const driverName = run.driver?.contactName ?? "Unassigned";
   const startTime = run.startedAt
     ? new Date(run.startedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
@@ -1088,7 +1088,7 @@ export default function RouteRunDetailPage() {
             )}
             <span className="text-sm text-navy/70">·</span>
             <span className="text-sm text-navy/70">
-              {stopsDone}/{total} stops
+              {total ? `${stopsDone}/${total} stops` : NO_STOPS}
             </span>
           </div>
 
@@ -1212,7 +1212,7 @@ export default function RouteRunDetailPage() {
         <div className="flex w-full shrink-0 flex-col overflow-hidden border-b border-surface-border md:w-[40%] md:border-b-0 md:border-r">
           <div className="shrink-0 border-b border-surface-border bg-surface-raised px-4 py-2.5">
             <p className="text-xs font-semibold uppercase tracking-wider text-navy/70">
-              Stops ({total})
+              Stops ({stops.length})
               {canReorder && (
                 <span className="ml-1 font-normal normal-case">· drag to reorder</span>
               )}

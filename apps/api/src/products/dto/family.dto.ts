@@ -90,7 +90,8 @@ export class CreateFamilyDto {
 /** An `update` row: the variant id + any subset of the editable fields (kind is never editable). */
 export class FamilyVariantUpdateDto {
   @IsString() id: string;
-  @IsOptional() @Transform(trimmed) @IsString() @IsNotEmpty() name?: string;
+  /** Blank = unchanged: a product linked without a flavor has none to send (W-3743). */
+  @IsOptional() @Transform(({ value }) => blankToUndefined(value)) @IsString() name?: string;
   @IsOptional() @Transform(trimmed) @IsString() sku?: string;
   @IsOptional() @Transform(trimmed) @IsString() barcode?: string;
   @IsOptional() @Transform(trimmed) @IsString() unitSku?: string;

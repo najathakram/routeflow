@@ -83,8 +83,8 @@ const SITES: Record<string, { pay: number; invStatus: number; tag: Tag }> = {
   },
   "invoices/invoice-write-off.ts": {
     pay: 0,
-    invStatus: 1,
-    tag: "exempt:the one writer of WRITTEN_OFF",
+    invStatus: 2, // W-3625: and the take-back, which reopens under the same lock and closes the ledger first
+    tag: "exempt:the one writer of WRITTEN_OFF, and its take-back",
   },
   "invoices/invoices.service.ts": {
     pay: 0,

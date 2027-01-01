@@ -34,7 +34,9 @@ type BillAction =
   | "supplier-bill.reverted"
   | "supplier-bill.deleted"
   | "supplier-bill.payment-recorded"
-  | "supplier-bill.invoice-number-edited"
+  | "supplier-bill.payment-edited"
+  | "supplier-bill.payment-removed"
+  | "supplier-bill.details-edited"
   | "vendor-bill.payment-moved-to-credit"
   | "vendor-bill.void-without-receipt";
 
@@ -47,6 +49,8 @@ export function auditBillEvent(
     actor: SupplierAuditActor;
     before: BillState | null;
     after: BillState | null;
+    /** The edited fields' old and new values, stored beside the snapshots. */
+    details?: { before: AuditSnapshot; after: AuditSnapshot };
     reason?: string | null;
     refs?: AuditRef[];
     extra?: Record<string, unknown>;
@@ -57,8 +61,8 @@ export function auditBillEvent(
     action: ev.action,
     entity: { type: "VendorBill", id: ev.bill.id },
     actor: ev.actor,
-    before: ev.before && billSnapshot(ev.before),
-    after: ev.after && billSnapshot(ev.after),
+    before: ev.before && { ...billSnapshot(ev.before), ...ev.details?.before },
+    after: ev.after && { ...billSnapshot(ev.after), ...ev.details?.after },
     reason: ev.reason,
     refs: [{ type: "VendorBill", id: ev.bill.id, label: ev.bill.billNumber }, ...(ev.refs ?? [])],
     ...(ev.extra ? { extra: ev.extra } : {}),

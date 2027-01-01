@@ -30,7 +30,7 @@ const invoicesOf = (order: PosOrder) => (order.invoices ?? []).filter((i) => i.s
 /** The Invoice card's Generate Invoice button, which the Invoice step in the progress row takes you to (SA-1066 F01). */
 export const GENERATE_INVOICE_ID = "generate-invoice-button";
 
-/** The Invoice card itself: where the step lands when no Generate Invoice button is drawn (only a voided invoice exists). */
+/** The Invoice card itself: where the step lands when no Generate Invoice button is drawn (e.g. no right to bill). */
 export const INVOICE_CARD_ID = "invoice-card";
 
 export function goToGenerateInvoice() {

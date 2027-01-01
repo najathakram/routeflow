@@ -201,6 +201,17 @@ export default function BuyerInvoiceDetailPage() {
 
   const showPerPiece = showPerPieceColumn(invoice?.items, { hide: invoice?.hidePerPiece === true });
 
+  // SA-1228 D5: the account rows the server built, printed as given; no staff tap. W-3739: top right or bottom left.
+  const account = invoice.accountBlock?.length ? (
+    <div
+      className={`mb-6 rounded-xl border border-surface-border bg-white p-4 md:max-w-sm ${
+        invoice.accountPlace === "bottom" ? "md:mr-auto" : "md:ml-auto"
+      }`}
+    >
+      <InvoiceAccountRows rows={invoice.accountBlock} className="" />
+    </div>
+  ) : null;
+
   return (
     <div className="p-6 max-w-4xl">
       <button
@@ -297,6 +308,26 @@ export default function BuyerInvoiceDetailPage() {
             value: fmt(Number(c.amount)),
             icon: FileText,
           })),
+          ...(Number(invoice.discount) > 0
+            ? [
+                {
+                  key: "discount",
+                  label: "Discount",
+                  value: `-${fmt(Number(invoice.discount))}`,
+                  icon: FileText,
+                },
+              ]
+            : []),
+          ...(Number(invoice.shippingFee) > 0
+            ? [
+                {
+                  key: "shipping",
+                  label: "Shipping",
+                  value: fmt(Number(invoice.shippingFee)),
+                  icon: FileText,
+                },
+              ]
+            : []),
           { key: "total", label: "Total", value: fmt(Number(invoice.total)), icon: DollarSign },
           {
             key: "balance",
@@ -306,7 +337,7 @@ export default function BuyerInvoiceDetailPage() {
           },
         ].map((card) => (
           <div
-            key={card.label}
+            key={card.key}
             className="min-w-0 rounded-xl border border-surface-border bg-white p-3 sm:p-4"
           >
             <div className="flex items-center gap-2 text-xs text-navy/70 mb-1">
@@ -323,12 +354,7 @@ export default function BuyerInvoiceDetailPage() {
         ))}
       </div>
 
-      {/* SA-1228 D5: the account rows the server built (the business's switch), printed as given; no staff tap. */}
-      {invoice.accountBlock?.length ? (
-        <div className="mb-6 rounded-xl border border-surface-border bg-white p-4 md:ml-auto md:max-w-sm">
-          <InvoiceAccountRows rows={invoice.accountBlock} className="" />
-        </div>
-      ) : null}
+      {invoice.accountPlace !== "bottom" ? account : null}
 
       {/* Line items */}
       <div className="rounded-xl border border-surface-border bg-white overflow-hidden mb-6">
@@ -475,6 +501,8 @@ export default function BuyerInvoiceDetailPage() {
           </tbody>
         </table>
       </div>
+
+      {invoice.accountPlace === "bottom" ? account : null}
 
       {/* Payment history */}
       {invoice.payments && invoice.payments.length > 0 && (

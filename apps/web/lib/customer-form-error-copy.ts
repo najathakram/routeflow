@@ -16,6 +16,8 @@ export const CUSTOMER_CODE_COPY: Record<string, string> = {
     "That email is already in use. Use a different email.",
   [API_ERROR_CODES.CUSTOMER_SALES_AGENT_UNKNOWN]:
     "That sales agent is no longer available. Pick another.",
+  // Without the two names below (they come with the answer) this is all there is to say.
+  [API_ERROR_CODES.CUSTOMER_NUMBER_TAKEN]: "That customer number belongs to another customer.",
 };
 
 /** Exact server sentences (customers.service create/update) that name a fixable cause. */
@@ -49,7 +51,15 @@ export function customerFormErrorCopy(err: unknown): string {
   if (!err || typeof err !== "object") return GENERIC_COPY;
   const response = (err as { response?: { status?: number; data?: unknown } }).response;
   if (!response) return NETWORK_COPY;
-  const data = response.data as { code?: unknown; message?: unknown } | undefined;
+  const data = response.data as
+    | {
+        code?: unknown;
+        message?: unknown;
+        customerNumber?: unknown;
+        businessName?: unknown;
+        removed?: unknown;
+      }
+    | undefined;
   // The shared gate parser (a plan gate only; PLAN_GATE_UNAVAILABLE means the gate service is down,
   // so it falls through to the status copy).
   const gate = parsePlanGate(err);
@@ -58,6 +68,12 @@ export function customerFormErrorCopy(err: unknown): string {
   if (data?.code === API_ERROR_CODES.ADDON_GATE) return PLAN_COPY;
   // RO-1: a blocked write against a READ_ONLY tenant, worded like the read-only toast.
   if (data?.code === API_ERROR_CODES.READ_ONLY) return READ_ONLY_COPY;
+  if (
+    data?.code === API_ERROR_CODES.CUSTOMER_NUMBER_TAKEN &&
+    data.customerNumber &&
+    data.businessName
+  )
+    return `Customer number ${data.customerNumber} belongs to ${data.businessName}${data.removed ? " (removed)" : ""}.`;
   if (
     typeof data?.code === "string" &&
     Object.prototype.hasOwnProperty.call(CUSTOMER_CODE_COPY, data.code)

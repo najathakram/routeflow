@@ -94,6 +94,7 @@ describe("readInvoiceLayout (T2)", () => {
       footerText: "",
       showCategorySummary: false,
       accountBalanceMode: "owed",
+      accountBalancePlace: "due",
     });
   });
 });

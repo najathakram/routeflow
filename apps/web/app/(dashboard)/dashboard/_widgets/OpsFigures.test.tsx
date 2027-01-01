@@ -1,5 +1,6 @@
 import * as React from "react";
 import { renderWithProviders, screen } from "@/test-utils/render";
+import { CostPage } from "@/test-utils/cost-page";
 import type { DashboardWidgetCtx } from "./ctx";
 import { OpsFiguresSlot, opsFigureAccess } from "./OpsFigures";
 import { tileState } from "./registry";
@@ -150,6 +151,31 @@ describe("OpsFigures", () => {
     for (const c of mockFigure.mock.calls) expect(c[1]).toBe(false);
     expect(screen.getAllByTestId("ops-skeleton").length).toBe(4);
   });
+
+  it.each([
+    ["known", 48210.5, "$48,210.50"],
+    ["zero", 0, "$0.00"],
+  ])(
+    "the eye hides the stock value (%s) and nothing else (W-3786)",
+    (_name, totalValue, figure) => {
+      reads({ "ops.stock-value": { totalValue, missingCostCount: 3, productCount: 9 } });
+      const drawAs = (start: "hidden" | "shown", mayShow = true) =>
+        renderWithProviders(
+          <CostPage start={start} mayShow={mayShow}>
+            <OpsFiguresSlot ctx={ctx()} ready />
+          </CostPage>,
+        );
+      const hidden = drawAs("hidden");
+      expect(hidden.container.innerHTML).not.toContain(figure);
+      expect(screen.getByText("Cost hidden")).toBeInTheDocument();
+      expect(screen.getByText("46 of 50")).toBeInTheDocument();
+      hidden.unmount();
+      const noRight = drawAs("hidden", false);
+      expect(noRight.container.innerHTML).not.toContain(figure);
+      noRight.unmount();
+      expect(drawAs("shown").container.innerHTML).toContain(figure);
+    },
+  );
 
   it("the widget waits on the groups, and hides when none of its four figures is allowed", () => {
     const op = { role: "OPERATOR", deniedGroups: [] } as const;

@@ -102,6 +102,7 @@ const ORDER = {
   tax: "keep",
   total: "keep",
   discountAmount: "keep",
+  shippingFee: "keep",
   customer: { plan: CUSTOMER },
   lineItems: { plan: ORDER_LINE, many: true },
   invoices: {
@@ -213,7 +214,7 @@ const INVOICE_LIST = {
 } satisfies Record<keyof BuyerInvoiceListItem, Plan>;
 
 // SA-1228 D5: the detail read's account rows ride the detail response only.
-const INVOICE_DETAIL_ACCOUNT = { accountBlock: "keep" } satisfies Record<
+const INVOICE_DETAIL_ACCOUNT = { accountBlock: "keep", accountPlace: "keep" } satisfies Record<
   keyof BuyerInvoiceDetailAccount,
   Leaf
 >;

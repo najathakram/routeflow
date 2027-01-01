@@ -39,6 +39,7 @@ import { useTenantToday } from "@/lib/tenant-timezone";
 import { useInvoiceTaxSplit } from "@/lib/use-invoice-tax-split";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
+import { InvoiceAddress } from "../../invoices/[id]/_components/InvoiceAddress";
 import { MovedPricesNote } from "../../invoices/[id]/_components/MovedPricesNote";
 import { FailedReloadNotice } from "../../invoices/[id]/FailedReloadNotice";
 import { InvoiceTotalsSummary } from "../../invoices/[id]/InvoiceTotalsSummary";
@@ -50,7 +51,7 @@ import {
 } from "../../invoices/[id]/IssueInvoiceAction";
 import { LineTable } from "../LinkedDocPreviewModal";
 import { InvoicePayments, useInvoicePaymentForm } from "./InvoicePayments";
-import { Facts, RecordState } from "./LimitedRecords";
+import { Facts, RecordState, type FactRow } from "./LimitedRecords";
 
 /** The invoice page of an invoicing access: the document, and only the actions that are his. */
 export function LimitedInvoice({ id }: { id: string }) {
@@ -259,6 +260,12 @@ function InvoiceBody({ invoice }: { invoice: Invoice }) {
                 {invoice.customer?.businessName ?? "Customer"}
               </Link>,
             ],
+            ...(["billTo", "shipTo"] as const).map((kind): FactRow => [
+              kind === "billTo" ? "Bill-to address" : "Ship to",
+              (invoice[kind] || invoice.addressesEditable) && (
+                <InvoiceAddress key={kind} invoice={invoice} kind={kind} />
+              ),
+            ]),
             ["Invoice date", fmtCalendarDate(invoice.issueDate)],
             ["Due date", invoice.dueDate && fmtCalendarDate(invoice.dueDate)],
             ["Payment terms", invoice.paymentTermsLabel],

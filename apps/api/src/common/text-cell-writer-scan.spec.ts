@@ -84,6 +84,10 @@ const GUARD_CALLS = [
 
 /** file (relative to src/) -> why an unguarded write of the fields there is safe. */
 const EXEMPT: Record<string, string> = {
+  "products/family-rename.ts":
+    "W-3743: runs only inside ProductsService.update, after its assertSafeProductNames on the family's new name; a flavor's new name begins with that name, so it leads with checked text.",
+  "products/product-family-links.service.ts":
+    "W-3743 N6, joinNew: the name is the one its create door already checked, and FamilyJoinService sends only a flavor that passed productNameViolation.",
   "invoices/testing/kept-credit-db-fixture.ts":
     "Test-only seeding fixture of the W-1899 kept-credit DB specs (invoices/testing, imported only by *.db.spec.ts): it creates a throwaway Customer (fixed ASCII name built from the run slug) in a `qa-*` tenant (assertTestTenant), never a governed variant or recipe row and never a live tenant.",
   "common/testing/payment-db-harness.ts":

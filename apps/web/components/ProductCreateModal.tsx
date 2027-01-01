@@ -11,7 +11,7 @@ import { apiClient } from "@/lib/api-client";
 import { fetchPriceGrid } from "@/lib/api/usePriceGrid";
 import { usePricesV2Enabled } from "@/lib/api/units-v2";
 import { useUnitsEnabled } from "@/lib/api/product-units";
-import { PRODUCT_NAME_SEPARATOR } from "@/lib/product-display";
+import { NameAfterSave } from "@/components/family/NameAfterSave";
 import { isPackUnit } from "@/lib/product-unit-label";
 import { priceQtyHint } from "@/lib/price-qty-hint";
 import { BarcodeScannerButton } from "./BarcodeScannerButton";
@@ -23,6 +23,7 @@ import {
   useProductCreateDraft,
   type DraftFields,
 } from "./product-create/product-create-draft";
+import { CostField, useCostDisplay } from "./cost/CostDisplay";
 import { CategoryCombobox } from "./CategoryCombobox";
 import { SubcategoryCombobox } from "./SubcategoryCombobox";
 import { SearchableProductPicker } from "./SearchableProductPicker";
@@ -151,6 +152,7 @@ export function ProductCreateModal({
   initialUnitsPerBox,
 }: ProductCreateModalProps) {
   const { toast } = useToast();
+  const { shown: costShown } = useCostDisplay();
   const w = unitWords();
   const createProduct = useCreateProduct({ localErrorToast: localToastForSafeTextRefusal });
 
@@ -714,17 +716,7 @@ export function ProductCreateModal({
                   onChange={(e) => set("variantName", e.target.value)}
                   className="w-full rounded border border-surface-border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
                 />
-                {form.variantName.trim() &&
-                  allProducts.find((p) => p.id === form.parentProductId) && (
-                    <p className="mt-1 rounded bg-surface-raised px-2.5 py-1.5 text-xs text-navy/70">
-                      Will appear as:{" "}
-                      <span className="font-medium text-navy">
-                        {allProducts.find((p) => p.id === form.parentProductId)!.name}
-                      </span>
-                      <span className="text-navy/70">{PRODUCT_NAME_SEPARATOR}</span>
-                      <span className="font-medium text-navy">{form.variantName.trim()}</span>
-                    </p>
-                  )}
+                <NameAfterSave family={prefillParent?.name} flavor={form.variantName} />
               </div>
             )}
             {/* Name — only for standalone products; variants use auto-composed name */}
@@ -862,9 +854,11 @@ export function ProductCreateModal({
                 </p>
                 {initialCost != null && initialCost > 0 && (
                   <p className="mt-1 text-[11px] text-navy/70">
-                    {validUnitsPerBoxPrefill(initialUnitsPerBox)
-                      ? `Suggested from the invoice case cost + 30%; cost saved per unit ($${initialCost.toFixed(2)}). `
-                      : `Suggested from invoice cost $${initialCost.toFixed(2)} + 30%. `}
+                    {!costShown
+                      ? "Suggested from the invoice cost. "
+                      : validUnitsPerBoxPrefill(initialUnitsPerBox)
+                        ? `Suggested from the invoice case cost + 30%; cost saved per unit ($${initialCost.toFixed(2)}). `
+                        : `Suggested from invoice cost $${initialCost.toFixed(2)} + 30%. `}
                     For FIFO/AVCO products the actual cost is recorded when the bill is received.
                   </p>
                 )}
@@ -1092,16 +1086,18 @@ export function ProductCreateModal({
             {form.costingMethod === "STANDARD" && (
               <div>
                 <label className="mb-1 block text-sm font-medium text-navy">Standard cost *</label>
-                <input
-                  required={form.costingMethod === "STANDARD"}
-                  type="number"
-                  min="0"
-                  step="0.0001"
-                  value={form.standardCost}
-                  onChange={(e) => set("standardCost", e.target.value)}
-                  placeholder="e.g. 1.2500"
-                  className="w-full rounded border border-surface-border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
-                />
+                <CostField value={form.standardCost} label="Standard cost">
+                  <input
+                    required={form.costingMethod === "STANDARD"}
+                    type="number"
+                    min="0"
+                    step="0.0001"
+                    value={form.standardCost}
+                    onChange={(e) => set("standardCost", e.target.value)}
+                    placeholder="e.g. 1.2500"
+                    className="w-full rounded border border-surface-border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
+                  />
+                </CostField>
               </div>
             )}
 

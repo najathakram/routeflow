@@ -1,3 +1,4 @@
+import type { DisplayProductLike } from "@/lib/product-display";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
 import { isSavedTry, targetKeys, postWithKey, type CreateKeys } from "../create-key";
@@ -37,7 +38,7 @@ export type {
 export interface VendorBillItem {
   id: string;
   productId?: string;
-  product?: { id: string; name: string; sku?: string; unit?: string };
+  product?: DisplayProductLike & { id: string; sku?: string; unit?: string };
   description: string;
   qty: number;
   unitCost: number;
@@ -68,6 +69,8 @@ export interface VendorBillPayment {
   /** The date the money went out (the credit created by "Move to supplier credit" carries it). */
   paidAt?: string;
   createdAt: string;
+  /** W-3629: it can be edited or removed on this bill. Not a credit draw, and not one payment over several bills. */
+  correctable?: boolean;
 }
 
 /** B288: a payment the bill page offers "Move to supplier credit" for — cash, not a credit draw. */
@@ -308,10 +311,10 @@ export interface UpdateVendorBillDto {
   id: string;
   supplierId?: string;
   billDate?: string;
+  /** Empty string clears any of these four; a received or paid bill accepts only them. */
   dueDate?: string;
   termsLabel?: string;
   notes?: string;
-  /** Empty string clears it. A received or paid bill accepts only this field. */
   supplierInvoiceNumber?: string;
   /** Operator override after a duplicate 409. */
   allowDuplicate?: boolean;
@@ -323,9 +326,10 @@ export function useUpdateVendorBill() {
   return useMutation<VendorBill, Error, UpdateVendorBillDto>({
     mutationFn: ({ id, ...data }) =>
       apiClient.patch(`/vendor-bills/${id}`, data).then((r) => r.data),
-    onSuccess: (_, { id }) => {
+    onSettled: (_data, _err, { id }) => {
       qc.invalidateQueries({ queryKey: ["vendor-bills"] });
       qc.invalidateQueries({ queryKey: ["vendor-bills", id] });
+      qc.invalidateQueries({ queryKey: auditHistoryKey("VendorBill", id) });
     },
   });
 }
@@ -604,6 +608,67 @@ export function useMoveVendorBillPaymentToCredit() {
       // The statement lives at ["suppliers", supplierId, "statement"] and the supplier's credit balance
       // under the same prefix; the mutation does not know the supplierId, so invalidate the prefix.
       qc.invalidateQueries({ queryKey: ["suppliers"] });
+    },
+  });
+}
+
+/** W-3629: what a payment is, or would be at `amount` (0: removed): on this bill, as credit, and owed again on others. */
+export interface BillPaymentImpact {
+  /** The payment as it is stored now. */
+  payment: Pick<VendorBillPayment, "method" | "paidAt" | "reference" | "notes">;
+  total: number;
+  /** What is left of this payment's credit after the save; the part that paid other bills is not in it. */
+  creditLeft: number;
+  /** What this bill owes after the save; null when it is void. */
+  owes: number | null;
+  backOn: { billId: string; billNumber: string; amount: number }[];
+  needsSupplier: boolean;
+}
+
+export function useBillPaymentImpact(
+  billId: string,
+  paymentId: string,
+  amount?: number,
+  enabled = true,
+) {
+  return useQuery<BillPaymentImpact>({
+    queryKey: ["bill-payment-impact", billId, paymentId, amount],
+    queryFn: () =>
+      apiClient
+        .get(`/vendor-bills/${billId}/payments/${paymentId}/impact`, { params: { amount } })
+        .then((r) => r.data),
+    enabled,
+    // never an answer from before another save
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: true,
+  });
+}
+
+/** W-3629: a payment typed wrong is changed; `body` null removes it. The window toasts a refusal itself. */
+export function useCorrectVendorBillPayment() {
+  const qc = useQueryClient();
+  return useMutation<
+    { bill: VendorBill },
+    Error,
+    { billId: string; paymentId: string; body: object | null }
+  >({
+    mutationFn: ({ billId, paymentId, body }) => {
+      const url = `/vendor-bills/${billId}/payments/${paymentId}`;
+      return (body ? apiClient.patch(url, body) : apiClient.delete(url)).then((r) => r.data);
+    },
+    meta: { localErrorToast: true },
+    // Also after a failure, so a lost answer re-reads what was saved. Other bills and an expense may have changed too.
+    onSettled: (_saved, err) => {
+      for (const key of [
+        "vendor-bills",
+        "audit-history",
+        "suppliers",
+        "expenses",
+        "finance-dashboard",
+        ...(err ? ["bill-payment-impact"] : []),
+      ])
+        qc.invalidateQueries({ queryKey: [key] });
     },
   });
 }

@@ -59,6 +59,7 @@ export function ReAuthProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = React.useState<string | null>(null);
   const [submitting, setSubmitting] = React.useState(false);
   const [googleLoading, setGoogleLoading] = React.useState(false);
+  const [leaving, setLeaving] = React.useState(false);
   const returnFocus = React.useRef<{ at: HTMLElement | null; win: HTMLElement | null }>({
     at: null,
     win: null,
@@ -124,6 +125,7 @@ export function ReAuthProvider({ children }: { children: React.ReactNode }) {
     setPassword("");
     setError(null);
     setSubmitting(false);
+    setLeaving(false);
   }, []);
 
   const submit = async (e: React.FormEvent) => {
@@ -185,7 +187,7 @@ export function ReAuthProvider({ children }: { children: React.ReactNode }) {
                   </Dialog.Title>
                 </div>
 
-                <form onSubmit={submit}>
+                <form method="post" onSubmit={submit}>
                   <div className="flex flex-col gap-3 px-5 py-4">
                     <p className="text-[13px] leading-relaxed text-ink-500">{t("reauth.body")}</p>
                     <div className="flex flex-col gap-1.5">
@@ -258,23 +260,40 @@ export function ReAuthProvider({ children }: { children: React.ReactNode }) {
                     )}
                   </div>
 
-                  <div className="flex justify-end gap-2.5 border-t border-line bg-surface-raised px-5 py-3.5">
+                  <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-line bg-surface-raised px-5 py-3.5">
+                    {leaving && (
+                      <p role="alert" className="w-full text-[13px] text-ink-700">
+                        {t("reauth.switchWarning")}
+                      </p>
+                    )}
+                    {/* The same button turns into Cancel, so it keeps the focus and a double click leaves nothing. */}
                     <Button
                       type="button"
                       variant="ghost"
                       disabled={submitting}
-                      onClick={() => finish(false)}
+                      onClick={() => setLeaving(!leaving)}
                     >
-                      {t("reauth.switch")}
+                      {t(leaving ? "common.cancel" : "reauth.switch")}
                     </Button>
-                    <Button
-                      type="submit"
-                      variant="primary"
-                      loading={submitting}
-                      leftIcon={<Check className="h-3.5 w-3.5" />}
-                    >
-                      {t("reauth.unlock")}
-                    </Button>
+                    {leaving ? (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={submitting}
+                        onClick={() => finish(false)}
+                      >
+                        {t("reauth.switch")}
+                      </Button>
+                    ) : (
+                      <Button
+                        type="submit"
+                        variant="primary"
+                        loading={submitting}
+                        leftIcon={<Check className="h-3.5 w-3.5" />}
+                      >
+                        {t("reauth.unlock")}
+                      </Button>
+                    )}
                   </div>
                 </form>
               </Dialog.Content>

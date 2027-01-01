@@ -106,7 +106,7 @@ function selectText(el: Editable) {
 }
 
 /** Sets a React-controlled field's value the way typing does, so its onChange runs. */
-function restoreValue(el: Editable, value: string) {
+export function restoreValue(el: Editable, value: string) {
   const proto =
     el instanceof HTMLSelectElement
       ? HTMLSelectElement.prototype

@@ -35,9 +35,10 @@ const en = {
     "Your session timed out. Your work is safe and exactly where you left it. Enter your password to pick up where you left off.",
   "reauth.passwordFor": "Password for {username}",
   "reauth.switch": "Switch account",
+  "reauth.switchWarning": "What you typed on this page will be lost.",
   "reauth.unlock": "Unlock and continue",
   "reauth.badPassword":
-    "That password did not match. If your Workspace ID changed, choose Switch account.",
+    "That didn't work. Check the password, or ask your account admin if your sign-in is on. If your username or Workspace ID changed, choose Switch account.",
   "reauth.noAnswer": "We couldn't reach the server. Check your connection and try again.",
   "reauth.or": "or",
   "reauth.continueGoogle": "Continue with Google",
@@ -90,9 +91,10 @@ const es: Messages = {
     "Tu sesión expiró. Tu trabajo está a salvo y justo donde lo dejaste. Escribe tu contraseña para continuar donde quedaste.",
   "reauth.passwordFor": "Contraseña de {username}",
   "reauth.switch": "Cambiar de cuenta",
+  "reauth.switchWarning": "Se perderá lo que escribiste en esta página.",
   "reauth.unlock": "Desbloquear y continuar",
   "reauth.badPassword":
-    "La contraseña no coincide. Si cambió tu Workspace ID, elige Cambiar de cuenta.",
+    "No funcionó. Revisa la contraseña o pregunta al administrador de tu cuenta si tu acceso está activado. Si cambió tu nombre de usuario o Workspace ID, elige Cambiar de cuenta.",
   "reauth.noAnswer":
     "No pudimos conectar con el servidor. Revisa tu conexión e inténtalo de nuevo.",
   "reauth.or": "o",

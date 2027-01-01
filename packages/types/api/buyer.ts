@@ -23,7 +23,7 @@ import type {
 import type { LineComponentView } from "./orders";
 import type { InvoiceDisplayUnitView, PerBaseUnit } from "./invoices";
 import type { DecimalWire } from "./decimal";
-import type { InvoiceAccountRow } from "./invoice-account";
+import type { InvoiceAccountPlace, InvoiceAccountRow } from "./invoice-account";
 
 export interface LockedCategory {
   id: string;
@@ -203,6 +203,8 @@ export interface OrderTemplateItem {
   product?: { id: string; name: string; unit: string };
   qty: number;
   notes?: string;
+  /** "Piece" when the line counts pieces, whatever box size the product has now (W-3898). A save sends it back with its line. */
+  unitLabel?: string | null;
 }
 
 /**
@@ -405,6 +407,7 @@ export interface BuyerOrderListItem {
   tax: DecimalWire;
   total: DecimalWire;
   discountAmount: DecimalWire;
+  shippingFee: DecimalWire;
   customer: { id: string; businessName: string };
   lineItems: BuyerOrderLine[];
 }
@@ -491,6 +494,7 @@ export interface BuyerInvoiceListItem {
 /** SA-1228 D5: GET /buyer/invoices/:id only; the server's rows, printed as given (L-119). */
 export interface BuyerInvoiceDetailAccount {
   accountBlock?: InvoiceAccountRow[];
+  accountPlace?: InvoiceAccountPlace;
 }
 
 // ─── Invoice detail lines + payments (#2703, SA-562/562a: server truth) ─────────

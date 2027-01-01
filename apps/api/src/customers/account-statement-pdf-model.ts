@@ -145,6 +145,7 @@ const LEDGER_WORDS = {
   credit: () => "Credit applied",
   returned_payment: () => "Returned payment",
   written_off: () => "Written off",
+  write_off_taken_back: () => "Write-off taken back",
   marked_paid: () => "Marked paid",
 } as const;
 type LedgerEvent = StatementActivityView["ledger"]["lines"][number];
@@ -215,7 +216,8 @@ export function buildAccountStatementPdfModel(
     asOfLabel: activity
       ? `Statement period: ${dayOf(activity.from)} to ${dayOf(activity.to)}`
       : `As of ${dayOf(day)}`,
-    customerName: s.customer.businessName,
+    customerName:
+      s.customer.businessName + (s.customer.customerNumber ? ` #${s.customer.customerNumber}` : ""),
     summary,
     showCreditColumn: s.openInvoices.some((i) => i.credit > 0),
     sections: view

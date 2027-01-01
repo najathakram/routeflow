@@ -3,6 +3,7 @@ import {
   IsBoolean,
   IsDateString,
   IsEnum,
+  IsIn,
   IsNumber,
   IsOptional,
   IsString,
@@ -14,6 +15,7 @@ import {
 } from "class-validator";
 import { Type } from "class-transformer";
 import { RecurringFrequency } from "@prisma/client";
+import { PIECE_LABEL } from "@routeflow/pricing";
 import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
 import { IsTaxRateFraction } from "../../common/is-tax-rate-fraction.validator";
 
@@ -27,6 +29,8 @@ export class RecurringInvoiceItemDto {
    */
   @IsNumber() @Min(0.001) qty: number;
   @IsNumber() @Min(0) unitPrice: number;
+  /** W-3898: "Piece" = `qty` counts pieces, as the form showed the line. Absent: as described above. */
+  @IsOptional() @IsIn([PIECE_LABEL]) unitLabel?: string;
   @IsOptionalNotNull() @IsNumber() @Min(0) discount?: number;
   /** A FRACTION (0.08875 = 8.875%). @Max(1): a percent sent by mistake is a 400 (R5-1, B296). */
   @IsOptionalNotNull() @IsNumber() @Min(0) @Max(1) @IsTaxRateFraction() taxRate?: number;

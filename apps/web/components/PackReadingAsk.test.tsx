@@ -4,7 +4,20 @@ import { cleanup, fireEvent, renderWithProviders, screen, waitFor } from "@/test
 import { API_ERROR_CODES } from "@routeflow/types";
 import { codedToastCopy } from "@/lib/generic-toast-copy";
 import { handleMutationError } from "@/lib/mutation-error-toast";
-import { packReadingCopy, usePackReadingSave } from "./PackReadingAsk";
+import { CostDisplayContext } from "./cost/CostDisplay";
+import { boxSizeCopy, packHeld, packReadingCopy, usePackReadingSave } from "./PackReadingAsk";
+
+let mockDenied: string[] = [];
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useDeniedGroups: () => mockDenied,
+  usePriceGridEditAllowed: () => !mockDenied.includes("PRICING"),
+}));
+const mockCount = jest.fn();
+jest.mock("@/lib/api/inventory", () => ({
+  ...jest.requireActual("@/lib/api/inventory"),
+  useProductCount: () => ({ mutate: mockCount, isPending: false }),
+}));
 
 /** SA-961 R1: the save goes first; the server's 409 opens the question, and the answer re-sends the same save. */
 const required = {
@@ -23,8 +36,8 @@ function Harness({
   onResult?: (r: unknown) => void;
   options?: Record<string, unknown>;
   useAsync?: boolean;
-  held?: { stock: number; cost: number | null };
-  unitsPerBox?: number;
+  held?: Parameters<ReturnType<typeof usePackReadingSave>["mutate"]>[2];
+  unitsPerBox?: number | null;
 }) {
   const save = usePackReadingSave(mutation as any);
   const vars = { id: "p1", name: "Acme", unitsPerBox };
@@ -431,5 +444,207 @@ describe("the errors around it", () => {
         response: { status: 409, data: { code: API_ERROR_CODES.PACK_CONVERSION_TOO_LARGE } },
       }),
     ).toBe("That many pieces won't fit. Choose Pieces, or use a smaller pack size.");
+  });
+});
+
+describe("W-3740: one box size to another asks what the stock means", () => {
+  const product = { id: "p1", name: "Acme Widget", unit: "Case", unitsPerBox: 5 as number | null };
+  const heldOf = (from: number | null, stock: number, averageCost = 0) =>
+    packHeld({ ...product, unitsPerBox: from, currentStock: stock, averageCost });
+  const ASKS = /Is that still right\?/;
+  const YES = "Yes, 100 pieces";
+  const NO = "No, it's 20 boxes";
+  const VARS = { id: "p1", name: "Acme", unitsPerBox: 10 };
+  beforeEach(() => {
+    mockDenied = [];
+    mockCount.mockReset();
+  });
+
+  /** The product page's save, or the list's; `works` = the PATCH lands. */
+  const press = async ({
+    from = 5 as number | null,
+    to = 10 as number | null,
+    stock = 100,
+    cost = 0,
+    useAsync = false,
+    works = true,
+    costShown = true,
+  } = {}) => {
+    const user = userEvent.setup();
+    const onResult = jest.fn();
+    const options = { onSuccess: jest.fn(), onError: jest.fn() };
+    const failed = { response: { status: 500, data: {} } };
+    const mutation = {
+      mutate: jest.fn((_v, o) => (works ? o.onSuccess({}) : o.onError(failed))),
+      mutateAsync: jest.fn(() => (works ? Promise.resolve({}) : Promise.reject(failed))),
+    };
+    renderWithProviders(
+      <CostDisplayContext.Provider
+        value={{ shown: costShown, canToggle: true, toggle: () => undefined }}
+      >
+        <Harness
+          mutation={mutation}
+          onResult={onResult}
+          options={options}
+          useAsync={useAsync}
+          held={heldOf(from, stock, cost)}
+          unitsPerBox={to}
+        />
+      </CostDisplayContext.Provider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    return { user, onResult, options, sent: useAsync ? mutation.mutateAsync : mutation.mutate };
+  };
+  const words = () => screen.getByRole("dialog").textContent ?? "";
+  const countWindow = () => screen.queryByText("Count / Adjust \u2014 Acme Widget");
+
+  it.each([
+    ["5 to 10", 5, 10, 100, true],
+    ["10 to 5", 10, 5, 100, true],
+    ["5 to 7", 5, 7, 100, true],
+    ["5 to 10 below zero", 5, 10, -100, true],
+    ["5 to 5", 5, 5, 100, false],
+    ["5 to blank", 5, null, 100, false],
+    ["5 to 1", 5, 1, 100, false],
+    ["blank to 5 (the server asks)", null, 5, 100, false],
+    ["1 to 5 (the server asks)", 1, 5, 100, false],
+    ["5 to 10, nothing in stock", 5, 10, 0, false],
+    ["5 to 10, exactly one box", 5, 10, 5, true],
+    ["5 to 10, less than one box: both answers are 3 pieces", 5, 10, 3, false],
+  ])("%s", async (_n, from, to, stock, asks) => {
+    const { sent } = await press({ from, to, stock });
+    expect(!!screen.queryByText(ASKS)).toBe(asks);
+    expect(sent).toHaveBeenCalledTimes(asks ? 0 : 1);
+  });
+
+  it("a family holds no stock of its own and can't be counted: no question", async () => {
+    const mutation = { mutate: jest.fn(), mutateAsync: jest.fn() };
+    const held = packHeld({ ...product, kind: "FAMILY", currentStock: 100 });
+    renderWithProviders(<Harness mutation={mutation} held={held} unitsPerBox={10} />);
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(mutation.mutate).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [100, 5, 10, YES, "10 boxes of 10.", NO, "20 boxes of 10 is 200 pieces."],
+    [100, 10, 5, YES, "20 boxes of 5.", "No, it's 10 boxes", "10 boxes of 5 is 50 pieces."],
+    [100, 5, 7, YES, "14 boxes of 7 and 2 pieces.", NO, "20 boxes of 7 is 140 pieces."],
+    [
+      103,
+      5,
+      10,
+      "Yes, 103 pieces",
+      "10 boxes of 10 and 3 pieces.",
+      "No, it's 20 boxes and 3 pieces",
+      "20 boxes of 10 and 3 pieces is 203 pieces.",
+    ],
+    [
+      6,
+      5,
+      10,
+      "Yes, 6 pieces",
+      "6 pieces.",
+      "No, it's 1 box and 1 piece",
+      "1 box of 10 and 1 piece is 11 pieces.",
+    ],
+    [
+      7.3,
+      5,
+      10,
+      "Yes, 7.3 pieces",
+      "7.3 pieces.",
+      "No, it's 1 box and 2.3 pieces",
+      "1 box of 10 and 2.3 pieces is 12.3 pieces.",
+    ],
+    [
+      -100,
+      5,
+      10,
+      "Yes, -100 pieces",
+      "10 boxes of 10 below zero.",
+      "No, it's 20 boxes below zero",
+      "20 boxes of 10 is 200 pieces below zero.",
+    ],
+  ])("%d pieces, %d to %d: the real numbers", (stock, from, to, yes, yesSays, no, noSays) => {
+    expect(boxSizeCopy(stock, from, to, null)).toEqual({
+      question: `Your stock is ${yes.slice(5)}. Is that still right?`,
+      piece: { label: yes, preview: yesSays },
+      box: { label: no, preview: `${noSays} Save the size, then count the stock.` },
+    });
+  });
+
+  describe.each([
+    ["the product page", false],
+    ["the products list", true],
+  ])("%s", (_place, useAsync) => {
+    it("Yes saves the size as today, once, and never sends a packReading", async () => {
+      const { user, sent } = await press({ useAsync });
+      await user.dblClick(screen.getByRole("button", { name: YES }));
+      await waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
+      expect((sent.mock.calls as unknown[][])[0][0]).toEqual(VARS);
+      expect(countWindow()).toBeNull();
+    });
+
+    it("No saves the size, then opens the count in the new box; closing it says the stock stays", async () => {
+      const { user, sent, onResult } = await press({ useAsync });
+      await user.click(screen.getByRole("button", { name: NO }));
+      await waitFor(() => expect(countWindow()).toBeInTheDocument());
+      expect((sent.mock.calls as unknown[][])[0][0]).toEqual(VARS);
+      expect(screen.getByLabelText(/^Case/)).toBeInTheDocument();
+      expect(words()).toContain("\u00d710");
+      if (useAsync) expect(onResult).toHaveBeenCalledWith({ answered: null });
+      expect(mockCount).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(await screen.findByText("Not counted. Stock stays 100 pieces.")).toBeInTheDocument();
+      expect(countWindow()).toBeNull();
+    });
+
+    it("a save that fails opens no count", async () => {
+      const { user, sent } = await press({ useAsync, works: false });
+      await user.click(screen.getByRole("button", { name: NO }));
+      await waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
+      expect(countWindow()).toBeNull();
+    });
+
+    it("closing the question saves nothing", async () => {
+      const { user, sent, onResult } = await press({ useAsync });
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByText(ASKS)).toBeNull());
+      expect(sent).not.toHaveBeenCalled();
+      if (useAsync) expect(onResult).toHaveBeenCalledWith(null);
+    });
+  });
+
+  it("once a count was sent, closing the window claims nothing about the stock", async () => {
+    const { user } = await press();
+    await user.click(screen.getByRole("button", { name: NO }));
+    await user.type(await screen.findByLabelText(/^Case/), "20");
+    await user.selectOptions(screen.getByLabelText(/Reason/), "COUNT_CORRECTION");
+    await user.click(screen.getAllByRole("button", { name: "Save" }).at(-1)!);
+    expect(mockCount).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByText(/Not counted/)).toBeNull();
+  });
+
+  it("the products right switched off: the server still lets them count, so the window opens", async () => {
+    mockDenied = ["CATALOG"];
+    const { user } = await press();
+    expect(words()).not.toContain("Ask someone");
+    await user.click(screen.getByRole("button", { name: NO }));
+    await waitFor(() => expect(countWindow()).not.toBeNull());
+  });
+
+  const COST =
+    "Cost stays $2.00 a piece, $20.00 a box. If it was for a box, change it in Set cost.";
+  it.each([
+    ["set and shown", 2, true, [], true],
+    ["behind the eye", 2, false, [], false],
+    ["not allowed", 2, true, ["PRICING"], false],
+    ["none", 0, true, [], false],
+  ])("cost %s", async (_n, cost, costShown, denied, says) => {
+    mockDenied = denied;
+    await press({ cost, costShown });
+    expect(words().includes(COST)).toBe(says);
+    expect(words().includes("$")).toBe(says);
   });
 });

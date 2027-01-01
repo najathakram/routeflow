@@ -1,5 +1,5 @@
 import type { Logger } from "@nestjs/common";
-import { effectiveDepositPercent } from "@routeflow/pricing";
+import { countsPieces, effectiveDepositPercent } from "@routeflow/pricing";
 import type {
   RecurringSaleReasonCode,
   RecurringSaleRunKey,
@@ -159,7 +159,10 @@ const RULES: readonly Rule[] = [
         true,
       ),
   },
-  { code: "UNIT_LINE", hit: (ri) => at(ri.items.findIndex((i) => !!i.unitLabel)) },
+  {
+    code: "UNIT_LINE", // a piece count is no selling unit: it splits at the live pack like any line (W-3898)
+    hit: (ri) => at(ri.items.findIndex((i) => !!i.unitLabel && !countsPieces(i))),
+  },
   {
     code: "DUPLICATE_PRODUCT", // a source line is per product (source-line.ts): the SECOND line is the one named
     hit: (_ri, lines) =>

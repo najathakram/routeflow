@@ -18,6 +18,12 @@ import { AuditService } from "../audit/audit.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { wireStockHelper } from "../inventory/testing/stock-helper-mock";
 
+// W-3827: the number itself is proved on a real database (customers/customer-number.db.spec.ts)
+jest.mock("../customers/customer-number", () => ({
+  ...jest.requireActual("../customers/customer-number"),
+  nextCustomerNumber: async () => "1001",
+}));
+
 describe("ImportService — formula-led addresses and license numbers (B964-1)", () => {
   let service: ImportService;
   let prisma: ReturnType<typeof createMockPrisma>;

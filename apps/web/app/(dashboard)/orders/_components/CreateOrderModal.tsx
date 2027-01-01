@@ -145,7 +145,8 @@ import { CustomerSearchPicker } from "./CustomerSearchPicker";
 import { useNewCustomerDoor } from "./useNewCustomerDoor";
 import { STALE_CREDIT_COPY, isStaleCreditRefusal } from "./stale-credit-refusal";
 import { useCustomerChangeUndo } from "./use-customer-change-undo";
-import { useListboxNav } from "@/lib/use-listbox-nav";
+import { revealOpenedList, useListboxNav } from "@/lib/use-listbox-nav";
+import { keepScreenFillingWindow } from "@/lib/keep-screen-filling-window";
 import { useAuth } from "@/lib/auth-context";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { PRICE_RIGHTS_COPY } from "@/lib/price-rights-copy";
@@ -1742,7 +1743,7 @@ export function CreateOrderModal({
       const parkedId = autosave.getDraftId();
       toast({
         title: "Draft saved",
-        description: "Tap the parked draft chip, bottom left, to resume.",
+        description: "Tap Drafts at the top of the page to resume.",
         variant: "success",
         ...(parkedId
           ? {
@@ -2525,16 +2526,17 @@ export function CreateOrderModal({
 
   const dialog = (
     <Modal
-      scroll={false} // B1444: CLIP
       open={isOpen && !scanScreenActive}
       onClose={handleDismiss}
+      onInteractOutside={keepScreenFillingWindow}
+      anchor="top" // W-2975: held by its top edge, so it stays still while its lists open in the flow
       onEscapeKeyDown={handleEscape}
       onKeyDownCapture={handleBuilderKeyDownCapture}
       title={resumeDraftId ? "Resume draft" : storeOnlyPos ? POS_COPY.builderTitle : "Create Order"}
       description={
         storeOnlyPos ? POS_COPY.builderSubtitle : "Create a new order on behalf of a customer."
       }
-      className="max-w-2xl"
+      className="max-w-2xl supports-[height:100dvh]:top-[4dvh] supports-[height:100dvh]:max-h-[92dvh]"
       // Q08: the X is the one Close (the footer used to repeat it); Minimize sits beside it. Both are 44 px targets below lg.
       closeClassName="max-lg:flex max-lg:h-11 max-lg:w-11 max-lg:items-center max-lg:justify-center"
       headerActions={
@@ -2685,7 +2687,7 @@ export function CreateOrderModal({
             e.preventDefault();
           }
         }}
-        className="max-h-[65vh] overflow-y-auto pr-1"
+        className="overflow-y-auto pr-1"
       >
         <div className="space-y-5">
           {/* Resume hydration state */}
@@ -2798,6 +2800,7 @@ export function CreateOrderModal({
             ) : (
               <>
                 <CustomerSearchPicker
+                  listInFlow
                   inputRef={customerUndo.searchInputRef}
                   value={customerSearch}
                   onValueChange={(v) => {
@@ -2901,7 +2904,7 @@ export function CreateOrderModal({
             </div>
 
             {/* Product search */}
-            <div className="relative flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <input
                 ref={productSearchRef}
                 type="search"
@@ -2938,14 +2941,16 @@ export function CreateOrderModal({
                     : "border-surface-border focus:border-transparent",
                 )}
               />
-              {/* Results render BEFORE the Scan button (absolutely positioned — no visual change) so a
+              {/* Results render BEFORE the Scan button (`order-last` draws them on the line below it) so a
                   first Tab from the search reaches result 1, like the customer search (PKG-4 F10). */}
               {productSearch &&
                 (filteredProducts.length > 0 || debouncedProductSearch.length > 0) && (
                   <ProductSearchList
+                    key={String(filteredProducts.length > 0)} // results after the loading line open anew
                     products={filteredProducts}
                     index={productSearchIndex}
                     nav={productNav}
+                    listRef={revealOpenedList}
                     expandedParentId={expandedParentId}
                     autoExpandedIds={productGroups.expandedIds}
                     isAdded={(id) => lineItems.some((li) => li.productId === id)}
@@ -2953,7 +2958,7 @@ export function CreateOrderModal({
                     onPick={addPicked}
                     showEmpty={debouncedProductSearch.length > 0}
                     create={{ term: debouncedProductSearch, onCreate: openCreateProduct }}
-                    className="absolute left-0 right-0 top-full z-10 mt-1 overflow-hidden rounded-lg border border-surface-border bg-white shadow-dropdown"
+                    className="order-last basis-full overflow-hidden rounded-lg border border-surface-border bg-white shadow-dropdown"
                   />
                 )}
               <BarcodeScannerButton

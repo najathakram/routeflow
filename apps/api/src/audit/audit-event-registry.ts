@@ -128,8 +128,10 @@ export const AUDIT_EVENT_REGISTRY = {
     ["invoice.reopened", "optional", "Invoice reopened"],
     ["invoice.deleted", "optional", "Invoice deleted"],
     ["invoice.written_off", "required", "Invoice written off"],
+    ["invoice.reinstated", "required", "Write-off taken back"],
     ["invoice.terms-changed", "none", "Payment terms changed"],
     ["invoice.marked-sent", "none", "Invoice issued, not emailed"],
+    ["invoice.addresses-changed", "none", "Addresses changed"],
     ["invoice.note-changed", "none", "Private note changed"], // W-3530: that it changed, never the text
   ]),
   // W-1913 PR-B: a delivered route order moved to another customer marks its stop (the guard reads this row).
@@ -166,7 +168,10 @@ export const AUDIT_EVENT_REGISTRY = {
     ["supplier-bill.reverted", "optional", "Supplier bill returned to draft"],
     ["supplier-bill.deleted", "optional", "Supplier bill deleted"],
     ["supplier-bill.payment-recorded", "optional", "Supplier bill payment recorded"],
+    ["supplier-bill.payment-edited", "none", "Supplier bill payment corrected"],
+    ["supplier-bill.payment-removed", "none", "Supplier bill payment removed"],
     ["supplier-bill.invoice-number-edited", "none", "Supplier's invoice number changed"],
+    ["supplier-bill.details-edited", "none", "Supplier bill details changed"],
     [
       "supplier-payment.recorded",
       "optional",

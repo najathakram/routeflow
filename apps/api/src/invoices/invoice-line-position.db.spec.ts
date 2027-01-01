@@ -273,6 +273,23 @@ describeDb("an invoice lists its lines in its order's order (W-1187 PR-1c)", () 
     expect(await slots(inv.id)).toEqual({ Zebra: 0, Apple: 1 });
   });
 
+  it("W-3788: beside a void invoice the full-order bill makes one new draft, and a second press no other", async () => {
+    const s = await seedOrder();
+    const first = await fullBill(s);
+    const admin = { sub: "w3788", role: "TENANT_ADMIN", tenantId: s.tenantId } as never;
+    await inTenant(s, () => invoicesService.voidInvoice(first.id, admin));
+    await prisma.order.update({ where: { id: s.orderId }, data: { status: "DELIVERED" } });
+
+    const again = await fullBill(s);
+    await fullBill(s);
+
+    expect(again.id).not.toBe(first.id);
+    const live = await prisma.invoice.findMany({
+      where: { orderId: s.orderId, status: { not: "VOID" } },
+    });
+    expect(live.map((i) => [i.id, i.status, Number(i.total)])).toEqual([[again.id, "DRAFT", 5]]);
+  });
+
   it("R11: the PDF model and the send email show the same sequence", async () => {
     const s = await seedOrder();
     const inv = await fullBill(s);

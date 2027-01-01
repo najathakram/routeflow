@@ -8,6 +8,8 @@ import { Button, cn } from "@routeflow/ui/web";
 import { unitWords } from "@routeflow/pricing";
 import { MAX_FAMILY_ROWS, blankRow, type GridRow, type RowField } from "@/lib/family-grid";
 import { formatMoney } from "@/lib/format";
+import { nameInFamily } from "@/lib/product-display";
+import { NameAfterSave } from "./NameAfterSave";
 
 export interface CellMessage {
   message: string;
@@ -93,6 +95,8 @@ export function FamilyVariantsGrid({
   showCostHint = true,
   maxRows = MAX_FAMILY_ROWS,
   focusId,
+  familyName,
+  onTakeOut,
 }: {
   rows: GridRow[];
   onChange: (rows: GridRow[]) => void;
@@ -107,6 +111,10 @@ export function FamilyVariantsGrid({
   maxRows?: number;
   /** K13 F18: a saved variant to bring into view (scroll, focus its link, mark it briefly) on arrival. */
   focusId?: string;
+  /** For the line that says a variant's complete name before it is saved. */
+  familyName?: string;
+  /** Read-only rows: "Take out of family" beside each saved product's name. */
+  onTakeOut?: (id: string) => void;
 }) {
   const [marked, setMarked] = React.useState<string | null>(focusId ?? null);
   const tableRef = React.useRef<HTMLTableSectionElement>(null);
@@ -182,6 +190,9 @@ export function FamilyVariantsGrid({
                         <span
                           className={cn(
                             (c.align === "right" || c.money) && "block text-right tabular-nums",
+                            c.field === "name" &&
+                              onTakeOut &&
+                              "flex flex-wrap items-center justify-between gap-x-3",
                           )}
                         >
                           {!r[c.field] ? (
@@ -193,10 +204,22 @@ export function FamilyVariantsGrid({
                               href={`/products/${r.id}`}
                               className="font-medium text-brand-600 underline-offset-2 after:absolute after:inset-0 hover:underline focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-brand-500"
                             >
-                              {r.name}
+                              {r.stored ? nameInFamily(r.stored) : r.name}
                             </Link>
                           ) : (
                             r[c.field]
+                          )}
+                          {c.field === "name" && r.id && onTakeOut && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              aria-label={`Take out of family: ${r.stored ? nameInFamily(r.stored) : r.name}`}
+                              className="relative z-10 min-h-11"
+                              onClick={() => onTakeOut(r.id as string)}
+                            >
+                              Take out of family
+                            </Button>
                           )}
                         </span>
                       ) : (
@@ -230,6 +253,15 @@ export function FamilyVariantsGrid({
                           />,
                         )
                       )}
+                      {!readOnly &&
+                        c.field === "name" &&
+                        (r.stored && (r.stored.variantName ?? r.stored.name) === r.name.trim() ? (
+                          r.stored.nameIsWhole && (
+                            <p className="mt-1 text-xs text-navy/70">{nameInFamily(r.stored)}</p>
+                          )
+                        ) : (
+                          <NameAfterSave stored={r.stored} family={familyName} flavor={r.name} />
+                        ))}
                       {msg && (
                         <p id={`family-cell-${i}-${c.field}`} className="mt-1 text-xs text-danger">
                           {msg.message}

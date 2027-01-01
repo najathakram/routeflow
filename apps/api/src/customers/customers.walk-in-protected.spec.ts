@@ -96,6 +96,20 @@ describe("the walk-in customer is protected (WALK_IN_PROTECTED)", () => {
     expect(prisma.scoped.user.update).toHaveBeenCalled();
   });
 
+  it.each([
+    ["SUSPENDED", ["user-1"]],
+    ["ACTIVE", []],
+  ])(
+    "W-3901: an ordinary customer set to %s ends the saved sessions of %j",
+    async (status, ended) => {
+      await service.changeStatus(NORMAL.id, { status } as never);
+      const calls = prisma.scoped.$executeRaw.mock.calls as unknown[][];
+      expect(calls.filter((c) => String(c[0]).includes('"RefreshToken"')).map((c) => c[1])).toEqual(
+        ended,
+      );
+    },
+  );
+
   it("deleting it (single, forced or not) is refused before any count or write", async () => {
     await protectedError(service.deleteCustomer(WALK_IN.id, true));
     await protectedError(service.deleteCustomer(WALK_IN.id));
@@ -138,6 +152,7 @@ describe("the walk-in customer is protected (WALK_IN_PROTECTED)", () => {
     it("findAll's where (page and count) excludes isWalkIn=true but keeps NULL rows, alongside a search", async () => {
       prisma.scoped.customer.findMany.mockResolvedValue([]);
       prisma.scoped.customer.count = jest.fn(async () => 0);
+      prisma.scoped.customer.findFirst = jest.fn(async () => null);
       prisma.scoped.invoice.findMany = jest.fn(async () => []);
       prisma.scoped.advancePayment = { findMany: jest.fn(async () => []) };
       await service.findAll({ page: 1, limit: 20, search: "walk" } as never);

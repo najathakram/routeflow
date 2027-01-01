@@ -8,6 +8,9 @@ import { cn } from "@routeflow/ui/web";
 import { useBelowBreakpoint } from "@/lib/hooks/useBelowBreakpoint";
 import { formatMoney } from "@/lib/format";
 import { CostPerBox } from "@/components/CostPerBox";
+import { Cost } from "@/components/cost/CostDisplay";
+import { HiddenCost } from "@/components/HiddenCost";
+import { useMaySeeCost } from "@/lib/api/my-permissions";
 import { costPerSellingUnit, unitsLabelParts } from "@routeflow/pricing";
 import {
   ProductStatusBadge,
@@ -112,6 +115,7 @@ export function StockTable({
    *  the caller can clear `scrollToId`. */
   onScrolled?: () => void;
 }) {
+  const seesCost = useMaySeeCost();
   // 1) Filter by search first so sort only operates on visible rows.
   const matching = React.useCallback(
     (includeInactive: boolean) => {
@@ -375,7 +379,11 @@ export function StockTable({
                 </td>
                 <td className="px-4 py-3 text-right tabular-nums text-navy/70">
                   {item.averageCost != null ? (
-                    <CostPerBox averageCost={item.averageCost} unitsPerBox={item.unitsPerBox} />
+                    <Cost>
+                      <CostPerBox averageCost={item.averageCost} unitsPerBox={item.unitsPerBox} />
+                    </Cost>
+                  ) : !seesCost ? (
+                    <HiddenCost />
                   ) : (
                     <button
                       type="button"
@@ -388,7 +396,7 @@ export function StockTable({
                   )}
                 </td>
                 <td className="px-4 py-3 text-right tabular-nums text-navy/70">
-                  {item.totalValue != null ? formatMoney(item.totalValue) : "—"}
+                  {item.totalValue != null ? <Cost>{formatMoney(item.totalValue)}</Cost> : "—"}
                 </td>
                 <td className="px-4 py-3">
                   <div className="flex items-center justify-end gap-3">

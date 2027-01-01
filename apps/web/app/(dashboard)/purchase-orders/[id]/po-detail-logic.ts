@@ -8,6 +8,8 @@ export interface PoActions {
   close: boolean;
   /** W-1477 S2b: DRAFT or SENT only (nothing received yet); the server also refuses a PO with a live bill. */
   cancel: boolean;
+  /** W-3632: takes back a close or a cancel. */
+  reopen: boolean;
 }
 
 /**
@@ -15,12 +17,19 @@ export interface PoActions {
  * enforces. Keyed by the shared status type, so a new status does not compile until it has a row.
  */
 const PO_ACTIONS: Record<PurchaseOrderStatus, PoActions> = {
-  DRAFT: { edit: true, send: true, receive: false, close: false, cancel: true },
-  SENT: { edit: true, send: false, receive: true, close: true, cancel: true },
-  PARTIAL: { edit: true, send: false, receive: true, close: true, cancel: false },
-  RECEIVED: { edit: true, send: false, receive: false, close: true, cancel: false },
-  CLOSED: { edit: false, send: false, receive: false, close: false, cancel: false },
-  CANCELLED: { edit: false, send: false, receive: false, close: false, cancel: false },
+  DRAFT: { edit: true, send: true, receive: false, close: false, cancel: true, reopen: false },
+  SENT: { edit: true, send: false, receive: true, close: true, cancel: true, reopen: false },
+  PARTIAL: { edit: true, send: false, receive: true, close: true, cancel: false, reopen: false },
+  RECEIVED: { edit: true, send: false, receive: false, close: true, cancel: false, reopen: false },
+  CLOSED: { edit: false, send: false, receive: false, close: false, cancel: false, reopen: true },
+  CANCELLED: {
+    edit: false,
+    send: false,
+    receive: false,
+    close: false,
+    cancel: false,
+    reopen: true,
+  },
 };
 
 export function poActions(status: POStatus): PoActions {

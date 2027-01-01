@@ -1,5 +1,6 @@
 import { MoneyInvariantError } from "./money-invariants";
 import {
+  holdCredit,
   lastPaidCapSubtotal,
   refundableLineShare,
   refundableProductPoolShare,
@@ -412,5 +413,34 @@ describe("lastPaidCapSubtotal (SA-1244 A2)", () => {
   it("no cap (null) for an empty pool or a line that is not on the invoice", () => {
     expect(lastPaidCapSubtotal({ invoice: promo(), lines: [], pieces: 1 })).toBeNull();
     expect(lastPaidCapSubtotal({ invoice: promo(), lines: [at("gone", 2)], pieces: 1 })).toBeNull();
+  });
+});
+
+describe("holdCredit (W-3747): a credit brought down to what is left, to the cent", () => {
+  const part = (subtotal: number, taxAmount: number, categoryTax = 0) => ({
+    subtotal,
+    taxAmount,
+    categoryTax,
+  });
+
+  it("to a net: each tax follows in proportion", () => {
+    const parts = [part(60, 6, 3), part(40, 4, 2)];
+    holdCredit(parts, 50, "net");
+    expect(parts).toEqual([part(30, 3, 1.5), part(20, 2, 1)]);
+  });
+
+  it("to a gross that does not divide evenly: the cents add up to it", () => {
+    const parts = [part(10, 1), part(10, 1), part(10, 1)];
+    holdCredit(parts, 20, "gross");
+    const cents = parts.flatMap(Object.values).reduce((t, n) => t + Math.round(n * 100), 0);
+    expect(cents).toBe(2000);
+  });
+
+  it("nothing left, or less than nothing: 0.00", () => {
+    for (const of of ["net", "gross"] as const) {
+      const parts = [part(10, 1, 1), part(0, 0)];
+      holdCredit(parts, -5, of);
+      expect(parts).toEqual([part(0, 0), part(0, 0)]);
+    }
   });
 });

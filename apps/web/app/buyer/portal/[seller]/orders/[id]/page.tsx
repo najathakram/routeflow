@@ -32,17 +32,20 @@ import {
   useBuyerUpdateOrderItems,
   useBuyerProducts,
   useBuyerCreateChangeRequest,
+  askBuyerOrderEditTotal,
   type BuyerOrder,
 } from "@/lib/api/buyer";
+import { figuresLine, useOrderEditTotal } from "@/lib/api/order-edit-total";
+import { Figure } from "@/app/(dashboard)/orders/[id]/_components/OrderEditTotalBox";
 import {
   billedChargeLines,
-  computeLineSubtotal,
   editRowCount,
   editRowLimitLine,
   editRowMax,
   invoiceLineQtyText,
   normalizeBoxesPieces,
   packFromOwnSplit,
+  pricedPerLabel,
   roundMoney,
   seedEditRowUnit,
   setEditRowCount,
@@ -57,6 +60,7 @@ import {
   BUYER_EDIT_DELIVERED_LINES_COPY,
   SHIPPED_ORDER_MESSAGE,
   type BuyerOrderLine,
+  type OrderEditTotal,
 } from "@routeflow/types";
 import { describeChangeRequest, describeResolution } from "@/lib/change-requests";
 import { fmtCalendarDate } from "@/lib/formatting";
@@ -98,20 +102,10 @@ interface BuyerEditLine {
   unitPrice: number;
   qty: number;
   unitsPerBox?: number | null;
-  boxSplit?: boolean;
   /** B1395: the unit the row counts in (boxes, pieces or packs), decided once at seed and kept for the edit session. */
   editUnit?: EditRowUnit;
-  /** BUY_N_GET_M snapshot on the loaded line + the whole-unit count it was earned at. */
-  promoFreeUnits?: number | null;
-  promoBaseUnits?: number | null;
-  /** W-2968: a stored Case line: its own pack, the loose pieces the count carries, and the two saved prices. */
-  unitLine?: {
-    label: string;
-    loose: number;
-    qty: number;
-    price: number;
-    changedPrice?: number;
-  };
+  /** W-2968: a stored Case line: its own pack and the loose pieces the count carries. */
+  unitLine?: { label: string; loose: number; qty: number };
 }
 
 /** B1395: the row as the one pricing helper reads it (step, typed count and limit all go through it). */
@@ -133,51 +127,32 @@ function unitLineRow(
   return {
     unitsPerBox: pack,
     editUnit: "CASE",
-    unitLine: {
-      label: li.unitLabel!,
-      loose,
-      qty: Number(li.qty),
-      price: Number(li.unitPrice),
-      changedPrice: li.changedUnitPrice,
-    },
+    unitLine: { label: li.unitLabel!, loose, qty: Number(li.qty) },
   };
+}
+
+/** W-3066: what a price is per ("per box", "per case", "each"), by the shop tiles' own rule. */
+function pricePer(i: Pick<BuyerEditLine, "unitsPerBox" | "unitLine"> & { unit: string }): string {
+  return pricedPerLabel({
+    unit: i.unitLine?.label.toLowerCase() ?? i.unit,
+    unitsPerBox: i.unitsPerBox,
+    packLabel: i.unitLine?.label,
+  }).per;
+}
+
+/** A dash over the unseen old figure, whose room it keeps: no row moves when an answer fails. */
+function Unknown({ was, side }: { was: number; side: "left-0" | "right-0" }) {
+  return (
+    <span className="relative">
+      <span className={`absolute ${side}`}>—</span>
+      <span className="invisible">{fmt(was)}</span>
+    </span>
+  );
 }
 
 /** A row's identity: its stored line, else (a row added in this session) its product. */
 function editRowKey(i: { orderItemId?: string; productId: string }): string {
   return i.orderItemId ?? i.productId;
-}
-
-/**
- * Only prorate lines the server will prorate: those stored box-aware (boxSplit).
- * Selling-unit and newly-added lines stay unitPrice*qty, matching the server's
- * denomination gate — otherwise the preview and the saved total would disagree.
- */
-function buyerLineSplit(item: BuyerEditLine): { boxes: number | null; pieces: number | null } {
-  const upb = Number(item.unitsPerBox ?? 0);
-  if (upb > 1 && item.boxSplit) {
-    const s = normalizeBoxesPieces({ qty: item.qty, unitsPerBox: upb });
-    return { boxes: s.boxes, pieces: s.pieces };
-  }
-  return { boxes: null, pieces: null };
-}
-
-/**
- * BUY_N_GET_M free units for the edit preview, rescaled when the buyer changes
- * the qty: the snapshot was earned at `promoBaseUnits` whole selling units, so a
- * shrunk line earns proportionally fewer and a grown one never earns MORE than
- * was agreed (mirrors the order engine's `rescaleBogoFreeUnits` fallback and the
- * invoice edit form). Capped at units − 1 — the buyer always pays the N in every
- * (N + M), so no line is ever entirely free.
- */
-function buyerLineFreeUnits(item: BuyerEditLine, boxes: number | null): number {
-  const stored = Math.max(0, Math.trunc(Number(item.promoFreeUnits ?? 0) || 0));
-  if (stored <= 0) return 0;
-  const units = Math.trunc(Number(boxes != null ? boxes : item.qty) || 0);
-  if (units <= 0) return 0;
-  const base = Math.max(0, Math.trunc(Number(item.promoBaseUnits ?? units) || 0));
-  const earned = base > 0 ? Math.floor((stored * units) / base) : stored;
-  return Math.min(stored, earned, units - 1);
 }
 
 /**
@@ -206,32 +181,6 @@ function splitProgressText(
   });
 }
 
-/** The free whole units `buyerLineAmount` nets off this line — also the label. */
-function buyerLineAmountFreeUnits(item: BuyerEditLine): number {
-  return buyerLineFreeUnits(item, buyerLineSplit(item).boxes);
-}
-
-/**
- * Boxed-aware line amount for the edit preview: a boxed line prices by the BOX
- * (unitPrice is the box price, qty is the piece count), so it prorates as
- * `unitPrice * (boxes + pieces / unitsPerBox)`. Matches the server on save; a
- * plain unitPrice*qty over-shows boxed lines by unitsPerBox.
- */
-function buyerLineAmount(item: BuyerEditLine): number {
-  const upb = Number(item.unitsPerBox ?? 0);
-  const split = buyerLineSplit(item);
-  return computeLineSubtotal({
-    unitPrice: item.unitPrice,
-    qty: item.qty,
-    boxes: split.boxes,
-    pieces: split.pieces,
-    unitsPerBox: upb,
-    // BUY_N_GET_M: free whole units come off before pricing, exactly like the
-    // server — without this a 12-box line with 2 free previews at full price.
-    freeUnits: buyerLineFreeUnits(item, split.boxes),
-  });
-}
-
 function getStatusVariant(s: string): "success" | "warning" | "danger" | "neutral" {
   if (s === "DELIVERED" || s === "COMPLETED") return "success";
   if (s === "PARTIALLY_DELIVERED") return "warning";
@@ -241,11 +190,17 @@ function getStatusVariant(s: string): "success" | "warning" | "danger" | "neutra
   return "neutral";
 }
 
-/** The regulated levy this order bills: its live lines' own stored amounts (never re-derived). 0 for none. */
+/**
+ * The regulated levy this order bills: its live lines' own stored amounts (never re-derived). 0 for none. Cancelling
+ * the order marks every line CANCELLED but keeps its total, so there a line counts unless it was taken off (qty 0).
+ */
 function orderLevyOf(order: {
-  lineItems: ReadonlyArray<{ status?: string; categoryTaxAmount?: unknown }>;
+  status: string;
+  lineItems: ReadonlyArray<{ status?: string; qty: unknown; categoryTaxAmount?: unknown }>;
 }): number {
-  const live = order.lineItems.filter((l) => l.status !== "CANCELLED");
+  const live = order.lineItems.filter(
+    (l) => l.status !== "CANCELLED" || (order.status === "CANCELLED" && Number(l.qty) > 0),
+  );
   return roundMoney(billedChargeLines(live).reduce((n, c) => n + c.amount, 0));
 }
 
@@ -692,6 +647,8 @@ export default function BuyerOrderDetailPage() {
   const [editMode, setEditMode] = React.useState(false);
   // Row 380: the revision the editor LOADED when edit mode opened; a background refetch never moves it.
   const openedRevision = React.useRef<number | undefined>(undefined);
+  const openedItems = React.useRef("");
+  const openedOrder = React.useRef<BuyerOrder | undefined>(undefined);
   const [stale, setStale] = React.useState(false);
   // B1395: the row whose count just hit the limit, so its limit line shows under the stepper.
   const [limitKey, setLimitKey] = React.useState<string | null>(null);
@@ -757,6 +714,24 @@ export default function BuyerOrderDetailPage() {
       order.status === "DELIVERED");
   const canCancel = canEdit;
 
+  /** The save's own input: the question about its total is asked with the same one (W-3129). */
+  const edit = {
+    orderId,
+    items: buyerEditPayloadItems(editItems),
+    expectedRevisionNumber: openedRevision.current,
+  };
+  const changed = editMode && JSON.stringify(edit.items) !== openedItems.current;
+  const live = useOrderEditTotal(
+    changed ? edit : null,
+    askBuyerOrderEditTotal,
+    updateItems.isPending,
+  );
+  // A save's figures stay until the order has been read again: a saved edit always gives another `order`.
+  const [saved, setSaved] = React.useState<typeof live & { order?: BuyerOrder }>();
+  const asked = saved && !editMode && saved.order === order ? saved : live;
+  // the last figures the page showed; the stored ones again when Edit opens or after Discard
+  const lastShown = React.useRef<OrderEditTotal | null>(null);
+
   const enterEditMode = () => {
     if (!order) return;
     // Catalog lines only — see hasCustomLine.
@@ -766,32 +741,26 @@ export default function BuyerOrderDetailPage() {
     setActionError(null);
     setStale(false);
     openedRevision.current = order.revisionNumber;
-    setEditItems(
-      active.map((li) => ({
+    openedOrder.current = order;
+    const opened = active.map((li) => ({
+      orderItemId: li.id,
+      productId: li.productId!,
+      qty: Number(li.qty),
+      name: li.product!.name,
+      unit: li.product!.unit,
+      unitPrice: Number(li.unitPrice),
+      unitsPerBox: rowPack(li),
+      editUnit: seedEditRowUnit({
         orderItemId: li.id,
-        productId: li.productId!,
         qty: Number(li.qty),
-        name: li.product!.name,
-        unit: li.product!.unit,
-        unitPrice: Number(li.unitPrice),
+        boxes: li.boxes,
+        pieces: li.pieces,
         unitsPerBox: rowPack(li),
-        boxSplit: li.boxes != null || li.pieces != null,
-        editUnit: seedEditRowUnit({
-          orderItemId: li.id,
-          qty: Number(li.qty),
-          boxes: li.boxes,
-          pieces: li.pieces,
-          unitsPerBox: rowPack(li),
-        }),
-        ...(li.unitLabel ? unitLineRow(li) : {}),
-        // BUY_N_GET_M snapshot + the whole-unit count it was earned at, so the
-        // preview keeps the reduced subtotal the read-only row already shows.
-        promoFreeUnits: li.promoFreeUnits ?? null,
-        promoBaseUnits: li.promoFreeUnits
-          ? Math.trunc(Number(li.boxes != null ? li.boxes : li.qty) || 0)
-          : null,
-      })),
-    );
+      }),
+      ...(li.unitLabel ? unitLineRow(li) : {}),
+    }));
+    openedItems.current = JSON.stringify(buyerEditPayloadItems(opened));
+    setEditItems(opened);
     setEditMode(true);
   };
 
@@ -802,11 +771,8 @@ export default function BuyerOrderDetailPage() {
     const n = Math.max(floor, Math.trunc(Number(count)) || floor);
     setLimitKey(n > editRowMax(editRowOf(item)) ? editRowKey(item) : null);
     const qty = setEditRowCount(editRowOf(item), n) + (item.unitLine?.loose ?? 0);
-    const u = item.unitLine;
-    // W-2968: a Case line shows the price the save will use: the stored one until the count changes.
-    const price = u && { unitPrice: qty === u.qty ? u.price : (u.changedPrice ?? u.price) };
     setEditItems((prev) =>
-      prev.map((i) => (editRowKey(i) === editRowKey(item) ? { ...i, qty, ...price } : i)),
+      prev.map((i) => (editRowKey(i) === editRowKey(item) ? { ...i, qty } : i)),
     );
   };
 
@@ -814,11 +780,8 @@ export default function BuyerOrderDetailPage() {
     if (!order) return;
     setActionError(null);
     try {
-      await updateItems.mutateAsync({
-        orderId: order.id,
-        items: buyerEditPayloadItems(editItems),
-        expectedRevisionNumber: openedRevision.current,
-      });
+      await updateItems.mutateAsync(edit);
+      if (changed) setSaved({ ...live, order });
       setEditMode(false);
       // The numbers changing was the only sign the save worked; say it.
       toast({ title: "Changes saved", variant: "success" });
@@ -910,6 +873,40 @@ export default function BuyerOrderDetailPage() {
       </div>
     );
   }
+
+  // W-3129: the stored figures until the server answers for the edit; null when it could not
+  const stored = {
+    subtotal: Number(order.subtotal),
+    tax: Number(order.tax),
+    categoryTax: orderLevyOf(order),
+    discount: Number(order.discountAmount) || 0,
+    total: Number(order.total),
+    shippingFee: Number(order.shippingFee) || 0,
+    // the rows keep the counts Edit was opened with, so their amounts are from then too
+    lines: ((editMode && openedOrder.current) || order).lineItems
+      .filter((li) => li.status !== "CANCELLED")
+      .map((li) => ({
+        ...{ id: li.id, productId: li.productId, qty: Number(li.qty) },
+        ...{ freeUnits: Number(li.promoFreeUnits ?? 0), unitPrice: Number(li.unitPrice) },
+        subtotal: Number(li.subtotal),
+      })),
+  };
+  const figures = asked.figures === undefined ? stored : asked.figures;
+  if (figures) lastShown.current = figures;
+  const charges = figures ?? lastShown.current ?? stored;
+  const rows = editItems.map((i) => ({ ...i, id: editRowKey(i) }));
+  // For the eye only: an answered price never goes back into the edit.
+  const shownRows = rows.map((row) => {
+    const line = figuresLine(figures, rows, row);
+    // no answer for this row: a dash, never the old price beside a new count
+    const price = line?.unitPrice ?? (figures && asked.pending ? row.unitPrice : 0);
+    // what stood here: it keeps its room, unseen, when there is no answer
+    const old =
+      figuresLine(lastShown.current, rows, row) ?? stored.lines.find((l) => l.id === row.id);
+    const free = (line ?? old)?.freeUnits;
+    const was = row.unitPrice && (old?.unitPrice || row.unitPrice);
+    return { ...row, line, old, free, was, unitPrice: row.unitPrice && price };
+  });
 
   return (
     <div className="p-6 max-w-4xl">
@@ -1005,23 +1002,20 @@ export default function BuyerOrderDetailPage() {
         className="mb-6 grid grid-cols-2 gap-x-4 gap-y-3 rounded-xl border border-surface-border bg-white p-4 sm:grid-cols-4"
       >
         {[
-          { label: "Subtotal", value: fmt(Number(order.subtotal)) },
-          { label: "Tax", value: fmt(Number(order.tax)) },
+          { label: "Subtotal", value: figures?.subtotal },
+          { label: "Tax", value: figures?.tax },
           // SA-1172 K9 (S-3): the regulated levy is part of the total, so it is a row, or the figures do not add up.
-          ...(orderLevyOf(order) > 0
-            ? [{ label: "Other taxes and fees", value: fmt(orderLevyOf(order)) }]
+          ...(charges.categoryTax > 0
+            ? [{ label: "Other taxes and fees", value: figures?.categoryTax }]
             : []),
-          {
-            label: "Discount",
-            value:
-              Number(order.discountAmount) > 0 ? `-${fmt(Number(order.discountAmount))}` : fmt(0),
-          },
-          { label: "Total", value: fmt(Number(order.total)), bold: true },
+          { label: "Discount", value: figures?.discount && -figures.discount },
+          ...(charges.shippingFee > 0 ? [{ label: "Shipping", value: figures?.shippingFee }] : []),
+          { label: "Total", value: figures?.total, bold: true },
         ].map((c) => (
           <div key={c.label}>
             <dt className="text-xs text-navy/70 mb-1">{c.label}</dt>
             <dd className={`text-lg ${c.bold ? "font-bold text-navy" : "text-navy/80"}`}>
-              {c.value}
+              <Figure value={c.value} pending={asked.pending} />
             </dd>
           </div>
         ))}
@@ -1140,7 +1134,10 @@ export default function BuyerOrderDetailPage() {
           enabled={lineOrder.canMove}
         >
           <div className="overflow-x-auto">
-            <table className="w-full sm:min-w-[640px]">
+            {/* W-3066: at 390 px the edit row's subtotal must fit beside its 44 px steppers. */}
+            <table
+              className={`w-full sm:min-w-[640px] ${editMode ? "max-sm:[&_td]:px-2 max-sm:[&_th]:w-auto max-sm:[&_th]:px-2" : ""}`}
+            >
               <thead>
                 <tr className="border-b border-surface-border text-xs text-navy/70 uppercase tracking-wider">
                   <th className="px-4 py-2.5 text-left">Product</th>
@@ -1161,7 +1158,7 @@ export default function BuyerOrderDetailPage() {
               </thead>
               <tbody className="divide-y divide-surface-border">
                 {editMode
-                  ? editItems.map((item) => (
+                  ? shownRows.map((item) => (
                       <tr key={editRowKey(item)} className="hover:bg-surface-raised/50">
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-2">
@@ -1178,17 +1175,34 @@ export default function BuyerOrderDetailPage() {
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
-                            <span className="text-sm font-medium text-navy">{item.name}</span>
-                            {/* BUY_N_GET_M: the preview subtotal already nets these off. */}
-                            {buyerLineAmountFreeUnits(item) > 0 && (
-                              <span className="inline-flex items-center rounded-full bg-buyer-50 px-1.5 py-0.5 text-[10px] font-semibold text-buyer-700">
-                                {buyerLineAmountFreeUnits(item)} free
-                              </span>
-                            )}
+                            <div className="max-sm:[overflow-wrap:anywhere]">
+                              <span className="text-sm font-medium text-navy">{item.name}</span>
+                              {/* BUY_N_GET_M: the subtotal already nets these off. */}
+                              {!!item.free && (
+                                <span
+                                  className={`ml-2 inline-flex items-center rounded-full bg-buyer-50 px-1.5 py-0.5 text-[10px] font-semibold text-buyer-700 ${item.line ? "" : "invisible"}`}
+                                >
+                                  {item.free} free
+                                </span>
+                              )}
+                              {!!item.was && (
+                                <p
+                                  aria-busy={asked.pending}
+                                  className="text-xs text-navy/70 aria-busy:opacity-50 sm:hidden"
+                                >
+                                  {item.unitPrice ? (
+                                    fmt(item.unitPrice)
+                                  ) : (
+                                    <Unknown was={item.was} side="left-0" />
+                                  )}{" "}
+                                  {pricePer(item)}
+                                </p>
+                              )}
+                            </div>
                           </div>
                         </td>
                         <td className="px-4 py-3">
-                          <div className="flex items-center justify-end gap-1">
+                          <div className="flex items-center justify-end gap-1 max-sm:gap-0">
                             <button
                               onClick={() => setRowCount(item, editRowCount(editRowOf(item)) - 1)}
                               disabled={stale}
@@ -1204,7 +1218,7 @@ export default function BuyerOrderDetailPage() {
                               value={editRowCount(editRowOf(item))}
                               onChange={(e) => setRowCount(item, Number(e.target.value))}
                               disabled={stale}
-                              className="w-14 rounded border border-surface-border bg-white px-2 py-1 text-center text-sm text-navy max-lg:h-11 disabled:opacity-40"
+                              className="w-14 rounded border border-surface-border bg-white px-2 py-1 text-center text-sm text-navy max-lg:h-11 max-sm:w-12 max-sm:px-1 disabled:opacity-40"
                             />
                             <button
                               onClick={() => setRowCount(item, editRowCount(editRowOf(item)) + 1)}
@@ -1229,11 +1243,20 @@ export default function BuyerOrderDetailPage() {
                             </p>
                           )}
                         </td>
-                        <td className="px-4 py-3 text-right text-sm text-navy/70 max-sm:hidden">
+                        <td
+                          aria-busy={asked.pending}
+                          className="px-4 py-3 text-right text-sm text-navy/70 aria-busy:opacity-50 max-sm:hidden"
+                        >
                           {item.unitPrice ? fmt(item.unitPrice) : "—"}
                         </td>
                         <td className="px-4 py-3 text-right text-sm font-medium text-navy">
-                          {item.unitPrice ? fmt(buyerLineAmount(item)) : "—"}
+                          {item.unitPrice ? (
+                            <Figure value={item.line?.subtotal} pending={asked.pending} />
+                          ) : item.was && item.old ? (
+                            <Unknown was={item.old.subtotal} side="right-0" />
+                          ) : (
+                            "—"
+                          )}
                         </td>
                       </tr>
                     ))
@@ -1249,7 +1272,15 @@ export default function BuyerOrderDetailPage() {
                           <p className="text-sm font-medium text-navy">{lineLabel(li)}</p>
                           <p className="text-xs text-navy/70">
                             {li.product?.unit}
-                            <span className="sm:hidden"> · {fmt(Number(li.unitPrice))} each</span>
+                            <span className="sm:hidden">
+                              {" "}
+                              · {fmt(Number(li.unitPrice))}{" "}
+                              {pricePer({
+                                unit: li.product?.unit ?? "each",
+                                unitsPerBox: rowPack(li),
+                                ...(li.unitLabel ? unitLineRow(li) : {}),
+                              })}
+                            </span>
                             {li.product && li.priceType !== "STANDARD" && (
                               <span
                                 className={`ml-1.5 inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
@@ -1387,6 +1418,16 @@ export default function BuyerOrderDetailPage() {
               <p className="mt-2 text-xs text-navy/70 text-center py-2">No products found</p>
             )}
           </div>
+        )}
+
+        {/* Last in the card: above the rows it would push them away from under a finger. */}
+        {editMode && !figures && !stale && (
+          <p
+            role="status"
+            className="border-t border-surface-border bg-surface-raised px-4 py-2 text-xs text-navy/70"
+          >
+            The new total can&apos;t be shown right now. You can still try to save your changes.
+          </p>
         )}
       </div>
 

@@ -35,6 +35,31 @@ jest.mock("@/lib/api/buyer-capabilities", () => ({
   }),
 }));
 
+/** The page shows the server's answer (W-3129); this one gives the amount the case expects. */
+let mockAmount = 0;
+let mockFree = 0;
+let mockPrice = 18;
+const answered = async (row: HTMLElement, amount: number, freeUnits = 0, unitPrice = 18) => {
+  [mockAmount, mockFree, mockPrice] = [amount, freeUnits, unitPrice];
+  await waitFor(() => expect(subtotal(row)).toBe(`$${amount.toFixed(2)}`));
+};
+jest.mock("@/lib/buyer-api-client", () => ({
+  ...jest.requireActual("@/lib/buyer-api-client"),
+  buyerApiClient: {
+    post: async () => ({
+      data: {
+        ...{ subtotal: 0, tax: 0, categoryTax: 0, shippingFee: 0, discount: 0, total: 0 },
+        lines: [
+          {
+            ...{ id: "new", productId: "p-1", qty: 1 },
+            ...{ subtotal: mockAmount, freeUnits: mockFree, unitPrice: mockPrice },
+          },
+        ],
+      },
+    }),
+  },
+}));
+
 let mockOrder: unknown;
 const mockUpdateItems = jest.fn().mockResolvedValue({});
 jest.mock("@/lib/api/buyer", () => ({
@@ -147,7 +172,7 @@ describe("REG-B1395 buyer edit grid steps and types the selling unit (SA-1292)",
     const c = controls();
     fireEvent.click(c.plus);
     expect(c.box.value).toBe("4");
-    expect(subtotal(c.row)).toBe("$72.00");
+    await answered(c.row, 72);
     expect(await saved()).toEqual([{ productId: "p-1", qty: 48, orderItemId: "li-1" }]);
   });
 
@@ -156,7 +181,7 @@ describe("REG-B1395 buyer edit grid steps and types the selling unit (SA-1292)",
     const c = controls();
     fireEvent.click(c.minus);
     expect(c.box.value).toBe("2");
-    expect(subtotal(c.row)).toBe("$36.00");
+    await answered(c.row, 36);
     expect(await saved()).toEqual([{ productId: "p-1", qty: 24, orderItemId: "li-1" }]);
   });
 
@@ -164,7 +189,7 @@ describe("REG-B1395 buyer edit grid steps and types the selling unit (SA-1292)",
     open([boxLine()]);
     const c = controls();
     fireEvent.change(c.box, { target: { value: "2" } });
-    expect(subtotal(c.row)).toBe("$36.00");
+    await answered(c.row, 36);
     expect(await saved()).toEqual([{ productId: "p-1", qty: 24, orderItemId: "li-1" }]);
   });
 
@@ -172,7 +197,7 @@ describe("REG-B1395 buyer edit grid steps and types the selling unit (SA-1292)",
     open([boxLine()]);
     const c = controls();
     fireEvent.change(c.box, { target: { value: "4" } });
-    expect(subtotal(c.row)).toBe("$72.00");
+    await answered(c.row, 72);
     expect(await saved()).toEqual([{ productId: "p-1", qty: 48, orderItemId: "li-1" }]);
   });
 
@@ -201,16 +226,15 @@ describe("REG-B1395 buyer edit grid steps and types the selling unit (SA-1292)",
     expect(c.box.value).toBe("1");
   });
 
-  it("a promo row keeps its free units following buyerLineFreeUnits at the new count (12 boxes, 2 free, minus one box)", () => {
+  it("a promo row keeps its free units from the server's answer (12 boxes, 2 free, minus one box)", async () => {
     open([boxLine({ qty: 144, boxes: 12, subtotal: 180, promoFreeUnits: 2, priceType: "PROMO" })]);
     const c = controls();
     expect(within(c.row).getByText("2 free")).toBeInTheDocument();
     fireEvent.click(c.minus);
     expect(c.box.value).toBe("11");
-    // OBSERVED on the helper's count: floor(2 * 11 / 12) = 1 free, never more than was agreed.
-    expect(within(c.row).getByText("1 free")).toBeInTheDocument();
-    // 11 boxes less 1 free is 10 paid boxes at $18.00.
-    expect(subtotal(c.row)).toBe("$180.00");
+    // The deal's answer for 11 boxes: 1 free, so 10 paid boxes at $18.00. The stored amount was $180.00 too.
+    await answered(c.row, 180, 1);
+    expect(await within(c.row).findByText("1 free")).toBeInTheDocument();
   });
 });
 
@@ -285,7 +309,7 @@ describe("W-3100: a box line shows, steps and prices in the pack it was sold in 
     expect(c.box.value).toBe("3");
     expect(subtotal(c.row)).toBe("$54.00");
     fireEvent.click(c.plus);
-    expect(subtotal(c.row)).toBe("$72.00");
+    await answered(c.row, 72);
     expect(await saved()).toEqual([{ productId: "p-1", qty: 48, orderItemId: "li-1" }]);
   });
 
@@ -321,5 +345,49 @@ describe("W-2871: typing 0 does not take a 0 Cases + 8 pcs line off", () => {
     expect(c.box.value).toBe("1");
     fireEvent.click(screen.getByRole("button", { name: "Remove Sample Tea" }));
     expect(await saved()).toEqual([{ productId: "p-1", qty: 36, orderItemId: "li-1" }]);
+  });
+});
+
+describe("W-3066: on a phone both rows say what the price is per, as the shop tiles do", () => {
+  const cola = (unitsPerBox: number | null, unit = "each") => ({
+    product: { id: "p-1", name: "Sample Cola 12oz", unit, unitsPerBox },
+  });
+  const single = { qty: 3, boxes: null, pieces: null, unitsPerBox: null, ...cola(null) };
+  const inCases = { unitPrice: 24, unitLabel: "Case", ...cola(6) };
+
+  // [what, the stored line, the words]
+  it.each<[string, Record<string, unknown>, string]>([
+    ["whole boxes", {}, "$18.00 per box"],
+    ["3 boxes and 2 pieces", { qty: 38, pieces: 2, unitPrice: 60 }, "$60.00 per box"],
+    ["loose pieces of a box", { qty: 6, boxes: 0, pieces: 6 }, "$18.00 per box"],
+    ["a Case line", inCases, "$24.00 per case"],
+    ["a Case line with loose pieces", { ...inCases, qty: 44, pieces: 8 }, "$24.00 per case"],
+    ["single pieces", single, "$18.00 each"],
+    // the unit the line was sold in, not the product's own
+    [
+      "a Piece on a product sold by the case",
+      { ...single, unitsPerBox: 1, unitLabel: "Piece", ...cola(12, "case") },
+      "$18.00 per piece",
+    ],
+    ["a Case on a product sold by the box", { ...inCases, ...cola(6, "box") }, "$24.00 per case"],
+    [
+      "a Pallet on a product sold by the case",
+      { qty: 144, unitsPerBox: 48, unitLabel: "Pallet", ...cola(12, "case") },
+      "$18.00 per pallet",
+    ],
+  ])("%s", (_name, over, words) => {
+    mockOrder = order([boxLine(over)]);
+    renderWithProviders(<BuyerOrderDetailPage />);
+    const readOnly = screen.getByText(/^· \$/);
+    expect(readOnly).toHaveTextContent(`· ${words}`);
+    expect(readOnly).toHaveClass("sm:hidden");
+    fireEvent.click(screen.getByRole("button", { name: /edit items/i }));
+    expect(within(controls().row).getByText(words)).toHaveClass("sm:hidden");
+  });
+
+  it("a custom line has no unit: each", () => {
+    mockOrder = order([boxLine({ ...single, productId: null, product: null, name: "Pallet fee" })]);
+    renderWithProviders(<BuyerOrderDetailPage />);
+    expect(screen.getByText(/^· \$/)).toHaveTextContent("· $18.00 each");
   });
 });

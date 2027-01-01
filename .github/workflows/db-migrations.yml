@@ -120,6 +120,9 @@ concurrency:
 
 env:
   NODE_VERSION: "24"
+  # W-2844: a PR replays the merge this run builds itself, never GitHub's refs/pull/N/merge (it has been stale). This
+  # awk program reads ci.yml's own RF_TESTED_MERGE out of the checked-out head, so there is one copy of the script.
+  RF_MERGE_AWK: '/^  RF_TESTED_MERGE: [|]$/ { f = 1; next } f && /^ ? ? ?[^ ]/ { exit } f { sub(/^    /, ""); print }'
 
 jobs:
   # W-2205, W-3450: the DB specs run as jest shards, each on its own runner, each under the 40 min cap. The matrix
@@ -130,6 +133,7 @@ jobs:
   # The check named "Replay migrations on a fresh database" is the `replay` fan-in job below.
   replay-shard:
     name: Replay migrations shard ${{ matrix.shard }}/${{ strategy.job-total }}
+    needs: resolve
     if: github.event.pull_request.draft != true
     strategy:
       fail-fast: false
@@ -146,7 +150,7 @@ jobs:
         image: postgres:16-alpine
         env:
           POSTGRES_USER: test
-          POSTGRES_PASSWORD: test
+          POSTGRES_PASSWORD: rfci_pg
           POSTGRES_DB: routeflow_test
         ports:
           - 5432:5432
@@ -157,13 +161,14 @@ jobs:
           --health-retries 5
 
     env:
-      DATABASE_URL: postgresql://test:test@localhost:5432/routeflow_test
+      DATABASE_URL: postgresql://test:rfci_pg@localhost:5432/routeflow_test
       NODE_ENV: test
       RF_DB_LANE_PROCS: 3
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.resolve.outputs.head || github.sha }}
           # Full history, because the lint step below resolves a RANGE
           # (<base>...HEAD) to find the migrations this PR actually adds. The
           # default depth-1 clone contains neither the PR base commit nor an
@@ -172,6 +177,18 @@ jobs:
           # range") and fails the job on purpose — it will never report a clean
           # run off a range it could not compute.
           fetch-depth: 0
+
+      - name: Tested merge
+        if: needs.resolve.outputs.base != ''
+        env:
+          BASE: ${{ needs.resolve.outputs.base }}
+          HEAD_SHA: ${{ needs.resolve.outputs.head }}
+          WANT: ${{ needs.resolve.outputs.sha }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          script=$(awk "$RF_MERGE_AWK" .github/workflows/ci.yml)
+          test -n "$script"
+          bash -c "$script"
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -198,7 +215,7 @@ jobs:
       # A step, not a job — see ci.yml's minutes budget: a second job here would
       # mean a second checkout and a second `npm ci`.
       - name: Destructive-migration lint (squawk)
-        run: node scripts/lint-migrations.mjs --base "${{ github.event.pull_request.base.sha || 'origin/master' }}"
+        run: node scripts/lint-migrations.mjs --base "${{ needs.resolve.outputs.base || github.event.pull_request.base.sha || 'origin/master' }}"
 
       - name: Verify migrations apply to a fresh database
         working-directory: apps/api
@@ -208,7 +225,7 @@ jobs:
         working-directory: apps/api
         run: node scripts/schema-drift.mjs
         env:
-          DATABASE_URL: postgresql://test:test@localhost:5432/routeflow_test
+          DATABASE_URL: postgresql://test:rfci_pg@localhost:5432/routeflow_test
 
       # A DB spec may run a report script that imports the compiled predicates from
       # apps/api/dist. The install's postinstalls already ran prisma generate and built packages.
@@ -229,7 +246,7 @@ jobs:
       - name: DB-backed specs
         run: npm run test:db -w apps/api
         env:
-          DATABASE_URL: postgresql://test:test@localhost:5432/routeflow_test
+          DATABASE_URL: postgresql://test:rfci_pg@localhost:5432/routeflow_test
           RUN_DB_SPECS: ci
           # jest --shard=<i>/<n>, read by apps/api/scripts/run-db-tests.mjs.
           RF_DB_LANE_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
@@ -237,6 +254,37 @@ jobs:
           # 50 on the job (lane + setup). W-2205: one serial run passed 40 min (#5616 killed at 743/768), so the
           # lane is sharded; the ceiling stays as the hung-run guard and is not raised.
           RF_DB_LANE_TIMEOUT_MIN: 40
+
+  # W-2844: the ONE tree every shard of a run replays: a PR's head merged into its base branch AS FETCHED NOW.
+  # A push or a dispatch hands nothing on, and the shards check out github.sha as before.
+  resolve:
+    name: Resolve the replayed merge
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      base: ${{ steps.resolve.outputs.base }}
+      head: ${{ steps.resolve.outputs.head }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve the tested merge
+        id: resolve
+        if: github.event_name == 'pull_request'
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          BASE=$(git rev-parse --verify "refs/remotes/origin/${BASE_REF}^{commit}")
+          export BASE
+          script=$(awk "$RF_MERGE_AWK" .github/workflows/ci.yml)
+          test -n "$script"
+          bash -c "$script"
 
   # The required check. Passes only when every shard passes. A draft PR skips the shards, so this skips too
   # (a skipped check is no verdict, as before: scripts/ci/master-green.mjs NO_VERDICT). `!cancelled()`, not

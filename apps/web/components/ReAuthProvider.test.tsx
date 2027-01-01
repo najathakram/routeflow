@@ -6,6 +6,7 @@ import axios from "axios";
 import { Modal } from "@routeflow/ui/web";
 import { apiClient } from "@/lib/api-client";
 import { OP_KEYS } from "@/lib/auth-keys";
+import { MESSAGES } from "@/lib/i18n/messages";
 import { requestReauth, type ReauthRequest } from "@/lib/session-expiry";
 import { ReAuthProvider } from "./ReAuthProvider";
 
@@ -120,7 +121,15 @@ it("works over an open window and leaves it as it was (W-2974)", async () => {
   expect(name).toHaveValue("typed");
 
   const declined = raise();
-  await user.click(screen.getByRole("button", { name: "reauth.switch" }));
+  const press = (name: string) => user.click(screen.getByRole("button", { name }));
+  await press("reauth.switch"); // W-3901: asks once, and Cancel stays on the sheet
+  expect(screen.getByRole("alert")).toHaveTextContent("reauth.switchWarning");
+  expect(screen.getByRole("button", { name: "common.cancel" })).toHaveFocus();
+  await press("common.cancel");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(name).toHaveValue("typed");
+  await press("reauth.switch");
+  await press("reauth.switch");
   await expect(declined).resolves.toBe(false);
   expect(onClose).not.toHaveBeenCalled();
 });
@@ -150,3 +159,23 @@ it.each([
     expect(document.getElementById("reauth-pw")).toHaveValue("pw");
   },
 );
+
+it("the sheet keeps the form through a failed unlock, and says who can help (W-3901)", async () => {
+  apiClient.defaults.adapter = async (config) =>
+    Promise.reject(Object.assign(new Error("401"), { config, response: { status: 401 } }));
+  render(
+    <ReAuthProvider>
+      <input aria-label="customer name" />
+    </ReAuthProvider>,
+  );
+  const user = userEvent.setup();
+  await user.type(screen.getByLabelText("customer name"), "Acme half typed");
+  act(() => void requestReauth({ username: "acme-owner" } as ReauthRequest));
+  await user.type(document.getElementById("reauth-pw")!, "pw");
+  await user.click(screen.getByRole("button", { name: "reauth.unlock" }));
+  expect(await screen.findByText("reauth.badPassword")).toBeInTheDocument();
+  expect(document.querySelector('[aria-label="customer name"]')).toHaveValue("Acme half typed");
+  expect(MESSAGES.en["reauth.badPassword"]).toBe(
+    "That didn't work. Check the password, or ask your account admin if your sign-in is on. If your username or Workspace ID changed, choose Switch account.",
+  );
+});

@@ -266,7 +266,8 @@ describeDb("W-3418 the stock file and the time it was saved (real Postgres)", ()
   describe("before Import", () => {
     it("both figures and the sales behind them; the check writes nothing", async () => {
       const p = await product(1000);
-      const saved = ago(10 * MIN);
+      // The middle of a minute: the server adds the request's own time to it, and the sentence below quotes the minute.
+      const saved = new Date(ago(10 * MIN).setSeconds(30, 0));
       const a = await sell(p, 10, "1040");
       const b = await sell(p, 5, "1041");
       const { rows } = await check(plainFile(p, 1000), saved);

@@ -3,6 +3,8 @@
 import * as React from "react";
 import { X } from "lucide-react";
 import { Modal, Button, cn, useToast } from "@routeflow/ui/web";
+import { countsPieces, pieceMark, unitWords } from "@routeflow/pricing";
+import { SearchPickList } from "@/components/SearchPickList";
 import { useProducts } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
 import { sellableFlat } from "@/lib/product-search-groups";
@@ -10,8 +12,10 @@ import {
   useCreateOrderTemplate,
   useUpdateOrderTemplate,
   type OrderTemplate,
+  type OrderTemplateItem,
 } from "@/lib/api/order-templates";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
+import { closeListFirst, keepScreenFillingWindow } from "@/lib/keep-screen-filling-window";
 import { newClientId } from "@/lib/new-client-id";
 
 // ─── Day of week config ───────────────────────────────────────────────────────
@@ -35,17 +39,20 @@ interface LineItem {
   unit: string;
   qty: number;
   notes?: string;
+  unitLabel?: string; // W-3898: "Piece" = this line counts pieces, until it is removed
 }
 
 /**
  * Order-free canonical form of an item list: the modal's own rows and the loaded
- * template's items compare equal when they carry the same products, quantities and
+ * template's items compare equal when they carry the same products, quantities, units and
  * notes, whatever order they are in (a remove + re-add of the same product is not a
  * change). Used to decide whether the edit PATCH needs to carry `items` at all.
  */
-const itemSignature = (items: { productId: string; qty: number; notes?: string }[]) =>
+const itemSignature = (
+  items: Pick<OrderTemplateItem, "productId" | "qty" | "notes" | "unitLabel">[],
+) =>
   items
-    .map((i) => `${i.productId}:${i.qty}:${i.notes ?? ""}`)
+    .map((i) => `${i.productId}:${i.qty}:${countsPieces(i)}:${i.notes ?? ""}`)
     .sort()
     .join("|");
 
@@ -119,6 +126,7 @@ export function StandingOrderModal({
             unit: item.product?.unit ?? "each",
             qty: item.qty,
             notes: item.notes,
+            ...pieceMark(item),
           })),
         );
       } else {
@@ -222,6 +230,7 @@ export function StandingOrderModal({
                   productId: li.productId,
                   qty: li.qty,
                   notes: li.notes,
+                  ...pieceMark(li),
                 })),
               }
             : {}),
@@ -265,12 +274,13 @@ export function StandingOrderModal({
 
   return (
     <Modal
-      scroll={false} // B1444: CLIP
       open={isOpen}
       onClose={onClose}
       title={isEditing ? "Edit Standing Order" : "Add Standing Order"}
       description="Create a recurring order template that auto-generates orders on selected days."
-      className="max-w-2xl"
+      onInteractOutside={keepScreenFillingWindow}
+      onEscapeKeyDown={closeListFirst}
+      className="max-w-2xl supports-[height:100dvh]:max-h-[92dvh]"
       footer={
         <>
           <Button variant="secondary" type="button" onClick={onClose} disabled={isPending}>
@@ -282,12 +292,7 @@ export function StandingOrderModal({
         </>
       }
     >
-      <form
-        id="standing-order-form"
-        onSubmit={handleSubmit}
-        noValidate
-        className="max-h-[65vh] overflow-y-auto pr-1"
-      >
+      <form id="standing-order-form" onSubmit={handleSubmit} noValidate>
         <div className="space-y-5">
           {apiError && (
             <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-red-200">
@@ -347,42 +352,34 @@ export function StandingOrderModal({
               Products <span className="text-danger">*</span>
             </p>
 
-            <div className="relative">
-              <input
-                type="search"
-                placeholder="Search products to add…"
-                value={productSearch}
-                onChange={(e) => {
-                  setProductSearch(e.target.value);
-                  setItemsError("");
-                }}
-                className={cn(
-                  "h-10 w-full rounded border bg-white px-3 text-sm text-navy placeholder:text-navy/70 focus:outline-none focus:ring-2 focus:ring-brand-500",
-                  itemsError && lineItems.length === 0 ? "border-danger" : "border-surface-border",
-                )}
-              />
-              {filteredProducts.length > 0 && productSearch && (
-                <ul className="absolute left-0 right-0 top-full z-10 mt-1 overflow-hidden rounded-lg border border-surface-border bg-white shadow-dropdown">
-                  {filteredProducts.map((p: any) => (
-                    <li key={p.id}>
-                      <button
-                        type="button"
-                        onClick={() => addLineItem(p)}
-                        className="flex w-full items-center justify-between px-3 py-2.5 text-left text-sm text-navy hover:bg-surface-raised"
-                      >
-                        <div>
-                          <span className="font-medium">{displayProductName(p)}</span>
-                          <span className="ml-2 text-xs text-navy/70">{p.unit}</span>
-                        </div>
-                        <span className="text-xs font-medium text-navy/70">
-                          ${Number(p.pricePerUnit ?? 0).toFixed(2)}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+            <SearchPickList<any>
+              label="Products"
+              placeholder="Search products to add…"
+              value={productSearch}
+              onValueChange={(v) => {
+                setProductSearch(v);
+                setItemsError("");
+              }}
+              items={filteredProducts}
+              ready={!!productSearch}
+              onPick={addLineItem}
+              className={cn(
+                "h-10 w-full rounded border bg-white px-3 text-sm text-navy placeholder:text-navy/70 focus:outline-none focus:ring-2 focus:ring-brand-500",
+                itemsError && lineItems.length === 0 ? "border-danger" : "border-surface-border",
               )}
-            </div>
+              rowClassName="flex w-full items-center justify-between px-3 py-2.5 text-left text-sm text-navy hover:bg-surface-raised"
+              renderRow={(p) => (
+                <>
+                  <div>
+                    <span className="font-medium">{displayProductName(p)}</span>
+                    <span className="ml-2 text-xs text-navy/70">{p.unit}</span>
+                  </div>
+                  <span className="text-xs font-medium text-navy/70">
+                    ${Number(p.pricePerUnit ?? 0).toFixed(2)}
+                  </span>
+                </>
+              )}
+            />
 
             {itemsError && lineItems.length === 0 && (
               <p className="text-xs text-danger">{itemsError}</p>
@@ -394,7 +391,9 @@ export function StandingOrderModal({
                   <li key={li.tempId} className="flex items-center gap-3 px-3 py-2.5">
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium text-navy">{li.productName}</p>
-                      <p className="text-xs text-navy/70">{li.unit}</p>
+                      <p className="text-xs text-navy/70">
+                        {countsPieces(li) ? `${li.qty} ${unitWords().baseFor(li.qty)}` : li.unit}
+                      </p>
                     </div>
                     <div className="flex items-center gap-1">
                       <button

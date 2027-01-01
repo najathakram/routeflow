@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "async_hooks";
 import { Injectable, OnModuleInit, OnModuleDestroy, Optional } from "@nestjs/common";
 import { Prisma, PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
@@ -197,6 +198,17 @@ export type RfPrismaClient = PrismaClient<RfClientOptions>;
 /** A helper that only needs the tables: it accepts a plain transaction client or the app client (SA-1084). */
 export type TxOrClient = Prisma.TransactionClient | RfPrismaClient;
 
+/** W-3880: set while a `tenantTransaction` callback runs; `open` goes false at its end, also for work left running. */
+const insideTx = new AsyncLocalStorage<{ open: boolean }>();
+async function markInside<T>(fn: () => Promise<T>): Promise<T> {
+  const mark = { open: true };
+  try {
+    return await insideTx.run(mark, fn);
+  } finally {
+    mark.open = false;
+  }
+}
+
 @Injectable()
 export class PrismaService
   extends PrismaClient<RfClientOptions>
@@ -204,15 +216,26 @@ export class PrismaService
 {
   /** W-720: the pool this service built; PrismaPg never ends a pool its caller supplied. */
   private readonly pgPool: Pool;
+  /** W-3880: for single statements sent on the plain client inside a transaction: they never wait for held connections. */
+  private readonly besideTxPool: Pool;
   private pgPoolEnded = false;
 
   constructor(@Optional() private readonly tenantCtx?: TenantContextService) {
     // Row 361: the session time zone is pinned to UTC on every connection (common/pg-session.ts).
-    const pool = new Pool(utcPoolConfig({ connectionString: process.env.DATABASE_URL }));
+    const connectionString = process.env.DATABASE_URL;
+    const pool = new Pool(utcPoolConfig({ connectionString, max: 8 }));
+    const beside = new Pool(utcPoolConfig({ connectionString, max: 2 }));
+    beside.on("error", () => undefined); // pg already dropped that idle connection; unheard, the event ends the process
+    type Query = (...args: unknown[]) => unknown;
+    const onMain = pool.query.bind(pool) as Query;
+    const onSide = beside.query.bind(beside) as Query;
+    pool.query = (...args: unknown[]): any =>
+      (insideTx.getStore()?.open ? onSide : onMain)(...args);
     const adapter = refuseAfterEnd(new PrismaPg(pool));
     // SA-1084, W-3530: these leave every query unless a reader names them (see GLOBAL_OMIT).
     super({ adapter, omit: GLOBAL_OMIT });
     this.pgPool = pool;
+    this.besideTxPool = beside;
   }
 
   async onModuleInit() {
@@ -240,7 +263,7 @@ export class PrismaService
     await super.$disconnect();
     if (this.pgPoolEnded || (this.pgPool as unknown as { ending?: boolean }).ending) return;
     this.pgPoolEnded = true;
-    await this.pgPool.end();
+    await Promise.all([this.pgPool.end(), this.besideTxPool.end()]);
   }
 
   /** Returns the current request's tenantId (null for SUPER_ADMIN / unset context). */
@@ -269,8 +292,9 @@ export class PrismaService
         await rawTx.$executeRaw`SELECT set_config('app.current_tenant_id', '', true)`;
       }
       // SA-1105 (dark): a tenantless transaction is still the raw client, but its tenant-owned writes are observed.
-      if (!tenantId) return fn(this._observeTx(rawTx, this.tenantCtx?.kind() ?? "NONE"));
-      return fn(this._wrapTxWithTenant(rawTx, tenantId));
+      if (!tenantId)
+        return markInside(() => fn(this._observeTx(rawTx, this.tenantCtx?.kind() ?? "NONE")));
+      return markInside(() => fn(this._wrapTxWithTenant(rawTx, tenantId)));
     }, options as any);
   }
 

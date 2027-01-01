@@ -30,6 +30,8 @@ export interface CreditNotePickerProps {
   /** When given, renders a display-only "Estimated balance due" line — credits
    *  never change the order/invoice total, only the invoice's balance due. */
   estimatedOrderTotal?: number;
+  /** A newer total is being asked for: the balance is dimmed until it is here. */
+  estimatePending?: boolean;
   /** #2404: credits already applied to this order's invoices (orderAppliedCredits, applied
    *  rows). Those that are not picks — e.g. auto-applied on send — show read-only, so the
    *  picker never hides a credit the order already carries. */
@@ -49,6 +51,7 @@ export function CreditNotePicker({
   value,
   onChange,
   estimatedOrderTotal,
+  estimatePending = false,
   appliedOnOrder,
 }: CreditNotePickerProps) {
   const { data } = useCreditNotes(customerId ? { customerId, limit: 100 } : undefined, {
@@ -336,7 +339,10 @@ export function CreditNotePicker({
           {estimatedOrderTotal != null && (
             <div className="flex justify-between text-navy/70">
               <span>Estimated balance due</span>
-              <span className="font-medium text-navy">
+              <span
+                aria-busy={estimatePending}
+                className="font-medium text-navy aria-busy:opacity-50"
+              >
                 {formatMoney(Math.max(0, estimatedOrderTotal - totalApplied))}
               </span>
             </div>
