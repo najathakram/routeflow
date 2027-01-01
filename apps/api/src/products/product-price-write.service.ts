@@ -608,6 +608,7 @@ export class ProductPriceWriteService {
       if (e instanceof PricingRulesNotReadyError) throw pricingRulesNotReady();
       throw e;
     }
+    await firstPrice(tx, productId, m.product, pack.pricePerUnit);
     await tx.product.update({
       where: { id: productId },
       data: {
@@ -618,8 +619,6 @@ export class ProductPriceWriteService {
         priceTier5: roundMoney(pack.priceTier5),
         packAuto: pack.packAuto,
         priceRevision: { increment: 1 },
-        detailsIncomplete: firstPrice(m.product, pack).detailsIncomplete,
-        portalVisible: firstPrice(m.product, pack).portalVisible,
       },
     });
 

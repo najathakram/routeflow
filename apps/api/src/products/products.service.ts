@@ -1988,7 +1988,7 @@ export class ProductsService {
           ...PRICE_SELECT,
         },
       });
-      Object.assign(data, priceRight.firstPrice(before, data));
+      await priceRight.firstPrice(tx, id, before, data.pricePerUnit);
       assertAsLinked(before, options.link);
       let row;
       try {

@@ -73,6 +73,7 @@ export async function rematerializePack(
   const pricesSame = PACK_PRICE_COLUMNS.every((k) => roundMoney(Number(product[k])) === data[k]);
   if (pricesSame && (Math.trunc(Number(product.packAuto)) || 0) === data.packAuto) return false;
   ctx.priceChanges.push({ productId, before: product, after: data });
+  await firstPrice(db, productId, product, data.pricePerUnit);
   await db.product.update({
     where: { id: productId },
     data: {
@@ -83,8 +84,6 @@ export async function rematerializePack(
       priceTier5: data.priceTier5,
       packAuto: data.packAuto,
       priceRevision: { increment: 1 },
-      detailsIncomplete: firstPrice(product, data).detailsIncomplete,
-      portalVisible: firstPrice(product, data).portalVisible,
     },
   });
   // Mode off: the family save propagates nothing ("Off = nothing runs"), so neither does a unit edit; the FAMILY's own

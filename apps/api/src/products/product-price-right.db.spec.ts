@@ -410,6 +410,42 @@ describeDb("W-3980: price changes follow the price right", () => {
     expect(await marks(s.red)).toEqual([12, false, true]);
   });
 
+  it.each<[string, Person]>([
+    ["its own price", "noRight"],
+    ["the family's price", "noRight"],
+    ["its own price", "admin"],
+    ["the family's price", "admin"],
+  ])(
+    "a flavor at %s, renamed with its price sent as shown by %s: its five prices and their source stay",
+    async (what, who) => {
+      familyPricing = "on";
+      const s = await seed();
+      const own = what === "its own price";
+      if (own) ok(await as("admin")("patch", `/products/${s.red}`, { pricePerUnit: "13.00" }));
+      // the price table: the five prices, and for each whether it is the family's
+      const table = async () => ok(await as("admin")("get", `/products/${s.red}/price-grid`));
+      const was = await table();
+      expect(was.rows.find((r: Body) => r.ref === "pack").cells[0].family).toBeDefined();
+      expect((await figures(s.red)).slice(0, 3)).toEqual(own ? [13, 13, 13] : [10, 9, 10]);
+      const update = [{ id: s.red, name: "Ruby", pricePerUnit: own ? "13.00" : "10.00" }];
+      ok(await as(who)("patch", `/products/${s.family}/variants`, { update }));
+      expect((await stored(s.red)).variantName).toBe("Ruby");
+      expect(await table()).toEqual(was);
+    },
+  );
+
+  it("hidden by hand, without a price: its first price in the family table leaves it hidden", async () => {
+    const s = await seed();
+    const data = { pricePerUnit: 0, detailsIncomplete: true };
+    await prisma.product.update({ where: { id: s.red }, data });
+    const hide = { portalVisible: false };
+    ok(await as("admin")("patch", `/products/${s.red}/portal-visibility`, hide));
+    const update = [{ id: s.red, pricePerUnit: "12.00" }];
+    ok(await as("admin")("patch", `/products/${s.family}/variants`, { update }));
+    const [price, , visible] = await marks(s.red);
+    expect([price, visible]).toEqual([12, false]);
+  });
+
   it("the same save twice, prices sent as shown: nothing moves", async () => {
     const s = await seed();
     const body = {
@@ -461,16 +497,33 @@ describeDb("W-3980: price changes follow the price right", () => {
     expect(await marks(id)).toEqual([0, true, false]);
   });
 
-  it.each<[string, (id: string, call: Call) => Promise<Answer>]>([
+  const FIRST: Array<[string, (id: string, call: Call) => Promise<Answer>]> = [
     ["the product's save", (id, call) => call("patch", `/products/${id}`, { pricePerUnit: "12.00" })],
     ["the price table", (id, call) => saveGrid(id, call, 1, 12)],
     ["Finish setup", (id, call) => call("patch", `/import/resolution/${id}/complete`, { pricePerUnit: 12 })],
-  ])("its first price through %s puts it on the portal", async (_door, send) => {
+  ]; // prettier-ignore
+  it.each(FIRST)("its first price through %s puts it on the portal", async (_door, send) => {
     const id = await unpriced();
     ok(await send(id, as("admin")));
     expect(await marks(id)).toEqual([12, false, true]);
     expect(await inCatalog(id)).toBe(true);
-  }); // prettier-ignore
+  });
+
+  it.each(FIRST)(
+    "hidden by hand, without a price: its first price through %s leaves it hidden",
+    async (_door, send) => {
+      const scanned = await as("right")("post", "/import/resolution/brand-new", {
+        name: `Scanned ${++seq}`,
+      });
+      const id = ok(scanned).id as string;
+      expect(await marks(id)).toEqual([0, true, true]);
+      ok(await as("admin")("patch", `/products/${id}/portal-visibility`, { portalVisible: false }));
+      ok(await send(id, as("admin")));
+      const [price, , visible] = await marks(id);
+      expect([price, visible]).toEqual([12, false]);
+      expect(await inCatalog(id)).toBe(false);
+    },
+  );
 
   it("its name saves and it still waits for its price", async () => {
     const id = await unpriced();

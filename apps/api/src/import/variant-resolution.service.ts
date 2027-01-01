@@ -186,6 +186,7 @@ export class VariantResolutionService {
       if (dto.category !== undefined)
         assertSafeProductCategory(dto.category, product.category ?? null);
       await lockBarcodeCodes(tx, tenantId, [product.barcode]);
+      await firstPrice(tx, id, product, dto.pricePerUnit);
       const row = await tx.product.update({
         where: { id },
         data: {
@@ -196,7 +197,6 @@ export class VariantResolutionService {
           ...(dto.unitsPerBox !== undefined && { unitsPerBox: dto.unitsPerBox }),
           ...(dto.category !== undefined && { category: dto.category }),
           detailsIncomplete: false,
-          portalVisible: firstPrice(product, dto).portalVisible,
         },
       });
       await recordKeptPack(tx, {

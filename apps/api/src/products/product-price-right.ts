@@ -1,7 +1,7 @@
 import type { PermissionPrincipal } from "../auth/permissions/operator-permissions.service";
 import { mayHoldAnyOf } from "../common/cost-read-viewer";
 import { priceEditRefusal } from "../orders/staff-override";
-import type { PrismaService } from "../prisma/prisma.service";
+import type { PrismaService, TxOrClient } from "../prisma/prisma.service";
 import { costAt4, costChanged } from "./cost-audit";
 import { priceDiff } from "./price-audit";
 
@@ -44,11 +44,13 @@ const awaitsPrice = (row: Row | null | undefined): boolean =>
 /** Made without a price (alone, or in a family without one): on the Finish setup list, off the buyer portal. */
 export const unpriced = (held: boolean, family: Row | null) =>
   held && (!family || awaitsPrice(family)) ? { detailsIncomplete: true, portalVisible: false } : {};
-/** The marks a first price lifts, for the same write. */
-export const firstPrice = (
-  before: Row | null | undefined,
-  after: { pricePerUnit?: unknown },
-): { detailsIncomplete?: boolean; portalVisible?: boolean } =>
-  awaitsPrice(before) && Number(after.pricePerUnit) > 0
-    ? { detailsIncomplete: false, portalVisible: true }
-    : {};
+/** Before a price write: a first price puts the product on the portal, unless someone hid it by hand (on record). */
+export async function firstPrice(db: TxOrClient, id: string, before: Row | null, price: unknown) {
+  if (!awaitsPrice(before) || !(Number(price) > 0)) return;
+  const hid = { entityType: "Product", entityId: id, action: "product.portal_visibility_changed" };
+  if (await db.auditLog.findFirst({ where: hid, select: { id: true } })) return;
+  await db.product.update({
+    where: { id },
+    data: { detailsIncomplete: false, portalVisible: true },
+  });
+}

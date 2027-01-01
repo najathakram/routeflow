@@ -815,11 +815,12 @@ export class ProductFamiliesService {
         for (const u of update) {
           const ladder = ladders.get(u.id);
           // eslint-disable-next-line no-await-in-loop
+          await priceRight.firstPrice(tx, u.id, oldPrices.get(u.id) ?? null, u.pricePerUnit);
+          // eslint-disable-next-line no-await-in-loop
           const written = await tx.product.update({
             where: { id: u.id },
             data: {
               ...this.variantPatch(u, renamed.get(u.id), oldPrices.get(u.id)),
-              ...priceRight.firstPrice(oldPrices.get(u.id), u),
               ...(ladder
                 ? ownRetailTierBlanks({
                     family,
