@@ -7,9 +7,11 @@ import {
   correctIssuedMatters,
   creditByLineOf,
   cutsOf,
+  paymentCountsOf,
   readCorrectIssued,
   type InvoiceEditChange,
 } from "./invoice-edit-policy";
+import { payOutLinesOf } from "./invoice-edit-figures";
 import { issuedConsent } from "./issued-edit-consent";
 import type { InvoiceEditConsentBody } from "@routeflow/types";
 import type { IssuedRecompute } from "./stored-tax-state";
@@ -37,7 +39,8 @@ export interface VerdictEdit {
   /** IF-2c: who may edit, decided once before any read. */
   mayEdit: boolean;
   tenantId?: string | null;
-  dto: Parameters<typeof invoiceHeaderData>[0] & { acceptLineTotal?: AcceptLineTotal | null };
+  dto: Parameters<typeof invoiceHeaderData>[0] &
+    Parameters<typeof payOutLinesOf>[2] & { acceptLineTotal?: AcceptLineTotal | null };
   issueDate?: Date;
   due: { dueDate: Date | null; depositDueDate: Date | null };
 }
@@ -102,11 +105,16 @@ export async function issuedEditVerdict(
             id: inv.id,
             customerId: inv.customerId,
             orderId: inv.orderId,
+            feeForPaymentId: inv.feeForPaymentId,
             items: locked.storedRows,
           },
           { payments: locked.payments },
         )
       : {};
+  // W-3415: with no pay-out line left it is an ordinary invoice, and that one waits for the payment
+  const lines = change.lines && [...change.lines];
+  if (loaded.payments && lines && !payOutLinesOf(locked.storedRows, lines, edit.dto).length)
+    loaded.payments = paymentCountsOf(locked.payments);
   // IF-2a: the switch is read through the same db handle, only where it can change the decision; this read decides.
   // The per-line credit is read only when there is credit to judge.
   const correctIssued =

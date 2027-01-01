@@ -71,7 +71,7 @@ export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }
   "import/import.service.ts": { v: "N/A", why: "import sync reads one invoice by number or id" },
   "invoices/credit-exposure.ts": {
     v: "X",
-    why: "D6: opening-balance invoices are outside the credit limit by default (tenant key to count them is LATER)",
+    why: "D6: opening-balance invoices are outside the credit limit by default (tenant key to count them is LATER); a paid-back charge (W-3415) counts, so it spreads the _ONLY form",
   },
   "invoices/delivered-reconcile.ts": {
     v: "N/A",
