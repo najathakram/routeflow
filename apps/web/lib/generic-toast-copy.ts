@@ -276,6 +276,8 @@ const CODE_COPY: Record<string, string> = {
   // B987-B (#3053) registers them, then switch to the constants.
   [API_ERROR_CODES.BILL_PAYMENT_NOT_CASH]:
     "That payment was made with supplier credit, so there is nothing to move. Voiding the bill hands the credit back. Refresh the page to see its payments.",
+  [API_ERROR_CODES.BILL_PAYMENT_IN_GROUP]:
+    "This is part of a payment recorded on the supplier's page, so it can't be changed on one bill. Move it to supplier credit to take it off this bill.",
   [API_ERROR_CODES.BILL_PAYMENT_NO_SUPPLIER]:
     "This bill has no supplier, so there is no account to hold the credit.",
   [API_ERROR_CODES.UNIT_NOT_OFFERED]:
@@ -602,7 +604,7 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.SUPPLIER_PAYMENT_KEY_CONFLICT]:
     "Your first try was saved, so nothing was recorded this time. Check the saved payment, then record only what's missing.",
   [API_ERROR_CODES.SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED]:
-    "The payment from your first try was moved to supplier credit, so nothing was recorded this time. Check the supplier's credit before you pay again.",
+    "The payment from your first try has since been removed or moved to supplier credit, so nothing was recorded this time. Check the bill and the supplier's credit before you pay again.",
   // W-3715: a repeated estimate, repeating invoice or agent payout.
   [API_ERROR_CODES.CREATE_KEY_CONFLICT]:
     "Your first try was saved, so these changes weren't saved. Open the saved one to make them.",

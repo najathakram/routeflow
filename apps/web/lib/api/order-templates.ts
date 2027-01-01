@@ -70,7 +70,7 @@ export function useUpdateOrderTemplate(options?: LocalErrorToastOption) {
       daysOfWeek?: number[];
       isActive?: boolean;
       notes?: string;
-      items?: { productId: string; qty: number; notes?: string }[];
+      items?: { productId: string; qty: number; notes?: string; unitLabel?: string }[];
     }
   >({
     meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,

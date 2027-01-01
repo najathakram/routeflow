@@ -26,7 +26,7 @@ import { OrdersService } from "../orders/orders.service";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { assertNsfLinesUntaxed, nsfSafeTaxRate } from "../invoices/nsf-line-tax-guard";
 import { assertSellableLines } from "../products/sellable-lines";
-import { roundMoney } from "@routeflow/pricing";
+import { pieceMark, roundMoney } from "@routeflow/pricing";
 import { priceEditAllowedFor } from "../auth/permissions/price-edit";
 import {
   assertCustomPricesAllowed,
@@ -195,6 +195,7 @@ export class RecurringInvoicesService {
               unitPrice: i.unitPrice,
               discount: i.discount ?? 0,
               taxRate: i.taxRate ?? 0,
+              ...pieceMark(i), // W-3898
               tenantId: this.prisma.getTenantId(), // nested creates bypass forTenant() extension
             })),
           },
@@ -368,6 +369,7 @@ export class RecurringInvoicesService {
               unitPrice: i.unitPrice,
               discount: i.discount ?? 0,
               taxRate: i.taxRate ?? 0,
+              ...pieceMark(i), // W-3898
               tenantId, // nested creates bypass forTenant() extension
             })),
           },

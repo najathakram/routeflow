@@ -11,6 +11,7 @@ export * from "./cleared-tender";
 export * from "./money-invariants";
 export * from "./price-authority";
 export * from "./unit-levels";
+export * from "./piece-count";
 export * from "./held-level";
 export * from "./build-line";
 export * from "./po-line";
