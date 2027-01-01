@@ -137,7 +137,7 @@ import {
 import { startedView, useInvoiceLineStart } from "../_components/invoice-line-start";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { getTenantCookie } from "@/lib/tenant-cookie";
-import { LONG_TOAST_MS, codedToastCopy } from "@/lib/generic-toast-copy";
+import { LONG_TOAST_MS, codedToastCopy, genericToastCopy } from "@/lib/generic-toast-copy";
 import { useInvoiceFirstRead, useInvoiceLedSwitch } from "@/lib/invoice-first-business";
 import { SALE_DRAFT_HINT_ID, SaleBarActions, saleDraftBlocked } from "./_components/SaleBarActions";
 import { DeliveryQuestion } from "./_components/DeliveryQuestion";
@@ -1562,8 +1562,7 @@ export default function NewInvoicePage() {
               title: "Failed to save invoice",
               description:
                 unitRefusal(err, lines) ??
-                codedToastCopy(err) ??
-                "Please check your inputs and try again.",
+                genericToastCopy(err, "Please check your inputs and try again."),
               variant: "error",
             });
           },
@@ -1607,8 +1606,7 @@ export default function NewInvoicePage() {
             invoiceCreateKeyCopy(err) ?? // IF-1a R-633d2: the 410, that invoice was voided or deleted
             priceRightsRefusalCopy(err) ??
             unitRefusal(err, lines) ??
-            codedToastCopy(err) ??
-            "Please check your inputs and try again.",
+            genericToastCopy(err, "Please check your inputs and try again."),
           variant: "error",
         });
       },
