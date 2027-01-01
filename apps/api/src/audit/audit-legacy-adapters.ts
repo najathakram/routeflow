@@ -285,6 +285,14 @@ export const LEGACY_AUDIT_ADAPTERS: Readonly<Record<string, LegacyAdapter>> = {
     label: "Prices kept per piece for the new box size",
     map: (m) => ({ before: snap(m, { packSize: "from" }), after: snap(m, { packSize: "to" }) }),
   },
+  "product.box-size-changed": {
+    entityType: "Product",
+    area: "PRICES",
+    label: "Box size changed",
+    map: (m) => ({
+      label: `Box size changed from ${Number(scalar(m.from))} to ${Number(scalar(m.to))}`,
+    }),
+  },
   // Carries cost figures, so it is a COST row: hidden from a caller without cost access (R13).
   "product.pack_introduced": {
     entityType: "Product",
