@@ -85,15 +85,20 @@ export function forgetKey(target: string) {
 }
 
 /**
- * W-3715: one form's key, by whom its paper is for: the next customer's paper is never taken for a changed first try.
- * While the form stays open it keeps the key of a lost answer, also when the customer is changed in it.
+ * W-3715: one form's key. A customer's paper whose answer was lost keeps its key, in whichever form it is typed again.
+ * A customer who has none gets the open form's key while that one's answer is lost, so that the first try is told.
+ * Every other paper gets a new key: the next customer's is never taken for a changed first try.
  */
 export function useFormKeys(what: string, open = true) {
-  const target = useRef("");
-  useEffect(() => void (target.current = ""), [open]);
+  const form = useRef<CreateKeys | null>(null);
+  useEffect(() => void (form.current = null), [open]);
   return (who: string) => {
-    if (!target.current || !targetKeys(target.current).peek()) target.current = `${what}:${who}`;
-    return targetKeys(target.current);
+    const name = `${what}:${who}`;
+    const lost = form.current?.peek() ? form.current : null;
+    const keys = targetKeys(name).peek() ? targetKeys(name) : (lost ?? newCreateKeys());
+    targetHolders.set(name, { keys, at: 0 });
+    form.current = lost ?? keys; // the first lost one, until it is told
+    return keys;
   };
 }
 
