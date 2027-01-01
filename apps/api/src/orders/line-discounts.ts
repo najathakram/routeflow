@@ -6,6 +6,7 @@ import {
   type HeldLineMoney,
   type LineSubtotalInput,
 } from "@routeflow/pricing";
+import { repriced, type PricedLine } from "./priced-at";
 
 /** The invoice rows of an order line, void ones too: they say whether it keeps its discount (`keepsDiscount`). */
 export const LINE_INVOICE_ROWS = {
@@ -34,7 +35,7 @@ interface LineInvoiceRow {
   lineDiscount?: unknown;
   invoice?: { status: string } | null;
 }
-export interface HeldOrderLine extends HeldLineMoney {
+export interface HeldOrderLine extends HeldLineMoney, Pick<PricedLine, "pricedAt"> {
   /** Required: they say whether the line keeps its discount (W-3647). */
   invoiceItems: ReadonlyArray<LineInvoiceRow>;
   /** An invoice row's own: the part really taken off. */
@@ -169,9 +170,10 @@ export const lessDiscount = (amount: number, lineDiscount = 0) => ({
 /** A rewritten line: its new figures less the discount the stored line keeps. */
 export function keepLineDiscount(held: HeldOrderLine | null | undefined, next: LineSubtotalInput) {
   const amount = computeLineSubtotal(next);
+  const priced = repriced(held as PricedLine, { unitPrice: next.unitPrice }); // W-3965: and when its price was chosen
   return held && !keepsDiscount(held)
-    ? { subtotal: amount, lineDiscount: null }
-    : lessDiscount(amount, orderLineDiscount(held));
+    ? { ...priced, subtotal: amount, lineDiscount: null }
+    : { ...priced, ...lessDiscount(amount, orderLineDiscount(held)) };
 }
 
 /** An order's total with its lines' discounts added back: a kept discount never makes a check on paid money refuse. */

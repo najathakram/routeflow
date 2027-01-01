@@ -230,8 +230,11 @@ describeDb("W-2474 estimate email — real Postgres", () => {
   it("27 a pre-cutoff draft is refused until it is re-saved through update, then it can be emailed", async () => {
     const { tenantId, estimateId } = await seedQuote();
     const old = new Date("2026-09-10T09:00:00.000Z");
-    await prisma.estimateItem.updateMany({ where: { estimateId }, data: { createdAt: old } });
+    const then = { createdAt: old, updatedAt: old };
+    await prisma.estimateItem.updateMany({ where: { estimateId }, data: then });
     await prisma.estimate.update({ where: { id: estimateId }, data: { createdAt: old } });
+    // the page names the stored line, whose price keeps its age (W-3965)
+    const { id } = await prisma.estimateItem.findFirstOrThrow({ where: { estimateId } });
     const { deps, send } = rig();
     const first = await refusal(
       inTenant(tenantId, async () =>
@@ -246,7 +249,7 @@ describeDb("W-2474 estimate email — real Postgres", () => {
     await inTenant(tenantId, () =>
       service.update(
         estimateId,
-        { items: [{ description: "widget", qty: 2, unitPrice: 10 }] } as any,
+        { items: [{ id, description: "widget", qty: 2, unitPrice: 10 }] } as any,
         ADMIN_ACTOR,
       ),
     );

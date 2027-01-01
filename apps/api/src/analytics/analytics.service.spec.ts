@@ -1,6 +1,7 @@
 import { Test, TestingModule } from "@nestjs/testing";
 import { Prisma } from "@prisma/client";
 import { AnalyticsService } from "./analytics.service";
+import { EXCLUDE_OPENING_INVOICES } from "../common/invoiced-sales";
 import { PrismaService } from "../prisma/prisma.service";
 import { AddonService } from "../billing/addon.service";
 import { SystemConfigService } from "../system-config/system-config.service";
@@ -511,7 +512,7 @@ describe("AnalyticsService — invoiced-sales readers", () => {
       expect(prisma.invoice.findMany.mock.calls[0][0].where).toEqual({
         status: "PAID",
         paidAt: { not: null },
-        legacyDocumentId: null,
+        ...EXCLUDE_OPENING_INVOICES,
       });
     });
 

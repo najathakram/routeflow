@@ -87,8 +87,6 @@ export async function applyPiecePrices(
     if (price > PRICE_MAX) throw packConversionTooLargeError();
     return price;
   };
-  /** Each price of the old box and of the new one, for the audit row: what a line's list price is looked up in. */
-  const [before, after] = [new Set<number>(), new Set<number>()];
   await lockProductRow(tx, tenantId, productId);
   const stored = await tx.product.findUniqueOrThrow({
     where: { id: productId },
@@ -103,8 +101,6 @@ export async function applyPiecePrices(
     // a form sends its prices back unchanged: only another number was typed
     const typed = sent !== undefined && (sent === null || Number(sent) !== Number(stored[column]));
     if (!typed && stored[column] != null) data[column] = priced(stored[column]);
-    if (stored[column] != null) before.add(Number(stored[column]));
-    if (data[column] != null) after.add(Number(data[column]));
   }
 
   const cells = await tx.customerUnitPrice.findMany({
@@ -118,8 +114,6 @@ export async function applyPiecePrices(
     to: priced(c.price),
   }));
   for (const move of moves) {
-    before.add(move.from);
-    after.add(move.to);
     // eslint-disable-next-line no-await-in-loop -- one transaction, one statement at a time
     await tx.customerUnitPrice.update({ where: { id: move.id }, data: { price: move.to } });
   }
@@ -144,8 +138,6 @@ export async function applyPiecePrices(
   }
   await recordBoxSize(tx, { tenantId, productId, ...size }, actor, {
     readAt: readAt.toISOString(),
-    before: [...before],
-    after: [...after],
     customerPrices: moves.length,
     standingLines: standing.count,
     recurringLines: recurring.length,

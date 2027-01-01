@@ -95,7 +95,8 @@ export const sourceRefs = (s: {
 /** What a restore of an applied note writes: its own `unapplied` row (with why), or none when the enclosing event's row covers it. */
 export type RestoreRow =
   | "enclosing"
-  | { cause: "unapply" | "order-settle" | "order-pull-back" | "invoice-void" | "order-release" };
+  | { cause: "unapply" | "order-settle" | "order-pull-back" | "invoice-void" | "order-release" }
+  | { cause: "invoice-edit" };
 
 /**
  * W-1504 PR-3c: the actor of a row whose writer is handed the acting user's id (void with reversal, edit, reissue). The

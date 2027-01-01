@@ -36,14 +36,22 @@ export interface PaymentVoidImpact {
   /** The credit kept, summed over the receipt's live advances, and what is still unspent. */
   credit: number;
   unspent: number;
-  /** Credit that left some other way (a cash refund) and is not taken back by an undo; absent when none. */
+  /** Credit already paid back to the customer (its paid refunds): the undo bills it. Absent when none. */
   paidOut?: number;
+  /** With `paidOut`: false when this customer can't be billed, so the undo bills nothing. */
+  paidOutBillable?: boolean;
   receiptLegs: PaymentVoidImpactLeg[];
   /** More uses than a STAFF_VOID can undo in one step. */
   tooWide: boolean;
-  /** Each kept advance's balance equals its amount less its live uses. */
+  /** Each kept advance's balance equals its amount less its live uses and its paid refunds. */
   reconciled: boolean;
   maxUses: number;
+}
+
+/** W-3415: kept credit paid back before its check bounced or its payment was voided. `invoice` null: nobody can bill it. */
+export interface PaidBackCredit {
+  amount: number;
+  invoice: { id: string; invoiceNumber: string } | null;
 }
 
 /** What a staff void reports when it undid kept credit. */
@@ -52,4 +60,6 @@ export interface PaymentVoidUndoResult {
   /** Uses on a WRITTEN_OFF invoice, left in place. */
   skippedUseIds: string[];
   reversedAdvanceIds: string[];
+  /** Absent when nothing was paid back. */
+  paidBack?: PaidBackCredit;
 }

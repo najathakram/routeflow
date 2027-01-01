@@ -30,10 +30,14 @@ import {
 import { INVOICE_EDIT_MOVES_STOCK_KEY } from "../invoices/invoice-led";
 import { InvoicesService } from "../invoices/invoices.service";
 import { NotificationsService } from "../notifications/notifications.service";
+import { loadCustomerPriceHistory } from "../orders/customer-price-history-query";
 import { OrdersService } from "../orders/orders.service";
 import { PolicyService } from "../policy/policy.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { ProductFamiliesService } from "../products/product-families.service";
+import { ProductPriceGridService } from "../products/product-price-grid.service";
+import { ProductPriceWriteService } from "../products/product-price-write.service";
+import { ProductUnitsService } from "../products/product-units.service";
 import { ProductsService } from "../products/products.service";
 import { RecurringInvoicesService } from "../recurring-invoices/recurring-invoices.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
@@ -53,6 +57,9 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
   let templates: OrderTemplatesService;
   let recurring: RecurringInvoicesService;
   let products: ProductsService;
+  let grid: ProductPriceGridService;
+  let priceTable: ProductPriceWriteService;
+  let units: ProductUnitsService;
   const tenantIds: string[] = [];
 
   beforeAll(async () => {
@@ -101,6 +108,17 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
       .compile();
     recurring = moduleRef.get(RecurringInvoicesService);
     products = moduleRef.get(ProductsService);
+    const prices = await Test.createTestingModule({
+      providers: [
+        ProductPriceGridService,
+        ProductPriceWriteService,
+        ProductUnitsService,
+        { provide: PrismaService, useValue: h.prisma },
+      ],
+    }).compile();
+    grid = prices.get(ProductPriceGridService);
+    priceTable = prices.get(ProductPriceWriteService);
+    units = prices.get(ProductUnitsService);
   }, 120_000);
 
   afterAll(async () => {
@@ -114,6 +132,9 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
     await h.prisma.recurringInvoice.deleteMany(w);
     await h.prisma.numberingSequence.deleteMany(w);
     await h.prisma.customerUnitPrice.deleteMany(w);
+    await h.prisma.orderItem.deleteMany(w);
+    await h.prisma.productUnit.deleteMany(w);
+    await h.prisma.tenantUnit.deleteMany(w);
     await deleteTestTenants(h.prisma, tenantIds);
     await h.prisma.$disconnect();
   }, 120_000);
@@ -836,6 +857,7 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
             originalPrice: list,
             priceType: "MANUAL",
             subtotal: special,
+            pricedAt: new Date(), // W-3965: as a save of another price does
           },
         });
         await h.prisma.order.update({ where: { id: order.id }, data: { status: "DELIVERED" } });
@@ -843,6 +865,439 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
         expect((await s.generate((await s.standing([{ qty: 1 }])).id)).total).toBe(next);
       },
     );
+
+    describe("W-3959: a remembered special price, for the old box or typed for the new one", () => {
+      type Shop = Awaited<ReturnType<typeof shop>>;
+      /** The price of the order's line as typed there, at the list price of that moment. */
+      const typed = (
+        orderId: string,
+        unitPrice: number,
+        originalPrice: number,
+        priceType: "MANUAL" | "DISCOUNTED" = "MANUAL",
+      ) =>
+        h.prisma.orderItem.updateMany({
+          where: { orderId },
+          data: {
+            unitPrice,
+            originalPrice,
+            priceType,
+            subtotal: unitPrice,
+            pricedAt: new Date(), // W-3965: as a save of another price does
+          },
+        });
+      const deliver = (s: Shop) =>
+        h.prisma.order.updateMany({
+          where: { tenantId: s.tenantId },
+          data: { status: "DELIVERED" },
+        });
+      const lineOf = (orderId: string, productId: string) =>
+        h.prisma.orderItem.findFirstOrThrow({ where: { orderId, productId } });
+      /** An open order with one line, written as it stands. */
+      const openOrder = (
+        b: { tenantId: string; customerId: string },
+        line: { productId: string; unitPrice: number; originalPrice: number },
+      ) =>
+        h.prisma.order.create({
+          data: {
+            ...b,
+            orderNumber: `ORD-W3959-${randomUUID().slice(0, 8)}`,
+            status: "PENDING",
+            subtotal: line.unitPrice,
+            total: line.unitPrice,
+            lineItems: {
+              create: [
+                {
+                  ...line,
+                  tenantId: b.tenantId,
+                  qty: 1,
+                  priceType: "MANUAL",
+                  subtotal: line.unitPrice,
+                },
+              ],
+            },
+          } as never,
+        });
+
+      type Case = {
+        bills: number;
+        /** The box the order was taken at, and its list price: 24 at 12.00 unless told otherwise. */
+        size?: number;
+        list?: number;
+        /** A standing order of 10 boxes from before the answer, instead of one new box. */
+        ten?: true;
+        act: (s: Shop, orderId: string) => Promise<unknown>;
+      };
+      const listSetByHand = async (s: Shop, id: string) => {
+        await s.piece(12);
+        await s.levels({ pricePerUnit: 6.2 });
+        await typed(id, 6.3, 6.2);
+      };
+      const soldBefore = async (s: Shop, id: string) => {
+        await typed(id, 12.6, 12);
+        await s.piece(12);
+      };
+      const newOrder = async (s: Shop) =>
+        (await s.generate((await s.standing([{ qty: 1 }])).id)).order.id;
+      const anotherCustomer = async (s: Shop, tag: string) => {
+        const username = `${tag}-${s.buyer.username}`;
+        const { tenantId } = s;
+        const { id: userId } = await h.prisma.user.create({
+          data: { email: `${username}@example.invalid`, username, role: "CUSTOMER", tenantId },
+        });
+        const data = { userId, businessName: `Acme ${tag}`, contactName: "Tester", tenantId };
+        return (await h.prisma.customer.create({ data })).id;
+      };
+      const orderWithoutIt = async (s: Shop) => {
+        const other = await h.prisma.product.create({
+          data: { tenantId: s.tenantId, name: "Acme Water", unit: "bottle", pricePerUnit: 1 },
+        });
+        const { id } = await openOrder(
+          { tenantId: s.tenantId, customerId: s.customer.id },
+          { productId: other.id, unitPrice: 1, originalPrice: 1 },
+        );
+        return id;
+      };
+      /** The line is written again on the other order, and its own order is gone. */
+      const merged = async (s: Shop, id: string, into: string, price: number) => {
+        await s.as(() => h.orders.mergeAllPendingForCustomer(s.customer.id, {}));
+        expect(n((await lineOf(into, s.product.id)).unitPrice)).toBe(price);
+        expect(await h.prisma.order.count({ where: { id } })).toBe(0);
+      };
+      /** One save of the product page's price table. */
+      const saveTable = (s: Shop, change: Partial<Parameters<typeof priceTable.save>[1]>) =>
+        s.as(async () => {
+          const g = await grid.get(s.product.id);
+          const seen = { expectedRevision: g.revision, expectedPriceState: g.priceState };
+          return priceTable.save(s.product.id, { ...seen, patches: [], ...change }, s.admin.sub);
+        });
+      /** The list price goes back to 12.00 for one new order at 12.60, and on to 12.20. */
+      const backAndAway = async (s: Shop, id: string, putBack: () => Promise<unknown>) => {
+        await soldBefore(s, id);
+        await deliver(s);
+        await putBack();
+        await typed(await newOrder(s), 12.6, 12);
+        await s.save({ pricePerUnit: 12.2 });
+      };
+      const CASES: Record<string, Case> = {
+        "1. list set to 6.20 by hand, 6.30 typed since": { bills: 6.3, act: listSetByHand },
+        "2. 6.00 was also the old level 2, 6.30 typed since": {
+          bills: 6.3,
+          act: async (s, id) => {
+            await s.levels({ priceTier2: 6 });
+            await s.piece(12);
+            await typed(id, 6.3, 6);
+          },
+        },
+        "3. 12.60 from before, delivered after the answer": { bills: 6, act: soldBefore },
+        "4. the same, its count changed from 1 to 2 by the order's own edit": {
+          bills: 6,
+          act: async (s, id) => {
+            await soldBefore(s, id);
+            const { id: line } = await lineOf(id, s.product.id);
+            await s.as(() =>
+              h.orders.updateOrderItems(
+                id,
+                { replaceAll: false, items: [{ id: line, qty: 2 }] },
+                s.admin,
+              ),
+            );
+            const after = await lineOf(id, s.product.id);
+            expect([after.qty, after.unitPrice, after.originalPrice].map(n)).toEqual([2, 12.6, 12]);
+          },
+        },
+        "5. 12.60 typed and delivered before the answer": {
+          bills: 6,
+          act: async (s, id) => {
+            await typed(id, 12.6, 12);
+            await deliver(s);
+            await s.piece(12);
+          },
+        },
+        "6. a standing order of 10 boxes, after case 1": {
+          bills: 126,
+          ten: true,
+          act: listSetByHand,
+        },
+        "7. a standing order of 10 boxes, after case 3": { bills: 120, ten: true, act: soldBefore },
+        "8. the customer's own 9.60 goes before a typed 6.30": {
+          bills: 4.8,
+          act: async (s, id) => {
+            await s.agreed(9.6);
+            await s.piece(12);
+            await typed(id, 6.3, 6);
+          },
+        },
+        "9. merged after the answer into an older order without the product": {
+          bills: 6,
+          act: async (s, id) => {
+            const into = await orderWithoutIt(s);
+            await soldBefore(s, id);
+            await merged(s, id, into, 12.6);
+          },
+        },
+        "10. one older order billed in two invoices after the answer": {
+          bills: 6,
+          act: async (s, id) => {
+            await h.prisma.orderItem.updateMany({ where: { orderId: id }, data: { qty: 2 } });
+            await soldBefore(s, id);
+            await deliver(s);
+            const { id: orderItemId } = await lineOf(id, s.product.id);
+            for (let bill = 0; bill < 2; bill++) {
+              // eslint-disable-next-line no-await-in-loop -- the second bill takes what the first left
+              await s.as(() =>
+                h.invoicesService.createPartialFromOrder(id, {
+                  items: [{ orderItemId, qty: 1 }],
+                } as never),
+              );
+            }
+            const billed = await h.prisma.invoiceItem.findMany({
+              where: { invoice: { orderId: id } },
+            });
+            expect(billed.map((i) => n(i.unitPrice))).toEqual([12.6, 12.6]);
+          },
+        },
+        "12. 10.50 agreed at an old list of 10.00, list 12.00 when a box of 20 was answered": {
+          bills: 10,
+          list: 10,
+          act: async (s, id) => {
+            await typed(id, 10.5, 10);
+            await s.levels({ pricePerUnit: 12 });
+            await s.piece(20);
+          },
+        },
+        "13. list put back to 12.00 by hand, 12.60 typed since; another customer had 12.60": {
+          bills: 12.6,
+          act: async (s, id) => {
+            const customerId = await anotherCustomer(s, "second");
+            await openOrder(
+              { tenantId: s.tenantId, customerId },
+              { productId: s.product.id, unitPrice: 12.6, originalPrice: 12 },
+            );
+            await s.piece(12);
+            await s.levels({ pricePerUnit: 12 });
+            await typed(id, 12.6, 12);
+          },
+        },
+        "13b. the same, and this customer had 12.60 on another older order": {
+          bills: 12.6,
+          act: async (s, id) => {
+            await typed(id, 12.6, 12);
+            await deliver(s);
+            const later = await newOrder(s);
+            await s.piece(12);
+            await s.levels({ pricePerUnit: 12 });
+            await typed(later, 12.6, 12);
+          },
+        },
+        "13e. list put back to 12.00 by the product save, 12.60 typed on a new order, list then 12.20":
+          {
+            bills: 12.6,
+            act: (s, id) => backAndAway(s, id, () => s.save({ pricePerUnit: 12 })),
+          },
+        "13e. the same, put back by the price table": {
+          bills: 12.6,
+          act: (s, id) =>
+            backAndAway(s, id, () => saveTable(s, { patches: [{ ref: "pack", tier: 1, to: 12 }] })),
+        },
+        "13e. the same, and the history line of the put-back was never stored": {
+          bills: 12.6,
+          act: (s, id) => backAndAway(s, id, () => s.levels({ pricePerUnit: 12 })),
+        },
+        "13g. list put back to 12.00 by hand, the old 12.60 untouched": {
+          bills: 12,
+          act: async (s, id) => {
+            await soldBefore(s, id);
+            await s.levels({ pricePerUnit: 12 });
+          },
+        },
+        "a Case of 24 gets its own price of 12.00 after the answer": {
+          bills: 6,
+          act: async (s, id) => {
+            await soldBefore(s, id);
+            await s.as(async () => {
+              const unit = await units.create(s.product.id, { label: "Case", factorToBase: 24 });
+              await units.update(s.product.id, unit.id, { price: 12 }, s.admin.sub);
+            });
+          },
+        },
+        "twelve customers get their own price in one save after the answer": {
+          bills: 6,
+          act: async (s, id) => {
+            await soldBefore(s, id);
+            const customerMoves: Parameters<typeof priceTable.save>[1]["customerMoves"] = [];
+            for (let i = 1; i <= 12; i++) {
+              // eslint-disable-next-line no-await-in-loop -- one after the other is enough here
+              const customerId = await anotherCustomer(s, `own${i}`);
+              customerMoves.push({ customerId, ref: "pack", tier: 1, from: null, to: 5.5 });
+            }
+            await saveTable(s, { customerMoves });
+          },
+        },
+        "level 2 becomes 12.00 by the answer itself (20 to 24)": {
+          bills: 14.4,
+          size: 20,
+          act: async (s, id) => {
+            await s.levels({ priceTier2: 10 });
+            await typed(id, 15, 12);
+            await s.piece(24);
+          },
+        },
+        "level 2 is set to 12.00 after the answer (20 to 24)": {
+          bills: 14.4,
+          size: 20,
+          act: async (s, id) => {
+            await typed(id, 15, 12);
+            await s.piece(24);
+            await s.save({ priceTier2: 12 });
+          },
+        },
+        "24, 20, 24, 20: 12.30 sold at 12.00 in both sizes": {
+          bills: 12.3,
+          act: async (s, id) => {
+            await typed(id, 12.3, 12);
+            await deliver(s);
+            await s.save({ pricePerUnit: 14.4 });
+            await s.piece(20);
+            await typed(await newOrder(s), 12.3, 12);
+            await deliver(s);
+            await s.piece(24);
+            await s.piece(20);
+          },
+        },
+        "another customer 12.30, 20, list 12.00, 12.30 sold, 24, its line copied, 20": {
+          bills: 12.3,
+          act: async (s) => {
+            await deliver(s);
+            const customerId = await anotherCustomer(s, "second");
+            await openOrder(
+              { tenantId: s.tenantId, customerId },
+              { productId: s.product.id, unitPrice: 12.3, originalPrice: 12 },
+            );
+            await s.piece(20);
+            await s.save({ pricePerUnit: 12 });
+            const id = await newOrder(s);
+            await typed(id, 12.3, 12);
+            await s.piece(24);
+            await merged(s, id, await orderWithoutIt(s), 12.3);
+            await s.piece(20);
+          },
+        },
+        "24, 12, 24, 12: 12.60 sold once, for 24": {
+          bills: 6,
+          act: async (s, id) => {
+            await soldBefore(s, id);
+            await s.piece(24);
+            await s.piece(12);
+          },
+        },
+        "the last answer decides: list put back to 12.00, 12.60 typed for 12, then a box of 6": {
+          bills: 6,
+          act: async (s, id) => {
+            await soldBefore(s, id);
+            await deliver(s);
+            await s.save({ pricePerUnit: 12 });
+            await typed(await newOrder(s), 12.6, 12);
+            await s.piece(6);
+          },
+        },
+        "only the very line is old: 10.50 typed for 20 at a list price 24 once had": {
+          bills: 10.5,
+          list: 10,
+          act: async (s, id) => {
+            await typed(id, 10.5, 10);
+            await deliver(s);
+            await s.levels({ pricePerUnit: 12 });
+            await s.piece(20);
+            await typed(await newOrder(s), 10.5, 10);
+          },
+        },
+        "15. a plain invoice at 12.60 from before the answer": {
+          bills: 6,
+          act: async (s) => {
+            await h.prisma.invoice.create({
+              data: {
+                tenantId: s.tenantId,
+                customerId: s.customer.id,
+                invoiceNumber: `INV-W3959-${randomUUID().slice(0, 8)}`,
+                status: "SENT",
+                issueDate: new Date(),
+                subtotal: 12.6,
+                total: 12.6,
+                items: {
+                  create: [
+                    {
+                      tenantId: s.tenantId,
+                      productId: s.product.id,
+                      description: s.product.name,
+                      qty: 1,
+                      unitPrice: 12.6,
+                      originalPrice: 12,
+                      priceType: "MANUAL",
+                      subtotal: 12.6,
+                    },
+                  ],
+                },
+              } as never,
+            });
+            await s.piece(12);
+          },
+        },
+      };
+      it.each(Object.entries(CASES))("%s", async (_name, c) => {
+        const s = await shop({ size: c.size ?? 24, price: c.list ?? 12 });
+        const ten = c.ten && (await s.standing([{ qty: 10 }]));
+        const { order } = await s.generate((await s.standing([{ qty: 1 }])).id);
+        await c.act(s, order.id);
+        await deliver(s);
+        const list = ten || (await s.standing([{ qty: 1 }]));
+        expect((await s.generate(list.id)).total).toBe(c.bills);
+      });
+
+      const remembered = (s: Shop) =>
+        s.as(async () => {
+          const all = await loadCustomerPriceHistory(h.prisma.forTenant(), s.customer.id);
+          return all[s.product.id];
+        });
+
+      it("11. a discounted 5.70 typed since: last price 5.70, and no box size is claimed (it was 24)", async () => {
+        const s = await shop({ size: 24, price: 12 });
+        const { order } = await s.generate((await s.standing([{ qty: 1 }])).id);
+        await s.piece(12);
+        await s.levels({ pricePerUnit: 6.2 });
+        await typed(order.id, 5.7, 6.2, "DISCOUNTED");
+        expect(await remembered(s)).toMatchObject({
+          lastPrice: 5.7,
+          stickyPrice: null,
+          lastUnitsPerBox: null,
+        });
+      });
+
+      it("16. another business: its answer is not read", async () => {
+        const s = await shop({ size: 24, price: 12 });
+        const other = await shop({ size: 24, price: 12 });
+        const { order } = await s.generate((await s.standing([{ qty: 1 }])).id);
+        await typed(order.id, 12.6, 12);
+        await openOrder(
+          { tenantId: other.tenantId, customerId: other.customer.id },
+          { productId: other.product.id, unitPrice: 12.75, originalPrice: 12 },
+        );
+        await s.piece(12);
+        const row = await h.prisma.auditLog.findFirstOrThrow({
+          where: { entityId: s.product.id, action: "product.prices-per-piece" },
+        });
+        await typed(order.id, 6.3, 6.2);
+        await h.prisma.auditLog.create({
+          data: {
+            tenantId: other.tenantId,
+            action: row.action,
+            entityType: row.entityType,
+            entityId: s.product.id,
+            meta: { from: 99 },
+          },
+        });
+        expect(await remembered(s)).toMatchObject({ lastPrice: 6.3, lastUnitsPerBox: null });
+      });
+    });
 
     it.each([
       ["none to 24, with 48 boxes on the shelf", null, 0.5, 24, 0],

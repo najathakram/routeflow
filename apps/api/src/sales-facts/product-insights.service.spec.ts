@@ -3,6 +3,7 @@ import { BadRequestException, NotFoundException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { createMockPrisma } from "../testing/prisma-mock";
+import { EXCLUDE_OPENING_INVOICES } from "../common/invoiced-sales";
 import { InsightWindowError } from "../analytics/demand-range";
 import { ProductInsightsService } from "./product-insights.service";
 import { SalesFactsService } from "./sales-facts.service";
@@ -123,7 +124,7 @@ describe("ProductInsightsService (#2118)", () => {
         tenantId: "test-tenant",
         // A2: WRITTEN_OFF is a sale; only DRAFT/VOID are out.
         status: { notIn: ["DRAFT", "VOID"] },
-        legacyDocumentId: null, // IF-3c: an opening balance is not a sale
+        ...EXCLUDE_OPENING_INVOICES, // IF-3c, W-3415: an opening balance and a paid-back charge are not sales
         items: { some: { productId: "p1" } },
         issueDate: {
           gte: new Date("2026-06-01T00:00:00.000Z"),
