@@ -1,8 +1,18 @@
 import { CostingMethod, CreditNoteStatus, InvoiceStatus, Prisma } from "@prisma/client";
-import { badDebtPreTax, roundMoney, toPieces } from "@routeflow/pricing";
+import {
+  badDebtPreTax,
+  roundMoney,
+  soldLineCost,
+  type StoredCost,
+  toPieces,
+} from "@routeflow/pricing";
 import { effectiveUnitCost, standardUnitCost } from "../inventory/effective-unit-cost";
 import { CONFIRMED_PAYMENT } from "../invoices/payment-predicates";
-import type { PackIntroRow } from "../products/pack-intro-undo";
+import {
+  costAnswersIn,
+  PACK_ANSWER_COST_NOTE,
+  type PackIntroRow,
+} from "../products/pack-intro-undo";
 import { attributeCreditNote, attributeExternalRefund } from "../sales-facts/sales-facts.rules";
 import { startOfLocalDay, tenantPeriod, tenantTodayDay } from "./calendar-date";
 import {
@@ -157,7 +167,7 @@ export interface InvoicedSaleLine {
    * (forecasting) reads this, never `qty`.
    */
   pieces: number;
-  /** The stored line and its product's pack, for its cost (`soldLineCost`). */
+  /** The stored line and its product's pack, for its cost (`lineCost`). */
   sold: SoldUnits;
   /** `Number(item.subtotal)` — authoritative, never qty × unitPrice. */
   subtotal: number;
@@ -825,18 +835,37 @@ export function soldProductIds(lines: { productId: string | null }[]): string[] 
 // write-once insertion time) — a backdated receipt sits at its own date. FIFO/LIFO/LAST_COST cannot be honored retroactively — this is an
 // AVCO-style estimate regardless of the product's costing method.
 
-/** productId → ascending `[{ t: epochMs, cost }]` built from avgCostAfter snapshots at `effectiveAt`. */
-export type CostIndex = Map<string, { t: number; cost: number }[]>;
+/** productId → ascending `[{ t: epochMs, cost, … }]` built from avgCostAfter snapshots at `effectiveAt`. */
+export type CostIndex = Map<string, ({ t: number } & StoredCost)[]>;
+
+const COST_ROW_SELECT = {
+  productId: true,
+  effectiveAt: true,
+  createdAt: true,
+  avgCostAfter: true,
+  notes: true,
+} as const;
 
 /** Pure: group + sort snapshot rows (rows with null avgCostAfter are skipped). */
 export function buildCostIndex(
-  rows: { productId: string; effectiveAt: Date; avgCostAfter: unknown }[],
+  rows: {
+    productId: string;
+    effectiveAt: Date;
+    createdAt: Date;
+    avgCostAfter: unknown;
+    notes?: string | null;
+  }[],
 ): CostIndex {
   const index: CostIndex = new Map();
   for (const r of rows) {
     if (r.avgCostAfter == null) continue;
     const arr = index.get(r.productId) ?? [];
-    arr.push({ t: r.effectiveAt.getTime(), cost: Number(r.avgCostAfter) });
+    arr.push({
+      t: r.effectiveAt.getTime(),
+      cost: Number(r.avgCostAfter),
+      writtenAt: r.createdAt,
+      byAnswer: PACK_ANSWER_COST_NOTE.test(r.notes ?? ""),
+    });
     index.set(r.productId, arr);
   }
   for (const arr of index.values()) arr.sort((a, b) => a.t - b.t);
@@ -844,7 +873,7 @@ export function buildCostIndex(
 }
 
 /** Pure: binary search — latest snapshot with `t <= at` (inclusive); null when none. */
-export function costAt(index: CostIndex, productId: string, at: Date): number | null {
+function costRowAt(index: CostIndex, productId: string, at: Date): StoredCost | null {
   const arr = index.get(productId);
   if (!arr || arr.length === 0) return null;
   const t = at.getTime();
@@ -860,8 +889,12 @@ export function costAt(index: CostIndex, productId: string, at: Date): number | 
       hi = mid - 1;
     }
   }
-  return ans >= 0 ? arr[ans].cost : null;
+  return ans >= 0 ? arr[ans] : null;
 }
+
+/** The cost of `costRowAt`, as stored. */
+export const costAt = (index: CostIndex, productId: string, at: Date): number | null =>
+  costRowAt(index, productId, at)?.cost ?? null;
 
 export interface ProductCostFacts {
   costingMethod: CostingMethod;
@@ -888,26 +921,25 @@ export function resolveUnitCost(
 }
 
 /**
- * W-1999: what one sold line cost. Costs are kept per piece, so its pieces of the sale day at that day's cost; with no cost
- * from that day, today's pieces at today's cost. Both profit reports and `returnedCost` price a line here.
+ * W-1999: what one sold line cost, at the cost in force on its sale day (`soldLineCost`); with no cost from that day, at
+ * today's. Both profit reports and `returnedCost` price a line here.
  */
-export function soldLineCost(
+export function lineCost(
   line: { productId: string; issueDate: Date; sold: SoldUnits },
   index: CostIndex,
   facts: Map<string, ProductCostFacts>,
   intros: Map<string, PackIntroRow[]>,
 ): number {
-  const { productId, issueDate, sold } = line;
-  const pieces = salePieces(sold, issueDate, intros.get(productId));
-  const dated = costAt(index, productId, issueDate) != null;
-  return (
-    (dated ? pieces.onSaleDay : pieces.today) *
-    resolveUnitCost(index, productId, issueDate, facts.get(productId))
-  );
+  const answers = intros.get(line.productId) ?? [];
+  const pieces = salePieces(line.sold, answers);
+  const row = costRowAt(index, line.productId, line.issueDate);
+  return row
+    ? soldLineCost(pieces, row, costAnswersIn(answers))
+    : pieces * resolveUnitCost(index, line.productId, line.issueDate, facts.get(line.productId));
 }
 
 /**
- * Pure: Σ `soldLineCost` over lines, each costed at its own issueDate. `intros` are the products' pack answers
+ * Pure: Σ `lineCost` over lines, each costed at its own issueDate. `intros` are the products' pack answers
  * (`packIntrosByProduct`). Ad-hoc lines (productId = null) contribute $0. Caller wraps in roundMoney.
  */
 export function estimateCogs(
@@ -922,7 +954,7 @@ export function estimateCogs(
     const { productId, issueDate, sold } = line;
     if (!productId) continue;
     if (opts?.excludeTobacco && line.isTobacco) continue;
-    total += soldLineCost({ productId, issueDate, sold }, index, facts, intros);
+    total += lineCost({ productId, issueDate, sold }, index, facts, intros);
   }
   return total;
 }
@@ -945,7 +977,7 @@ export async function fetchCostIndex(
       avgCostAfter: { not: null },
       effectiveAt: { lte: until },
     },
-    select: { productId: true, effectiveAt: true, avgCostAfter: true },
+    select: COST_ROW_SELECT,
     // Ties on effectiveAt keep insertion order (buildCostIndex's sort is stable).
     orderBy: [{ effectiveAt: "asc" }, { createdAt: "asc" }, { id: "asc" }],
   });
@@ -967,7 +999,7 @@ export async function fetchCostIndexBetween(
   from: Date,
   until: Date,
 ): Promise<CostIndex> {
-  const select = { productId: true, effectiveAt: true, avgCostAfter: true } as const;
+  const select = COST_ROW_SELECT;
   const [opening, span] = await Promise.all([
     db.stockMovement.findFirst({
       where: { productId, avgCostAfter: { not: null }, effectiveAt: { lt: from } },

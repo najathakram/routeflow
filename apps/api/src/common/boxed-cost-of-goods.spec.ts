@@ -1,290 +1,264 @@
 import { AnalyticsService } from "../analytics/analytics.service";
 import { BookkeepingService } from "../bookkeeping/bookkeeping.service";
 import { createMockPrisma } from "../testing/prisma-mock";
-import { readOnlyGuard } from "./testing/read-only-guard";
-import { findLinesBeforePack, summarizeLinesBeforePack } from "./lines-before-pack-report";
 
 /**
- * W-1999: what a line costs is its PIECES times a cost per piece, in both profit reports and in what a return gives back.
- * Run through the two services on made-up rows. A sale of 5 March, looked at for March.
+ * W-1999: what a line costs is its PIECES times the cost of a piece, in both profit reports and in what a return gives back.
+ * Every row runs through the two services, as sold and with all of it returned. March 2026, made-up figures.
  */
-const at = (iso: string) => new Date(iso);
-const SOLD_AT = at("2026-03-05T09:00:00Z");
-const BEFORE = at("2026-02-01T09:00:00Z");
-const AFTER = at("2026-03-10T09:00:00Z");
+const at = (marchDay: string) => new Date(`2026-03-${marchDay}Z`);
+const SOLD = at("05T09:00");
+const LATER = at("12T09:00");
+const ANSWERED = at("10T15:00");
+const OWN_STAMP = at("10T14:59:59.990"); // the answer's own rows are stamped just before it, in its transaction
+const MEMO = at("20T12:00");
+const SPLIT = { qty: 24, boxes: 2, pieces: 0, unitsPerBox: 12 };
 
-interface World {
+type Cost = { on: Date; written?: Date; cost: number; notes?: string };
+const OLD = (cost: number): Cost => ({ on: new Date("2026-01-01T00:00Z"), cost });
+const BILL = (day: string, written: Date): Cost => ({ on: at(`${day}T00:00`), written, cost: 1 });
+const OWN = (cost: number): Cost => ({ on: OWN_STAMP, cost, notes: "Units per box set to 12" });
+const PIN = (cost: number): Cost => ({
+  on: OWN_STAMP,
+  cost,
+  notes: "Cost per box entered at pack of 12",
+});
+const answer = (reading: string, costAnswer?: string, to = 12, when = ANSWERED) => ({
+  createdAt: when,
+  meta: { reading, to, ...(costAnswer ? { costAnswer } : {}) },
+});
+
+interface Row {
   line: Record<string, unknown>;
-  /** The sale day; 5 March when left out. */
-  issued?: string;
+  made?: Date;
+  /** The sale's own date in March. */
+  day?: string;
   /** The product's pack today. */
   pack?: number | null;
-  /** The cost snapshots; none = only today's cost is known. */
-  costs?: { on: Date; cost: number }[];
+  costs?: Cost[];
   todaysCost?: number;
-  answer?: { reading: "box" | "piece"; to: number; at: Date };
-  /** Pieces a return on 20 March put back on the shelf, and the qty it names. */
-  returned?: { shelf: number; qty: number };
+  answers?: ReturnType<typeof answer>[];
+  /** All of the line in today's pieces. */
+  pieces: number;
+  cost: number;
 }
 
-function world({
-  line,
-  issued = "2026-03-05",
-  pack = 12,
-  costs,
-  todaysCost = 2,
-  answer,
-  returned,
-}: World) {
+const TABLE: Record<string, Row> = {
+  "Boxes at 15:00, bill dated today entered 16:00, 2 boxes sold 17:00": {
+    line: SPLIT,
+    made: at("10T17:00"),
+    day: "10",
+    costs: [OLD(12), BILL("10", at("10T16:00")), OWN(1)],
+    answers: [answer("box")],
+    pieces: 24,
+    cost: 24,
+  },
+  "the same, 5 sold in their own unit": {
+    line: { qty: 5, unitLabel: "Each" },
+    made: at("10T17:00"),
+    day: "10",
+    costs: [OLD(12), BILL("10", at("10T16:00")), OWN(1)],
+    answers: [answer("box")],
+    pieces: 5,
+    cost: 5,
+  },
+  "the same with a back-dated bill and a back-dated sale": {
+    line: SPLIT,
+    made: LATER,
+    costs: [OLD(12), BILL("01", at("11T09:00")), OWN(1)],
+    answers: [answer("box")],
+    pieces: 24,
+    cost: 24,
+  },
+  "unsplit line from before the answer, past bill entered after it": {
+    line: { qty: 2 },
+    costs: [OLD(12), BILL("01", at("11T09:00")), OWN(1)],
+    answers: [answer("box")],
+    pieces: 24,
+    cost: 24,
+  },
+  "stock Boxes, cost One piece: unsplit 10 from before": {
+    line: { qty: 10 },
+    costs: [OLD(2), OWN(0.1667), PIN(2)],
+    answers: [answer("box", "piece")],
+    pieces: 120,
+    cost: 240,
+  },
+  "stock Boxes, cost One piece: 2 split boxes entered later": {
+    line: SPLIT,
+    made: LATER,
+    costs: [OLD(2), OWN(0.1667), PIN(2)],
+    answers: [answer("box", "piece")],
+    pieces: 24,
+    cost: 48,
+  },
+  "stock Pieces, cost A box: 24 pieces at an old 12.00 a box": {
+    line: { qty: 24 },
+    costs: [OLD(12), PIN(1)],
+    answers: [answer("piece", "box")],
+    pieces: 24,
+    cost: 24,
+  },
+  "own pack 12, product now 24": {
+    line: { qty: 10, unitsPerBox: 12 },
+    pack: 24,
+    pieces: 120,
+    cost: 240,
+  },
+  "own pack 12, product pack now empty": {
+    line: { qty: 10, unitsPerBox: 12 },
+    pack: null,
+    pieces: 120,
+    cost: 240,
+  },
+  "the answer's own cost row counts as after it": {
+    line: SPLIT,
+    made: LATER,
+    day: "12",
+    costs: [OLD(12), OWN(1)],
+    answers: [answer("box")],
+    pieces: 24,
+    cost: 24,
+  },
+  "answered Boxes twice: the first answer's own row is from before the second": {
+    line: { qty: 2 },
+    day: "12",
+    costs: [OLD(12), OWN(1)],
+    answers: [answer("box"), answer("box", undefined, 12, at("15T09:00"))],
+    pieces: 288,
+    cost: 24,
+  },
+  "answered Boxes later: 2 boxes at the old 12.00 a box": {
+    line: { qty: 2 },
+    costs: [OLD(12), OWN(1)],
+    answers: [answer("box")],
+    pieces: 24,
+    cost: 24,
+  },
+  "answered Boxes later, no cost from the sale day: today's cost of a piece": {
+    line: { qty: 2 },
+    costs: [],
+    todaysCost: 1,
+    answers: [answer("box")],
+    pieces: 24,
+    cost: 24,
+  },
+  "sold loose, answered Pieces later: the quantity as written": {
+    line: { qty: 24 },
+    costs: [OLD(1)],
+    answers: [answer("piece")],
+    pieces: 24,
+    cost: 24,
+  },
+  "a stored pack of 1 counts as none": {
+    line: { qty: 10, unitsPerBox: 1 },
+    made: LATER,
+    pack: 5,
+    answers: [answer("piece", undefined, 5)],
+    pieces: 50,
+    cost: 100,
+  },
+  "10 boxes of 12 at 2.00 a piece": {
+    line: { qty: 10, unitsPerBox: 12 },
+    pieces: 120,
+    cost: 240,
+  },
+  "the same with no pack stored and no answer": { line: { qty: 10 }, pieces: 120, cost: 240 },
+  "a split line": { line: SPLIT, pieces: 24, cost: 48 },
+  "a product with no pack": { line: { qty: 10 }, pack: null, pieces: 10, cost: 20 },
+};
+
+/** The row as both services read it; `shelf` pieces of it came back on 20 March. */
+function world(row: Row, shelf = 0) {
+  const { line, made = SOLD, day = "05", pack = 12, costs = [OLD(2)], todaysCost = 2 } = row;
   const prisma = createMockPrisma();
-  const memoAt = at("2026-03-20T12:00:00Z");
-  const invoice = {
-    id: "inv-1",
-    invoiceNumber: "INV-1",
-    status: "SENT",
-    orderId: "o1",
-    customerId: "c1",
-    issueDate: at(`${issued}T00:00:00Z`),
-    total: 300,
-    taxAmount: 0,
-    items: [
-      {
-        id: "line-1",
-        productId: "p1",
-        subtotal: 300,
-        taxRate: 0,
-        boxes: null,
-        pieces: null,
-        unitsPerBox: null,
-        unitLabel: null,
-        createdAt: SOLD_AT,
-        product: { name: "Widget", isTobacco: false, unitsPerBox: pack },
-        ...line,
-      },
-    ],
+  const item = {
+    id: "line-1",
+    productId: "p1",
+    subtotal: 300,
+    taxRate: 0,
+    boxes: null,
+    pieces: null,
+    unitsPerBox: null,
+    unitLabel: null,
+    createdAt: made,
+    product: { name: "Widget", isTobacco: false, unitsPerBox: pack },
+    ...line,
   };
+  const sale = { id: "inv-1", status: "SENT", orderId: "o1", customerId: "c1" };
+  const invoice = { ...sale, issueDate: at(`${day}T00:00`), total: 300, taxAmount: 0 };
   prisma.invoice.findMany.mockImplementation(async (a: any) =>
-    a.where.writtenOffAt ? [] : [invoice],
+    a.where.writtenOffAt ? [] : [{ ...invoice, items: [item] }],
   );
   prisma.invoice.aggregate.mockResolvedValue({ _sum: { total: 300, taxAmount: 0 } });
   prisma.product.findMany.mockResolvedValue([
     { id: "p1", costingMethod: "AVERAGE", standardCost: null, averageCost: todaysCost },
   ]);
+  const costRows = costs
+    .map(({ on, written = on, cost, notes = null }) => ({
+      productId: "p1",
+      effectiveAt: on,
+      createdAt: written,
+      avgCostAfter: cost,
+      notes,
+    }))
+    .sort((a, b) => +a.effectiveAt - +b.effectiveAt);
+  const back = { productId: "p1", reference: "RET-ret-0001", quantity: shelf, createdAt: MEMO };
   prisma.stockMovement.findMany.mockImplementation(async (a: any) =>
-    a.where.type === "RETURN"
-      ? [
-          {
-            reference: "RET-ret-0001",
-            productId: "p1",
-            quantity: returned!.shelf,
-            createdAt: memoAt,
-          },
-        ]
-      : (costs ?? [{ on: at("2026-01-01T00:00:00Z"), cost: 2 }]).map((c) => ({
-          productId: "p1",
-          effectiveAt: c.on,
-          avgCostAfter: c.cost,
-        })),
+    a.where.type === "RETURN" ? [back] : costRows,
   );
   prisma.auditLog.findMany.mockResolvedValue(
-    answer
-      ? [
-          {
-            id: "a1",
-            entityId: "p1",
-            createdAt: answer.at,
-            meta: { reading: answer.reading, to: answer.to },
-          },
-        ]
-      : [],
+    (row.answers ?? []).map((a, i) => ({ id: `a${i}`, entityId: "p1", ...a })),
   );
-  if (returned) {
-    prisma.creditNote.findMany.mockResolvedValue([{ id: "cn1", createdAt: memoAt, amount: 0 }]);
-    prisma.return.findMany.mockImplementation(async (a: any) =>
-      a.where.creditNoteId || a.where.OR
-        ? [
-            {
-              id: "ret-0001",
-              kind: "STANDARD",
-              customerId: "c1",
-              orderId: "o1",
-              creditNoteId: "cn1",
-              refundMethod: "CREDIT_NOTE",
-              refundedAt: memoAt,
-              items: [
-                {
-                  productId: "p1",
-                  qty: returned.qty,
-                  neverBilledQty: 0,
-                  sourceOrderId: null,
-                  sourceInvoiceItemId: "line-1",
-                },
-              ],
-            },
-          ]
-        : [],
-    );
-  }
+  if (!shelf) return prisma;
+  prisma.creditNote.findMany.mockResolvedValue([{ id: "cn1", createdAt: MEMO, amount: 0 }]);
+  const returned = {
+    id: "ret-0001",
+    kind: "STANDARD",
+    customerId: "c1",
+    orderId: "o1",
+    creditNoteId: "cn1",
+    refundMethod: "CREDIT_NOTE",
+    refundedAt: MEMO,
+    items: [
+      {
+        productId: "p1",
+        qty: item.qty,
+        neverBilledQty: 0,
+        sourceOrderId: null,
+        sourceInvoiceItemId: "line-1",
+      },
+    ],
+  };
+  prisma.return.findMany.mockImplementation(async (a: any) =>
+    a.where.creditNoteId || a.where.OR ? [returned] : [],
+  );
   return prisma;
 }
 
+const none = {} as any;
+const MARCH = ["2026-03-01", "2026-03-31"] as const;
 const REPORTS = {
-  "profit and loss": (prisma: any) => {
-    const none = {} as any;
-    return new BookkeepingService(prisma, none, none, none, none, none).getProfitAndLoss(
-      "2026-03-01",
-      "2026-03-31",
-    );
-  },
+  "profit and loss": (prisma: any) =>
+    new BookkeepingService(prisma, none, none, none, none, none).getProfitAndLoss(...MARCH),
   "gross margin": (prisma: any) =>
     new AnalyticsService(
       prisma,
       { hasAddon: async () => false } as any,
       { get: async () => null } as any,
-      {} as any,
-    ).getGrossMarginTrend("2026-03-01", "2026-03-31"),
+      none,
+    ).getGrossMarginTrend(...MARCH),
 };
 
-describe.each(Object.entries(REPORTS))("W-1999: cost of goods in the %s report", (_name, run) => {
-  const cogs = async (w: World) => (await run(world(w))).cogs;
-
-  it("10 boxes of 12 at 2.00 a piece: cost 240.00, profit 60.00 of 300.00 (wrong: 20.00 and 280.00)", async () => {
-    const r = await run(world({ line: { qty: 10, unitsPerBox: 12 } }));
-    expect([r.cogs, r.grossProfit]).toEqual([240, 60]);
+describe.each(Object.entries(REPORTS))("W-1999: cost of goods, %s", (_name, run) => {
+  it.each(Object.entries(TABLE))("%s", async (_case, row) => {
+    const sold = await run(world(row));
+    const back = await run(world(row, row.pieces));
+    expect([sold.cogs, back.returnedCost, back.cogs]).toEqual([row.cost, row.cost, 0]);
   });
 
-  it("the same with no pack stored and no answer: today's pack, 240.00", async () => {
-    expect(await cogs({ line: { qty: 10 } })).toBe(240);
-  });
-
-  it("all of it returned: the cost given back is the cost charged, net 0.00", async () => {
-    const r = await run(
-      world({ line: { qty: 10, unitsPerBox: 12 }, returned: { shelf: 120, qty: 10 } }),
-    );
-    expect([r.returnedCost, r.cogs]).toEqual([240, 0]);
-  });
-
-  it("half of it returned: 120.00 back, 120.00 left", async () => {
-    const r = await run(
-      world({ line: { qty: 10, unitsPerBox: 12 }, returned: { shelf: 60, qty: 5 } }),
-    );
-    expect([r.returnedCost, r.cogs]).toEqual([120, 120]);
-  });
-
-  it("sold loose, a pack of 12 added later as pieces: 24 pieces at 1.00 stay 24.00", async () => {
-    const answer = { reading: "piece", to: 12, at: AFTER } as const;
-    expect(await cogs({ line: { qty: 24 }, costs: [{ on: BEFORE, cost: 1 }], answer })).toBe(24);
-  });
-
-  it("pack answered Boxes later: 2 boxes at the old 12.00 a box stay 24.00, and all returned is 0.00", async () => {
-    const w: World = {
-      line: { qty: 2 },
-      costs: [
-        { on: BEFORE, cost: 12 },
-        { on: AFTER, cost: 1 },
-      ],
-      todaysCost: 1,
-      answer: { reading: "box", to: 12, at: AFTER },
-    };
-    expect(await cogs(w)).toBe(24);
-    const back = await run(world({ ...w, returned: { shelf: 24, qty: 2 } }));
-    expect([back.returnedCost, back.cogs]).toEqual([24, 0]);
-  });
-
-  it("pack answered Boxes later and no cost from the sale day: today's pieces at today's cost, 24.00 (wrong: 2.00)", async () => {
-    const answer = { reading: "box", to: 12, at: AFTER } as const;
-    expect(await cogs({ line: { qty: 2 }, costs: [], todaysCost: 1, answer })).toBe(24);
-  });
-
-  it("entered after a Boxes answer with an earlier sale date: that day's cost was per box, 2 x 12.00 = 24.00", async () => {
-    const answer = { reading: "box", to: 12, at: AFTER } as const;
-    const line = { qty: 2, unitsPerBox: 12, createdAt: at("2026-03-12T09:00:00Z") };
-    const costs = [
-      { on: BEFORE, cost: 12 },
-      { on: AFTER, cost: 1 },
-    ];
-    expect(await cogs({ line, costs, answer })).toBe(24);
-  });
-
-  it("entered before a Boxes answer with a later sale date: 24 pieces at that day's 1.00 = 24.00 (wrong: 2.00)", async () => {
-    const answer = { reading: "box", to: 12, at: AFTER } as const;
-    const costs = [
-      { on: BEFORE, cost: 12 },
-      { on: AFTER, cost: 1 },
-    ];
-    expect(await cogs({ line: { qty: 2 }, issued: "2026-03-15", costs, answer })).toBe(24);
-  });
-
-  it("a stored pack of 1 counts as no pack: 10 sold of a product in 5s, answered before, 100.00 (wrong: 20.00)", async () => {
-    const answer = { reading: "piece", to: 5, at: BEFORE } as const;
-    expect(await cogs({ line: { qty: 10, unitsPerBox: 1 }, pack: 5, answer })).toBe(100);
-    const back = await run(
-      world({
-        line: { qty: 10, unitsPerBox: 1 },
-        pack: 5,
-        answer,
-        returned: { shelf: 50, qty: 10 },
-      }),
-    );
-    expect([back.returnedCost, back.cogs]).toEqual([100, 0]);
-  });
-
-  it("a line with its own unit and a line split in boxes and pieces are unchanged: 48.00", async () => {
-    expect(await cogs({ line: { qty: 24, unitLabel: "Each" } })).toBe(48);
-    expect(await cogs({ line: { qty: 24, boxes: 2, pieces: 0, unitsPerBox: 12 } })).toBe(48);
-  });
-
-  it("a product with no pack is unchanged: 20.00", async () => {
-    expect(await cogs({ line: { qty: 10 }, pack: null })).toBe(20);
-  });
-});
-
-describe("W-1999: the list of lines from before a pack answer", () => {
-  const answer = { reading: "piece", to: 12, at: AFTER } as const;
-  const list = (w: World) => {
-    const guarded = readOnlyGuard(world(w) as any);
-    return findLinesBeforePack(guarded.db);
-  };
-
-  it("lists the line with what the reports charge and the cost if its qty was boxes", async () => {
-    const rows = await list({ line: { qty: 10 }, answer });
-    expect(rows).toEqual([
-      {
-        invoiceId: "inv-1",
-        invoiceNumber: "INV-1",
-        issueDate: "2026-03-05",
-        lineId: "line-1",
-        productId: "p1",
-        qty: 10,
-        saleAmount: 300,
-        answer: "piece",
-        pack: 12,
-        costFrom: "sale day",
-        unitCost: 2,
-        costInReports: 20,
-        costTimesPack: 240,
-      },
-    ]);
-    expect(summarizeLinesBeforePack(rows)[0]).toBe(
-      "sold for 300.00  cost in the reports 20.00  cost if every line were boxes at a piece cost 240.00",
-    );
-  });
-
-  it.each([
-    ["its own pack", { unitsPerBox: 12 }],
-    ["its own unit", { unitLabel: "Each" }],
-    ["a split", { boxes: 1, pieces: 0 }],
-    ["made after the answer", { createdAt: at("2026-03-12T09:00:00Z") }],
-  ])("leaves out a line with %s", async (_what, line) => {
-    expect(await list({ line: { qty: 10, ...line }, answer })).toEqual([]);
-  });
-
-  it("a stored pack of 1 says nothing, so the line is listed", async () => {
-    expect(await list({ line: { qty: 10, unitsPerBox: 1 }, answer })).toHaveLength(1);
-  });
-
-  it("no product was ever answered: an empty list", async () => {
-    expect(await list({ line: { qty: 10 } })).toEqual([]);
-    expect(summarizeLinesBeforePack([]).join()).not.toMatch(/NaN|undefined/);
+  it("half of 10 boxes returned: 120.00 back, 120.00 left", async () => {
+    const back = await run(world(TABLE["10 boxes of 12 at 2.00 a piece"], 60));
+    expect([back.returnedCost, back.cogs]).toEqual([120, 120]);
   });
 });

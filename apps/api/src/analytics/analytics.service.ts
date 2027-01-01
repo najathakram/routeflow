@@ -16,7 +16,7 @@ import {
 } from "../common/calendar-date";
 import { landedCostTrueUp } from "../common/landed-cost-true-up";
 import { returnedCost } from "../common/returned-cost";
-import { SOLD_UNITS_SELECT, type SoldUnits } from "../common/sale-line-pieces";
+import { SOLD_UNITS_SELECT } from "../common/sale-line-pieces";
 import { resolveZone, tenantTimeZone } from "../common/tenant-time-zone";
 import {
   ACCRUAL_REVENUE_STATUSES,
@@ -783,9 +783,9 @@ export class AnalyticsService {
       )
     ).net;
     const cogsLines = invoices.flatMap((inv) =>
-      (inv.items ?? []).map((item: any) => ({
-        productId: (item.productId ?? null) as string | null,
-        sold: item as SoldUnits,
+      (inv.items ?? []).map((item) => ({
+        productId: item.productId ?? null,
+        sold: item,
         issueDate: inv.issueDate,
         isTobacco: item.product?.isTobacco ?? false,
       })),

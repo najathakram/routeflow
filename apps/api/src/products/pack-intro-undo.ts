@@ -1,5 +1,6 @@
 import { ConflictException } from "@nestjs/common";
 import { MovementType, Prisma } from "@prisma/client";
+import type { CostPackAnswer } from "@routeflow/pricing";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { chunks } from "../common/id-chunks";
@@ -25,6 +26,8 @@ export interface PackIntroRow {
   id: string;
   at: Date;
   reading: unknown;
+  /** W-2159: what the cost was entered for; missing when only the one question was answered. */
+  costAnswer?: unknown;
   to: unknown;
 }
 
@@ -55,28 +58,38 @@ export async function packIntrosByProduct(
       id: string;
       entityId: string;
       createdAt: Date;
-      meta: { reading?: unknown; to?: unknown } | null;
+      meta: { reading?: unknown; costAnswer?: unknown; to?: unknown } | null;
     }[];
     for (const r of rows) {
-      const row = { id: r.id, at: r.createdAt, reading: r.meta?.reading, to: r.meta?.to };
+      const { reading, costAnswer, to } = r.meta ?? {};
+      const row = { id: r.id, at: r.createdAt, reading, costAnswer, to };
       byProduct.set(r.entityId, [...(byProduct.get(r.entityId) ?? []), row]);
     }
   }
   return byProduct;
 }
 
-/** The Boxes answers among `packIntrosOf`'s rows. An unreadable `to` throws: it never falls back to 1. */
-export function boxIntrosIn(rows: readonly PackIntroRow[]): BoxIntro[] {
-  return rows
-    .filter((r) => r.reading === "box")
-    .map((r) => {
-      const to = r.to;
-      if (typeof to !== "number" || !Number.isInteger(to) || to <= 1) {
-        throw new Error(`Pack introduction ${r.id} has no readable pack size`);
-      }
-      return { at: r.at, to };
-    });
+/** An answer's pack. An unreadable `to` throws: it never falls back to 1. */
+function packOf({ id, to }: PackIntroRow): number {
+  if (typeof to !== "number" || !Number.isInteger(to) || to <= 1) {
+    throw new Error(`Pack introduction ${id} has no readable pack size`);
+  }
+  return to;
 }
+
+/** The Boxes answers among `packIntrosOf`'s rows. */
+export const boxIntrosIn = (rows: readonly PackIntroRow[]): BoxIntro[] =>
+  rows.filter((r) => r.reading === "box").map((r) => ({ at: r.at, to: packOf(r) }));
+
+/** W-1999: the same answers as they read for a COST: the person's own cost answer (W-2159), else the stock reading. */
+export const costAnswersIn = (rows: readonly PackIntroRow[]): CostPackAnswer[] =>
+  rows.map((r) => ({
+    at: r.at,
+    pack: (r.costAnswer ?? r.reading) === "box" ? packOf(r) : 1,
+  }));
+
+/** The `notes` of the cost rows an answer writes itself (`applyPackIntroduction`): already in the new unit. */
+export const PACK_ANSWER_COST_NOTE = /^(Units per box set to|Cost per box entered at pack of) /;
 
 /**
  * The product's Boxes answers, oldest first. One query per product per undo, on `(entityType, entityId)`. The intro writes

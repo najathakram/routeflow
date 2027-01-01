@@ -109,3 +109,4 @@ export * from "./moved-to-credit";
 export * from "./family-price";
 export * from "./product-variant-name";
 export * from "./address-text";
+export * from "./sold-line-cost";

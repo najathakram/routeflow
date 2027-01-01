@@ -529,20 +529,23 @@ describe("netOf — the one B440 net composition (#2118)", () => {
   });
 });
 
+const on = (day: string) => ({ effectiveAt: new Date(day), createdAt: new Date(day) });
+const june = (day: number) => new Date(Date.UTC(2026, 5, day));
+
 describe("cost index", () => {
   const rows = [
-    { productId: "p1", effectiveAt: new Date("2026-06-10"), avgCostAfter: D(3) },
-    { productId: "p1", effectiveAt: new Date("2026-06-01"), avgCostAfter: D(2) }, // out of order
-    { productId: "p2", effectiveAt: new Date("2026-06-05"), avgCostAfter: D(7) },
-    { productId: "p1", effectiveAt: new Date("2026-06-20"), avgCostAfter: null }, // skipped
+    { productId: "p1", ...on("2026-06-10"), avgCostAfter: D(3) },
+    { productId: "p1", ...on("2026-06-01"), avgCostAfter: D(2) }, // out of order
+    { productId: "p2", ...on("2026-06-05"), avgCostAfter: D(7) },
+    { productId: "p1", ...on("2026-06-20"), avgCostAfter: null }, // skipped
   ];
 
   it("buildCostIndex groups by product, sorts, Number()s, and skips null snapshots", () => {
     const index = buildCostIndex(rows);
 
     expect(index.get("p1")).toEqual([
-      { t: new Date("2026-06-01").getTime(), cost: 2 },
-      { t: new Date("2026-06-10").getTime(), cost: 3 },
+      { t: +june(1), cost: 2, writtenAt: june(1), byAnswer: false },
+      { t: +june(10), cost: 3, writtenAt: june(10), byAnswer: false },
     ]);
     expect(index.get("p2")).toHaveLength(1);
   });
@@ -562,7 +565,7 @@ describe("cost index", () => {
 describe("resolveUnitCost fallback ladder", () => {
   const at = new Date("2026-06-05");
   const index = buildCostIndex([
-    { productId: "p1", effectiveAt: new Date("2026-06-01"), avgCostAfter: D(2) },
+    { productId: "p1", ...on("2026-06-01"), avgCostAfter: D(2) },
   ]);
 
   it("a point-in-time snapshot wins even for STANDARD products", () => {
@@ -594,8 +597,8 @@ describe("resolveUnitCost fallback ladder", () => {
 
 describe("estimateCogs", () => {
   const index = buildCostIndex([
-    { productId: "p1", effectiveAt: new Date("2026-06-01"), avgCostAfter: D(2) },
-    { productId: "p1", effectiveAt: new Date("2026-06-10"), avgCostAfter: D(3) },
+    { productId: "p1", ...on("2026-06-01"), avgCostAfter: D(2) },
+    { productId: "p1", ...on("2026-06-10"), avgCostAfter: D(3) },
   ]);
   const facts = new Map([
     ["p1", { costingMethod: "FIFO", standardCost: null, averageCost: D(99) }],
@@ -640,7 +643,7 @@ describe("fetchers", () => {
   it("fetchCostIndex queries snapshots only — any type, non-null avgCostAfter", async () => {
     const until = new Date("2026-06-30");
     const db = stubDb({
-      movements: [{ productId: "p1", effectiveAt: new Date("2026-06-01"), avgCostAfter: D(2) }],
+      movements: [{ productId: "p1", ...on("2026-06-01"), avgCostAfter: D(2) }],
     });
 
     const index = await fetchCostIndex(db, ["p1"], until);
@@ -652,7 +655,13 @@ describe("fetchers", () => {
         avgCostAfter: { not: null },
         effectiveAt: { lte: until },
       },
-      select: { productId: true, effectiveAt: true, avgCostAfter: true },
+      select: {
+        productId: true,
+        effectiveAt: true,
+        createdAt: true,
+        avgCostAfter: true,
+        notes: true,
+      },
       orderBy: [{ effectiveAt: "asc" }, { createdAt: "asc" }, { id: "asc" }],
     });
     expect(costAt(index, "p1", until)).toBe(2);
@@ -699,7 +708,7 @@ describe("knownPieceCostAt (W-1498 T3: no current-average fallback)", () => {
   const at = new Date("2026-06-05");
   const snap = (cost: number) =>
     buildCostIndex([
-      { productId: "p1", effectiveAt: new Date("2026-06-01"), avgCostAfter: D(cost) },
+      { productId: "p1", ...on("2026-06-01"), avgCostAfter: D(cost) },
     ]);
   const none = buildCostIndex([]);
 

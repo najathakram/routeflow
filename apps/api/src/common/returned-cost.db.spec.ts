@@ -7,7 +7,6 @@
 import { randomUUID } from "crypto";
 import { Test } from "@nestjs/testing";
 import { AnalyticsService } from "../analytics/analytics.service";
-import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { AuditService } from "../audit/audit.service";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { BookkeepingService } from "../bookkeeping/bookkeeping.service";
@@ -15,6 +14,8 @@ import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { NumberingService } from "../import/numbering.service";
 import { PrismaService } from "../prisma/prisma.service";
+import type { PackReading } from "../products/pack-intro";
+import { applyPackIntroduction } from "../products/pack-intro-apply";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { InlineReturnsQuoteService } from "../returns/inline-returns-quote.service";
 import { InlineReturnsService } from "../returns/inline-returns.service";
@@ -361,26 +362,16 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
           effectiveAt: new Date(`${from}T00:00:00Z`),
         },
       });
-    /** What setting "12 per box" writes: the pack, for Boxes the cost of one piece, and the answer in the audit trail. */
-    const answerPack = async (reading: "box" | "piece", to: number) => {
-      const { averageCost } = await db.product.findUniqueOrThrow({ where: { id: productId } });
-      await db.product.update({
-        where: { id: productId },
-        data: {
-          unitsPerBox: to,
-          averageCost: reading === "box" ? Number(averageCost) / to : averageCost,
-        },
-      });
-      await db.auditLog.create({
-        data: {
-          tenantId,
-          action: AUDIT_ACTIONS.PRODUCT_PACK_INTRODUCED,
-          entityType: "Product",
-          entityId: productId,
-          meta: { reading, to },
-        },
-      });
-    };
+    /** Setting "12 per box" on the product: the app's own answer, with its own cost rows. */
+    const answerPack = (reading: PackReading, to: number, costAnswer?: PackReading) =>
+      run(() =>
+        prisma.$transaction(async (tx: any) => {
+          const data: Record<string, unknown> = { unitsPerBox: to };
+          const answer = { reading, costAnswer, mayPinCost: true, from: null, to, data };
+          await applyPackIntroduction(tx, { tenantId, productId, actorId: null, ...answer });
+          await tx.product.update({ where: { id: productId }, data });
+        }),
+      );
     return {
       db,
       tenantId,
@@ -532,6 +523,30 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
       expect((await b.profit()).returned).toBe(6);
       await b.answerPack(reading, 12);
       expect((await b.profit()).returned).toBe(6);
+    },
+    60_000,
+  );
+
+  const SPLIT = { qty: 24, unitPrice: 2, boxes: 2, pieces: 0, unitsPerBox: 12 };
+  it.each([
+    ["Boxes, old 12.00 a box", 12, ["box"], { qty: 2 }, 24],
+    ["Boxes, cost for a piece", 2, ["box", "piece"], { qty: 10 }, 240],
+    ["Pieces, cost for a box", 12, ["piece", "box"], { qty: 24 }, 24],
+  ] as const)(
+    "W-1999: %s: a line from before the answer, and 2 boxes sold the day after it",
+    async (_case, cost, [reading, costAnswer], line, charged) => {
+      const b = await business({ cost });
+      await b.costFrom("2026-01-01", cost);
+      const s = await b.sale("2026-03-05", line);
+      await b.answerPack(reading, 12, costAnswer);
+      expect((await b.profit()).cogs).toBe(charged);
+      await b.standard(s.orderId, line.qty);
+      expect(await b.profit()).toMatchObject({ cogs: 0, returned: charged });
+      expect(await b.margin()).toMatchObject({ cogs: 0, returned: charged });
+      const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+      await b.sale(tomorrow, SPLIT);
+      // the answer's own cost rows are the newest: 24 pieces at 1.00, or at the 2.00 a piece the person kept
+      expect((await b.profit([tomorrow, tomorrow])).cogs).toBe(costAnswer === "piece" ? 48 : 24);
     },
     60_000,
   );

@@ -19,7 +19,7 @@ import {
   eventWindowOf,
   fetchCostIndex,
   fetchProductCostFacts,
-  soldLineCost,
+  lineCost,
 } from "./invoiced-sales";
 import { SOLD_UNITS_SELECT, salePieces } from "./sale-line-pieces";
 
@@ -246,7 +246,7 @@ export async function returnedCost(
           b.id.localeCompare(a.id),
       )
       .map((l) => {
-        const pieces = salePieces(l, l.issueDate, intros.get(claim.productId)).today;
+        const pieces = salePieces(l, intros.get(claim.productId));
         return { line: l, pieces, left: pieces - (used.get(l.id) ?? 0) };
       });
     const left = own.reduce((s, l) => s + l.left, 0);
@@ -259,7 +259,7 @@ export async function returnedCost(
       if (pieces <= 0 || take <= 0) continue;
       used.set(line.id, (used.get(line.id) ?? 0) + take);
       if (!claim.counted || (excludeTobacco && line.product?.isTobacco)) continue;
-      const charged = soldLineCost(
+      const charged = lineCost(
         { productId: claim.productId, issueDate: line.issueDate, sold: line },
         costIndex,
         costFacts,
