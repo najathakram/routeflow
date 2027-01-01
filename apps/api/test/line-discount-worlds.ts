@@ -66,6 +66,13 @@ export async function lineDiscountWorlds() {
     await h.prisma.$disconnect();
   };
 
+  /** The business changes its tax after the sale was made. */
+  const taxNow = async (tenantId: string, rate: string) => {
+    taxRate = rate;
+    const where = { tenantId, key: "settings.taxRate" };
+    await h.prisma.systemConfig.updateMany({ where, data: { value: rate } });
+  };
+
   async function world(state: State, o: Opt = {}) {
     const p = h.prisma;
     const spec = o.lines ?? [A, B];
@@ -431,6 +438,6 @@ export async function lineDiscountWorlds() {
       body,
     };
   }
-  return { h, world, close };
+  return { h, world, close, taxNow };
 }
 export type World = Awaited<ReturnType<Awaited<ReturnType<typeof lineDiscountWorlds>>["world"]>>;

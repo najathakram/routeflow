@@ -100,6 +100,14 @@ const INVENTORY: Record<string, Entry[]> = {
     { model: "vendorBill", count: 1, cls: "TENANT-WIPE", why: "tenant data reset" },
     { model: "counterDayClose", count: 1, cls: "TENANT-WIPE", why: "tenant data reset" },
   ],
+  "vendor-bills/supplier-payment-correction.ts": [
+    {
+      model: "billPayment",
+      count: 2,
+      cls: "UNAPPLY",
+      why: "W-3629: a payment typed wrong and removed (its History row keeps it), and a credit draw taken back whole",
+    },
+  ],
   "vendor-bills/vendor-bills.service.ts": [
     {
       model: "billPayment",

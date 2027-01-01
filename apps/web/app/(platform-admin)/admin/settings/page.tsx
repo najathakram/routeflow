@@ -269,7 +269,7 @@ export default function AdminSettingsPage() {
           </div>
         ) : (
           <div className="grid items-start gap-6 lg:grid-cols-[1.6fr_1fr]">
-            <form onSubmit={handleSave} className="flex flex-col gap-6">
+            <form method="post" onSubmit={handleSave} className="flex flex-col gap-6">
               {/* Status card */}
               <div className="rounded-xl border border-slate-700/50 bg-slate-900 p-5">
                 <div className="flex items-center justify-between">

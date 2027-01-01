@@ -6,6 +6,7 @@ import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
 import { orderToBill } from "./invoice-line-name";
 import { sameAxis } from "./kept-invoice-lines";
 import { creditByLineOf } from "./invoice-edit-policy";
+import type { PaidDeposit } from "./order-edit-revert-set";
 import { isOpenOrderDraft } from "./invoice-partition";
 import { handFeeIds, loadResyncInputs } from "./resync-plan";
 
@@ -43,8 +44,8 @@ export interface DraftReconcileOpts {
   held?: HeldCounts;
   /** W-2846: this rebuild follows an order edit: it bills what the edits still owe the invoice (orders/invoice-owed.ts). */
   owed?: true;
-  /** W-3671: ONLY an office item edit: a fully paid deposit invoice follows the order too. */
-  paidDeposit?: boolean;
+  /** W-3647, W-3671: this rebuild follows a change (the order's goods or fee, a merge, the invoice's own page): see `paidDepositFollows`. */
+  paidDeposit?: PaidDeposit;
   /** W-2846: the order is finished (delivered, picked up, shipped): its lone short draft takes what isn't billed yet. */
   finish?: { handOver: boolean } | false;
 }

@@ -22,11 +22,10 @@ function unchangedLine({ storedLine: row, ...it }: LineItemState) {
   return { ...line, freeUnits: 0, discount: roundMoney(priced - Number(row.subtotal)) };
 }
 
-/** The pricing-helper view of a line: boxed split, BUY_N_GET_M free units, discount, tax rate. */
-export function toTotalsLine(it: LineItemState): InvoiceTotalsLine {
+const typedLine = (it: LineItemState): InvoiceTotalsLine => {
   // W-2801: 3 Cases + 8 pcs is priced on its 44 pieces while its count stays, as the server stores it.
   const kept = storedUnitSplit(it, it.storedLine);
-  const line = {
+  return {
     unitPrice: Number(it.unitPrice),
     ...(kept ?? { qty: Number(it.qty), ...lineSplit(it) }),
     unitsPerBox: kept ? Number(it.storedLine?.unitsPerBox) : (it.unitsPerBox ?? null),
@@ -37,7 +36,19 @@ export function toTotalsLine(it: LineItemState): InvoiceTotalsLine {
     isNsf: isNsfLine(it), // SA-1141 R1: a fee line is not goods
     ...unchangedLine(it),
   };
-  if (line.discount !== it.fullDiscount) return line; // a typed one is taken as typed
-  const worth = computeInvoiceLineTotal({ ...line, discount: 0 });
-  return { ...line, discount: Math.min(line.discount, worth) }; // W-3647: it gives way at 0.00, as the server saves it
+};
+
+/** W-3647: a typed discount larger than its line: Save refuses it. The line's own one gives way at 0.00 instead. */
+export const overDiscounted = (it: LineItemState) =>
+  Number(it.discount) !== it.fullDiscount && computeInvoiceLineTotal(typedLine(it)) < 0;
+
+/**
+ * The pricing-helper view of a line: boxed split, BUY_N_GET_M free units, discount, tax rate. A discount never takes a line
+ * below 0.00 (W-3647); only a row saved below it, as an older invoice can hold, shows as it was saved.
+ */
+export function toTotalsLine(it: LineItemState): InvoiceTotalsLine {
+  const line = typedLine(it);
+  if (computeInvoiceLineTotal(line) >= 0) return line;
+  if (it.fullDiscount == null && line.discount === it.savedBelow) return line;
+  return { ...line, discount: Math.max(0, computeInvoiceLineTotal({ ...line, discount: 0 })) };
 }

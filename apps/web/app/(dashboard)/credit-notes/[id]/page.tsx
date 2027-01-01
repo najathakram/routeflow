@@ -449,12 +449,14 @@ export default function CreditNoteDetailPage() {
 
             {/* Reason — rendered live via the relation everywhere it's shown (order/invoice/PDF);
                 edited through the Edit form (#2648). */}
-            <div className="mt-6 border-t border-surface-border pt-4">
-              <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-navy/70">
-                Reason
-              </p>
-              <p className="text-sm text-navy/80 whitespace-pre-line">{cn.reason}</p>
-            </div>
+            {cn.reason && (
+              <div className="mt-6 border-t border-surface-border pt-4">
+                <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-navy/70">
+                  Reason
+                </p>
+                <p className="text-sm text-navy/80 whitespace-pre-line">{cn.reason}</p>
+              </div>
+            )}
 
             {/* Notes */}
             {cn.notes && (

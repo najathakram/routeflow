@@ -1,10 +1,13 @@
+import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useOptionalToast, type ToastData } from "@routeflow/ui/web";
-import type { FamilyJoinDto, FamilyRef } from "@routeflow/types";
+import { displayProductName, type FamilyJoinDto, type FamilyRef } from "@routeflow/types";
 import { apiClient } from "@/lib/api-client";
 import { genericToastCopy, LONG_TOAST_MS } from "@/lib/generic-toast-copy";
+import { moveNote } from "@/lib/kept-labels-copy";
 import { newClientId } from "@/lib/new-client-id";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
+import { auditHistoryKey } from "./audit";
 import { invalidateProductSet } from "./product-set";
 
 export type UnsureProduct = FamilyJoinDto["unsure"][number];
@@ -88,6 +91,39 @@ export function useFamilyJoin() {
     });
   };
 
+  const moving = React.useRef(new Set<string>());
+  /**
+   * W-3607: one product out of its family, or `back` into it: the write behind "Variant of" on the product page. Not
+   * `add`: that refuses a family that is sold itself and has no other flavor, and a product that is switched off, and it
+   * takes the Undo of the families made in bulk. Reads first, so a move somebody else made meanwhile stays.
+   */
+  const move = async (id: string, family: FamilyRef, back: boolean): Promise<void> => {
+    if (moving.current.has(id)) return;
+    moving.current.add(id);
+    const failed = back
+      ? `Couldn't add it to ${family.name}`
+      : "Couldn't take it out of the family";
+    await send(failed, async () => {
+      const { data: now } = await apiClient.get(`/products/${id}`);
+      const name = displayProductName(now);
+      if ((now.parentProductId ?? null) !== (back ? null : family.id)) {
+        const description = `${name} was moved already. Its own page shows where it is now.`;
+        return void toast({ variant: "warning", title: "Nothing was changed", description });
+      }
+      const parentProductId = back ? family.id : null;
+      const { data } = await apiClient.patch(`/products/${id}`, { parentProductId });
+      void qc.invalidateQueries({ queryKey: auditHistoryKey("Product", id) });
+      toast({
+        variant: "success",
+        title: `${name} was ${back ? "added to" : "taken out of"} the family ${family.name}`,
+        description: moveNote(data, back ? family.name : null) ?? undefined,
+        ...(!back && { action: { label: "Undo", onClick: () => void move(id, family, true) } }),
+      });
+    });
+    moving.current.delete(id);
+  };
+  const takeOut = (id: string, family: FamilyRef) => void move(id, family, false);
+
   /** The note after one new product. */
   const note = (result: FamilyJoinDto | undefined) => {
     result?.joined.forEach(({ family }) => added(family, result.linkId));
@@ -103,5 +139,5 @@ export function useFamilyJoin() {
       }),
     );
   };
-  return { add, note };
+  return { add, note, takeOut };
 }

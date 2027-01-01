@@ -803,7 +803,7 @@ describe("OrdersService.updateOrderItems — driver lines resolve the customer's
       expect(invoicesService.revertLinkedInvoicesForOrderEdit).toHaveBeenCalledWith(
         "ord-1",
         undefined,
-        { preflightOnly: true },
+        { preflightOnly: true, paidDeposit: true },
       );
     });
   });

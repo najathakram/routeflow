@@ -1,4 +1,4 @@
-import { normalizeBoxesPieces } from "@routeflow/pricing";
+import { countsPieces, normalizeBoxesPieces, pieceCountSplit } from "@routeflow/pricing";
 
 /**
  * B646 — a recurring template line is a PACK COUNT (A0: `unitLabel` null = the pack): the operator types
@@ -9,13 +9,16 @@ import { normalizeBoxesPieces } from "@routeflow/pricing";
  *
  * Returns the `{ boxes, pieces }` to pass, or null when the line is not a boxed pack count (a non-boxed or
  * freeform product, a selling-unit line) or its qty is not a whole number of pieces (kept as today).
+ * W-3898: a line marked as a piece count is N pieces of the live pack (`pieceCountSplit`).
  */
 export function recurringLineSplit(
   line: { productId: string | null; qty: unknown; unitLabel?: string | null },
   livePack: number | null | undefined,
 ): { boxes: number; pieces: number } | null {
   const pack = Math.trunc(Number(livePack ?? 0));
-  if (!line.productId || line.unitLabel || pack <= 1) return null;
+  if (!line.productId || pack <= 1) return null;
+  const counted = pieceCountSplit(line, pack);
+  if (counted || line.unitLabel) return counted;
   const qty = Number(line.qty);
   if (!Number.isFinite(qty) || qty <= 0) return null;
   // qty counts BOXES here (a box-aware count, never pieces), so the B661 guard's piece-qty x pack rule
@@ -46,7 +49,7 @@ export function isPartialBoxLine(
   return (
     !recurringLineSplit(line, livePack) &&
     !!line.productId &&
-    !line.unitLabel &&
+    (!line.unitLabel || countsPieces(line)) &&
     Number(livePack ?? 0) > 1 &&
     Number(line.qty) > 0
   );
