@@ -38,22 +38,20 @@ export function typedFiguresOf(
   // A figure nobody typed follows the invoices only when they have one; it never takes away the order's own. That is the
   // discount (a draft keeps its own to itself): the order page sets the shipping, and its invoice may still be behind.
   const order = {
-    discountAmount: all("discount") || (discount === undefined ? undefined : 0),
+    discountAmount: all("discount") || discount,
     shippingFee: shippingFee === undefined ? undefined : all("shippingFee"),
   };
   return { invoiceId: inv.id, discount, shippingFee, order, was };
 }
 
-/**
- * What an order edit changes of the order's own figures: a sale's typed ones, or the shipping staff send. `stored`: the
- * order's own under its lock; when they moved since the sale was read, the typed ones answer a stale page: 409.
- */
+/** What an order edit changes of the order's own figures (`stored`, under its lock): a sale's typed ones, or the shipping staff send. */
 export function editedFigures(
   dto: { shippingFee?: number | null },
   user: { role?: string } | undefined,
   sale: SaleRevisionInput | undefined,
   stored: OrderFigures,
 ): OrderFigures {
+  // W-3150: no figure from before the lock wins: the order's own moved since the sale was read, so the page is stale
   const own = (o: OrderFigures) => [money(o.discountAmount), money(o.shippingFee)].join();
   if (sale?.typed && own(sale.typed.was) !== own(stored))
     assertInvoiceCurrent({}, sale.expectedUpdatedAt);

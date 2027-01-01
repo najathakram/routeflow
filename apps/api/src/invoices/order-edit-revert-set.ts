@@ -218,7 +218,8 @@ export function sentRevertNeedsAck(
 }
 
 /**
- * W-3647: THE list of what an order save can change about what its invoice bills: goods and the delivery fee. Notes, a reason, a
+ * W-3647: THE list of what an order save can change about what its invoice bills: goods, the delivery fee, and a discount or
+ * shipping typed on the invoice (`typed`, W-3150). Notes, a reason, a
  * credit list, or lines and a fee sent back as they are change nothing, and never bring today's tax onto a paid invoice.
  */
 function changesOrderMoney(
@@ -227,6 +228,7 @@ function changesOrderMoney(
     shippingFee?: unknown;
     lineItems: ReadonlyArray<DeliveredLockLine & { status?: unknown }>;
   },
+  typed?: unknown,
 ): boolean {
   const items = dto.items ?? [];
   const idOf = (e: DeliveredLockEntry) => e.id ?? e.orderItemId;
@@ -239,18 +241,18 @@ function changesOrderMoney(
     order.lineItems.some((l) => l.status !== "CANCELLED" && !items.some((e) => idOf(e) === l.id));
   const fee = roundMoney(Number(order.shippingFee ?? 0));
   const newFee = dto.shippingFee != null && roundMoney(dto.shippingFee) !== fee;
-  return touched || dropped || newFee;
+  return touched || dropped || newFee || !!typed;
 }
 
 /** What an items edit may do to its order's invoices. `paidDeposit`: take one along that is paid by its discounts (W-3647). */
 export const editRevertRules = (
   user: Parameters<typeof sentRevertNeedsAck>[0],
   dto: Parameters<typeof sentRevertNeedsAck>[1] & Parameters<typeof changesOrderMoney>[0],
-  opts: Parameters<typeof sentRevertNeedsAck>[2],
+  opts: (Parameters<typeof sentRevertNeedsAck>[2] & { sale?: { typed?: unknown } }) | undefined,
   order: Parameters<typeof changesOrderMoney>[1],
 ) => ({
   requireAck: sentRevertNeedsAck(user, dto, opts),
-  paidDeposit: changesOrderMoney(dto, order),
+  paidDeposit: changesOrderMoney(dto, order, opts?.sale?.typed),
 });
 
 export async function editRevertedInvoicesFor(

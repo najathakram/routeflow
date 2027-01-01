@@ -545,6 +545,28 @@ describeDb("W-3150: discount and shipping on a sale's invoice, real Postgres", (
   );
 
   it(
+    "the same save sent again after a lost answer: nothing twice, and the invoice holds what the page reads back as saved",
+    async () => {
+      const w = await at("SENT", { paid: [100] });
+      const [dto, { id }] = [
+        (await w.body({}, { discount: 10, shippingFee: 5 })) as any,
+        await w.inv(),
+      ];
+      const send = () => w.run(() => all.h.invoicesService.update(id, dto, w.users.TENANT_ADMIN));
+      await send();
+      const now = await seen(w);
+      expect(now).toMatchObject({
+        invoices: ["95 / 10 / 5 / 0"],
+        order: "95 / 10 / 5 / 0",
+        credit: 5,
+      });
+      expect(await refusal(send())).toBe("409 INVOICE_STALE"); // the page then reads again and says Saved
+      expect(await seen(w)).toEqual(now);
+    },
+    T,
+  );
+
+  it(
     "the order page saved shipping 8.00 and its invoice is still behind: 10.00 off typed here keeps the 8.00",
     async () => {
       const w = await at("SENT");
@@ -689,6 +711,45 @@ describeDb("W-3150: discount and shipping on a sale's invoice, real Postgres", (
     T,
   );
 
+  const deposit = async (o: Opt, paid: number) => {
+    const w = await at("UNDELIVERED", o);
+    const data = { status: "SENT" as const, depositPercent: 50, sentAt: new Date() };
+    await w.p.invoice.updateMany({ where: { tenantId: w.tenantId }, data });
+    await w.pay(paid);
+    return w;
+  };
+  it.each([
+    ["discount 5.00", { discount: 5 }, "104.5 / 5 / 0 / 9.5", 3.5, "PAID"],
+    ["shipping 5.00", { shippingFee: 5 }, "115 / 0 / 5 / 10", 0, "PARTIAL"],
+  ])(
+    "a deposit's invoice paid in full by its line discount, 8 % tax then and 10 % now: %s takes it along",
+    async (_what, header, want, credit, status) => {
+      const w = await deposit({ lines: [{ qty: 6, price: 20, less: 20 }], taxRate: "8" }, 108);
+      const { id } = await w.inv();
+      await w.p.invoice.update({ where: { id }, data: { status: "PAID", paidAt: new Date() } });
+      await all.taxNow(w.tenantId, "10");
+      const now = await saves(w, {}, header);
+      expect([now.invoices, now.order, now.credit]).toEqual([[want], want, credit]);
+      expect((await w.inv()).status).toBe(status);
+    },
+    T,
+  );
+  it.each([
+    ["the discount back to 0", {}, { discount: 0 }, "100 / 0 / 0 / 0"],
+    ["one more piece", { A: { qty: 11 } }, {}, "96 / 10 / 0 / 0"],
+    ["shipping 5.00", {}, { shippingFee: 5 }, "95 / 10 / 5 / 0"],
+  ])(
+    "a deposit's invoice with 95.00 paid, 10.00 off makes it paid, then %s",
+    async (_what, change, header, want) => {
+      const w = await deposit({}, 95);
+      await w.save({}, { discount: 10 });
+      expect((await w.inv()).status).toBe("PAID");
+      await w.save(change, header);
+      expect(await seen(w)).toMatchObject({ invoices: [want], order: want, credit: 5 });
+    },
+    T,
+  );
+
   it(
     "after a save on the order page the discount and the shipping stay as typed",
     async () => {
@@ -717,12 +778,18 @@ describeDb("W-3150: discount and shipping on a sale's invoice, real Postgres", (
     T,
   );
 
-  it(
-    "above the goods of a line with its own discount: that one gives way first, down to a total of 0.00",
-    async () => {
+  it.each([["recorded"], ["not recorded"]])(
+    "above the goods of a line with its own discount (%s on the bill): that one gives way first, down to a total of 0.00",
+    async (bill) => {
       const w = await at("SENT", { lines: [{ qty: 10, price: 10, less: 50 }] });
+      if (bill === "not recorded")
+        await w.p.invoiceItem.updateMany({
+          where: { invoiceId: (await w.inv()).id },
+          data: { lineDiscount: null },
+        });
       const typed = async (discount: number) => (await saves(w, {}, { discount })).order;
       expect(await typed(60)).toBe("0 / 60 / 0 / 0");
+      expect(n((await w.inv()).items[0].lineDiscount)).toBe(50); // in full, so the way back knows it
       expect(await refusal(w.save({}, { discount: 100.01 }))).toBe("400 MONEY_INVARIANT");
       expect(await typed(0)).toBe("50 / 0 / 0 / 0");
       // on one of two invoices the line keeps its own, so the discount stops at that invoice's goods

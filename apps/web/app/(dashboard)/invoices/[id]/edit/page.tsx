@@ -489,6 +489,8 @@ function hydrateLine(
   };
 }
 
+/** An amount as the form first shows it, so a typed 4 is the stored 4.00 (W-3150). */
+const cents = (v: unknown) => roundMoney(Number(v) || 0).toFixed(2);
 /** The stored invoice as the form first shows it. */
 const hydrateForm = (invoice: Invoice, sale: boolean, keeps = sale) => ({
   header: {
@@ -496,8 +498,8 @@ const hydrateForm = (invoice: Invoice, sale: boolean, keeps = sale) => ({
       ? invoice.issueDate.slice(0, 10)
       : new Date().toISOString().slice(0, 10),
     dueDate: invoice.dueDate ? invoice.dueDate.slice(0, 10) : "",
-    discount: roundMoney(Number(invoice.discount ?? 0)).toFixed(2),
-    shippingFee: roundMoney(Number(invoice.shippingFee ?? 0)).toFixed(2),
+    discount: cents(invoice.discount),
+    shippingFee: cents(invoice.shippingFee),
     notes: invoice.notes ?? "",
     terms: invoice.terms ?? "",
     paymentTermsLabel: invoice.paymentTermsLabel ?? "",
@@ -1423,6 +1425,8 @@ export default function EditInvoicePage() {
     }
     const now = serverState(fresh);
     const { items: lines, ...header } = formRef.current;
+    header.discount = cents(header.discount);
+    header.shippingFee = cents(header.shippingFee);
     const outcome = rebaseInvoiceEdit(opened.current, { header, lines }, now, unanswered.current);
     // Once the invoice has moved, a request still on its way can no longer land.
     if (now.updatedAt !== opened.current.updatedAt) unanswered.current = false;
