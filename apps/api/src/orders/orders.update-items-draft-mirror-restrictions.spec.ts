@@ -48,6 +48,7 @@ describe("updateOrderItems — a DRAFT order with a live linked invoice is judge
     h.prisma.invoice.findFirst.mockImplementation(async (args: any) => {
       const f = args?.where?.status;
       if (status === null || args?.where?.orderId !== "ord-1") return null;
+      if (typeof f === "string" && f !== status) return null;
       if (f?.not === status || (f?.in && !f.in.includes(status))) return null;
       return { id: "inv-1" };
     });
