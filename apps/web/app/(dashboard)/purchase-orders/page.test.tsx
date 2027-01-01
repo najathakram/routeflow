@@ -4,6 +4,9 @@ import PurchaseOrdersPage from "./page";
 
 const setTitle = jest.fn();
 // The scan entry has its own tests (ScanPoButton.test.tsx); here it is just a marker in the header.
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("./ScanPoButton", () => ({
   ScanPoButton: () => <button>Scan supplier invoice</button>,
 }));
