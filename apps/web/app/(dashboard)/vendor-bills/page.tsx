@@ -1678,7 +1678,8 @@ function OtherExpensesTab() {
   const [categoryId, setCategoryId] = React.useState("");
   const [from, setFrom] = React.useState("");
   const [to, setTo] = React.useState("");
-  const [confirmDelete, setConfirmDelete] = React.useState<string | null>(null);
+  // Each row keeps its own question: closing another row's would move the rows under a second tap.
+  const [confirmDelete, setConfirmDelete] = React.useState<string[]>([]);
   const [uploadingFor, setUploadingFor] = React.useState<string | null>(null);
   const [selectMode, setSelectMode] = React.useState(false);
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
@@ -1743,7 +1744,7 @@ function OtherExpensesTab() {
     try {
       await deleteExpense.mutateAsync(id);
       toast({ title: "Expense deleted", variant: "success" });
-      setConfirmDelete(null);
+      setConfirmDelete([]); // all: the row below moves up to where Delete was pressed
     } catch (err) {
       failed("Failed to delete expense", err);
     }
@@ -2074,25 +2075,26 @@ function OtherExpensesTab() {
                   <td className="px-5 py-3 text-right font-semibold text-navy">
                     {fmt(Number(e.amount))}
                   </td>
-                  <td className="px-1.5">
-                    {confirmDelete === e.id ? (
+                  <td className="px-1.5 align-top">
+                    {confirmDelete.includes(e.id) ? (
                       <div className="flex w-11 flex-col">
+                        {/* Cancel lies where the trash was: a double tap never deletes. */}
+                        <button
+                          onClick={() => setConfirmDelete((ids) => ids.filter((id) => id !== e.id))}
+                          className="h-11 text-xs text-navy/70 hover:underline"
+                        >
+                          Cancel
+                        </button>
                         <button
                           onClick={() => handleDelete(e.id)}
                           className="py-3.5 text-xs text-danger hover:underline md:py-1"
                         >
                           Delete
                         </button>
-                        <button
-                          onClick={() => setConfirmDelete(null)}
-                          className="py-3.5 text-xs text-navy/70 hover:underline md:py-1"
-                        >
-                          Cancel
-                        </button>
                       </div>
                     ) : (
                       <button
-                        onClick={() => setConfirmDelete(e.id)}
+                        onClick={() => setConfirmDelete((ids) => [...ids, e.id])}
                         aria-label="Delete expense"
                         className="touch-reveal flex h-11 w-11 items-center justify-center opacity-0 focus:opacity-100 group-hover:opacity-100 transition-opacity text-navy/30 hover:text-danger"
                       >
