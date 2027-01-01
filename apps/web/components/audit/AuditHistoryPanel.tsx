@@ -191,8 +191,9 @@ function TierChangeLines({ entry, own }: { entry: AuditHistoryEntry; own?: boole
 type CostProduct = Pick<ApiProduct, "id" | "name" | "kind" | "costingMethod">;
 
 /**
- * W-3902: the old and the new cost of a piece, while the page's eye shows costs. `product` (its own page) offers the old
- * one again, but only where Set cost writes the same cost the line is about: the standard cost on STANDARD, else the average.
+ * W-3902: the old and the new cost, while the page's eye shows costs; "per piece" only where the API says they are.
+ * `product` (its own page) offers the API's put-back figure, but only where Set cost writes the same cost the line is
+ * about: the standard cost on STANDARD, else the average.
  */
 function CostChange({ entry, product }: { entry: AuditHistoryEntry; product?: CostProduct }) {
   const { shown } = useCostDisplay();
@@ -200,14 +201,16 @@ function CostChange({ entry, product }: { entry: AuditHistoryEntry; product?: Co
   if (!shown || !key) return null;
   const was = entry.before?.[key];
   const now = entry.after?.[key];
+  const back = entry.cost?.putBack;
+  const unit = entry.cost?.perPiece ? " per piece" : "";
   const writes = product?.costingMethod === "STANDARD" ? "standardCost" : "averageCost";
   return (
     <div className="flex flex-wrap items-center justify-between gap-2">
       <p className="money text-xs text-navy/70">
-        {`Cost: ${was == null ? "none" : pieceMoney(Number(was))} → ${now == null ? "none" : `${pieceMoney(Number(now))} per piece`}`}
+        {`Cost: ${was == null ? "none" : pieceMoney(Number(was))} → ${now == null ? "none" : `${pieceMoney(Number(now))}${unit}`}`}
       </p>
-      {product?.costingMethod && product.kind !== "FAMILY" && key === writes && was != null && (
-        <PutBackCost productId={product.id} name={product.name} cost={Number(was)} />
+      {product?.costingMethod && product.kind !== "FAMILY" && key === writes && back != null && (
+        <PutBackCost productId={product.id} name={product.name} lineId={entry.id} cost={back} />
       )}
     </div>
   );

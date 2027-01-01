@@ -14,7 +14,16 @@ jest.mock("@/lib/api-client", () => ({
 const get = apiClient.get as jest.Mock;
 const patch = apiClient.patch as jest.Mock;
 
-const row = (before: object | null, after: object | null): AuditHistoryEntry => ({
+/** `cost`: what the API says of the line; unless a test names it, no pack came since. */
+const row = (
+  before: object | null,
+  after: object | null,
+  cost: AuditHistoryEntry["cost"] = {
+    perPiece: true,
+    putBack: (Object.values(before ?? {})[0] as number | null) ?? null,
+  },
+): AuditHistoryEntry => ({
+  cost,
   id: "e1",
   at: "2026-12-02T15:04:00.000Z",
   action: "product.cost-changed",
@@ -107,6 +116,28 @@ it("Activity shows the line, never Put back", () => {
   expect(putBack()).toBeNull();
 });
 
+describe("a pack came after the line", () => {
+  it("the line loses the word, and the button offers today's per-piece cost", async () => {
+    await show(row({ averageCost: 20 }, { averageCost: 24 }, { perPiece: false, putBack: 2 }));
+    expect(line()).toBe("Cost: $20.00 → $24.00");
+    expect(putBack()).toHaveAccessibleName("Put back $2.00 per piece");
+    await userEvent.click(putBack()!);
+    expect(
+      screen.getByRole("dialog", { name: "Set the cost back to $2.00 per piece?" }),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["the line the pack save wrote", { perPiece: false, putBack: null }],
+    ["an API that doesn't say yet", undefined],
+  ])("%s: no Put back and no word", async (_n, cost) => {
+    const entry = { ...row({ standardCost: 3 }, { standardCost: 0.3 }), cost };
+    await show(entry, { costingMethod: "STANDARD" });
+    expect(line()).toBe("Cost: $3.00 → $0.30");
+    expect(putBack()).toBeNull();
+  });
+});
+
 describe("Put back", () => {
   const confirm = async () => {
     await show(row({ averageCost: 0.0125 }, { averageCost: 1 }));
@@ -117,13 +148,15 @@ describe("Put back", () => {
     return within(box).getByRole("button", { name: "Put back" });
   };
 
-  it("sends the old cost per piece with no size, says so, and reads the history again", async () => {
-    patch.mockResolvedValue({ data: {} });
+  it("names the line and no figure, says the cost that was saved, and reads the history again", async () => {
+    // the product got a pack since this page was opened
+    patch.mockResolvedValue({ data: { unitCost: "0.0013" } });
     const yes = await confirm();
     const reads = get.mock.calls.length;
     await userEvent.click(yes);
-    expect(patch.mock.calls).toEqual([["/inventory/products/p1/cost-basis", { unitCost: 0.0125 }]]);
+    expect(patch.mock.calls).toEqual([["/inventory/products/p1/cost-basis", { putBackOf: "e1" }]]);
     expect(await screen.findByText("Cost put back")).toBeInTheDocument();
+    expect(screen.getByText("Acme Cola costs $0.0013 per piece.")).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(get.mock.calls.length).toBeGreaterThan(reads));
   });

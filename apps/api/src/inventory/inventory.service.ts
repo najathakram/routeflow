@@ -89,7 +89,8 @@ import {
 import { bareVariantLabel, variantNameWrite } from "../products/product-variant-name";
 import { nameHolder } from "../products/product-name-rules";
 import { effectiveCostingMethod } from "./costing-method-policy";
-import { writeCostChanged } from "../products/cost-audit";
+import { costFieldOf, writeCostChanged } from "../products/cost-audit";
+import { putBackCost } from "../products/cost-put-back";
 import { writeStockAdjusted, writeStockCounted } from "./stock-audit";
 import { NOT_MARKED } from "./stock-mark";
 import { auditIdentity } from "../audit/request-actor";
@@ -3556,7 +3557,11 @@ export class InventoryService {
     dto: SetCostBasisDto,
     performedById: string,
     impersonatedBy: string | null = null,
+    /** W-3902: Put back answers with an old cost, so only someone who may see costs gets one. */
+    viewer?: PermissionPrincipal,
   ) {
+    if (dto.putBackOf && !(await costVisibleFor(this.prisma, viewer)))
+      throw permissionDeniedException(["PRICING"]);
     const product = await this.prisma.forTenant().product.findUnique({ where: { id: productId } });
     if (!product) throw new NotFoundException("Product not found");
     assertSellableLines([product]); // WS8: a FAMILY has no cost basis (no stock)
@@ -3570,7 +3575,9 @@ export class InventoryService {
         if (!locked) throw new NotFoundException("Product not found");
         // W-2207: a figure that names its unit is read as the pack stands NOW, under the lock (a pack edit waits on it).
         let read = { cost: dto.unitCost, sizeChanged: false };
-        if (dto.per !== undefined) {
+        if (dto.putBackOf) {
+          read.cost = await putBackCost(tx, this.stockTenantId(), locked, dto.putBackOf);
+        } else if (dto.per !== undefined) {
           const pack = await tx.product.findUnique({ where: { id: productId } });
           if (!pack) throw new NotFoundException("Product not found");
           read = await readTypedCost(tx, { productId, pack, cost: dto.unitCost, fields: dto });
@@ -3675,7 +3682,7 @@ export class InventoryService {
     await writeCostChanged(tx, {
       tenantId: this.stockTenantId(),
       productId: product.id,
-      field: product.costingMethod === CostingMethod.STANDARD ? "standardCost" : "averageCost",
+      field: costFieldOf(product.costingMethod),
       before: effectiveUnitCost(product),
       after: unitCost,
       actor: {

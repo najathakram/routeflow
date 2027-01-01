@@ -175,10 +175,10 @@ export function useSetCostBasis() {
       ...data
     }: {
       productId: string;
-      unitCost: number;
       notes?: string;
       applyToLots?: boolean;
-    } & CostUnitFields) =>
+    } & ({ unitCost: number } | { putBackOf: string }) &
+      CostUnitFields) =>
       apiClient.patch(`/inventory/products/${productId}/cost-basis`, data).then((r) => r.data),
     meta: { localErrorToast: saidByTheCostWindow },
     onSettled: (_saved, _err, { productId }) => {

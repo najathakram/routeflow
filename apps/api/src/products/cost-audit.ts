@@ -22,6 +22,9 @@ export const costAt4 = (v: CostValue): number | null => {
 export const costChanged = (before: CostValue, after: CostValue): boolean =>
   costAt4(before) !== costAt4(after);
 
+/** The cost a product of this costing method is valued at, so the one Set cost writes. */
+export const costFieldOf = (m: string) => (m === "STANDARD" ? "standardCost" : "averageCost");
+
 /** Writes the row when the cost moved at 4 dp; no change writes nothing. Returns whether a row was written. */
 export async function writeCostChanged(
   tx: AuditTx,
@@ -32,6 +35,8 @@ export async function writeCostChanged(
     before: CostValue;
     after: CostValue;
     actor: { userId: string | null; impersonatedBy: string | null; via: CostVia };
+    /** W-3902: a first pack's save divided the cost: no Put back. */
+    packSave?: boolean;
   },
 ): Promise<boolean> {
   const before = costAt4(input.before);
@@ -46,6 +51,7 @@ export async function writeCostChanged(
     before: { [field]: before },
     after: { [field]: after },
     refs: [],
+    ...(input.packSave ? { extra: { packSave: true } } : {}),
   });
   return true;
 }

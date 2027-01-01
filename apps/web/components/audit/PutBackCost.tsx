@@ -8,20 +8,25 @@ import { pieceMoney } from "@/lib/cost-entry";
 import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { costWarning } from "@/lib/use-cost-save";
 
-/** W-3902: sets a product's cost back to the one a history line replaced. Sent without a size, so it is per piece. */
-export function PutBackCost(props: { productId: string; name: string; cost: number }) {
-  const { productId, name, cost } = props;
+/** W-3902: sets a product's cost back to the one a history line replaced. The API works the figure out again on saving. */
+export function PutBackCost(props: {
+  productId: string;
+  name: string;
+  lineId: string;
+  cost: number;
+}) {
+  const { productId, name, lineId, cost } = props;
   const [open, setOpen] = React.useState(false);
   const setCost = useSetCostBasis();
   const { toast } = useToast();
   const price = `${pieceMoney(cost)} per piece`;
   const putBack = () =>
-    setCost.mutateAsync({ productId, unitCost: cost }).then(
-      () => {
+    setCost.mutateAsync({ productId, putBackOf: lineId }).then(
+      (saved) => {
         setOpen(false);
         toast({
           title: "Cost put back",
-          description: `${name} costs ${price}.`,
+          description: `${name} costs ${pieceMoney(Number(saved.unitCost))} per piece.`,
           variant: "success",
         });
       },
