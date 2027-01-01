@@ -215,6 +215,12 @@ export function buildReplaceAllLineData(
   const bogoCounterpart = soldPack
     ? ctx.existingLineById.get(sourceLineId ?? "")?.bogo
     : ctx.bogoCounterparts.get(productId);
+  // W-3487: on staff's Merge a line's free units are its own, found by its id, as on the order's own page: only a new
+  // price of staff's ends them (`repriced`). "As before" is the order as it was priced without this.
+  const own =
+    ctx.isCreateMerge && !(item as { asBefore?: boolean }).asBefore
+      ? ctx.existingLineById.get(sourceLineId ?? "")?.bogo
+      : undefined;
   const bogoPriceUnchanged =
     bogoCounterpart != null &&
     (overridePrice === null ||
@@ -287,7 +293,19 @@ export function buildReplaceAllLineData(
   // B661-sweep: box-unaware multiply, converts to regulatedUnitBasis in a follow-up PR.
   const qtyPieces = boxes != null ? qty : upb > 1 ? qty * upb : qty;
   const qtyUnits = boxes != null ? boxes : qty;
-  const freeAsSold = soldPack && bogoCounterpart?.boxes === boxes && bogoCounterpart?.qty === qty;
+  // the same quantity keeps the units as stored; another: the stored-price qty-edit branch's rescale, in whole units
+  const freeOf = (bogo: ReturnType<typeof buildBogoCounterpart>, asStored: boolean) =>
+    asStored && bogo.boxes === boxes && bogo.qty === qty
+      ? bogo.promoFreeUnits
+      : rescaleBogoFreeUnits({
+          promos: ctx.bogoPromos,
+          productId,
+          category: product.category ?? null,
+          unitPrice: bogo.unitPrice,
+          storedFreeUnits: bogo.promoFreeUnits,
+          oldUnits: bogo.boxes ?? bogo.qty,
+          newUnits: boxes ?? qty,
+        });
   const priced: {
     unitPrice: number;
     originalPrice: number | null;
@@ -301,20 +319,7 @@ export function buildReplaceAllLineData(
         // from the order page, the invoice and every savings report.
         originalPrice: bogoCounterpart.originalPrice,
         priceType: bogoCounterpart.priceType,
-        // Copies the stored-price qty-edit branch's rescale shape
-        // verbatim (:3615-3632 is the oracle) — same promos context,
-        // same product row, oldUnits/newUnits in whole selling units.
-        freeUnits: freeAsSold
-          ? bogoCounterpart.promoFreeUnits
-          : rescaleBogoFreeUnits({
-              promos: ctx.bogoPromos,
-              productId: productId,
-              category: product.category ?? null,
-              unitPrice: bogoCounterpart.unitPrice,
-              storedFreeUnits: bogoCounterpart.promoFreeUnits,
-              oldUnits: bogoCounterpart.boxes != null ? bogoCounterpart.boxes : bogoCounterpart.qty,
-              newUnits: boxes != null ? boxes : qty,
-            }),
+        freeUnits: freeOf(bogoCounterpart, !!soldPack),
       }
     : createMergeOverride
       ? {
@@ -328,7 +333,7 @@ export function buildReplaceAllLineData(
             unitPrice: replaceAllDecision.unitPrice,
             originalPrice: replaceAllDecision.originalPrice,
             priceType: replaceAllDecision.priceType,
-            freeUnits: 0,
+            freeUnits: own && !replaceAllDecision.repriced ? freeOf(own, true) : 0,
           }
         : ctx.atCustomerTier
           ? resolveBuyerLinePrice(
@@ -406,6 +411,31 @@ export function buildReplaceAllLineData(
 }
 
 /**
+ * W-3487: a line of staff's Merge as it is saved, and `was`: the same line at the open order's price alone, the total a
+ * credit limit is judged on. An agreed lower price (`agreed`, from the fold) that today's price beats is no discount any more.
+ * A line beside one with a price of its own keeps its free units (`buildReplaceAllPairing`), at today's price if that is lower.
+ */
+export function mergedLineData(...args: Parameters<typeof buildReplaceAllLineData>) {
+  const [ctx, item, product, soldPack] = args;
+  let line = buildReplaceAllLineData(...args);
+  const { agreed, sourceLineId } = item as { agreed?: boolean; sourceLineId?: string };
+  const open = ctx.isCreateMerge ? ctx.existingLineById.get(sourceLineId ?? "") : undefined;
+  if (!line || !open) return { line };
+  const unitPrice = open.priceType === "MANUAL" || soldPack ? open.unitPrice : undefined;
+  const quiet = { ...ctx, warnLine: undefined };
+  const was = buildReplaceAllLineData(quiet, { ...item, unitPrice }, product, soldPack)!;
+  const own = !soldPack && item.unitPrice == null && ctx.bogoCounterparts.get(sourceLineId!);
+  if (own) {
+    const price = Math.min(own.unitPrice, Number(was.unitPrice));
+    const bogoCounterparts = new Map([[item.productId!, { ...own, unitPrice: price }]]);
+    const bogoPromos = own.qty === item.qty ? [] : ctx.bogoPromos; // the same quantity: the units as stored
+    line = buildReplaceAllLineData({ ...quiet, bogoCounterparts, bogoPromos }, item, product)!;
+  }
+  const beaten = agreed && Number(was.subtotal) < Number(line.subtotal);
+  return { line: beaten ? was : line, was };
+}
+
+/**
  * The per-product pairing maps of updateOrderItems' replaceAll rebuild (moved verbatim out of
  * orders.service.ts, #2717, to keep the size ratchet's ceiling): pre-edit and incoming line counts
  * per product, and the BUY_N_GET_M counterparts, built once from the PRE-edit lines.
@@ -453,6 +483,10 @@ export function buildReplaceAllPairing(
     if (!it.productId) continue;
     incomingLinesByProduct.set(it.productId, (incomingLinesByProduct.get(it.productId) ?? 0) + 1);
   }
+  // W-3487: once staff's Merge leaves a line at a price of its own (typed, or agreed), no later step hands its product's
+  // free units out (`reallocateFreeUnits`): each other line's own are found here by its id.
+  const priced = (dto.items ?? []).filter((it: any) => it.unitPrice != null && !it.asBefore);
+  const ownPrice = new Set(priced.map((it) => it.productId));
   const bogoCounterparts = new Map<string, any>();
   for (const li of order.lineItems ?? []) {
     if (
@@ -464,6 +498,8 @@ export function buildReplaceAllPairing(
       !bogoCounterparts.has(li.productId)
     ) {
       bogoCounterparts.set(li.productId, buildBogoCounterpart(li));
+    } else if (ownPrice.has(li.productId) && Number(li.promoFreeUnits ?? 0) > 0) {
+      bogoCounterparts.set(li.id, buildBogoCounterpart(li));
     }
   }
   return { preEditLinesByProduct, incomingLinesByProduct, bogoCounterparts };

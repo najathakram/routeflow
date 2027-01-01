@@ -51,3 +51,22 @@ export function applyTypedPrice<T extends OverridableLine>(
     priceType: d.priceType,
   };
 }
+
+/** W-3487: whom, which unit and what a person's price was set for; it stops matching once one of them changes. */
+export const typedMark = (li: { unitLabel?: string; unitPrice: number }, customerId?: string) =>
+  [customerId, li.unitLabel, li.unitPrice].join();
+
+/** The price a person set, today's own price included: the order sends it, the merge question names it. */
+export const typedPriceOf = (
+  li: Parameters<typeof typedMark>[0] & {
+    priceType: string;
+    discountedPrice?: number;
+    typedMark?: string;
+  },
+  customerId?: string,
+) =>
+  (li.priceType === "DISCOUNTED" || li.priceType === "MANUAL") && li.discountedPrice != null
+    ? li.discountedPrice
+    : li.typedMark === typedMark(li, customerId)
+      ? li.unitPrice
+      : undefined;
