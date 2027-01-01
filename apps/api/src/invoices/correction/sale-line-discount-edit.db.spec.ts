@@ -194,6 +194,78 @@ describeDb("W-3164: a line's discount on a sale's invoice, real Postgres", () =>
     T,
   );
 
+  /** A sent sale of 12 boxes at 35.00, 2 of them free, less a typed 10.00: 340.00. */
+  const withFree = async () => {
+    const w = await at("SENT", BOXES(12, 35));
+    const where = { tenantId: w.tenantId };
+    const data = { promoFreeUnits: 2, subtotal: 350 };
+    await w.p.orderItem.updateMany({ where, data });
+    await w.p.invoiceItem.updateMany({ where: { invoice: where }, data });
+    await w.p.order.updateMany({ where, data: { subtotal: 350, total: 350 } });
+    await w.p.invoice.updateMany({ where, data: { subtotal: 350, total: 350 } });
+    await w.save(less(10));
+    expect((await seen(w)).invoices).toEqual(["340: 340 less 10"]);
+    return w;
+  };
+
+  it.each([
+    ["unpaid", 0, 0],
+    ["paid in full", 340, 331.6],
+  ])(
+    "row 4: free units, the price cut below the 10.00 nobody touched, %s: saved without it",
+    async (_what, paid, credit) => {
+      const w = await withFree();
+      if (paid) await w.pay(paid);
+      expect(await checked(w, { A: { unitPrice: 0.7 } })).toBeNull();
+      expect(await saves(w, { A: { unitPrice: 0.7 } })).toMatchObject({
+        ...both("8.4: 8.4 less 0"),
+        credit,
+      });
+    },
+    T,
+  );
+
+  it(
+    "row 4: free units, price and discount in one save: the invoice has the 8.00 too, and it can be cleared",
+    async () => {
+      const w = await withFree();
+      const now = await saves(w, less(8, { unitPrice: 28 }));
+      expect(now).toMatchObject(both("328: 328 less 8"));
+      expect(n((await w.inv()).items[0].discount)).toBe(8);
+      expect(await saves(w, less(0))).toMatchObject(both("336: 336 less 0"));
+    },
+    T,
+  );
+
+  it.each([
+    ["with 15.00 typed", { discount: 15 }, "393: 393 less 15"],
+    ["its 10.00 left alone", {}, "398: 398 less 10"],
+  ])(
+    "row 4: free units before delivery, price 34.00, %s: the draft's line has what was taken off",
+    async (_what, typed, figure) => {
+      const w = await at("UNDELIVERED", BOXES(12, 35, { promoFreeUnits: 2 }));
+      await w.save(less(10));
+      expect(await saves(w, { A: { unitPrice: 34, ...typed } })).toMatchObject(both(figure));
+      expect(await saves(w, less(0))).toMatchObject(both("408: 408 less 0"));
+    },
+    T,
+  );
+
+  it.each<[string, number, object, string]>([
+    ["cleared", 0, {}, "350: 350 less 0"],
+    ["now 5.00", 5, {}, "345: 345 less 5"],
+    ["left alone at a new price", 0.01, { unitPrice: 34 }, "407.99: 407.99 less 0.01"],
+  ])(
+    "row 4: 0.01 off a line with free units, then %s: to the cent",
+    async (_what, typed, more, figure) => {
+      const w = await at("UNDELIVERED", BOXES(12, 35, { promoFreeUnits: 2 }));
+      expect((await saves(w, less(0.01))).invoices).toEqual(["349.99: 349.99 less 0.01"]);
+      const now = await saves(w, less(typed, more));
+      expect([now.invoices[0], now.order.split(":")[0]]).toEqual([figure, figure.split(":")[0]]);
+    },
+    T,
+  );
+
   it(
     "row 5: shipping 7.50 and the order's 10.00 stay as they are",
     async () => {

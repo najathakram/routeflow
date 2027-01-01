@@ -139,7 +139,7 @@ function assertCarriable(it: EditItem, row: StoredRow | null, newUnit = false): 
   );
   if (changed.length > 0)
     throw lineRefused(
-      `On this sale a line's ${changed.join(", ")} can't change from the invoice. Change the quantity or the price.`,
+      `On this sale this line's ${changed.join(", ")} can't change ${changed.includes("discount") ? "in this save" : "from the invoice"}. Change the quantity or the price.`,
     );
   if (row ? isUnclearUnit(it, row) : requestsUnit(it) && !(num(it.qty) > 0))
     throw lineRefused(

@@ -100,7 +100,8 @@ export function billShare(
 ) {
   const own = (line.invoiceItems ?? []).find((r: any) => invoiceId && r.invoiceId === invoiceId);
   const whole = billsWhole(line, qty, invoiceId);
-  const recorded = whole ? fullDiscount(line) : recordedDiscount(line);
+  // what the line has itself comes first: the row being rebuilt may still show free units this save ended
+  const recorded = whole ? Number(line.lineDiscount ?? fullDiscount(line)) : recordedDiscount(line);
   const kept =
     whole || recorded == null
       ? recorded
@@ -231,10 +232,14 @@ export async function refit(
     const own = l.lineDiscount == null ? (held.find((h) => h.id === l.id) ?? l) : l;
     const full = recordedDiscount(l) ?? orderLineDiscount(own);
     const was = Number(l.subtotal);
-    const now = typed?.get(l.id)?.now;
-    if (now === undefined) return { l, full, was, own: roundMoney(was + takenDiscount(l, full)) };
-    // free units or a void bill: the line records none, so its own figures say what its amount lacks
-    const worth = roundMoney(was + Math.max(takenDiscount(l, full), heldLineDiscount(l)));
+    const { now: sent, before = 0 } = typed?.get(l.id) ?? {};
+    if (sent === undefined) return { l, full, was, own: roundMoney(was + takenDiscount(l, full)) };
+    // free units or a void bill: the line records none, so its own figures say what its amount lacks; they can't tell a
+    // cent from rounding, so an amount this save didn't rewrite lacks what it had
+    const lacks = takenDiscount(l, Math.max(full, Number(own.subtotal) === was ? before : 0));
+    const worth = roundMoney(was + Math.max(lacks, heldLineDiscount(l)));
+    // one nobody changed there never takes all the goods are worth now: it goes, as before W-3164
+    const now = l.lineDiscount == null && sent === before && worth <= sent ? 0 : sent;
     return { l, full: now, was: lessDiscount(worth, now).subtotal, own: worth, typed: true };
   });
   const to = giveWay(all, off, again);

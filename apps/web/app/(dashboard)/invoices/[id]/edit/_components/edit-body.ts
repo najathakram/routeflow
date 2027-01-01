@@ -244,10 +244,11 @@ export function editBody({
           : it.taxRate != null
             ? Number(it.taxRate)
             : undefined,
-        // W-3164: an order line's goes as shown, 0 too, unless the answer carried none
+        // W-3164: an order line's goes as shown, 0 too, unless the answer carried none or one below 0
         discount: (
           it.keepsDiscount
-            ? current?.items?.find((x) => x.id === it.id)?.discount != null
+            ? Number(it.discount) >= 0 &&
+              current?.items?.find((x) => x.id === it.id)?.discount != null
             : Number(it.discount ?? 0) !== 0
         )
           ? Number(it.discount)

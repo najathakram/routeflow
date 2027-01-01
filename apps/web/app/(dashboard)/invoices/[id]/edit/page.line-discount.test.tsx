@@ -5,10 +5,11 @@ import EditInvoicePage from "./page";
 
 /** W-3647, W-3164: a sent sale's line shows the discount its order line keeps, works with it and sends it as shown. */
 let mockInvoice: Record<string, unknown>;
-let mockFresh: Record<string, unknown> | undefined;
 /** The re-read after a failed save: the page then renders what it read. */
 const mockRefetch = jest.fn();
 let mockError = false;
+/** Cola also sells by the Case of 12, 20.00 a box. */
+let mockUnits = false;
 const updateMutate = jest.fn();
 const previewMutate = jest.fn();
 const toast = jest.fn();
@@ -47,8 +48,21 @@ jest.mock("@/lib/api/customers", () => ({
   useCustomer: () => ({ data: undefined, isLoading: false }),
   useCustomerPrices: () => ({ data: undefined, isLoading: false }),
 }));
+jest.mock("@/lib/api/product-units", () => ({
+  useUnitsEnabled: () => mockUnits,
+  useUnitsFlag: () => ({ enabled: mockUnits, isLoading: false, isError: false }),
+  useProductUnits: () => ({
+    data: mockUnits
+      ? [{ id: "u-case", label: "Case", factorToBase: 12, price: 216, sortOrder: 0 }]
+      : undefined,
+    isLoading: false,
+    isError: false,
+  }),
+}));
 jest.mock("@/lib/api/products", () => ({
-  useProductsByIds: () => ({ data: [] }),
+  useProductsByIds: () => ({
+    data: mockUnits ? [{ id: "p-cola", name: "Cola", pricePerUnit: 20, unitsPerBox: 12 }] : [],
+  }),
   useProducts: () => ({
     data: {
       data: [
@@ -128,6 +142,7 @@ const sent = async () => {
 beforeEach(() => {
   [updateMutate, previewMutate, toast, push].forEach((m) => m.mockReset());
   mockPriceAllowed = true;
+  mockUnits = false;
 });
 
 describe("W-3647 T20: a line discount on a sent sale", () => {
@@ -229,6 +244,12 @@ describe("W-3164: the discount typed on a sent sale", () => {
     expect((await sent()).discount).toBeUndefined();
   });
 
+  it("an old line below zero: its discount stays unsent", async () => {
+    open({ discount: -2, lineDiscount: null, subtotal: 202 });
+    await typePrice("18");
+    expect((await sent()).discount).toBeUndefined();
+  });
+
   it("more than the line: Save says so, nothing is sent", async () => {
     open(plain);
     await typeDiscount("60");
@@ -255,6 +276,45 @@ describe("W-3164: the discount typed on a sent sale", () => {
     await user.type(name, "Mint");
     await user.click(await screen.findByRole("button", { name: /^mint/i }));
     expect(box()).toBeDisabled();
+  });
+
+  describe("another line on the order, and the answer to the save is lost", () => {
+    const stored = { id: "li-2", orderItemId: "oi-2", discount: 0, lineDiscount: null };
+    /** Saves; the invoice then reads back with `row` on it. */
+    const lost = async (row: Record<string, unknown>) => {
+      const items = [line({ ...stored, ...row })];
+      const data = { ...mockInvoice, updatedAt: "2026-12-02T00:00:00.000Z", items };
+      mockRefetch.mockResolvedValue({ data, isError: false });
+      const preview = { route: "in_place", stockEffect: [], resyncs: {}, creditedBefore: 0 };
+      previewMutate.mockImplementation((_dto, o) => o.onSuccess(preview));
+      updateMutate.mockImplementation((_dto, o) => o.onError(new Error("Network Error")));
+      await user.click(screen.getByRole("button", { name: /save changes/i }));
+      await user.click(screen.getByRole("button", { name: /save changes/i }));
+      await waitFor(() => expect(mockRefetch).toHaveBeenCalled());
+      await waitFor(() => expect(screen.queryByText(/already taken off/)).toBeNull());
+      expect(toast.mock.calls.map((c) => c[0].title)).toEqual(["Saved"]);
+      expect(push).toHaveBeenCalledWith("/invoices/inv-1?saved=issued");
+    };
+
+    it("a product created on it: its box is closed at 0.00, and the save counts as saved", async () => {
+      open();
+      const name = screen.getByDisplayValue("Cola");
+      await user.clear(name);
+      await user.type(name, "New soda");
+      await user.click(await screen.findByRole("button", { name: /create new product/i }));
+      await user.click(screen.getByRole("button", { name: "Save new product" }));
+      expect(box()).toBeDisabled();
+      expect(box()).toHaveValue("0.00");
+      await lost({ productId: "p-new", description: "New soda", unitPrice: 3, subtotal: 30 });
+    });
+
+    it("a Case back on the plain pack: the save counts as saved, no line shows twice", async () => {
+      mockUnits = true;
+      const pack = { boxes: 3, pieces: 0, unitsPerBox: 12 };
+      open({ ...pack, qty: 36, unitPrice: 216, subtotal: 638, unitLabel: "Case" });
+      await user.selectOptions(screen.getByRole("combobox", { name: "Sell Cola by" }), "");
+      await lost({ ...pack, boxes: 1, qty: 12, unitPrice: 20, subtotal: 20 });
+    });
   });
 
   it("the note no longer names the discount", () => {

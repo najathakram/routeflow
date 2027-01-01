@@ -2453,6 +2453,7 @@ export default function EditInvoicePage() {
                       unitPrice: tierPriceFor(product),
                       offeredPrice: tierPriceFor(product),
                       startedFrom: undefined,
+                      ...(item.keepsDiscount ? { discount: 0, keepsDiscount: false } : {}),
                       // W-2680/W-2785: a created product is always a new line: no stored id, only its own pack.
                       id: undefined,
                       unitsPerBox: undefined,

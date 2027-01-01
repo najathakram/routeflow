@@ -25,8 +25,8 @@ const stored = [
 ];
 const lines = [{ id: "l1", productId: "pA", qty: 10, deliveredQty: 0 }];
 const same = { id: "r1", productId: "pA", qty: 10, unitPrice: 5, description: "Acme crate" };
-const refusal = (name: string) =>
-  `On this sale a line's ${name} can't change from the invoice. Change the quantity or the price.`;
+const refusal = (name: string, where = "from the invoice") =>
+  `On this sale this line's ${name} can't change ${where}. Change the quantity or the price.`;
 const save = (item: Record<string, unknown>) =>
   toOrderEdit(stored, lines, [{ ...same, ...item }] as never, new Map());
 
@@ -73,7 +73,7 @@ describe("the sale-edit translator refuses the same fields after the move, but f
   it("a line added to the sale is refused for a discount it cannot carry", () => {
     expect(() =>
       toOrderEdit(stored, lines, [{ ...same, id: undefined, discount: 1 }] as never, new Map()),
-    ).toThrow(refusal("discount"));
+    ).toThrow(refusal("discount", "in this save"));
   });
 });
 
