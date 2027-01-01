@@ -432,7 +432,7 @@
 - `apps/web/app/(dashboard)/orders/_components/OrderFulfilmentRow.tsx`: `fulfillPathErrorCopy(err)`, `OrderFulfilmentRow({…})`
 - `apps/web/app/(dashboard)/orders/_components/OrderInlineReturnsSection.tsx`: `interface OrderInlineReturnsDraft`, `interface OrderInlineReturnsSectionHandle`, `interface OrderInlineReturnsSectionProps`, `OrderInlineReturnsSection`
 - `apps/web/app/(dashboard)/orders/_components/OrderSuggestionsBar.tsx`: `OrderSuggestionsBar({…})`
-- `apps/web/app/(dashboard)/orders/_components/OrdersMoreMenu.tsx`: `interface OrdersMoreMenuItem`, `OrdersMoreMenu({…})`
+- `apps/web/app/(dashboard)/orders/_components/OrdersMoreMenu.tsx`: `interface OrdersMoreMenuItem`, `interface OrdersMoreMenuLink`, `OrdersMoreMenu({…})`
 - `apps/web/app/(dashboard)/orders/_components/ParkedSales.tsx`: `interface ParkedSalesProps`, `ParkedSales({…})`
 - `apps/web/app/(dashboard)/orders/_components/ParkedSalesDialog.tsx`: `interface UndoNote`, `ParkedSalesDialog({…})`
 - `apps/web/app/(dashboard)/orders/_components/QuickKeysEditModal.tsx`: `QUICK_KEYS_SAVE_FAILED_COPY`, `QUICK_KEYS_LOAD_FAILED_COPY`, `QuickKeysEditModal({…})`
