@@ -9,6 +9,7 @@ import { usePriceGrid } from "@/lib/api/usePriceGrid";
 import { formatMoney } from "@/lib/format";
 import { productTierLabel } from "@/lib/tier-one-label";
 import type { UnitsCardProduct } from "./ProductUnitsCard";
+import { UnitCost, useShowsUnitCost } from "./UnitCost";
 import { UNITS_V2_TESTIDS as T } from "./units-v2-testids";
 import type { GridEditApi } from "./units-v2/edit/edit-types";
 import { canonicalPriceText } from "./units-v2/edit/price-text";
@@ -495,6 +496,7 @@ export function ProductPricesGrid({
   const containsCol = useContainsColumn();
   const labels = useTierLabels().data;
   const hasMsrp = useHasAddon(MSRP_ADDON);
+  const showCost = useShowsUnitCost(product);
   const showMsrp = product.msrp != null && product.msrp !== "" && hasMsrp;
 
   if (grid.isLoading) {
@@ -578,6 +580,11 @@ export function ProductPricesGrid({
                     Contains
                   </th>
                 )}
+                {showCost && (
+                  <th scope="col" className="px-2 py-2 font-medium">
+                    Avg cost
+                  </th>
+                )}
                 {names.map((n, i) => (
                   <th key={i} scope="col" data-tier-head={i + 1} className="px-2 py-2 font-medium">
                     {n}
@@ -639,6 +646,11 @@ export function ProductPricesGrid({
                       ))}
                     </td>
                   )}
+                  {showCost && (
+                    <td className="px-2 py-3 tabular-nums text-navy/80">
+                      <UnitCost product={product} factor={row.factor} />
+                    </td>
+                  )}
                   {TIERS.map((t, i) => (
                     <td key={t} className="px-2 py-3">
                       <PriceCell
@@ -682,6 +694,14 @@ export function ProductPricesGrid({
                 </div>
               ) : null}
               <dl className="grid grid-cols-2 gap-2">
+                {showCost && (
+                  <div>
+                    <dt className="text-[11px] uppercase tracking-wide text-navy/60">Avg cost</dt>
+                    <dd className="text-sm leading-tight tabular-nums text-navy/80">
+                      <UnitCost product={product} factor={row.factor} />
+                    </dd>
+                  </div>
+                )}
                 {TIERS.map((t, i) => {
                   const view = cellView(
                     row,
