@@ -456,16 +456,18 @@ export function usePurchaseOrderPdf() {
  * item's `unitCost` is per piece from creation (CreatePurchaseOrderInput) and
  * the receive shape never re-scales it.
  *
- * It must not exceed the line's outstanding quantity (`qtyOrdered -
- * qtyReceived`): the API rejects an over-receipt rather than silently clamping
- * it down, which on a box-denominated legacy PO would under-receive by
- * unitsPerBox and close the PO for good.
+ * More than the line's outstanding quantity (`qtyOrdered - qtyReceived`) is
+ * booked only with `receivedBefore`; without it the API refuses rather than silently
+ * clamping it down. A line of a boxed product that stored no pack and names no
+ * unit is refused either way: it may count boxes, at a price per box.
  */
 export interface ReceivePurchaseOrderItemInput {
   id: string;
   receivedQty: number;
   /** W-1482: pieces that arrived broken (never stock); the server refuses more than `receivedQty`. */
   damagedQty?: number;
+  /** W-3632: what the page showed as received; set on a line above its order, refused when it changed since. */
+  receivedBefore?: number;
 }
 
 export function useReceivePurchaseOrder() {
@@ -495,7 +497,11 @@ export function useReceivePurchaseOrder() {
       apiClient
         .post(
           `/inventory/purchase-orders/${id}/receive`,
-          { items, ...(notes ? { notes } : {}), ...(vendorReference ? { vendorReference } : {}) },
+          {
+            items,
+            ...(notes ? { notes } : {}),
+            ...(vendorReference ? { vendorReference } : {}),
+          },
           idempotencyKey ? { headers: { "Idempotency-Key": idempotencyKey } } : undefined,
         )
         .then((r) => r.data),
@@ -525,6 +531,8 @@ export interface UpdatePurchaseOrderItemInput {
   caseCost?: number;
   cases?: number;
   loosePieces?: number;
+  /** W-3632: a cost was typed on the line; without it a line that stored no pack still stores none. */
+  packStated?: boolean;
   sku?: string | null;
   packSize?: number | null;
 }

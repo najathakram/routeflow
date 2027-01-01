@@ -123,6 +123,11 @@ export class ReceivePurchaseOrderItemDto {
   @IsOptional() @IsNumber() @Min(0) damagedQty?: number;
   @IsOptional() @IsInt() @Min(0) damagedBoxes?: number;
   @IsOptional() @IsInt() @Min(0) damagedPieces?: number;
+  /**
+   * W-3632: what the page showed as already received when the person entered more than was still to come. More is
+   * booked only while that is still true. Absent (an older page) = more is refused, as before.
+   */
+  @IsOptional() @IsNumber() @Min(0) receivedBefore?: number;
 
   @Validate(HasReceiveIdentifierAndQuantityConstraint)
   private readonly _hasIdentifierAndQuantity?: never;
