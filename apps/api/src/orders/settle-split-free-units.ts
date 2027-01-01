@@ -4,6 +4,7 @@ import {
   type FreeUnitBaseline,
   type FreeUnitLine,
 } from "./product-free-units";
+import { lessDiscount, orderLineDiscount } from "./line-discounts";
 
 /**
  * B297 row 355 (SA-734r2 r-note 6): after an order's lines are edited, a product that was SPLIT across several
@@ -99,9 +100,12 @@ export async function settleSplitFreeUnits(
     baseline,
   });
   for (const c of changes) {
+    // the row as written, with what the locked read knows of its discount
+    const held = { ...pre.find((l) => l.id === c.key), ...postById.get(c.key) };
+    const { subtotal, lineDiscount } = lessDiscount(c.subtotal, orderLineDiscount(held));
     await tx.orderItem.update({
       where: { id: c.key },
-      data: { promoFreeUnits: c.free > 0 ? c.free : null, subtotal: c.subtotal },
+      data: { promoFreeUnits: c.free > 0 ? c.free : null, subtotal, lineDiscount },
     });
   }
 }

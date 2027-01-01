@@ -193,6 +193,8 @@ export interface InvoiceItem extends Partial<OverrideStampView> {
    *  boxed line). MUST be round-tripped by the edit form — the PATCH items path
    *  replaces every line, and dropping it re-prices the line to full. */
   promoFreeUnits?: number | null;
+  /** W-3647: this bill's own discount in full, even while the line is too low for it (staff reads). */
+  lineDiscount?: number | string | null;
   /** Per-line note carried from the order line (buyer-visible; prints on the PDF). */
   notes?: string | null;
   /** Provenance back to the source order line (null for manual/freeform lines). */
@@ -307,6 +309,7 @@ export interface Invoice extends Pick<
     >;
     /** The shared Walk-in customer (a counter sale); the invoice read selects it. */
     isWalkIn?: boolean;
+    isTaxExempt?: boolean;
   };
   /** W-3703, staff only: billed to the address stored on it, else the customer's; shipped to a stored one, else null. */
   billTo?: InvoiceAddressSnapshot | null;

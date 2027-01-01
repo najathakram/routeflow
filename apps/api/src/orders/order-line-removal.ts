@@ -5,6 +5,7 @@ const STRUCK_OFF = {
   status: "CANCELLED",
   qty: 0,
   subtotal: 0,
+  lineDiscount: 0,
   boxes: null,
   pieces: null,
   promoFreeUnits: null,
