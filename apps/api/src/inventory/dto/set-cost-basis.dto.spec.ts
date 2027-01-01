@@ -14,6 +14,7 @@ it.each([
   [{ putBackOf: { not: "" } }, ["putBackOf"]],
   [{ putBackOf: "line-1", shownCost: 20 }, []],
   [{ putBackOf: "line-1", shownCost: "x" }, ["shownCost"]],
+  [{ putBackOf: "line-1", shownCost: null }, ["shownCost"]],
 ])("%j: refused for %j", async (body, fields) => {
   const errors = await validate(plainToInstance(SetCostBasisDto, body));
   expect(errors.map((e) => e.property)).toEqual(fields);
