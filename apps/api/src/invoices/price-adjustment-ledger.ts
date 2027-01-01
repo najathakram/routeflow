@@ -1057,10 +1057,11 @@ export async function lockInvoiceForPriceAdjustment(tx: any, inv: any): Promise<
  */
 export async function bringDraftInStep(invoices: InvoicesService, tx: any, inv: any) {
   const { id, orderId, updatedAt } = inv;
+  const order = { include: { invoices: { where: { status: { not: "VOID" } } } } };
   const edit = await tx.orderRevision.findFirst({
     where: { orderId, source: "EDIT", createdAt: { gt: updatedAt } },
     orderBy: { revisionNumber: "desc" },
-    include: { order: { include: { invoices: { where: { status: { not: "VOID" } } } } } },
+    select: { snapshot: true, createdAt: true, order },
   });
   const later = edit?.snapshot?.later;
   if (!later) return;

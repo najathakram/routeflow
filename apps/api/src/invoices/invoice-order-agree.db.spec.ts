@@ -337,7 +337,7 @@ describeDb("the invoice and its order agree after Adjust prices, real Postgres",
     [45, "DISCOUNTED", 50],
     [55, "MANUAL", 50],
   ])(
-    "A 50.00 to %d.00 is labelled as a price typed on the invoice is, on both, and 50.00 again is the list price",
+    "A 50.00 to %d.00 is labelled and timed as a price typed on the invoice is, on both, and 50.00 again is the list price",
     async (price, priceType, originalPrice) => {
       const w = await at("UNDELIVERED");
       const labels = async () =>
@@ -345,11 +345,21 @@ describeDb("the invoice and its order agree after Adjust prices, real Postgres",
           const a = rows.find((r) => w.nameOf(r) === "A");
           return [Number(a.unitPrice), a.priceType, Number(a.originalPrice ?? 0), !!a.overriddenBy];
         });
+      /** W-3965: when the price of A was chosen, on the invoice and on the order. */
+      const times = async () =>
+        [(await w.inv()).items, (await w.order()).lineItems].map((rows: any[]) =>
+          Number(rows.find((r) => w.nameOf(r) === "A").pricedAt),
+        );
+      const before = Date.now();
       await w.adjust(price);
       const typed = [price, priceType, originalPrice, true];
       expect(await labels()).toEqual([typed, typed]);
+      const chosen = await times();
+      expect(chosen[0]).toBeGreaterThanOrEqual(before);
+      expect(chosen[1]).toBe(chosen[0]);
       await plain(w);
       expect(await labels()).toEqual([typed, typed]);
+      expect(await times()).toEqual(chosen);
       await w.adjust(50);
       expect((await labels()).map((l) => l.slice(0, 2))).toEqual([
         [50, "STANDARD"],
