@@ -14,7 +14,13 @@ import { useUnapplyCreditNote } from "@/lib/api/credit-notes";
 import { forgetKey } from "@/lib/create-key";
 
 /** W-3715, second part: the other pages that make a paper. Same rule as create-once-doors.test.tsx. */
-type Body = { amount?: number; invoiceId?: string; expenses?: (Body & { rowKey?: string })[] };
+type Body = {
+  amount?: number;
+  invoiceId?: string;
+  customerId?: string;
+  supplierId?: string;
+  expenses?: (Body & { rowKey?: string })[];
+};
 type Paper = { id: string; url: string; text: string; body: Body };
 const papers: Paper[] = [];
 let byKey = new Map<string, Paper>();
@@ -353,7 +359,7 @@ const DOORS: Door[] = [
     says: "The first try was saved. Your changes aren't in it.",
     href: "/purchase-orders/p1",
     ok: () => done.mock.calls.length,
-    turn: () => fill(document.querySelector("select"), mockCustomer.id),
+    turn: () => void fill(document.querySelector("select"), mockCustomer.id),
     sends: /call first/,
     left: "Failed to create purchase order.",
     again: "Purchase order was already saved",
