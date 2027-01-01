@@ -45,7 +45,8 @@ describe("REG-B752: an edit re-total keeps the order discount", () => {
     const calls = [...src.matchAll(/editedOrderTotals\(\s*activeItems,\s*(\w+),/g)].map(
       (m) => m[1],
     );
-    expect(calls).toEqual(["order", "live"]);
+    expect(calls).toEqual(["priced", "live"]);
+    expect(src).toContain("const priced = { ...order, ...stored, ...figures };"); // W-3150: the stored order under the typed figures
     expect(src).not.toMatch(/subtotal\s*\+\s*tax\s*\+\s*categoryTax\s*\+\s*shippingFee/);
   });
 });
