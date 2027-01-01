@@ -231,8 +231,12 @@ const PAYMENT_LINE = "payment.recorded";
 const PAYMENT_HEADS = [PAYMENT_LINE, "payment.recorded-by-support"];
 /** A later invoice of a split payment: its invoice's History shows it, the feed leaves it out. */
 const PAYMENT_PARTS = ["payment.recorded-part", "payment.recorded-by-support-part"];
-/** W-2963: rows of a many-line price save; the save's one line stands for them in the feed. */
-const PRICE_PARTS = ["product.price-changed-part", "product.customer-price-changed-part"];
+/** W-2963: rows of a many-line price save; the save's one line stands for them in the feed. W-3965: an import can change thousands of box sizes. */
+const PRICE_PARTS = [
+  "product.price-changed-part",
+  "product.customer-price-changed-part",
+  "product.box-size-changed",
+];
 /** A split's rows are written in one request, so within minutes of its first. */
 const SPLIT_WINDOW_MS = 10 * 60_000;
 const splitEnd = (at: string) => new Date(Date.parse(at) + SPLIT_WINDOW_MS).toISOString();

@@ -1039,7 +1039,8 @@ describe("ProductsService", () => {
         await service.update("prod-1", { unit: "Box", unitsPerBox: 24 } as any, {
           packPrecondition: "internal",
         });
-        expect(lockCalls(exec).calls).toHaveLength(2);
+        const named = lockCalls(exec).calls.filter(([sql]) => String(sql).includes("advisory"));
+        expect(named).toHaveLength(2);
         expect(prisma.product.update).toHaveBeenCalled();
       });
 

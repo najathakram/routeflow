@@ -31,6 +31,42 @@ export async function priceReadingOf(
   return (await tx.recipe.findFirst({ where, select: { id: true } })) ? "box" : "piece";
 }
 
+/** W-3965: a line sold by the box stores this size already. One read, through each table's index on the product. */
+async function boxInUse(tx: any, productId: string, size: number): Promise<boolean> {
+  const [found] = await tx.$queryRaw`
+    SELECT EXISTS (SELECT 1 FROM "OrderItem" WHERE "productId" = ${productId} AND "unitsPerBox" = ${size} AND "unitLabel" IS NULL)
+        OR EXISTS (SELECT 1 FROM "InvoiceItem" WHERE "productId" = ${productId} AND "unitsPerBox" = ${size} AND "unitLabel" IS NULL) AS "inUse"`;
+  return found?.inUse ?? true;
+}
+
+/**
+ * W-3965: the row of a changed box size, so a price remembered from before can tell which box it was for. `piece` is what the
+ * answer "for one piece" adds; without it the prices were for a box, or nobody was asked. No row when the size isn't sent or
+ * stays. In the caller's transaction; `from` was read under the product's row lock.
+ */
+export async function recordBoxSize(
+  tx: any,
+  change: { tenantId: string; productId: string; from: unknown; to: unknown },
+  { userId, impersonatedBy }: AuditActor,
+  piece?: Record<string, unknown>,
+): Promise<void> {
+  const { tenantId, productId } = change;
+  const [from, to] = [sizeOf(change.from), sizeOf(change.to)];
+  if (change.to === undefined || from === to) return;
+  const { PRODUCT_PRICES_PER_PIECE, PRODUCT_BOX_SIZE_CHANGED } = AUDIT_ACTIONS;
+  await tx.auditLog.create({
+    data: {
+      tenantId,
+      userId,
+      impersonatedBy,
+      action: piece ? PRODUCT_PRICES_PER_PIECE : PRODUCT_BOX_SIZE_CHANGED,
+      entityType: "Product",
+      entityId: productId,
+      meta: { from, to, inUse: await boxInUse(tx, productId, to), ...piece },
+    },
+  });
+}
+
 /**
  * W-3898: the prices were for one piece, so a piece costs the same in the new box: 0.50 is 12.00 for a box of 24, and 12.00
  * is 6.00 when 24 becomes 12. The product's prices go into the caller's `data` (one typed in this save stays), its
@@ -100,23 +136,11 @@ export async function applyPiecePrices(
       },
     });
   }
-  await tx.auditLog.create({
-    data: {
-      tenantId,
-      userId: actor.userId ?? null,
-      impersonatedBy: actor.impersonatedBy ?? null,
-      action: AUDIT_ACTIONS.PRODUCT_PRICES_PER_PIECE,
-      entityType: "Product",
-      entityId: productId,
-      meta: {
-        from,
-        to,
-        readAt: readAt.toISOString(),
-        customerPrices: moves.length,
-        standingLines: standing.count,
-        recurringLines: recurring.length,
-      },
-    },
+  await recordBoxSize(tx, { tenantId, productId, ...size }, actor, {
+    readAt: readAt.toISOString(),
+    customerPrices: moves.length,
+    standingLines: standing.count,
+    recurringLines: recurring.length,
   });
 }
 
