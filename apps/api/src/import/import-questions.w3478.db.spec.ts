@@ -1243,6 +1243,16 @@ const TABLE: [string, Step[], Right][] = [
     ],
     { asked: [2, 1, 1, 0, 0], books: ["Acme LLC 1000 PARTIAL 200"] },
   ],
+  [
+    "1042 by hand typed a week later; of two blank rows the second is another: the open one is asked until it is the same",
+    [
+      inv1({ reference: "1042", ...LATER }),
+      sendPays(check(""), check("")),
+      { press: { "payment:2": "another" }, times: 2 },
+      { press: { "payment:1": "same" }, times: 2 },
+    ],
+    { asked: [2, 1, 1, 0, 0], books: ["Acme LLC 200 PARTIAL 100"] },
+  ],
   // round 7: the order of the payments changes nothing, and an answer counts for the payments its question knew
   ...bothOrders(
     "A1 two by hand, one typed later; two blank rows, one of that day: the second asked; another",
@@ -1357,6 +1367,7 @@ describeDb("W-3478 imports of invoices and payments: questions, and nothing twic
     await prisma.importExternalRef.deleteMany({ where });
     await prisma.invoicePayment.deleteMany({ where: { invoice: where } });
     await prisma.invoiceItem.deleteMany({ where: { invoice: where } });
+    await prisma.invoiceWriteOffEvent.deleteMany({ where });
     await prisma.invoice.deleteMany({ where });
     await prisma.orderReviewFlag.deleteMany({ where });
     await prisma.order.deleteMany({ where });
@@ -1596,6 +1607,41 @@ describeDb("W-3478 imports of invoices and payments: questions, and nothing twic
       });
       const after: any = await upload(w, "invoices", csv);
       expect([after.updated, after.errors]).toEqual([1, []]);
+    },
+    30_000,
+  );
+
+  // one flip serves an invoice found by its number and one found by its Invoice ID (write-off-ledger.pin.spec.ts)
+  it.each([
+    ["found by its number", "one file", 1],
+    ["found by its number", "two files at the same moment", 2],
+    ["found by its Invoice ID", "one file", 1],
+    ["found by its Invoice ID", "two files at the same moment", 2],
+  ])(
+    "an open invoice %s that the file calls Written Off writes one undated write-off event: %s, and the file again",
+    async (how, _files, times) => {
+      const w = await world();
+      const byNumber = how === "found by its number";
+      if (byNumber) await w.invoice("INV-1", "Acme LLC", 200);
+      else {
+        await w.customer("Acme LLC");
+        await upload(w, "invoices", inv(open("A", "Acme LLC", 200)));
+      }
+      expect(await books(w)).toEqual(["Acme LLC 200 SENT 0"]);
+      const key = byNumber ? ",INV-1" : "A,";
+      const csv = inv(`${key},Acme LLC,${DAY},200,200,Written Off`);
+      const files = Array.from({ length: times }, () => upload(w, "invoices", csv));
+      const results: any[] = [...(await Promise.all(files)), await upload(w, "invoices", csv)];
+      // only one upload writes; the others find it written off
+      expect(results.map((r) => r.updated).sort()).toEqual([...Array(times).fill(0), 1]);
+      expect(results.flatMap((r) => r.errors)).toEqual([]);
+      expect(await books(w)).toEqual(["Acme LLC 200 WRITTEN_OFF 0"]);
+      const events = await w.prisma.invoiceWriteOffEvent.findMany({
+        where: { tenantId: w.tenantId },
+      });
+      expect(events.map((e) => [e.kind, Number(e.amount), e.at])).toEqual([
+        ["WRITE_OFF", 200, null],
+      ]);
     },
     30_000,
   );
