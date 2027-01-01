@@ -1631,27 +1631,35 @@ export class RegulatedLedgerService {
         .sort((a, b) => +new Date(b.createdAt ?? 0) - +new Date(a.createdAt ?? 0))[0];
       if (!base) continue;
       // Part of a case is held to 3 decimals: the undo counts each return in whole pieces of a pack the line was sold in.
-      const packs = held
-        .filter((s) => s.entryType === "SALE" && s.correctsEntryId == null && Number(s.qty) > 0)
-        .map((s) => {
-          const own = held.filter((r) => r.id === s.id || r.correctsEntryId === s.id);
-          return own.reduce((n, r) => n + Number(r.unitBasisQty), 0) / Number(s.qty);
-        })
-        .concat(line.unitsPerBox ?? 1)
-        .map((n) => Math.round(n))
-        .filter((n) => n > 0);
+      const packOf = (s: any) => {
+        const own = held.filter((r) => r.id === s.id || r.correctsEntryId === s.id);
+        return Math.round(own.reduce((n, r) => n + Number(r.unitBasisQty), 0) / Number(s.qty));
+      };
+      const sales = held.filter(
+        (s) => s.entryType === "SALE" && s.correctsEntryId == null && Number(s.qty) > 0,
+      );
+      const packs = [...sales.map(packOf), Math.round(line.unitsPerBox ?? 1)].filter((n) => n > 0);
       const exact = (q: number) =>
         packs.map((p) => Math.round(q * p) / p).find((k) => Math.abs(k - q) < 0.00051) ?? q;
       // The row's own piece count comes first: the return that takes the last goods also holds the others' roundings.
-      const part = (r: { qty: unknown; unitBasisQty: unknown }) => {
+      const part = (r: { qty: unknown; unitBasisQty: unknown; returnId: string }) => {
         const q = Number(r.qty);
         const pieces = Number(r.unitBasisQty) || NaN; // a row without pieces goes by its quantity
         const off = (k: number) => Math.abs(k - q);
+        const near = (k: number) => off(k) <= 0.0005 * held.length + 1e-9;
+        // First the pack of the sale that stood when this return's goods came back: 1/96 and 1/100 are both held as 0.010.
+        const own = held.filter((x) => x.returnId === r.returnId);
+        const came = Math.min(...own.map((x) => +new Date(x.createdAt)));
+        const sold = sales
+          .filter((x) => +new Date(x.createdAt) <= came)
+          .sort((x, y) => +new Date(y.createdAt) - +new Date(x.createdAt))[0];
+        const pack = sold ? packOf(sold) : 0;
+        if (pack > 1 && near(pieces / pack)) return pieces / pack;
         const [k = Infinity] = packs
           .filter((p) => p > 1)
           .map((p) => pieces / p)
           .sort((x, y) => off(x) - off(y));
-        return off(k) <= 0.0005 * held.length + 1e-9 ? k : exact(q);
+        return near(k) ? k : exact(q);
       };
       const heldQty = held.reduce(
         (n, r) => n + (besideMemos && r.returnId ? part(r) : Number(r.qty)),

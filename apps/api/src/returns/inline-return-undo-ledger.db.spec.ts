@@ -490,6 +490,8 @@ describeDb("the tax ledger after a return is undone (real Postgres)", () => {
     ["a pack of 24 changed to 25", { ...DRAFT, price: 600, box: 24 }, packs(25), [9.96, 5855.5, 0], 8],
     ["a pack of 30 changed to 32", { ...DRAFT, price: 600, box: 30 }, packs(32), [9.97, 5860.4, 0], 8],
     ["a pack of 48 changed to 50", { ...DRAFT, price: 600, box: 48 }, packs(50), [9.98, 5867.75, 0], 8],
+    ["a pack of 96 changed to 100, the newest undone", { ...DRAFT, price: 600, box: 96 }, packs(100), [9.99, 5873.88, 0], 8],
+    ["a pack of 96 changed to 100, the oldest undone", { ...DRAFT, price: 600, box: 96 }, [back(1), repack(100), adjust(590), send, back(1), adjust(588), undoOldest], [9.99, 5874.12, 0], 8],
     ["a pack of 24 changed to 25, 599.50", { ...DRAFT, price: 600, box: 24 }, packs(25, 599.5), [9.96, 5970.02, 0], 8],
     ["10.002 cases of 24, the oldest undone", { price: 600, box: 24, qty: 10.002 }, [back(1), adjust(588), back(1), undoOldest], [9.96, 5856.68, 0], 6],
     ["pieces of 24, an old sale the office never answered, the oldest undone", OLD, [back(1), back(19), adjust(588), back(1), back(4), legacy, undoOldest], [9, 5292, 0], 8],
