@@ -1,8 +1,12 @@
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { API_ERROR_CODES } from "@routeflow/types";
-import { createAttemptKeyHolder } from "@routeflow/types/sale-attempt";
+import { createAttemptKeyHolder, mintSaleKey } from "@routeflow/types/sale-attempt";
+import { useToast } from "@routeflow/ui/web";
 import { apiClient } from "./api-client";
+import { outcomeUnknown } from "./credit-note-error-copy";
+import { formatMoney } from "./format";
 import { CODED_COPY } from "./generic-toast-copy";
+import { keptDraftInvoiceId } from "./kept-draft-invoice";
 
 /**
  * W-3004: the Idempotency-Key of a create. One holder per thing being typed: the key is kept while the outcome is
@@ -12,18 +16,81 @@ export const newCreateKeys = () => createAttemptKeyHolder();
 export type CreateKeys = ReturnType<typeof newCreateKeys>;
 
 /** W-3005: one holder per paid bill / supplier / received bill for the session, so Cancel -> reopen keeps an unknown key. */
-const targetHolders = new Map<string, CreateKeys>();
-export const targetKeys = (target: string): CreateKeys => {
-  const keys = targetHolders.get(target) ?? newCreateKeys();
-  targetHolders.set(target, keys);
-  return keys;
+const targetHolders = new Map<string, { keys: CreateKeys; at: number }>();
+export const targetKeys = (target: string, stored = false): CreateKeys => {
+  const held = heldKeys(target, stored);
+  // no key is held, so the next one is made now, or another tab has made it
+  if (!held.keys.peek()) held.at = (stored && storedKey(STORE + target)?.at) || Date.now();
+  return held.keys;
 };
+function heldKeys(target: string, stored: boolean) {
+  const held =
+    targetHolders.get(target) ??
+    (stored ? storedKeys(STORE + target) : { keys: newCreateKeys(), at: 0 });
+  targetHolders.set(target, held);
+  return held;
+}
 
-/** Payment and receipt key answers that prove the first try landed: only a new key can record another. */
+/** W-3715: a holder that outlives a reload: its key is stored before it is sent, until the outcome is known. */
+const STORE = "rf-create-key:";
+function storedKey(name: string): { key: string; at: number } | null {
+  try {
+    return JSON.parse(localStorage.getItem(name) ?? "null");
+  } catch {
+    return null; // no storage: the key lives in memory, for the page
+  }
+}
+function storedKeys(name: string) {
+  const read = () => storedKey(name);
+  const kept = read();
+  const keys = createAttemptKeyHolder(() => {
+    const next = read() ?? { key: mintSaleKey(), at: Date.now() }; // another tab may hold one
+    try {
+      localStorage.setItem(name, JSON.stringify(next));
+    } catch {
+      /* as above */
+    }
+    return next.key;
+  });
+  const settle: CreateKeys["settle"] = (key, outcome) => {
+    keys.settle(key, outcome);
+    if (!keys.peek() && read()?.key === key) forgetStored(name); // never another tab's
+  };
+  const keyFor: CreateKeys["keyFor"] = (body) => {
+    const was = read()?.key;
+    const key = keys.keyFor(body);
+    if (key === was) keys.settle(key, { ok: false, error: null }); // sent before, here or in another tab
+    return key;
+  };
+  if (kept) settle(keys.keyFor(""), { ok: false, error: null }); // a kept key's outcome is unknown
+  return { keys: { ...keys, keyFor, settle }, at: kept?.at ?? 0 };
+}
+function forgetStored(name: string) {
+  try {
+    localStorage.removeItem(name);
+  } catch {
+    /* nothing is stored */
+  }
+}
+
+/** W-3715: the server forgets a key after a day, so an older stored one no longer stops a second save. */
+export function keyIsOld(target: string): boolean {
+  const { keys, at } = heldKeys(target, true);
+  const since = keys.peek() ? at : storedKey(STORE + target)?.at; // of the key the next press sends
+  return !!since && Date.now() - since > 24 * 60 * 60 * 1000;
+}
+export function forgetKey(target: string) {
+  targetHolders.delete(target);
+  forgetStored(STORE + target);
+}
+
+/** Key answers that prove the first try landed: only a new key can record another. */
 const KEY_SPENT = new Set<string | undefined>([
   API_ERROR_CODES.SUPPLIER_PAYMENT_KEY_CONFLICT,
   API_ERROR_CODES.SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED,
   API_ERROR_CODES.VENDOR_BILL_RECEIVE_KEY_CONFLICT,
+  API_ERROR_CODES.CREATE_KEY_CONFLICT,
+  API_ERROR_CODES.INVOICE_CREATE_KEY_CONFLICT,
 ]);
 export const isSpentKey = (err: unknown) =>
   KEY_SPENT.has((err as { response?: { data?: { code?: string } } })?.response?.data?.code);
@@ -48,6 +115,8 @@ export function useScanCreateKeys() {
 /** What the key says about the first try. `link`: it is saved, see it there. No link: it has since been removed. */
 export interface SavedTry {
   text: string;
+  /** W-3715: what it saved was read, so the page knows what is left. */
+  read?: boolean;
   link?: { href: string; text: string };
 }
 
@@ -56,6 +125,8 @@ const ROW_GONE = new Set<string | undefined>([
   API_ERROR_CODES.VENDOR_BILL_REPLAY_TARGET_REMOVED,
   API_ERROR_CODES.EXPENSE_REPLAY_TARGET_REMOVED,
   API_ERROR_CODES.VENDOR_BILL_RECEIVE_REPLAY_TARGET_REMOVED,
+  API_ERROR_CODES.CREATE_REPLAY_TARGET_REMOVED,
+  API_ERROR_CODES.INVOICE_REPLAY_TARGET_REMOVED,
 ]);
 
 const SAVED_EXPENSE = { href: "/vendor-bills?tab=other", text: "See your expenses" };
@@ -79,6 +150,99 @@ export const savedTry = (err: unknown): SavedTry | null => {
 /** For `meta.localErrorToast`: the page says this one itself. */
 export const isSavedTry = (err: unknown) => savedTry(err) !== null;
 
+/** W-3715: the answer was lost; the key makes another press safe. */
+export const pressAgainCopy = (button: string) =>
+  `We couldn't confirm whether this was saved. Press ${button} again: it can't be saved twice.`;
+
+const FIRST_SAVED = "The first try was saved. Your changes aren't in it.";
+/** A notice whose window is gone. The title is true for each: the last press saved nothing. */
+const asToast = (description: string) =>
+  ({ title: "Nothing new was saved", description, variant: "error" }) as const;
+/** True while the page, and its window when it has one, is on the screen. */
+function useShown(open = true) {
+  const shown = useRef(open);
+  useEffect(() => {
+    shown.current = open;
+    return () => void (shown.current = false);
+  }, [open]);
+  return shown;
+}
+
+/**
+ * W-3715: for a create hook's own onError. That one also runs when the page that pressed has been left. `form`: its
+ * window says itself that a changed form wasn't saved, so without the page it is said here.
+ */
+export function useSayLost(title: string, button: string, form = false) {
+  const { toast } = useToast();
+  const shown = useShown();
+  return (err: unknown) => {
+    if (outcomeUnknown(err))
+      toast({ title, description: pressAgainCopy(button), variant: "error" });
+    else if (form && isSpentKey(err) && !shown.current) toast(asToast(FIRST_SAVED));
+  };
+}
+
+/** W-3715: a read the button waits for ends after 10 seconds; the api client has no limit of its own. */
+export const readSoon = <T>(read: Promise<T>): Promise<T> =>
+  Promise.race([read, new Promise<never>((_, tooLong) => setTimeout(tooLong, 10_000))]);
+
+/**
+ * W-3715: the answer is in, its notice is still being read. The button waits for the notice and 600 ms more, longer than
+ * a double press takes: the second press must not save the changed form before anyone could see the notice. Without a
+ * notice it doesn't wait. A disabled button loses the keyboard focus, so `pressed` gets it back, unless it has moved on.
+ * Window closed or page left meanwhile: the notice comes as a message.
+ */
+export function useNoticeWait(open: boolean) {
+  const { toast } = useToast();
+  const shown = useShown(open);
+  const [waits, setWaits] = useState(0);
+  const pressed = useRef<HTMLElement | null>(null);
+  const waiting = waits > 0;
+  useEffect(() => {
+    if (!waiting) return;
+    return () => {
+      // still on the page or on the window around the button: nobody has moved it to a field
+      if (document.activeElement?.contains(pressed.current)) pressed.current?.focus();
+    };
+  }, [waiting]);
+  const waitFor = async (read: Promise<SavedTry | null>) => {
+    const done = () => setWaits((n) => n - 1);
+    setWaits((n) => n + 1);
+    const notice = await read;
+    if (notice && !shown.current) toast(asToast(notice.text));
+    if (notice) setTimeout(done, 600);
+    else done();
+    return notice;
+  };
+  return { waiting, waitFor, pressed };
+}
+
+/** W-3715: added to the notice while a press really saves the changed form. */
+export const anotherOne = (button: string) => ` Press ${button} again to save it as another one.`;
+
+/**
+ * W-3715: the form was changed while the first answer was lost. What was saved, what wasn't, and the saved paper.
+ * `amountOf` reads that paper: the page can't know which of its tries landed. Null: another refusal.
+ */
+export async function changedTry(
+  err: unknown,
+  now: number,
+  link: (id: string) => NonNullable<SavedTry["link"]>,
+  amountOf: (id: string) => Promise<number>,
+): Promise<SavedTry | null> {
+  if (!isSpentKey(err)) return null;
+  const { savedInvoiceId, savedPayoutId } = (err as { response: { data: Record<string, string> } })
+    .response.data;
+  const id = savedInvoiceId ?? savedPayoutId;
+  const was = await readSoon(amountOf(id)).catch(() => NaN);
+  const text = Number.isNaN(was)
+    ? FIRST_SAVED
+    : `The first try was saved: ${formatMoney(was)}. ${
+        was === now ? "Your changes aren't" : `Your change to ${formatMoney(now)} isn't`
+      } in it.`;
+  return { text, link: link(id), read: !Number.isNaN(was) };
+}
+
 export async function postWithKey<T>(
   url: string,
   body: unknown,
@@ -100,7 +264,9 @@ export async function postWithKey<T>(
     const data = (error as { response?: { data?: { code?: string } } })?.response?.data;
     const gone = ROW_GONE.has(data?.code);
     const mine = keys.peek() === key;
-    keys.settle(key, gone || isSpentKey(error) ? { ok: true } : { ok: false, error });
+    // An invoice that is saved but not issued ends the try too: the same press again is a new one.
+    const over = gone || isSpentKey(error) || !!keptDraftInvoiceId(error);
+    keys.settle(key, over ? { ok: true } : { ok: false, error });
     // The saved row is gone: send once more under a new key. Only the call whose key was still held does,
     // or a second late 410 would book it twice.
     if (gone && !again && mine) {
