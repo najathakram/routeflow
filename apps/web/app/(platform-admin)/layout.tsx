@@ -17,6 +17,8 @@ import {
   Bot,
 } from "lucide-react";
 import { BrandMark } from "@/components/brand";
+import { ADMIN_KEYS } from "@/lib/admin-api";
+import { forgetSession } from "@/lib/renew-once";
 import { cn } from "@routeflow/ui/web";
 import {
   useResponsiveSidebar,
@@ -129,7 +131,7 @@ function Sidebar() {
   const sidebar = useResponsiveSidebar("rf-admin-sidebar-collapsed");
 
   const handleLogout = () => {
-    localStorage.removeItem("superAdminToken");
+    forgetSession(ADMIN_KEYS);
     router.push("/admin-login");
   };
 

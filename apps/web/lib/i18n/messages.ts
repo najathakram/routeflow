@@ -39,6 +39,7 @@ const en = {
   "reauth.unlock": "Unlock and continue",
   "reauth.badPassword":
     "That didn't work. Check the password, or ask your account admin if your sign-in is on. If your username or Workspace ID changed, choose Switch account.",
+  "reauth.noAnswer": "We couldn't reach the server. Check your connection and try again.",
   "reauth.or": "or",
   "reauth.continueGoogle": "Continue with Google",
   "reauth.forgot": "Forgot password?",
@@ -94,6 +95,8 @@ const es: Messages = {
   "reauth.unlock": "Desbloquear y continuar",
   "reauth.badPassword":
     "No funcionó. Revisa la contraseña o pregunta al administrador de tu cuenta si tu acceso está activado. Si cambió tu nombre de usuario o Workspace ID, elige Cambiar de cuenta.",
+  "reauth.noAnswer":
+    "No pudimos conectar con el servidor. Revisa tu conexión e inténtalo de nuevo.",
   "reauth.or": "o",
   "reauth.continueGoogle": "Continuar con Google",
   "reauth.forgot": "¿Olvidaste tu contraseña?",

@@ -78,3 +78,21 @@ describe("admin sign-in: label and placeholder contrast (W-2460)", () => {
     }
   });
 });
+
+describe("admin sign-in: what a failed one says (W-3695)", () => {
+  const NO_ANSWER = "We couldn't reach the server. Check your connection and try again.";
+  it.each([
+    ["no network", Object.assign(new Error("Network Error"), { request: {} }), NO_ANSWER],
+    ["502", { response: { status: 502, data: "<html>Bad gateway</html>" } }, NO_ANSWER],
+    ["401", { response: { status: 401 } }, "Invalid username or password."],
+    ["403", { response: { status: 403, data: { message: "Verify first." } } }, "Verify first."],
+  ])("%s", async (_n, err, shown) => {
+    post.mockRejectedValueOnce(err);
+    openAt("");
+    fireEvent.change(screen.getByLabelText("Username"), { target: { value: "acme_super" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "pw" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByText(shown)).toBeInTheDocument();
+    expect(push).not.toHaveBeenCalled();
+  });
+});
