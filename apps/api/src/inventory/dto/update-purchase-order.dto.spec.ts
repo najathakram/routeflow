@@ -35,3 +35,10 @@ describe("UpdatePurchaseOrderDto.lineNotes (W-1484)", () => {
     ).rejects.toThrow();
   });
 });
+
+it("W-3632: a case line may say its pack was stated; only true or false", async () => {
+  const line = { productId: ID, packSize: 24, caseCost: 1209.6, cases: 0, loosePieces: 10 };
+  const sent = (packStated: unknown) => check({ items: [{ ...line, packStated }] });
+  await expect(sent(true)).resolves.toMatchObject({ items: [{ ...line, packStated: true }] });
+  await expect(sent("yes")).rejects.toThrow();
+});

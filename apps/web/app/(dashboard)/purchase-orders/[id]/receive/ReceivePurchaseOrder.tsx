@@ -68,6 +68,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
   const [askDraft, setAskDraft] = React.useState(false);
   const [saved, setSaved] = React.useState(false); // IDEMPOTENCY_KEY_CONFLICT: it was saved already
   const [scanMiss, setScanMiss] = React.useState<string | undefined>();
+  const [reset, setReset] = React.useState<{ id: string; name: string }[]>([]); // said until that count changes
 
   React.useEffect(() => {
     setTitle(po ? `Receive ${po.poNumber}` : "Receive purchase order");
@@ -89,6 +90,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
       unitCost: i.unitCost,
       totalCost: i.totalCost,
       packSize: i.packSize ?? null,
+      unitUnknown: i.unitUnknown,
       unitsPerBox: linePack(
         i,
         Number(catalog.get(i.productId)?.unitsPerBox ?? i.product?.unitsPerBox ?? 0),
@@ -111,7 +113,9 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
   const [scanMode, setScanMode] = React.useState(false);
   const set = (l: ReceiveLine, patch: Partial<ReceiveEntry>) => {
     if (patch.arriving !== undefined) arrivingSet.current.add(l.id);
-    const next = { ...entriesRef.current, [l.id]: { ...entryOf(l), ...patch } };
+    setReset((r) => r.filter((x) => x.id !== l.id));
+    const seen = entryOf(l).seen ?? Number(l.qtyReceived ?? 0);
+    const next = { ...entriesRef.current, [l.id]: { ...entryOf(l), ...patch, seen } };
     entriesRef.current = next;
     setEntries(next);
   };
@@ -149,19 +153,11 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
       <div className="p-4 sm:p-6">
         <EmptyState
           title={
-            po && !isError
-              ? lines.length > 0 && lines.every((l) => outstandingOf(l) === 0)
-                ? "This order is already fully received."
-                : "This order can't be received"
-              : "Couldn't load this purchase order."
+            po && !isError ? "This order can't be received" : "Couldn't load this purchase order."
           }
           description={
             po && !isError
-              ? `${po.poNumber} is ${po.status.toLowerCase()}; ${
-                  poActions(po.status).reopen && lines.some((l) => outstandingOf(l) > 0)
-                    ? "open the order and press Reopen first."
-                    : "only a sent or partly received order takes goods in."
-                }`
+              ? `${po.poNumber} is ${po.status.toLowerCase()}; open the order and press Reopen first.`
               : "Check your connection and try again."
           }
           action={
@@ -205,12 +201,21 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
     const next = { ...entriesRef.current };
     for (const o of lines)
       if (!arrivingSet.current.has(o.id))
-        next[o.id] = { arriving: 0, damaged: next[o.id]?.damaged ?? 0 };
+        next[o.id] = { ...next[o.id], arriving: 0, damaged: next[o.id]?.damaged ?? 0 };
     entriesRef.current = next;
     scanModeRef.current = true;
     setScanMode(true);
     set(l, { arriving: touched ? entryOf(l).arriving + step : step });
     return { created: false };
+  };
+
+  /** Reads the order again: the lines with more received than `since` says. */
+  const movedOn = async (since: (l: ReceiveLine) => number | undefined) => {
+    const r = await refetch();
+    // A failed refetch hands back the cached order: that says nothing, so it never counts.
+    const now: PurchaseOrder["items"] = (!r.isError && r.data?.items) || [];
+    const got = (id: string) => Number(now.find((i) => i.id === id)?.qtyReceived ?? 0);
+    return lines.filter((l) => got(l.id) > (since(l) ?? Number(l.qtyReceived ?? 0)));
   };
 
   const send = (sent: NonNullable<typeof frozenRef.current>) => {
@@ -255,6 +260,20 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
             keyRef.current = { key: newKey() };
             frozenRef.current = null;
             setUnsure(false);
+            setChecking(true);
+            const moved = await movedOn((l) => (entryOf(l).arriving ? entryOf(l).seen : Infinity));
+            setChecking(false);
+            if (moved.length > 0) {
+              // W-3632: what was counted on these lines may be what was just received, so it never goes in twice.
+              entriesRef.current = { ...entriesRef.current };
+              for (const l of moved) {
+                arrivingSet.current.delete(l.id);
+                delete entriesRef.current[l.id];
+              }
+              setEntries(entriesRef.current);
+              setReset(moved);
+              return;
+            }
             toast({
               title: genericToastCopy(
                 err,
@@ -262,7 +281,6 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
               ),
               variant: "error",
             });
-            void refetch();
             return;
           }
           // No response (timeout, dropped connection) or a 5xx: the receipt may have saved. Freeze the receipt
@@ -271,17 +289,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
           setUnsure(true);
           setChecking(true);
           try {
-            const r = (await refetch()) as
-              { isError?: boolean; status?: string; data?: unknown } | undefined;
-            // A failed refetch hands back the cached order: that says nothing, so it never counts.
-            const ok = !!r && r.isError !== true && r.status !== "error";
-            const fresh = r?.data as PurchaseOrder | undefined;
-            const landed =
-              ok &&
-              (fresh?.items ?? []).some(
-                (i) => Number(i.qtyReceived ?? 0) > (sent.before.get(i.id) ?? 0),
-              );
-            if (landed) done();
+            if ((await movedOn((l) => sent.before.get(l.id))).length > 0) done();
           } finally {
             setChecking(false);
           }
@@ -309,6 +317,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
   const confirmNow = () => {
     if (submittingRef.current || checking || saved || blocked) return;
     submittingRef.current = true;
+    setReset([]);
     send({
       body: buildReceiveBody(lines, list, { notes, vendorReference }),
       key: keyRef.current.key,
@@ -339,6 +348,16 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
           Enter what arrived and what was damaged on each line. Only the accepted figure goes into
           stock.
         </p>
+        {po.status === "RECEIVED" && (
+          <p role="status" className="mt-1 text-sm font-medium text-navy">
+            This order is already fully received.{" "}
+            <span className="font-normal">
+              {lines.every((l) => l.unitUnknown)
+                ? "These lines take no more than was ordered. Put the rest on a new order."
+                : "Anything you confirm here is added on top."}
+            </span>
+          </p>
+        )}
       </div>
 
       <fieldset disabled={locked} className="m-0 min-w-0 space-y-4 border-0 p-0">
@@ -364,6 +383,8 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
               set(l, {
                 arriving: normalizeBoxesPieces({ boxes, pieces, unitsPerBox: l.unitsPerBox }).qty,
               });
+            // Typing 6 over a 6 is a count too, but no change event: only `input` tells.
+            const typed = () => set(l, { arriving: en.arriving });
             const num = (v: string) => Math.max(0, Number(v) || 0);
             return (
               <li key={l.id} className="rounded-lg border border-surface-border p-3">
@@ -391,6 +412,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
                           aria-label={`Arriving boxes ${l.name}`}
                           className={INPUT}
                           value={split.boxes ?? 0}
+                          onInput={typed}
                           onChange={(e) =>
                             setSplit(Math.trunc(num(e.target.value)), split.pieces ?? 0)
                           }
@@ -403,6 +425,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
                           aria-label={`Arriving pieces ${l.name}`}
                           className={INPUT}
                           value={split.pieces ?? 0}
+                          onInput={typed}
                           onChange={(e) =>
                             setSplit(split.boxes ?? 0, Math.trunc(num(e.target.value)))
                           }
@@ -416,6 +439,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
                         aria-label={`Arriving ${l.name}`}
                         className={INPUT}
                         value={en.arriving}
+                        onInput={typed}
                         onChange={(e) => set(l, { arriving: num(e.target.value) })}
                       />
                     )}
@@ -457,6 +481,11 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
                 {st.hold && (
                   <p role="alert" className="mt-1 text-xs font-medium text-danger">
                     {st.hold}
+                  </p>
+                )}
+                {st.more && (
+                  <p role="status" className="mt-1 text-xs font-medium text-navy">
+                    {st.more}
                   </p>
                 )}
               </li>
@@ -528,6 +557,24 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
           </Link>
         </p>
       )}
+      {reset.length > 0 && (
+        <p role="alert" className="break-words text-right text-sm font-medium text-danger">
+          Someone received goods on this order just now. These counts were reset:{" "}
+          {reset.map((l) => l.name).join(", ")}. Check them before you confirm.
+        </p>
+      )}
+      {!locked &&
+        lines.map(
+          (l, i) =>
+            statuses[i].more && (
+              <p
+                key={l.id}
+                className="break-words text-right text-sm [overflow-wrap:anywhere] font-medium text-navy"
+              >
+                {l.name}: {statuses[i].more}.
+              </p>
+            ),
+        )}
       {blocked && !unsure && (
         <p data-testid="confirm-reason" className="text-right text-xs text-navy/70">
           {blocked}
@@ -539,7 +586,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
         </Button>
         <Button
           type="submit"
-          loading={receive.isPending}
+          loading={receive.isPending || (checking && !unsure)}
           disabled={unsure ? checking : blocked !== null || saved}
         >
           {unsure ? (checking ? "Checking…" : "Retry") : "Confirm receipt"}
