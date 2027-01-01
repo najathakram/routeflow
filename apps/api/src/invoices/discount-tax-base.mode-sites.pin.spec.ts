@@ -240,7 +240,12 @@ const MODE_SITES: Record<string, string[]> = {
   "apps/api/src/invoices/update-from-order.ts": ["discountModeOf(order)"],
   "apps/api/src/orders/order-find-one.ts": ["discountModeOf(order)"], // SA-1160: findOne moved here verbatim
   "apps/api/src/orders/order-merge-fold.ts": ["discountModeOf(winner)", "discountModeOf(winner)"], // SA-1162: the merge pair moved here verbatim
-  "apps/api/src/orders/order-totals.ts": ["discountModeOf(order)", "discountModeOf(order)"],
+  // the middle one is W-3928: the rate a save keeps is read on the ORDER's own mode
+  "apps/api/src/orders/order-totals.ts": [
+    "discountModeOf(order)",
+    "discountModeOf(order)",
+    "discountModeOf(order)",
+  ],
   // W-2801: the credit check's second total (the order without its kept loose pieces), on the ORDER's own mode (SA-1141 R3).
   "apps/api/src/orders/unit-line-edit.ts": ["discountModeOf(order)"],
   // C-10: the mobile twin of web's seam below

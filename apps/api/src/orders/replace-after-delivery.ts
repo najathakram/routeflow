@@ -67,6 +67,8 @@ export async function editGuards(
   return { carrier, postDeliveryEdit };
 }
 
+const FIGURES = { subtotal: true, tax: true, discountAmount: true, shippingFee: true } as const;
+
 /**
  * The edit tx's first move (SA-944 §3, SA-956 Fix 1, SA-1056 A-2): lock the Order row for every edit, then re-check the
  * paid walk-in refusal under it. Office Record payment locks the INVOICE row and never the Order, so for a WALK-IN sale
@@ -80,11 +82,11 @@ export async function lockEditedOrder(
   tx: any,
   orderId: string,
   tenantId: string | null = null,
-): Promise<{ total: number; discountAmount?: unknown; shippingFee?: unknown }> {
+): Promise<{ total: number } & Partial<Record<keyof typeof FIGURES, unknown>>> {
   await lockOrderRow(tx, tenantId, orderId); // every edit: the Order row
   const row = await tx.order.findUnique({
     where: { id: orderId },
-    select: { total: true, discountAmount: true, shippingFee: true, ...WALK_IN_FLAG },
+    select: { total: true, ...FIGURES, ...WALK_IN_FLAG },
   });
   // Only the walk-in recheck needs the payment writers held; a named customer keeps row 586's NOWAIT at the revert.
   if (row?.customer?.isWalkIn === true) await withOrderBillingLock(tx, tenantId, orderId);

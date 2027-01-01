@@ -5,6 +5,7 @@ import { keptDiscounts, remainingCapacity, roundMoney } from "@routeflow/pricing
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { lockRowsNoWait } from "../common/db-locks";
 import { carrierEditGuard, resyncsInPlace, type CarrierOrder } from "../orders/order-carrier-guard";
+import { editReplacesLines } from "../orders/order-edit-payload";
 import {
   entryTouchesLine,
   holdsLiveDeliveredLine,
@@ -272,6 +273,7 @@ function changesOrderMoney(
     lineItems: ReadonlyArray<DeliveredLockLine & { status?: unknown }>;
   },
   typed?: unknown,
+  role?: string,
 ): boolean {
   const live = order.lineItems.filter((l) => l.status !== "CANCELLED");
   const lineOf = (e: DeliveredLockEntry) => {
@@ -285,7 +287,8 @@ function changesOrderMoney(
     ({ e, line }, i) =>
       !line || entryTouchesLine(e, line) || named.findIndex((n) => n.line === line) !== i,
   );
-  const dropped = !!dto.replaceAll && live.some((l) => !named.some((n) => n.line === l));
+  const fullList = !!dto.items && editReplacesLines(dto, role);
+  const dropped = fullList && live.some((l) => !named.some((n) => n.line === l));
   const fee = roundMoney(Number(order.shippingFee ?? 0));
   const newFee = dto.shippingFee != null && roundMoney(dto.shippingFee) !== fee;
   return touched || dropped || newFee || !!typed;
@@ -310,9 +313,10 @@ export function editRevertRules(
   // the order page's save; `keepSent` (W-3887) is its save with a note
   const own = !opts || !!opts.askOnly || !!opts.keepSent;
   const office = staff && own && !dto.inlineReturn && !dto.invoiceUpdate;
+  const money = changesOrderMoney(dto, order, opts?.sale?.typed, user?.role ?? undefined);
   return {
     requireAck: sentRevertNeedsAck(user, dto, opts),
-    paidDeposit: changesOrderMoney(dto, order, opts?.sale?.typed) && (office ? "any" : true),
+    paidDeposit: money && (office ? "any" : true), // W-3928: false = no money changed, so `editTax` keeps the tax
   };
 }
 

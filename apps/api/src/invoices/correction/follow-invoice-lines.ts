@@ -37,11 +37,12 @@ export async function followInvoiceLines(tx: any, orderId: string, held: readonl
     if (!line || (sized && same(row.unitPrice, line.unitPrice))) continue;
     if (!sized && unreadable(row, line, sumSignedMoney([row.subtotal, row.discount]))) continue;
     // W-3647: the line's amount is less its discount, as on the invoice
-    const money = { subtotal: row.subtotal, lineDiscount: orderLineDiscount(row) };
+    const { subtotal, categoryTaxAmount } = row;
+    const money = { subtotal, categoryTaxAmount, lineDiscount: orderLineDiscount(row) };
     const moved = !same(row.unitPrice, line.unitPrice);
     const price = { ...pick(row, PRICE), ...(moved && { pricedAt: pricedAtOf(row) }) };
     const pack = row.boxes != null || row.unitLabel ? ["unitsPerBox"] : [];
-    const size = sized ? {} : pick(row, [...COUNT, ...SPLIT, ...pack, "categoryTaxAmount"]);
+    const size = sized ? {} : pick(row, [...COUNT, ...SPLIT, ...pack]);
     await tx.orderItem.update({ where: { id: line.id }, data: { ...price, ...size, ...money } });
     Object.assign(line, price, money, sized ? {} : { billed: size });
   }

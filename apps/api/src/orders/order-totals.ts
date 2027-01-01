@@ -7,6 +7,7 @@ import {
 } from "@routeflow/pricing";
 import { assertMoneyInvariantsOrThrow } from "../common/money-invariants.util";
 import { discountModeOf, type DiscountModeDoc } from "../common/discount-tax-mode";
+import { effectiveTaxRateFromTotals } from "../common/tax-rate";
 
 /**
  * The ONE place an order header's tax, levy and total are summed. Every order writer (create, edit, merge,
@@ -85,6 +86,50 @@ export async function customerIsTaxExempt(
     select: { isTaxExempt: true },
   });
   return row?.isTaxExempt === true;
+}
+
+type TaxedOrder = {
+  id: string;
+  customerId: string;
+  tax?: unknown;
+  lineItems: readonly { status?: unknown; categoryTaxAmount?: unknown }[];
+};
+const bearsLevy = (o: TaxedOrder) =>
+  o.lineItems.some((l) => l.status !== "CANCELLED" && Number(l.categoryTaxAmount ?? 0) > 0);
+
+/**
+ * W-3928: is this order, as it stands, billed without tax? An exempt customer's is, unless it still bears a tax or a levy
+ * and has an issued invoice: a sale that is billed keeps its tax until a save changes its money.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- a Prisma tx
+export async function billedExempt(db: any, order: TaxedOrder): Promise<boolean> {
+  if (!(await customerIsTaxExempt(db, order.customerId))) return false;
+  if (!(Number(order.tax ?? 0) > 0) && !bearsLevy(order)) return true;
+  const where = { orderId: order.id, status: { notIn: ["DRAFT", "VOID"] } };
+  return (await db.invoice.count({ where })) === 0;
+}
+
+/**
+ * W-3928: the tax an EDIT bills. A save that changes no money keeps the order's rate (not its amount: a line may still
+ * follow its invoice, W-3802) and its levies; any other save takes today's. Asked after the edit's own revert. `levies`:
+ * how to price them again, null to leave them (a re-created line starts at 0.00).
+ */
+export async function editTax(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a Prisma tx
+  tx: any,
+  order: TaxedOrder & DiscountModeDoc,
+  stored: { subtotal?: unknown; tax?: unknown; discountAmount?: unknown },
+  o: { rules: { paidDeposit: unknown }; rateNow: number; recreated: boolean },
+): Promise<{ taxRate: number; isTaxExempt: boolean; levies: { exempt: boolean } | null }> {
+  const money = !!o.rules.paidDeposit; // `editRevertRules`: false only when the save changes none
+  const isTaxExempt = money
+    ? await customerIsTaxExempt(tx, order.customerId)
+    : await billedExempt(tx, order);
+  if (money || isTaxExempt)
+    return { taxRate: o.rateNow, isTaxExempt, levies: { exempt: isTaxExempt } };
+  const base = { discount: stored.discountAmount, discountBase: discountModeOf(order) };
+  const taxRate = effectiveTaxRateFromTotals(stored.tax, stored.subtotal, false, base);
+  return { taxRate, isTaxExempt, levies: o.recreated ? { exempt: !bearsLevy(order) } : null };
 }
 
 /**

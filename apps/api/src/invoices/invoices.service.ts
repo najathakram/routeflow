@@ -12,6 +12,7 @@ import { SAVED_INVOICE } from "./invoice-door-replay";
 import * as share from "./line-discount-share";
 import type { LineDiscounts } from "./line-discount-share";
 import { billShare, ended, type BillOpts } from "../orders/line-discounts";
+import { billedExempt } from "../orders/order-totals";
 import { invoiceCompositionFields } from "./invoice-line-composition";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
 import { INCLUDE as include, primeIssuedDisplay, writeIfFigureFree } from "./issued-invoice-edit";
@@ -1497,11 +1498,7 @@ export class InvoicesService {
     await this.applyMsrpSnapshots(db, order.customerId, itemsData);
     const subtotal = roundMoney(itemsData.reduce((s: number, it: any) => s + it.subtotal, 0));
 
-    const customer = await db.customer.findFirst({
-      where: { id: order.customerId },
-      select: { isTaxExempt: true },
-    });
-    const isTaxExempt = !!customer?.isTaxExempt;
+    const isTaxExempt = await billedExempt(db, order);
     // B294: stamp the order's effective regular-tax rate onto every line so a
     // later applyPriceAdjustment recompute reproduces its regular tax instead of 0.
     const discountBase = discountModeOf(order); // SA-1141 R4: the ORDER's mode
@@ -1854,11 +1851,7 @@ export class InvoicesService {
   ): Promise<any[]> {
     const tenantId = this.prisma.getTenantId();
     const tz = await tenantTimeZone(db, { tenantId }); // SA-495a: the tenant's due day, once per call
-    const customer = await db.customer.findFirst({
-      where: { id: order.customerId },
-      select: { isTaxExempt: true },
-    });
-    const isTaxExempt = !!customer?.isTaxExempt;
+    const isTaxExempt = await billedExempt(db, order);
     // SA-113a/B785: same evidence basis and reader as reconcileOrderDraftInvoice — one
     // derivation. Fetched once per order, not per draft/line.
     const evidenceBasis = basis === "delivered" ? await deliveredBasisByLine(db, order.id) : null;

@@ -36,6 +36,7 @@ import {
 import { planUpdateFromOrder, type UpdateFromOrderPlan } from "./update-from-order.plan";
 import { attributeSiblings, setInvoicedQty } from "./invoiced-qty-derive";
 import type { BillOpts } from "../orders/line-discounts";
+import { billedExempt } from "../orders/order-totals";
 import { choiceMissing, notAllowed, refusalBody, staleUpdate } from "./update-from-order-refusal";
 
 /**
@@ -377,11 +378,7 @@ export class UpdateFromOrderService {
         pairedTo.set(l.invoiceItemId, l.orderItemId);
       }
     }
-    const customer = await tx.customer.findFirst({
-      where: { id: order.customerId },
-      select: { isTaxExempt: true },
-    });
-    const exempt = !!customer?.isTaxExempt;
+    const exempt = await billedExempt(tx, order);
     applyOrderDerivedTaxRate(create, order, exempt, discountModeOf(order));
     await deps.msrp(tx, order.customerId, create);
     const kept = invoice.items.filter((it: any) => !del.includes(it.id));

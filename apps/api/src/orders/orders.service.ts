@@ -18,7 +18,7 @@ import { randomUUID } from "crypto";
 import { LeaderCron } from "../common/cron-lock";
 import { InlineReturnsService } from "../returns/inline-returns.service";
 import * as inlineReturn from "./order-inline-return";
-import { customerIsTaxExempt, editedOrderTotals, orderTotalsOf } from "./order-totals";
+import { customerIsTaxExempt, editedOrderTotals, editTax, orderTotalsOf } from "./order-totals";
 import { stampDiscountMode } from "../common/discount-tax-mode"; // discount-source: exempt (the ORDER's own createdAt; loaders use include)
 import { prepareInlineReturn, replayAfterCheck } from "./order-inline-return";
 import { reserveInlineReturnNumber as reserveReturnNo } from "./order-inline-return";
@@ -2156,7 +2156,7 @@ export class OrdersService implements OnApplicationBootstrap {
     // forTenant().orderItem), so issuing them while the interactive tx holds its
     // own connection risks connection-pool starvation under concurrent edits.
     // Mirrors create(), which loads these before opening its transaction.
-    const taxRate = await this.getTaxRate();
+    const rateNow = await this.getTaxRate();
     const buyerPromos =
       user?.role === UserRole.CUSTOMER || user?.role === UserRole.DRIVER
         ? await this.loadActivePromotions(user.role)
@@ -3277,11 +3277,11 @@ export class OrdersService implements OnApplicationBootstrap {
         const priced = { ...order, ...stored, ...figures }; // W-3150: with the discount and shipping this edit leaves
         const activeItems = await ld.refit(tx, orderId, priced, heldItems, stored);
         const subtotal = roundMoney(activeItems.reduce((s, li) => s + Number(li.subtotal), 0));
-        // RF-4: re-derive + persist each regulated line's category tax from the
-        // edited set and fold Σ into the total (kept out of the `tax` column, which
-        // stays regular tax only). `total` is reused by the credit guard + revision.
-        const isTaxExempt = await customerIsTaxExempt(tx, order.customerId);
-        await this.recomputeLineCategoryTaxes(tx, activeItems, isTaxExempt);
+        // RF-4: each regulated line's category tax is folded into the total, never into the `tax` column (regular tax
+        // only). `total` is reused by the credit guard + revision.
+        const how = { rules: revertRules, rateNow, recreated: lineIdentity === "recreated" };
+        const { taxRate, isTaxExempt, levies } = await editTax(tx, order, stored, how);
+        if (levies) await this.recomputeLineCategoryTaxes(tx, activeItems, levies.exempt);
         // Staff may change the fee (editedFigures); everyone else keeps the STORED one, so an ordinary item edit
         // never zeroes shipping (the fee-wipe regression).
         const shippingFee = roundMoney(Number(priced.shippingFee ?? 0));

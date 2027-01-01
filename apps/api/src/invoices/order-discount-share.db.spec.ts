@@ -1636,7 +1636,7 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
 
     it.each([
       [true, { qty: 9 }, 56.96, null], // W-2846: a line the person kept short stays short, so nothing moves
-      [true, { id: 1, qty: 5, unitPrice: 3 }, 62.1, 62.11],
+      [true, { id: 1, qty: 5, unitPrice: 3 }, 62.1, null], // W-3928: a note leaves the tax as it is, to the cent
       [false, { id: 1, qty: 5, unitPrice: 3 }, 62.1, 57.77], // the price follows, not the pieces
     ])(
       "switch on %s, %j kept: the save that moves the draft says so, the edit of a draft in step does not",
