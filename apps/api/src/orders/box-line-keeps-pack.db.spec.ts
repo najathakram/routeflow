@@ -1097,13 +1097,21 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
     });
   });
 
-  // Both come from the true total and refuse the same on any order whose pack never moved.
-  describe("two saves are refused on the true total, the same as with an unmoved pack", () => {
+  // Both come from the true total and answer the same on any order whose pack never moved.
+  describe("the true total decides, as with an unmoved pack: a discount above the goods counts up to them (W-3453), a sale over the credit limit is refused", () => {
     it.each([24, null, 12])("pack today %s", async (pack) => {
       const x = await w.sell([{ ...BOX, qty: 72, boxes: 3 }], { discountAmount: 50, total: 130 });
       await w.repack(x, pack);
-      await expect(w.page(x, [12])).rejects.toMatchObject({ status: 400 }); // 30.00 less 50.00
+      const sums = async () => {
+        const o = await w.prisma.order.findUniqueOrThrow({ where: { id: x.id } });
+        return [Number(o.subtotal), Number(o.discountAmount), Number(o.total)];
+      };
+      await w.page(x, [12]); // 30.00 of goods, 50.00 off: 30.00 of it counts
+      expect(await w.read(x)).toEqual(["0+12/24 @60 STANDARD =30"]);
+      expect(await sums()).toEqual([30, 50, 0]);
+      await w.page(x, [72]); // back: all 50.00 counts again
       expect(await w.read(x)).toEqual(["3+0/24 @60 STANDARD =180"]);
+      expect(await sums()).toEqual([180, 50, 130]);
 
       const y = await w.sell();
       await w.repack(y, pack);

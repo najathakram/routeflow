@@ -38,7 +38,11 @@ export function typedFiguresOf(
   // A figure nobody typed follows the invoices only when they have one; it never takes away the order's own. That is the
   // discount (a draft keeps its own to itself): the order page sets the shipping, and its invoice may still be behind.
   // W-3453: invoices with nothing left to take off gave way to the goods; the order keeps its own, to come back with them.
-  const spent = discount === undefined && live.every((i) => money(i.discount) >= money(i.subtotal));
+  // Only where it has more than they give: an older order with less would count its goods again.
+  const spent =
+    discount === undefined &&
+    money(was.discountAmount) > all("discount") &&
+    live.every((i) => money(i.discount) >= money(i.subtotal));
   const order = {
     discountAmount: spent ? undefined : all("discount") || discount,
     shippingFee: shippingFee === undefined ? undefined : all("shippingFee"),

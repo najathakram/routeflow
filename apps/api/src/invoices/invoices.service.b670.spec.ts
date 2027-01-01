@@ -376,8 +376,8 @@ describe("InvoicesService — update() line preservation", () => {
           "ord-1",
           expect.anything(),
           undefined,
-          { typed: false },
-        ]); // W-3424: in the save's own tx; W-3647: no discount typed
+          { typed: false, off: false },
+        ]); // W-3424: in the save's own tx; W-3647, W-3453: no discount typed, on a line or on the invoice
       });
 
       it("an order-linked qty edit runs the FULL coverage recompute exactly once (SA-233: no changed-set)", async () => {
@@ -395,8 +395,8 @@ describe("InvoicesService — update() line preservation", () => {
           "ord-1",
           expect.anything(),
           undefined,
-          { typed: false },
-        ]); // W-3424: in the save's own tx; W-3647: no discount typed
+          { typed: false, off: false },
+        ]); // W-3424: in the save's own tx; W-3647, W-3453: no discount typed, on a line or on the invoice
       });
 
       it("1b: a discount/shipping-only save on an order-linked invoice still runs the full coverage recompute (short-delivered lines shrink, refused lines cancel); identical rows are skipped inside it", async () => {

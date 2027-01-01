@@ -421,18 +421,23 @@ export async function finalizeOrderRecompute(params: {
   const tax = roundMoney(own.regularTax + cents);
   const total = roundMoney(own.total + cents);
   // SA-235: the Order row is written only when a column it would write differs (an identical save moves no updatedAt).
-  const off = params.offTyped ? { discountAmount: discountSum } : {};
   const orderWrites: Array<[string, unknown]> = [
     ["subtotal", subtotal],
     ["tax", tax],
     ["total", total],
     ["shippingFee", shippingFeeSum],
-    ...Object.entries(off),
   ];
+  if (params.offTyped) orderWrites.push(["discountAmount", discountSum]);
   if (!holdsValues(order, orderWrites)) {
     await db.order.update({
       where: { id: orderId },
-      data: { subtotal, tax, total, shippingFee: shippingFeeSum, ...off },
+      data: {
+        subtotal,
+        tax,
+        total,
+        shippingFee: shippingFeeSum,
+        discountAmount: params.offTyped ? discountSum : undefined,
+      },
     });
   }
   return { orderId, subtotal, tax, total, shippingFee: shippingFeeSum };

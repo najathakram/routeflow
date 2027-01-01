@@ -69,6 +69,10 @@ export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }
     why: "reads back only the marked rows it just wrote, for its own reconcile gate and the one-batch check",
   },
   "import/import.service.ts": { v: "N/A", why: "import sync reads one invoice by number or id" },
+  "invoices/correction/sale-invoice-links.ts": {
+    v: "N/A",
+    why: "order-bound: the live invoices of one sale, their goods and discount (W-3453); a marked invoice has no order",
+  },
   "invoices/credit-exposure.ts": {
     v: "X",
     why: "D6: opening-balance invoices are outside the credit limit by default (tenant key to count them is LATER); a paid-back charge (W-3415) counts, so it spreads the _ONLY form",

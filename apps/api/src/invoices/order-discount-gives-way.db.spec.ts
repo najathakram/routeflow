@@ -155,6 +155,43 @@ describeDb("an order's discount gives way to its goods (W-3453)", () => {
     T,
   );
 
+  it.each([
+    ["undelivered with a draft", "UNDELIVERED", 0],
+    ["undelivered with a draft", "UNDELIVERED", 10],
+    ["sent", "SENT", 0],
+    ["sent", "SENT", 10],
+  ] as const)(
+    "%s (%s): an older invoice has its whole 550.00 off and its order only %d.00; only shipping 5.00 typed: 5.00 on both",
+    async (_name, state, off) => {
+      const w = await all.world(state, {
+        lines: [
+          { qty: 10, price: 50, less: 0 },
+          { qty: 5, price: 10, less: 0 },
+        ],
+        taxRate: "8.25",
+        off,
+      });
+      const data = { discount: 550, taxAmount: 0, total: 0 };
+      await w.p.invoice.update({ where: { id: (await w.inv()).id }, data });
+      await w.save({}, { shippingFee: 5 });
+      await holds(w, ["5 less 550", "5 less 550"]);
+    },
+    T,
+  );
+
+  it(
+    "50.00 off on 30.00 of goods, only shipping 5.00 typed on the invoice: the order keeps its 50.00, all of it back with the goods",
+    async () => {
+      const w = await at("SENT", { off: 50 });
+      await toPrice(w, 3);
+      await w.save({}, { shippingFee: 5 });
+      await holds(w, ["5 less 50", "5 less 30"]);
+      await toPrice(w, 15);
+      await holds(w, ["113 less 50", "113 less 50"]);
+    },
+    T,
+  );
+
   it(
     "only shipping 5.00 on a save without the lines: the order keeps its 100.00 beside an invoice that shows 80.00",
     async () => {
