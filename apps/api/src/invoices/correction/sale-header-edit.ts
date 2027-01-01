@@ -165,29 +165,41 @@ export async function saveSaleHeader(
     if (!invoice) throw new NotFoundException("Invoice not found");
     assertModeUnderLock(invoice, "ISSUED", opts.expectedUpdatedAt);
     assertInvoiceCurrent(invoice, opts.expectedUpdatedAt);
-    const storedRows = await tx.invoiceItem.findMany({ where: { invoiceId: id } });
-    const written = await tx.invoice.update({
-      where: { id },
-      data: { ...header.data, pdfUrl: null },
-      include: { items: true },
-    });
-    const after = await afterIssuedEditInTx(
-      {},
-      tx,
-      { invoice, storedRows, payments: invoice.payments, isTaxExempt: false },
-      written,
-      {
-        mode: "ISSUED",
-        actor: header.actor,
-        tenantId,
-        mayEdit: true, // the translator refused anyone else before the lock
-        dto,
-        due: { dueDate: header.terms?.dueDate ?? null, depositDueDate: null },
-      },
-    );
-    await auditTermsChanged(tx, tenantId, invoice, header.terms, header.actor, after.status);
+    await saveSaleHeaderInTx(tx, invoice, dto, header, tenantId);
     // W-3148: with no order date of its own, the invoice date is the day of the sale that commission is counted by.
     if (header.data.issueDate) await opts.commission?.syncInvoiceCommissionSafe(id, tx);
     if (opts.dryRun) throw new SaleEditDryRun(await storedFigures(tx, id));
   });
+}
+
+/** The write itself, on an invoice row the caller locked and judged: this file's save and an order's moved day (W-3627). */
+export async function saveSaleHeaderInTx(
+  tx: any,
+  invoice: any,
+  dto: UpdateInvoiceDto,
+  header: SaleHeader,
+  tenantId: string | null,
+): Promise<any> {
+  const storedRows = await tx.invoiceItem.findMany({ where: { invoiceId: invoice.id } });
+  const written = await tx.invoice.update({
+    where: { id: invoice.id },
+    data: { ...header.data, pdfUrl: null },
+    include: { items: true },
+  });
+  const after = await afterIssuedEditInTx(
+    {},
+    tx,
+    { invoice, storedRows, payments: invoice.payments, isTaxExempt: false },
+    written,
+    {
+      mode: invoice.status === "DRAFT" ? "DRAFT" : "ISSUED", // a draft takes the columns alone (W-3627)
+      actor: header.actor,
+      tenantId,
+      mayEdit: true, // the translator refused anyone else before the lock
+      dto,
+      due: { dueDate: header.terms?.dueDate ?? null, depositDueDate: null },
+    },
+  );
+  await auditTermsChanged(tx, tenantId, invoice, header.terms, header.actor, after.status);
+  return after;
 }

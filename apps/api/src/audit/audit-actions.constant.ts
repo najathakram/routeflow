@@ -23,6 +23,8 @@ export const AUDIT_ACTIONS = {
   ORDER_DELIVERY_REOPENED: "order.delivery-reopened",
   /** W-1188: an order whose business date differs from the day it was entered; meta {orderNumber, orderDay, enteredDay, direction, days, surface, registerKey}. One row per dated order, in create()'s own transaction. */
   ORDER_DATED: "order.dated",
+  /** W-3627: a saved order's order day or delivery day changed; meta {orderDate?: {from, to}, requestedDeliveryDate?: {from, to}}. One row per save, in its own transaction. */
+  ORDER_DATES_CHANGED: "order.dates_changed",
   /** IF-1S.7 7b: an order that begins as an invoice-first DRAFT (the draft wrapper's createSale); no meta. One row per draft, in create()'s own transaction; the finalize door reads it as the order's origin. */
   ORDER_INVOICE_FIRST_DRAFT: "order.invoice-first-draft",
   /** Row 430 (SA-958): a tracked (regulated) category created; meta {before: null, after: {name, taxType, rate, unitBasis, priceIncludesTax, invoiceTreatment, requiresLicense, active}, via?}. */
