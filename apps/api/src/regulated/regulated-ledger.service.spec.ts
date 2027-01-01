@@ -3405,6 +3405,49 @@ describe("RegulatedLedgerService", () => {
       expect(prisma.regulatedSalesLedger.findMany).toHaveBeenCalledTimes(1);
     });
 
+    // W-3907: cases of 400 sold before the rows held pieces; 1 piece is held as 0.003 of a case
+    describe("after a return is undone", () => {
+      const old = (id: string, qty: number, over: Record<string, unknown> = {}) =>
+        sale({ id, qty, unitBasisQty: qty, netSales: 0, categoryTax: 0, ...over });
+      const back = (id: string, qty: number, returnId: string, correctsEntryId?: string) =>
+        old(id, qty, { entryType: "REVERSAL", returnId, correctsEntryId: correctsEntryId ?? null });
+      const undone = async (held: unknown[], qty: number, netSales: number) => {
+        prisma.regulatedSalesLedger.findMany.mockResolvedValue(held);
+        prisma.regulatedSalesLedger.createMany.mockClear();
+        await service.correctSaleForPriceChange({
+          invoiceId: "inv-1",
+          lines: [line({ qty, netSales, categoryTax: 0, boxes: null, unitsPerBox: 400 })],
+          db: prisma,
+          besideMemos: true,
+        });
+        return rows()[0].netSales;
+      };
+
+      it("two rows of one return with the same quantity each give back what they took", async () => {
+        const held = [
+          old("sale-1", 0.009),
+          back("r1", -0.003, "ret-1"),
+          back("r2", -0.003, "ret-2"),
+          back("r3", -0.003, "ret-2"),
+          back("u2", 0.003, "ret-2", "r2"),
+          back("u3", 0.003, "ret-2", "r3"),
+        ].map((r, n) => ({ ...r, createdAt: new Date(Date.UTC(2026, 7, 15, n)) }));
+        expect(await undone(held, 0.009, 900)).toBe(650); // all but the 1 piece of ret-1
+      });
+
+      it("rows of the same instant count the same in any order the database gives them", async () => {
+        const undo = { createdAt: new Date("2026-08-16T00:00:00Z") };
+        const [sold, r1, r2, u1] = [
+          old("a-sale", 0.007),
+          back("b-r1", -0.003, "ret-1"),
+          back("c-r2", -0.004, "ret-2"),
+          { ...back("d-u1", 0.003, "ret-1", "b-r1"), ...undo },
+        ];
+        expect(await undone([sold, r1, r2, u1], 0.007, 700)).toBe(250);
+        expect(await undone([sold, r2, r1, u1], 0.007, 700)).toBe(250);
+      });
+    });
+
     it("no lines: no query, no rows", async () => {
       prisma.regulatedSalesLedger.findMany.mockClear();
       expect(

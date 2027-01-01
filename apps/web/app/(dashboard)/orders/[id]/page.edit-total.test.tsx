@@ -446,6 +446,7 @@ it("a return typed alone asks too, for no lines; thrown away, the stored total i
   fireEvent.change(pieces, { target: { value: "3" } });
   await asked(1);
   expect(questions()[0][1]).toMatchObject({ items: [], replaceAll: false, ackSentRevert: true });
+  expect(questions()[0][1].previewReturn).toBe(true); // W-3803: a price beside it counts as in the save
   await reply(0, answer(10, 100, 9));
   expect(shown()).toEqual(all("$109.00", "$104.00", "$100.00"));
   fireEvent.click(returns);

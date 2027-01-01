@@ -88,7 +88,8 @@ import {
   unguardedPackChanges,
   type PackPrecondition,
 } from "./pack-precondition";
-import { isPackIntroduction } from "./pack-intro";
+import { isPackIntroduction, type PackReading } from "./pack-intro";
+import { applyPiecePrices, priceReadingOf } from "./price-reading";
 import { applyPackIntroduction } from "./pack-intro-apply";
 import { isMsrpBelowWholesale, wholesalePerPiece } from "../common/msrp";
 import { TOBACCO_CATEGORY_NAME, isTobaccoCategoryName } from "../common/tobacco-category";
@@ -1343,7 +1344,7 @@ export class ProductsService {
       await this.assertReorderAllowed();
     }
     const mayPinCost =
-      dto.costAnswer !== undefined &&
+      (dto.costAnswer !== undefined || dto.priceAnswer === "piece") &&
       !!options.viewer &&
       maySeeCost({
         role: options.viewer.role,
@@ -1521,6 +1522,7 @@ export class ProductsService {
     for (const k of EXPECTED_PACK_FIELDS) delete data[k];
     delete data.packReading; // SA-946: the answer to the pack-reading question, never a column.
     delete data.costAnswer; // W-2159: the cost half of that answer, never a column either.
+    delete data.priceAnswer; // W-3898: nor the price half.
     // Force the (possibly auto-cleared) subcategory into the write when the section
     // was cleared but the client didn't also clear the subcategory.
     if (effectiveCategoryId == null && existing.trackedSubcategoryId != null) {
@@ -1609,13 +1611,15 @@ export class ProductsService {
     const tenantId = this.prisma.getTenantId();
     if (!tenantId) throw new BadRequestException("No tenant context");
     // #2717 M2 (SA-574 Q2): only a price write consults the mode.
-    const familyMode = hasPriceColumns(dto)
-      ? await readFamilyPriceMode(this.featureConfig, tenantId)
-      : "off";
+    const familyMode =
+      hasPriceColumns(dto) || dto.priceAnswer === "piece"
+        ? await readFamilyPriceMode(this.featureConfig, tenantId)
+        : "off";
     // Set when an old client's pack echo was stripped from the write; a PATCH left with nothing else to write
     // then writes no row at all (no UPDATE, no event) and answers with the stored row.
     let packEchoStripped = false;
     let packBefore: number | null | undefined;
+    let priceReading: PackReading | undefined;
     let wroteRow = true;
     let propagatedRows = 0;
     let movedVariants: number | null = null;
@@ -1911,10 +1915,14 @@ export class ProductsService {
         wroteRow = false;
         return tx.product.findUnique({ where: { id } });
       }
+      const size = { from: packBefore, to: data.unitsPerBox };
+      const answer = mayPinCost ? dto.priceAnswer : undefined;
+      priceReading = await priceReadingOf(tx, existing, size, answer, familyMode === "on");
       // SA-946: judged on the pack read under its lock, and only when the pack is still in this write.
       const firstPack = isPackIntroduction(packBefore, data.unitsPerBox);
+      let readAt: Date | undefined;
       if (firstPack) {
-        await applyPackIntroduction(tx, {
+        readAt = await applyPackIntroduction(tx, {
           tenantId: tenantId as string,
           productId: id,
           from: packBefore,
@@ -1926,6 +1934,11 @@ export class ProductsService {
           actorId: options?.actorId,
           impersonatedBy: options?.impersonatedBy,
         });
+      }
+      if (priceReading === "piece") {
+        const actor = priceActor(options?.actorId, options?.impersonatedBy);
+        const product = { tenantId: tenantId as string, productId: id, readAt };
+        await applyPiecePrices(tx, product, size, data, actor);
       }
       // W-1504 R9: a cost write takes this row's lock first (the UPDATE right after would take it anyway), so the cost it
       // replaces is read under the lock.
@@ -2147,6 +2160,7 @@ export class ProductsService {
       ...(keptShortName ? { keptShortName } : {}),
       ...(movedVariants == null ? {} : { movedVariants }),
       ...(familyRename ? { familyRename } : {}),
+      ...(priceReading ? { priceReading } : {}),
     };
   }
 

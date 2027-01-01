@@ -79,16 +79,8 @@
     "count": 1,
     "why": "B980 (W-2593, lead ruling): the server's own sentence for three coded line refusals of a pending draft (isServerWordedEditRefusal); it names the line"
   },
-  "app/(dashboard)/invoices/[id]/edit/page.tsx": {
-    "count": 1,
-    "why": "B986-6 invoices + bills + finance: per-surface raw message read, pending"
-  },
   "app/(dashboard)/invoices/[id]/AdjustPricesPanel.tsx": {
     "count": 1,
-    "why": "B986-6 invoices + bills + finance: per-surface raw message read, pending"
-  },
-  "app/(dashboard)/invoices/[id]/page.tsx": {
-    "count": 8,
     "why": "B986-6 invoices + bills + finance: per-surface raw message read, pending"
   },
   "app/(dashboard)/invoices/page.tsx": {
@@ -181,7 +173,7 @@
     "why": "B986-3 settings + auth: per-surface raw message read, pending"
   },
   "app/(dashboard)/settings/import/page.tsx": {
-    "count": 8,
+    "count": 7,
     "why": "B986-3 settings + auth: per-surface raw message read, pending"
   },
   "app/(dashboard)/settings/migration/page.tsx": {

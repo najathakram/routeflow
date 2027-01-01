@@ -12,11 +12,22 @@ import {
   useRecordCommissionPayout,
   type CommissionStatementDetail,
 } from "@/lib/api/sales-agents";
-import { changedTry, forgetKey, keyIsOld, pressAgainCopy, type SavedTry } from "@/lib/create-key";
-import { outcomeUnknown } from "@/lib/credit-note-error-copy";
-import { ownedErrorToast } from "@/lib/read-only-refusal";
+import {
+  anotherOne,
+  changedTry,
+  forgetKey,
+  keyIsOld,
+  readSoon,
+  useNoticeWait,
+  type SavedTry,
+} from "@/lib/create-key";
 import { fmt } from "@/lib/formatting";
 import { tenantTodayIso, useResyncOnZone, useTenantTimeZone } from "@/lib/tenant-timezone";
+
+const oldPayout = (now: CommissionStatementDetail): SavedTry => {
+  const paid = `${fmt(Number(now.paidAmount))} of ${fmt(Number(now.totalAmount))} is paid`;
+  return { text: `An earlier payout wasn't confirmed. ${paid} on this statement.` };
+};
 
 /**
  * PR-D WP6 — record a payout against an APPROVED statement. Amount defaults to
@@ -45,29 +56,33 @@ export function RecordPayoutModal({
   const [paidAt, setPaidAt] = React.useState(() => tenantTodayIso(zone));
   useResyncOnZone(zone, tenantTodayIso, paidAt, setPaidAt);
   const [firstTry, setFirstTry] = React.useState<SavedTry | null>(null);
+  const { waiting, waitFor, pressed, unread } = useNoticeWait(open);
 
   // W-3715: a payout whose answer was lost over a day ago: its key no longer holds, so read what is paid and show it.
   const qc = useQueryClient();
   const readStatement = React.useCallback(
     (): Promise<CommissionStatementDetail> =>
-      apiClient.get(`/commission-statements/${statement.id}`).then((r) => r.data),
-    [statement.id],
+      readSoon(apiClient.get(`/commission-statements/${statement.id}`)).then(({ data }) => {
+        qc.setQueryData(["commission-statements", statement.id], data); // the page shows what was just read
+        return data;
+      }),
+    [statement.id, qc],
   );
+  const check = React.useCallback(async (): Promise<SavedTry | null> => {
+    if (!keyIsOld(payoutKey(statement.id))) return null;
+    const now = await readStatement().catch(() => null); // not read: the next check tries again
+    if (!now) return null;
+    forgetKey(payoutKey(statement.id));
+    const notice = oldPayout(now);
+    setFirstTry(notice);
+    return notice;
+  }, [statement.id, readStatement]);
   React.useEffect(() => {
     if (!open) return;
-    const check = async () => {
-      if (!keyIsOld(payoutKey(statement.id))) return;
-      const now = await readStatement().catch(() => null); // not read: the next check tries again
-      if (!now) return;
-      forgetKey(payoutKey(statement.id));
-      qc.setQueryData(["commission-statements", statement.id], now);
-      const paid = `${fmt(Number(now.paidAmount))} of ${fmt(Number(now.totalAmount))} is paid`;
-      setFirstTry({ text: `An earlier payout wasn't confirmed. ${paid} on this statement.` });
-    };
     void check();
     const timer = setInterval(check, 60_000);
     return () => clearInterval(timer);
-  }, [open, statement.id, readStatement, qc]);
+  }, [open, check]);
 
   React.useEffect(() => {
     if (open) {
@@ -76,7 +91,11 @@ export function RecordPayoutModal({
       setReference("");
       setNotes("");
       setPaidAt(tenantTodayIso(zone));
-      setFirstTry(null);
+      // W-3715: a notice closed before it could be read is shown once more. What is paid may have changed since, and the
+      // form is filled in anew: without `read` the notice doesn't offer to save the earlier change.
+      const was = unread.current;
+      unread.current = null;
+      setFirstTry(was && (was.link ? { ...was, read: false } : oldPayout(statement)));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -86,8 +105,9 @@ export function RecordPayoutModal({
     onClose();
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     if (amount == null || amount <= 0) return;
+    if (keyIsOld(payoutKey(statement.id)) && (await waitFor(check()))) return; // open for over a day
     setFirstTry(null);
     recordPayout.mutate(
       {
@@ -110,22 +130,18 @@ export function RecordPayoutModal({
           onClose();
         },
         onError: async (err) => {
-          if (outcomeUnknown(err)) {
-            const description = pressAgainCopy("Record payout");
-            ownedErrorToast(toast, err, () => ({
-              title: "Payout not confirmed",
-              description,
-              variant: "error",
-            }));
-            return;
-          }
           setFirstTry(
-            await changedTry(
-              err,
-              amount,
-              () => ({ href: `/finance/commissions/${statement.id}`, text: "Open the statement" }),
-              async (id) =>
-                Number((await readStatement()).payouts.find((p) => p.id === id)?.amount),
+            await waitFor(
+              changedTry(
+                err,
+                amount,
+                () => ({
+                  href: `/finance/commissions/${statement.id}`,
+                  text: "Open the statement",
+                }),
+                async (id) =>
+                  Number((await readStatement()).payouts.find((p) => p.id === id)?.amount),
+              ),
             ),
           );
         },
@@ -135,6 +151,9 @@ export function RecordPayoutModal({
       },
     );
   };
+
+  // True only once the button is active again, and for an amount that is still left to pay.
+  const more = !waiting && firstTry?.read && !!amount && amount <= remaining + 0.004;
 
   return (
     <Modal
@@ -148,8 +167,11 @@ export function RecordPayoutModal({
             Cancel
           </Button>
           <Button
-            onClick={handleSubmit}
-            loading={recordPayout.isPending}
+            onClick={(e) => {
+              pressed.current = e.currentTarget;
+              void handleSubmit();
+            }}
+            loading={recordPayout.isPending || waiting}
             disabled={amount == null || amount <= 0}
           >
             Record payout
@@ -158,7 +180,11 @@ export function RecordPayoutModal({
       }
     >
       <div className="space-y-4">
-        {firstTry && <SavedTryNotice saved={firstTry} />}
+        {firstTry && (
+          <SavedTryNotice
+            saved={{ ...firstTry, text: firstTry.text + (more ? anotherOne("Record payout") : "") }}
+          />
+        )}
         <div className="flex flex-col gap-1">
           <label className="text-sm font-medium text-navy" htmlFor="payout-amount">
             Amount

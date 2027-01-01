@@ -8,7 +8,7 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import type { JwtPayload } from "../auth/jwt-payload.interface"; // discount-source: exempt (creates a NEW document (own createdAt via stampDiscountMode))
-import { OrderStatus, UserRole } from "@prisma/client";
+import { OrderStatus, Prisma, UserRole, type Product } from "@prisma/client";
 import * as Sentry from "@sentry/node";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { LOCK_UNAVAILABLE_BODY } from "../common/lock-conflict.filter";
@@ -20,6 +20,7 @@ import { customerPricing, stickyFor } from "../orders/units-prices-v2";
 import { resolveFulfilPath } from "../orders/fulfil-path-resolver";
 import { syncOrderLineCompositions } from "../orders/order-composition";
 import { orderTotalsOf } from "../orders/order-totals";
+import { nextOrderNumberFor } from "../orders/order-number";
 import { standingOrderLine } from "../orders/order-status-lines";
 import { stripHtml } from "../common/transforms/strip-html.transform";
 import { stampDiscountMode } from "../common/discount-tax-mode";
@@ -53,6 +54,7 @@ import { taxRateFractionFrom } from "../common/tax-rate";
 import { decrementStockForSale } from "../orders/order-stock";
 import { resolveOversellAllowed } from "../orders/oversell-policy";
 import { PolicyOversellReader } from "../orders/policy-oversell-reader";
+import { linesAsStored, lockProductsForList } from "../products/price-reading";
 import { assertSellableLines } from "../products/sellable-lines";
 import { RegulatedVisibilityService } from "../buyer/regulated-visibility.service";
 import { assertBuyerMayListProducts } from "./buyer-template-products";
@@ -72,6 +74,7 @@ import { startOfCalendarDay } from "../common/calendar-date";
 import { IdempotencyService } from "../common/idempotency.service";
 import { countSuppressedByRemoval } from "../common/suppressed-by-removal";
 import { TENANT_ZONE_SELECT, tenantTimeZone, zoneFromConfig } from "../common/tenant-time-zone";
+import { uniqueViolationOn } from "../common/prisma-unique";
 import { retryStockTx } from "../common/tx-retry";
 import { STOCK_TX_OPTIONS } from "../common/product-locks";
 import {
@@ -487,6 +490,7 @@ export class OrderTemplatesService {
       (r) => !items.some((i) => i.productId === r.productId && i.qty === r.qty),
     );
     return this.prisma.tenantTransaction(async (tx) => {
+      await lockProductsForList(tx, tenantId as string, productIds);
       await tx.orderTemplateItem.deleteMany({ where: { templateId: id } });
       // the lift and its audit row commit together (AuditService swallows errors: no silent lift)
       for (const r of lifted)
@@ -1005,6 +1009,19 @@ export class OrderTemplatesService {
     }
   }
 
+  /** One transaction with its order number, taken before it opens; a number in use after all: again with a fresh one, 3 tries. */
+  private async numberedTx<T>(run: (tx: any, orderNumber: string) => Promise<T>): Promise<T> {
+    for (let left = 2; ; left--) {
+      const orderNumber = await nextOrderNumberFor(this.prisma, this.prisma.getTenantId());
+      try {
+        return await this.prisma.tenantTransaction((tx) => run(tx, orderNumber), STOCK_TX_OPTIONS);
+      } catch (err) {
+        if (!left || !uniqueViolationOn(err, "Order_tenantId_orderNumber_key", { exact: true }))
+          throw err;
+      }
+    }
+  }
+
   private async createOrderFromTemplate(
     template: {
       id: string;
@@ -1151,10 +1168,38 @@ export class OrderTemplatesService {
     }
     if (!unattended) template = { ...template, items: live };
     const productIds = template.items.map((i) => i.productId);
-    const products = await this.prisma.forTenant().product.findMany({
-      where: { id: { in: productIds } },
-    });
+    // W-3898: one snapshot of the products, the lines again, and the customer's own prices: a box size answered during the run
+    // changes all three together.
+    const { products, stored, customerRecord, pc } = await this.prisma.tenantTransaction(
+      async (tx) => {
+        const products: Product[] = await tx.product.findMany({
+          where: { id: { in: productIds } },
+        });
+        const stored = await tx.orderTemplateItem.findMany({ where: { templateId: template.id } });
+        const customerRecord = await tx.customer.findUnique({
+          where: { id: customerId },
+          select: { pricingTier: true, isTaxExempt: true },
+        });
+        const customerPrices = await tx.customerPrice.findMany({
+          where: { customerId, productId: { in: productIds } },
+        });
+        // An MSRP-only CustomerPrice row has pricingTier null — `??` below falls through it.
+        // S19: tier maps + (flag.units_prices_v2 only) the customer's typed pack prices; flag off = master's values.
+        const svc = { prisma: this.prisma, entitlements: this.ordersService.entitlements };
+        const pc = await customerPricing(
+          svc,
+          customerId,
+          productIds,
+          customerRecord,
+          customerPrices,
+          tx,
+        );
+        return { products, stored, customerRecord, pc };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
     assertSellableLines(products); // WS8: a FAMILY line would become a SALE StockMovement
+    template = { ...template, items: linesAsStored(template.items, stored) };
     const productMap = new Map(products.map((p) => [p.id, p]));
 
     // B1025: a DEACTIVATED (archived) product is never ordered — the interactive create path refuses it
@@ -1255,25 +1300,8 @@ export class OrderTemplatesService {
     // BUY_N_GET_M free units), with the remembered above-list price (sticky upsell)
     // honoured — all through the ONE shared resolver. Previously every line billed raw
     // product.pricePerUnit.
-    const customerRecord = await this.prisma.forTenant().customer.findUnique({
-      where: { id: template.customerId },
-      select: { pricingTier: true, isTaxExempt: true },
-    });
     // RF-079 / RF-4: an exempt customer owes $0 of BOTH taxes on the standing order, as on its invoice.
     const isTaxExempt = customerRecord?.isTaxExempt === true;
-    const customerPrices = await this.prisma.forTenant().customerPrice.findMany({
-      where: { customerId: template.customerId, productId: { in: productIds } },
-    });
-    // An MSRP-only CustomerPrice row has pricingTier null — `??` below falls through it.
-    // S19: tier maps + (flag.units_prices_v2 only) the customer's typed pack prices; flag off = master's values.
-    const svc = { prisma: this.prisma, entitlements: this.ordersService.entitlements };
-    const pc = await customerPricing(
-      svc,
-      template.customerId,
-      productIds,
-      customerRecord,
-      customerPrices,
-    );
     const { defaultTier, cpMap: cpTier } = pc;
     const activePromos = await this.ordersService.loadActivePromotions(UserRole.CUSTOMER);
     const priceHistory = await this.ordersService.getCustomerPriceHistory(template.customerId);
@@ -1391,7 +1419,6 @@ export class OrderTemplatesService {
       total,
     });
 
-    const orderNumber = `ORD-${Date.now()}`;
     const skipNote =
       (skippedCount > 0
         ? ` (${skippedCount} regulated line(s) skipped — license not verified)`
@@ -1426,10 +1453,10 @@ export class OrderTemplatesService {
     // SA-767 r-note 3 (b): the generation tx (order write + locked decrement) inside retryStockTx: a lock
     // wait that gave up, a deadlock or an expired budget re-runs the WHOLE body (3 attempts, then the coded
     // 503; the 06:00 cron logs it per template like any other failure). Replay-safe: the order id is
-    // minted by the insert, the number/total are computed before the tx, the only state it sets outside
+    // minted by the insert, the total is computed before the tx, the only state it sets outside
     // (`replayed`, `ctx.replayed`) is reset below, and every notice / the merge run after the commit.
     const created = await retryStockTx("orderTemplates.generate", () =>
-      this.prisma.tenantTransaction(async (tx) => {
+      this.numberedTx(async (tx, orderNumber) => {
         replayed = false;
         if (ctx?.replayed) ctx.replayed = false;
         if (replaySince) {
@@ -1541,7 +1568,7 @@ export class OrderTemplatesService {
           },
         );
         return order;
-      }, STOCK_TX_OPTIONS),
+      }),
     );
 
     if (replayed) return created; // B1054: nothing was placed by THIS call: no notice, no merge

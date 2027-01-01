@@ -1,6 +1,7 @@
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { createAttemptKeyHolder, mintSaleKey } from "@routeflow/types/sale-attempt";
+import { useToast } from "@routeflow/ui/web";
 import { apiClient } from "./api-client";
 import { outcomeUnknown } from "./credit-note-error-copy";
 import { formatMoney } from "./format";
@@ -18,7 +19,8 @@ export type CreateKeys = ReturnType<typeof newCreateKeys>;
 const targetHolders = new Map<string, { keys: CreateKeys; at: number }>();
 export const targetKeys = (target: string, stored = false): CreateKeys => {
   const held = heldKeys(target, stored);
-  if (!held.keys.peek()) held.at = Date.now(); // no key is held, so the next one is made now
+  // no key is held, so the next one is made now, or another tab has made it
+  if (!held.keys.peek()) held.at = (stored && storedKey(STORE + target)?.at) || Date.now();
   return held.keys;
 };
 function heldKeys(target: string, stored: boolean) {
@@ -31,14 +33,15 @@ function heldKeys(target: string, stored: boolean) {
 
 /** W-3715: a holder that outlives a reload: its key is stored before it is sent, until the outcome is known. */
 const STORE = "rf-create-key:";
+function storedKey(name: string): { key: string; at: number } | null {
+  try {
+    return JSON.parse(localStorage.getItem(name) ?? "null");
+  } catch {
+    return null; // no storage: the key lives in memory, for the page
+  }
+}
 function storedKeys(name: string) {
-  const read = (): { key: string; at: number } | null => {
-    try {
-      return JSON.parse(localStorage.getItem(name) ?? "null");
-    } catch {
-      return null; // no storage: the key lives in memory, for the page
-    }
-  };
+  const read = () => storedKey(name);
   const kept = read();
   const keys = createAttemptKeyHolder(() => {
     const next = read() ?? { key: mintSaleKey(), at: Date.now() }; // another tab may hold one
@@ -51,10 +54,16 @@ function storedKeys(name: string) {
   });
   const settle: CreateKeys["settle"] = (key, outcome) => {
     keys.settle(key, outcome);
-    if (!keys.peek()) forgetStored(name);
+    if (!keys.peek() && read()?.key === key) forgetStored(name); // never another tab's
+  };
+  const keyFor: CreateKeys["keyFor"] = (body) => {
+    const was = read()?.key;
+    const key = keys.keyFor(body);
+    if (key === was) keys.settle(key, { ok: false, error: null }); // sent before, here or in another tab
+    return key;
   };
   if (kept) settle(keys.keyFor(""), { ok: false, error: null }); // a kept key's outcome is unknown
-  return { keys: { ...keys, settle }, at: kept?.at ?? 0 };
+  return { keys: { ...keys, keyFor, settle }, at: kept?.at ?? 0 };
 }
 function forgetStored(name: string) {
   try {
@@ -67,7 +76,8 @@ function forgetStored(name: string) {
 /** W-3715: the server forgets a key after a day, so an older stored one no longer stops a second save. */
 export function keyIsOld(target: string): boolean {
   const { keys, at } = heldKeys(target, true);
-  return !!keys.peek() && Date.now() - at > 24 * 60 * 60 * 1000;
+  const since = keys.peek() ? at : storedKey(STORE + target)?.at; // of the key the next press sends
+  return !!since && Date.now() - since > 24 * 60 * 60 * 1000;
 }
 export function forgetKey(target: string) {
   targetHolders.delete(target);
@@ -109,6 +119,8 @@ export function useScanCreateKeys() {
 /** What the key says about the first try. `link`: it is saved, see it there. No link: it has since been removed. */
 export interface SavedTry {
   text: string;
+  /** W-3715: what it saved was read, so the page knows what is left. */
+  read?: boolean;
   link?: { href: string; text: string };
 }
 
@@ -149,6 +161,89 @@ export const pressAgainCopy = (button: string) =>
 /** A repeat (`replayed`) found the paper there: under a title that says so. */
 export const FIRST_TRY_SAVED = "Your first try saved it. Nothing new was made now.";
 
+const FIRST_SAVED = "The first try was saved. Your changes aren't in it.";
+/** A notice whose window is gone. The title is true for each: the last press saved nothing. */
+const asToast = (description: string) =>
+  ({ title: "Nothing new was saved", description, variant: "error" }) as const;
+/** True while the page, and its window when it has one, is on the screen. */
+function useShown(open = true) {
+  const shown = useRef(open);
+  useEffect(() => {
+    shown.current = open;
+    return () => void (shown.current = false);
+  }, [open]);
+  return shown;
+}
+
+/**
+ * W-3715: for a create hook's own onError. That one also runs when the page that pressed has been left. `form`: its
+ * window says itself that a changed form wasn't saved, so without the page it is said here.
+ */
+export function useSayLost(title: string, button: string, form = false) {
+  const { toast } = useToast();
+  const shown = useShown();
+  return (err: unknown) => {
+    if (outcomeUnknown(err))
+      toast({ title, description: pressAgainCopy(button), variant: "error" });
+    else if (form && isSpentKey(err) && !shown.current) toast(asToast(FIRST_SAVED));
+  };
+}
+
+/** W-3715: a read the button waits for ends after 10 seconds; the api client has no limit of its own. */
+export const readSoon = <T>(read: Promise<T>): Promise<T> =>
+  Promise.race([read, new Promise<never>((_, tooLong) => setTimeout(tooLong, 10_000))]);
+
+/**
+ * W-3715: the answer is in, its notice is still being read. The button waits for the notice and 600 ms more, longer than
+ * a double press takes: the second press must not save the changed form before anyone could see the notice. Without a
+ * notice it doesn't wait. A disabled button loses the keyboard focus, so `pressed` gets it back, unless it has moved on.
+ * Window closed or page left before that time is over: the notice comes as a message, and `unread` keeps it.
+ */
+export function useNoticeWait(open: boolean) {
+  const { toast } = useToast();
+  const shown = useShown(open);
+  const fresh = useRef<SavedTry | null>(null);
+  const unread = useRef<SavedTry | null>(null);
+  const [waits, setWaits] = useState(0);
+  const pressed = useRef<HTMLElement | null>(null);
+  const waiting = waits > 0;
+  useEffect(() => {
+    if (!waiting) return;
+    return () => {
+      // still on the page or on the window around the button: nobody has moved it to a field
+      if (document.activeElement?.contains(pressed.current)) pressed.current?.focus();
+    };
+  }, [waiting]);
+  const tell = (notice: SavedTry) => {
+    toast(asToast(notice.text));
+    unread.current = notice;
+  };
+  useEffect(
+    () => () => {
+      if (fresh.current) tell(fresh.current);
+      fresh.current = null;
+    },
+    [open], // eslint-disable-line react-hooks/exhaustive-deps -- a close or leaving the page, not a redraw
+  );
+  const waitFor = async (read: Promise<SavedTry | null>) => {
+    const done = () => {
+      fresh.current = null;
+      setWaits((n) => n - 1);
+    };
+    setWaits((n) => n + 1);
+    const notice = await read;
+    if (shown.current) fresh.current = notice;
+    else if (notice) tell(notice);
+    if (notice) setTimeout(done, 600);
+    else done();
+    return notice;
+  };
+  return { waiting, waitFor, pressed, unread };
+}
+
+/** W-3715: added to the notice while a press really saves the changed form. */
+export const anotherOne = (button: string) => ` Press ${button} again to save it as another one.`;
+
 /**
  * W-3715: the form was changed while the first answer was lost. What was saved, what wasn't, and the saved paper.
  * `amountOf` reads that paper: the page can't know which of its tries landed. Without it no amount is named.
@@ -163,13 +258,13 @@ export async function changedTry(
   if (!isSpentKey(err)) return null;
   const { data } = (err as { response: { data: Record<string, string> } }).response;
   const id = data[Object.keys(data).find((k) => /^saved\w+Id$/.test(k)) ?? ""];
-  const was = await amountOf(id).catch(() => NaN);
+  const was = await readSoon(amountOf(id)).catch(() => NaN);
   const text = Number.isNaN(was)
-    ? "The first try was saved. Your changes aren't in it."
+    ? FIRST_SAVED
     : `The first try was saved: ${formatMoney(was)}. ${
         was === now ? "Your changes aren't" : `Your change to ${formatMoney(now)} isn't`
       } in it.`;
-  return { text, link: id ? link(id) : undefined };
+  return { text, link: id ? link(id) : undefined, read: !Number.isNaN(was) };
 }
 
 /** The same for a credit memo, which two forms can make. */

@@ -100,7 +100,7 @@ describe("an invoice's earlier versions (W-3738): each entry opens its own store
     expect(w).toHaveTextContent(`First version, before the change of ${when(1)}`);
     expect(w).toHaveTextContent("Total$100.00");
     expect(w).toHaveTextContent("Customer now: Acme Deli");
-    expect(w).toHaveTextContent("Addresses are not kept with earlier versions.");
+    expect(w).toHaveTextContent("The address was not kept with this version.");
   });
 
   it("a middle, figure-free save: its own after", () => {
@@ -141,6 +141,67 @@ describe("an invoice's earlier versions (W-3738): each entry opens its own store
     show();
     expect(screen.getAllByText("Only the totals were kept for this one.")).toHaveLength(2);
     expect(screen.getAllByRole("button", { name: /^Open / })).toHaveLength(1);
+  });
+});
+
+describe("the customer and addresses of that day (W-3914)", () => {
+  const OFFICE = { line1: "5 Office Ave", line2: null, city: "Austin", state: "TX", zip: "78702" };
+  const DOCK = { line1: "9 Dock Rd", line2: "Gate 2", city: "Waco", state: "TX", zip: "76701" };
+  const OLD = "The address was not kept with this version.";
+  const open = (billedTo: object, name = "first version") => {
+    mockRevisions = [entry(1, figures(100), figures(90), { billedTo })];
+    show();
+    return openVersion(name);
+  };
+
+  it.each(["first version", "revision 1"])("%s: its name and both addresses", (name) => {
+    const w = open({ name: "Acme Deli", billTo: OFFICE, shipTo: DOCK }, name);
+    const bill = within(w).getByText("Bill to: 5 Office Ave, Austin, TX 78702");
+    expect(bill.parentElement).toHaveClass("break-words"); // a long address wraps on a phone
+    expect(within(w).getByText("Ship to: 9 Dock Rd, Gate 2, Waco, TX 76701")).toBeVisible();
+    expect(within(w).getByText("Acme Deli")).toBeVisible();
+    expect(w).not.toHaveTextContent(/Customer now|No address/);
+    expect(w).not.toHaveTextContent(OLD);
+  });
+
+  it.each([
+    ["the same ship-to", { ...OFFICE }],
+    ["no ship-to", null],
+  ])("%s: one address", (_name, shipTo) => {
+    const w = open({ name: "Acme Deli", billTo: OFFICE, shipTo });
+    expect(w).toHaveTextContent("Bill to: 5 Office Ave, Austin, TX 78702");
+    expect(w).not.toHaveTextContent("Ship to");
+  });
+
+  it("two versions with two addresses: each window shows its own", () => {
+    const at = (billTo: object) => ({ billedTo: { name: "Acme Deli", billTo, shipTo: null } });
+    mockRevisions = [
+      entry(1, figures(100), figures(95), at(OFFICE)),
+      entry(2, figures(95), figures(90), at(DOCK)),
+    ];
+    show();
+    for (const [name, own, other] of [
+      ["first version", "5 Office Ave", "9 Dock Rd"],
+      ["revision 1", "5 Office Ave", "9 Dock Rd"],
+      ["revision 2", "9 Dock Rd", "5 Office Ave"],
+    ]) {
+      const w = openVersion(name);
+      expect(w).toHaveTextContent(`Bill to: ${own}`);
+      expect(w).not.toHaveTextContent(other);
+      fireEvent.click(within(w).getByRole("button", { name: /close/i }));
+    }
+  });
+
+  it("no address that day says so", () => {
+    const w = open({ name: "Acme Deli", billTo: null, shipTo: null });
+    expect(w).toHaveTextContent("No address on this invoice that day.");
+    expect(w).not.toHaveTextContent(OLD);
+  });
+
+  it("a customer renamed since: that day's name, and the name now", () => {
+    const w = open({ name: "Acme Corner", billTo: OFFICE, shipTo: null });
+    expect(within(w).getByText("Acme Corner")).toBeVisible();
+    expect(within(w).getByText("Customer now: Acme Deli")).toBeVisible();
   });
 });
 

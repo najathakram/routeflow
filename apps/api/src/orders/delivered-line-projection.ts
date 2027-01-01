@@ -82,6 +82,22 @@ export async function creditStands(db: any, orderId: string): Promise<boolean> {
   return false;
 }
 
+/** W-3803: the order lines (by id, or by product on an old row) whose invoice a credit memo or return holds: none may go down. */
+export async function linesUnderCredit(db: any, orderId: string): Promise<Set<string | null>> {
+  const invoices = await db.invoice.findMany({
+    where: { orderId, status: { not: "VOID" } },
+    select: { id: true, items: { select: { id: true, orderItemId: true, productId: true } } },
+  });
+  const under = new Set<string | null>();
+  for (const { id, items } of invoices) {
+    const ids = items.map((l: { id: string }) => l.id);
+    const c = await creditByLineOf(db, id, ids);
+    for (const l of items)
+      if (c.uncitedCredit || c.creditByLine?.[l.id]) under.add(l.orderItemId ?? l.productId);
+  }
+  return under;
+}
+
 /** The a2 re-check: do the WRITTEN rows still satisfy the pass the decider gave? */
 export const projectedPassHolds = (
   written: ReadonlyArray<{ qty?: unknown; invoicedQty?: unknown }>,

@@ -1,5 +1,4 @@
-import { NotFoundException } from "@nestjs/common"; // discount-source: exempt (writes no money; the stored discount is only compared with the one sent back)
-import { roundMoney } from "@routeflow/pricing";
+import { NotFoundException } from "@nestjs/common"; // discount-source: exempt (writes no money; reads the invoice for its details only)
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { addCalendarDays } from "../../common/calendar-date";
 import type { PrismaService } from "../../prisma/prisma.service";
@@ -36,10 +35,6 @@ function refusedDetails(inv: Record<string, any>, dto: UpdateInvoiceDto): string
   const ask = (key: string, name: string, same: (a: unknown, b: unknown) => boolean) => {
     if (d[key] !== undefined && !same(d[key], inv[key]) && !out.includes(name)) out.push(name);
   };
-  const sameMoney = (a: unknown, b: unknown) =>
-    a === null || roundMoney(num(a)) === roundMoney(num(b));
-  ask("discount", "discount", sameMoney);
-  ask("shippingFee", "shipping", sameMoney);
   if (inv.status === "DRAFT") ask("issueDate", "invoice date", (a, b) => day(a) === day(b));
   ask("depositPercent", "deposit", (a, b) => num(a) === num(b));
   ask("depositDueDate", "deposit", (a, b) => day(a) === day(b));
@@ -165,29 +160,41 @@ export async function saveSaleHeader(
     if (!invoice) throw new NotFoundException("Invoice not found");
     assertModeUnderLock(invoice, "ISSUED", opts.expectedUpdatedAt);
     assertInvoiceCurrent(invoice, opts.expectedUpdatedAt);
-    const storedRows = await tx.invoiceItem.findMany({ where: { invoiceId: id } });
-    const written = await tx.invoice.update({
-      where: { id },
-      data: { ...header.data, pdfUrl: null },
-      include: { items: true },
-    });
-    const after = await afterIssuedEditInTx(
-      {},
-      tx,
-      { invoice, storedRows, payments: invoice.payments, isTaxExempt: false },
-      written,
-      {
-        mode: "ISSUED",
-        actor: header.actor,
-        tenantId,
-        mayEdit: true, // the translator refused anyone else before the lock
-        dto,
-        due: { dueDate: header.terms?.dueDate ?? null, depositDueDate: null },
-      },
-    );
-    await auditTermsChanged(tx, tenantId, invoice, header.terms, header.actor, after.status);
+    await saveSaleHeaderInTx(tx, invoice, dto, header, tenantId);
     // W-3148: with no order date of its own, the invoice date is the day of the sale that commission is counted by.
     if (header.data.issueDate) await opts.commission?.syncInvoiceCommissionSafe(id, tx);
     if (opts.dryRun) throw new SaleEditDryRun(await storedFigures(tx, id));
   });
+}
+
+/** The write itself, on an invoice row the caller locked and judged: this file's save and an order's moved day (W-3627). */
+export async function saveSaleHeaderInTx(
+  tx: any,
+  invoice: any,
+  dto: UpdateInvoiceDto,
+  header: SaleHeader,
+  tenantId: string | null,
+): Promise<any> {
+  const storedRows = await tx.invoiceItem.findMany({ where: { invoiceId: invoice.id } });
+  const written = await tx.invoice.update({
+    where: { id: invoice.id },
+    data: { ...header.data, pdfUrl: null },
+    include: { items: true },
+  });
+  const after = await afterIssuedEditInTx(
+    {},
+    tx,
+    { invoice, storedRows, payments: invoice.payments, isTaxExempt: false },
+    written,
+    {
+      mode: invoice.status === "DRAFT" ? "DRAFT" : "ISSUED", // a draft takes the columns alone (W-3627)
+      actor: header.actor,
+      tenantId,
+      mayEdit: true, // both callers (the sale edit, the order's dates) refused anyone else before this write
+      dto,
+      due: { dueDate: header.terms?.dueDate ?? null, depositDueDate: null },
+    },
+  );
+  await auditTermsChanged(tx, tenantId, invoice, header.terms, header.actor, after.status);
+  return after;
 }

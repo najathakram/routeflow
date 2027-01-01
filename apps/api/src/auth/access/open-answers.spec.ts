@@ -122,6 +122,8 @@ const settings = {
   depositDefaultPercent: 20,
   showAccountBalance: true,
 };
+const sale = (unitLabel: string, unitPrice: number, salePack: number, date: string) =>
+  ({ date, unitPrice, unitLabel, unitsPerBox: salePack > 1 ? salePack : null, salePack, avgCostAtSale: 9, floor: 12 }); // prettier-ignore
 const ANSWERS: Record<string, unknown> = {
   "InvoicesController.findAll": { data: [invoice], meta: { total: 1, aColumnOfTomorrow: 9 } },
   "InvoicesController.findOne": invoice,
@@ -143,6 +145,13 @@ const ANSWERS: Record<string, unknown> = {
   "CustomersController.findOne": customer,
   "CustomersController.create": { customer, user: full("User"), tempPassword: "T-1" },
   "CustomersController.getCustomerPrices": [full("CustomerPrice", { product: full("Product") })],
+  "CustomerPriceHistoryController.getPriceSummary": {
+    p1: {
+      last3: [sale("Case", 24, 12, "2026-12-12"), sale("Case", 23, 12, "2026-12-02"), sale("Each", 2, 1, "2026-11-20")],
+      low: 22.5, high: 24, unitLabel: "Case", unitsPerBox: 12, averageCost: 9, marginPct: 62,
+    },
+    p2: { last3: [], low: null, high: null, unitLabel: null, unitsPerBox: null },
+  }, // prettier-ignore
   "SettingsController.getSettings": settings,
   "SettingsController.getInvoiceSettings": settings,
 };
@@ -174,6 +183,7 @@ const NEVER = [
   "depositPercent", "depositAmount", "depositOverdue", "defaultDepositPercent", "depositDefaultPercent",
   "creditedLineIds", "dispute", "followUpState", "revisionCount", "internalNotes", "staffNote", "creditNote",
   "creditNoteNumber", "bankCharges", "recordedById", "imageKey", "averageCost", "standardCost", "overrideReason",
+  "avgCostAtSale", "currentAvgCost", "floor", "marginPct",
   "restrictionOverrideReason", "collector", "tempPassword", "password", "username", "ownerName", "invoiceCcRecipients",
   "ccTo", "remittance", "showAccountBalance", "pdfUrl", "writeOffReason", "tenantId",
 ]; // prettier-ignore
@@ -278,6 +288,27 @@ describe("the open answers of a ready-made access, scanned at any depth", () => 
       expect(await as([a], key, ANSWERS[key])).toEqual([
         { id: "i1", sold: [{ name: "Acme Bolt", headline: "3 pcs" }] },
       ]);
+    },
+  );
+
+  it.each([INVOICES_ONLY, INVOICES_AND_PAYMENTS])(
+    "%s: W-3924, the last price of each unit, no older one, no low or high, no cost",
+    async (a) => {
+      const key = "CustomerPriceHistoryController.getPriceSummary";
+      const asks = { productIds: "p1", excludeInvoiceId: "i1", compare: "all" };
+      let asked: unknown;
+      const db = { user: { findFirst: async () => ({ deniedCapabilities: [a] }) } };
+      const out = await runAs(db, USER, key, { query: asks }, (_user, query) => {
+        asked = query;
+        return ANSWERS[key];
+      });
+      expect(asked).toEqual({ productIds: "p1", excludeInvoiceId: "i1" });
+      const last = (unitLabel: string, unitPrice: number, pack: number | null, date: string) =>
+        ({ date, unitPrice, unitLabel, unitsPerBox: pack, salePack: pack ?? 1 }); // prettier-ignore
+      expect(out).toEqual({
+        p1: { last3: [last("Case", 24, 12, "2026-12-12"), last("Each", 2, null, "2026-11-20")] },
+        p2: { last3: [] },
+      });
     },
   );
 

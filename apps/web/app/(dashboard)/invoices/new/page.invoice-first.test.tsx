@@ -432,6 +432,13 @@ describe("a coded refusal shows its own sentence", () => {
   it.each([
     ["fee form save", saveFee],
     ["sale", sell],
+  ])("W-3624: a 403 on the %s says the account can't, not to check the inputs", async (_w, run) => {
+    await run({ response: { status: 403, data: { message: "raw server text" } } });
+    await shows("Your account can't do this. Ask whoever manages your account for access.");
+  });
+  it.each([
+    ["fee form save", saveFee],
+    ["sale", sell],
   ])("an uncoded error on the %s keeps today's text", async (_where, run) => {
     await run(uncoded);
     await shows("Please check your inputs and try again.");

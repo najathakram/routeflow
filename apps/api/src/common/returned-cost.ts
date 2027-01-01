@@ -1,11 +1,10 @@
-import { roundMoney, toPieces } from "@routeflow/pricing";
+import { roundMoney } from "@routeflow/pricing";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   boxIntrosIn,
   introsAfter,
-  introsAfterLine,
   packFactor,
-  packIntrosOf,
+  packIntrosByProduct,
 } from "../products/pack-intro-undo";
 import { CASH_REFUNDED_RETURN_WHERE } from "../returns/inline-return-refund";
 import { DEFAULT_SOLD_WINDOW_DAYS } from "../returns/inline-returns-quote.service";
@@ -20,8 +19,9 @@ import {
   eventWindowOf,
   fetchCostIndex,
   fetchProductCostFacts,
-  resolveUnitCost,
+  lineCost,
 } from "./invoiced-sales";
+import { SOLD_UNITS_SELECT, answersForCost, salePieces } from "./sale-line-pieces";
 
 /**
  * W-2565, W-2718: the cost of goods that came back on a credit memo, or with the money paid back, and went back on the
@@ -140,9 +140,7 @@ export async function returnedCost(
         }),
     );
 
-  const intros = new Map(
-    await Promise.all(sold.map(async (id) => [id, await packIntrosOf(db, id)] as const)),
-  );
+  const intros = await packIntrosByProduct(db, sold);
   const boxesOf = (productId: string) => boxIntrosIn(intros.get(productId) ?? []);
 
   const shelfRows = (
@@ -189,12 +187,7 @@ export async function returnedCost(
             select: {
               id: true,
               productId: true,
-              qty: true,
-              boxes: true,
-              pieces: true,
-              unitsPerBox: true,
-              unitLabel: true,
-              createdAt: true,
+              ...SOLD_UNITS_SELECT,
               product: { select: { unitsPerBox: true, isTobacco: true } },
             },
           },
@@ -215,16 +208,6 @@ export async function returnedCost(
       })),
     );
   const live = new Set(lines.map((l) => l.id));
-  /** A sale line in today's pieces. An answer after the line says what it counted in, never today's pack (B786). */
-  const piecesOf = (l: (typeof lines)[number]) => {
-    const answers = intros.get(l.productId!) ?? [];
-    const todaysPack = l.product?.unitsPerBox;
-    const answered = answers.some((i) => i.at > l.createdAt);
-    return (
-      toPieces(l, l.qty, answered ? 1 : todaysPack) *
-      packFactor(introsAfterLine(boxesOf(l.productId!), l, todaysPack))
-    );
-  };
 
   const until = new Date(lines.reduce((max, l) => Math.max(max, l.issueDate.getTime()), 0));
   const [costIndex, costFacts] = await Promise.all([
@@ -263,7 +246,10 @@ export async function returnedCost(
           b.id.localeCompare(a.id),
       )
       .map((l) => {
-        const pieces = piecesOf(l);
+        const pieces = salePieces(
+          l,
+          answersForCost(l, intros.get(claim.productId) ?? [], l.createdAt),
+        );
         return { line: l, pieces, left: pieces - (used.get(l.id) ?? 0) };
       });
     const left = own.reduce((s, l) => s + l.left, 0);
@@ -276,13 +262,13 @@ export async function returnedCost(
       if (pieces <= 0 || take <= 0) continue;
       used.set(line.id, (used.get(line.id) ?? 0) + take);
       if (!claim.counted || (excludeTobacco && line.product?.isTobacco)) continue;
-      const unit = resolveUnitCost(
+      const charged = lineCost(
+        { productId: claim.productId, issueDate: line.issueDate, sold: line },
         costIndex,
-        claim.productId,
-        line.issueDate,
-        costFacts.get(claim.productId),
+        costFacts,
+        intros,
       );
-      total += Number(line.qty) * unit * (take / pieces);
+      total += charged * (take / pieces);
     }
   }
   return roundMoney(total);

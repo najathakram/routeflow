@@ -6,7 +6,7 @@ import { Modal, Button, useToast } from "@routeflow/ui/web";
 import { previewSplitLineTotal, type SplitInvoiceLine } from "@/lib/split-invoice-line";
 import { apiClient } from "@/lib/api-client";
 import { splitKey, useCreatePartialInvoiceFromOrder } from "@/lib/api/invoices";
-import { changedTry, pressAgainCopy, targetKeys, type SavedTry } from "@/lib/create-key";
+import { anotherOne, changedTry, targetKeys, useNoticeWait, type SavedTry } from "@/lib/create-key";
 import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { formatMoney } from "@/lib/format";
@@ -61,6 +61,8 @@ export function SplitInvoiceModal({
   } | null>(null);
   const resend = targetKeys(splitKey(orderId)).peek() ? sent : null;
   const [firstTry, setFirstTry] = React.useState<SavedTry | null>(null);
+  const { waiting, waitFor, pressed } = useNoticeWait(isOpen);
+  const leftAtFirst = React.useRef(0); // pieces open when the first try was pressed
 
   React.useEffect(() => {
     if (!isOpen) return;
@@ -72,6 +74,10 @@ export function SplitInvoiceModal({
   }, [isOpen]);
 
   const billable = items.filter((it) => it.open > 0.001);
+  const left = billable.reduce((s, it) => s + it.open, 0);
+  // True only once the button is active again and the order, read again, still has what the form asks for.
+  const more =
+    !waiting && !termsInvalid && left < leftAtFirst.current && billable.some((it) => qtyOf(it) > 0);
   const selectedTotal = roundMoney(
     billable.reduce((s, it) => s + previewSplitLineTotal(it, qtyOf(it)), 0),
   );
@@ -105,6 +111,7 @@ export function SplitInvoiceModal({
         send,
       },
     };
+    if (!targetKeys(splitKey(orderId)).peek()) leftAtFirst.current = left;
     setSent(now);
     setFirstTry(null);
     createPartial.mutate(now.dto, {
@@ -131,23 +138,24 @@ export function SplitInvoiceModal({
           onClose();
           return;
         }
-        const first = await changedTry(
-          err,
-          now.total,
-          (id) => ({ href: `/invoices/${id}`, text: "Open the saved invoice" }),
-          async (id) => Number((await apiClient.get(`/invoices/${id}`)).data.subtotal),
+        const first = await waitFor(
+          changedTry(
+            err,
+            now.total,
+            (id) => ({ href: `/invoices/${id}`, text: "Open the saved invoice" }),
+            async (id) => Number((await apiClient.get(`/invoices/${id}`)).data.subtotal),
+          ),
         );
         if (first) return setFirstTry(first);
         // Nothing was saved and the order has changed: the next press sends what the form shows now.
         if (err?.response?.status === 400) setSent(null);
+        if (outcomeUnknown(err)) return; // the hook says it, also when this window is gone
         toast({
           title: "Could not create invoice",
-          description: outcomeUnknown(err)
-            ? pressAgainCopy("Create invoice")
-            : genericToastCopy(
-                err,
-                "The invoice couldn't be created. Check the selected lines, then try again.",
-              ),
+          description: genericToastCopy(
+            err,
+            "The invoice couldn't be created. Check the selected lines, then try again.",
+          ),
           variant: "error",
         });
       },
@@ -168,9 +176,12 @@ export function SplitInvoiceModal({
           </Button>
           <WriteButton
             type="button"
-            loading={createPartial.isPending}
+            loading={createPartial.isPending || waiting}
             disabled={(billable.length === 0 && !resend) || termsInvalid}
-            onClick={submit}
+            onClick={(e) => {
+              pressed.current = e.currentTarget;
+              submit();
+            }}
           >
             Create invoice
           </WriteButton>
@@ -178,16 +189,25 @@ export function SplitInvoiceModal({
       }
     >
       <div className="space-y-4">
-        {firstTry && <SavedTryNotice saved={firstTry} />}
+        {firstTry && (
+          <SavedTryNotice
+            saved={{
+              ...firstTry,
+              text: firstTry.text + (more ? anotherOne("Create invoice") : ""),
+            }}
+          />
+        )}
         {resend && !createPartial.isPending && (
           <p role="status" className="text-sm text-amber-800">
             {`Create invoice sends your first try again as it was: ${formatMoney(resend.total)}. It can't be saved twice.`}
           </p>
         )}
         {billable.length === 0 ? (
-          <p className="text-sm text-navy/70">
-            All items on this order have already been invoiced.
-          </p>
+          !resend && (
+            <p className="text-sm text-navy/70">
+              All items on this order have already been invoiced.
+            </p>
+          )
         ) : (
           <div className="overflow-x-auto rounded-md border border-surface-border">
             <table className="w-full min-w-[420px] text-sm">
@@ -298,7 +318,9 @@ export function SplitInvoiceModal({
 
         <div className="flex items-center justify-between border-t border-surface-border pt-3 text-sm">
           <span className="text-navy/70">Invoice subtotal</span>
-          <span className="text-base font-semibold text-navy">{formatMoney(selectedTotal)}</span>
+          <span className="text-base font-semibold text-navy">
+            {formatMoney(resend?.total ?? selectedTotal)}
+          </span>
         </div>
       </div>
     </Modal>

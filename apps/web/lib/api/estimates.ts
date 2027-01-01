@@ -1,7 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { EstimateTaxBasis } from "../estimate-tax-basis";
 import { apiClient } from "../api-client";
-import { isKeyOutcome, postWithKey, targetKeys } from "../create-key";
+import { isKeyOutcome, postWithKey, targetKeys, useSayLost } from "../create-key";
 import { outcomeUnknown } from "../credit-note-error-copy";
 import type { Estimate, EstimateStatus, SendEstimateRequest } from "@routeflow/types";
 import { splitIdAck, type IdWithAck } from "@/lib/api/restriction-warning";
@@ -139,8 +139,10 @@ export function useConvertEstimateToInvoice() {
   const qc = useQueryClient();
   // Server returns the created Invoice keyed `id` (B15-NAV) — not `invoiceId`.
   // H5: `taxBasis` is the quote's tax against the tax the invoice was issued with (today's rate); absent on an older API.
+  const onError = useSayLost("Invoice not confirmed", "Convert to invoice");
   return useMutation<{ id: string; taxBasis?: EstimateTaxBasis }, Error, IdWithAck>({
-    meta: { localErrorToast: outcomeUnknown }, // the page says this one itself
+    meta: { localErrorToast: outcomeUnknown }, // onError says this one
+    onError,
     mutationFn: (v) => {
       const { id, ack } = splitIdAck(v); // row 510: the new invoice is judged, so a convert can carry an ack
       return postWithKey(`/estimates/${id}/convert`, ack, targetKeys(`convert:${id}`));

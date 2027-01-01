@@ -27,7 +27,6 @@ import {
   useVoidEstimate,
   useRevertEstimateToDraft,
 } from "@/lib/api/estimates";
-import { pressAgainCopy } from "@/lib/create-key";
 import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { CreateEstimateModal } from "../EstimateFormModal";
@@ -283,7 +282,7 @@ export default function EstimateDetailPage() {
         if (target) router.push(`/invoices/${target}`);
       },
       onError: (err: unknown) => {
-        if (rw.handle(err, handleConvert)) return; // row 510
+        if (rw.handle(err, handleConvert) || outcomeUnknown(err)) return; // row 510; a lost answer: the hook says it
         // B15: surface the server's rejection reason (e.g. "Estimate must be
         // ACCEPTED") instead of a fixed "Please try again." that hid why a
         // convert attempt failed. `message` may be a string or an array of
@@ -291,11 +290,9 @@ export default function EstimateDetailPage() {
         const serverMessage = (
           err as { response?: { data?: { message?: string | string[] } } } | undefined
         )?.response?.data?.message;
-        const description = outcomeUnknown(err)
-          ? pressAgainCopy("Convert to invoice")
-          : Array.isArray(serverMessage)
-            ? serverMessage.join(", ")
-            : (serverMessage ?? "Please try again.");
+        const description = Array.isArray(serverMessage)
+          ? serverMessage.join(", ")
+          : (serverMessage ?? "Please try again.");
         toast({
           title: "Failed to convert estimate",
           description,

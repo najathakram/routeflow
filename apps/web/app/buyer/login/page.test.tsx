@@ -75,4 +75,21 @@ describe("BuyerLoginPage", () => {
       expect(buyerLogin).toHaveBeenCalledWith("buyer@example.com", "s3cret-pw");
     });
   });
+
+  // W-3695
+  const NO_ANSWER = "We couldn't reach the server. Check your connection and try again.";
+  it.each([
+    ["no network", Object.assign(new Error("Network Error"), { request: {} }), NO_ANSWER],
+    ["502", { response: { status: 502, data: "<html>Bad gateway</html>" } }, NO_ANSWER],
+    ["401", { response: { status: 401 } }, "Invalid email or password."],
+    ["403", { response: { status: 403, data: { message: "Verify first." } } }, "Verify first."],
+  ])("a sign-in that ends in %s says so", async (_n, err, shown) => {
+    (buyerLogin as jest.Mock).mockRejectedValueOnce(err);
+    const user = userEvent.setup();
+    renderWithProviders(<BuyerLoginPage />);
+    await user.type(screen.getByLabelText("Email"), "buyer@example.com");
+    await user.type(screen.getByLabelText("Password"), "pw");
+    await user.click(screen.getByRole("button", { name: /^sign in$/i }));
+    expect(await screen.findByText(shown)).toBeInTheDocument();
+  });
 });

@@ -12,12 +12,13 @@ import {
 import { findOpenCountConflicts } from "../inventory/stock-count-seed";
 import { needsLivePack, STOCK_LINE_UNIT_SELECT } from "../orders/order-stock";
 import { CANCEL_CREDITS_FROM } from "../orders/order-status-transitions";
-import { auditIdentity } from "../audit/request-actor";
+import { auditIdentity, requestAuditActor } from "../audit/request-actor";
 import { currentRequestRole } from "../tenant/impersonation-context";
 import { writeCostChanged } from "./cost-audit";
 import { applyStockMovements, type StockMovementRow } from "../inventory/stock-movements";
 import {
   holdsStockOrCost,
+  isPackIntroduction,
   packConversionTooLargeError,
   packCostPin,
   packIntroChanges,
@@ -76,6 +77,36 @@ async function refuseOpenOwnUnitLines(
 }
 
 /**
+ * W-1999: a first pack set where nobody is asked about stock and cost (the variants table, Import's Finish setup). Both stay as
+ * they are, so a line from before it keeps its count and its cost. "kept", never "piece": no person said what older lines
+ * count in, so a return of one still asks. Call it under the product's row lock.
+ */
+export async function recordKeptPack(
+  tx: Prisma.TransactionClient,
+  input: {
+    tenantId: string;
+    productId: string;
+    from: number | null | undefined;
+    to: number | null | undefined;
+  },
+): Promise<void> {
+  const { tenantId, productId, from, to } = input;
+  if (!isPackIntroduction(from, to)) return;
+  const { userId, impersonatedBy } = requestAuditActor();
+  await tx.auditLog.create({
+    data: {
+      tenantId,
+      userId,
+      impersonatedBy,
+      action: AUDIT_ACTIONS.PRODUCT_PACK_INTRODUCED,
+      entityType: "Product",
+      entityId: productId,
+      meta: { from: from ?? null, to, reading: "kept" },
+    },
+  });
+}
+
+/**
  * SA-946 MUST 2: a product's first pack, in `update()`'s transaction. Takes the stock lock, so the caller has already
  * taken its code locks. With no answer and stock or cost held, 409 before any write. The box answer writes through the
  * one stock writer: one adjustment for the stock, and one COST_BASIS row so the ledger's fold (and a later cost recompute)
@@ -98,7 +129,7 @@ export async function applyPackIntroduction(
     actorId: string | null | undefined;
     impersonatedBy?: string | null;
   },
-): Promise<void> {
+): Promise<Date> {
   const { tenantId, productId, from, to, data } = input;
   if (input.reading === "box") {
     // SA-1093 Rule 5: a count's lines are in the old unit. The count's own lock, before the stock lock, as a seed takes it.
@@ -117,6 +148,7 @@ export async function applyPackIntroduction(
       averageCost: true,
       standardCost: true,
       costingMethod: true,
+      updatedAt: true,
     },
   });
   const stockLots = await tx.stockLot.findMany({
@@ -235,4 +267,5 @@ export async function applyPackIntroduction(
       },
     },
   });
+  return stored.updatedAt; // W-3898: the product's time before this save, read under its lock
 }

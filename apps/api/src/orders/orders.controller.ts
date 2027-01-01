@@ -57,6 +57,7 @@ import { ReopenOrderDto } from "./dto/reopen-order.dto";
 import { CreateChangeRequestDto } from "./dto/create-change-request.dto";
 import { ResolveChangeRequestDto } from "./dto/resolve-change-request.dto";
 import { backToDelivered } from "./back-to-delivered";
+import { changeOrderDates, OrderDatesDto } from "./order-dates-edit";
 import { foldMergeItems } from "./merge-items";
 import { assertNoUnitAwareLines } from "./unit-aware-guard";
 import { mergeRequestHash } from "./merge-idempotency";
@@ -863,7 +864,12 @@ export class OrdersController {
     const run =
       user.role === UserRole.CUSTOMER
         ? this.ordersService.updateOrderItems(id, dto, user, { buyerLineIds: true })
-        : this.ordersService.updateOrderItems(id, dto, user);
+        : this.ordersService.updateOrderItems(
+            id,
+            dto,
+            user,
+            ...(notes ? [{ keepSent: true }] : []),
+          );
     // B1659 C1b (amendment 4): a requested dry run is an answer, not an error: 200 with the preview, already rolled back
     let edited: Awaited<typeof run>;
     try {
@@ -958,6 +964,18 @@ export class OrdersController {
     @CurrentUser() user: JwtPayload,
   ) {
     return this.ordersService.updateShipment(id, dto, user);
+  }
+
+  // W-3627: the order day and the delivery day of a saved order (right: ORDERS, from the class).
+  @Patch(":id/dates")
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.OPERATOR, UserRole.TENANT_ADMIN)
+  changeDates(
+    @Param("id") id: string,
+    @Body() dto: OrderDatesDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return changeOrderDates(this.ordersService, id, dto, user);
   }
 
   // Ad-hoc trips + fulfillment mode: staff-only ROUTE/SHIP switch. Locked once

@@ -6,17 +6,17 @@
  * `@routeflow/types` copy.
  *
  * Every sentence says why and names a step that exists (SA-C 7176923474): "Mark the order delivered again" is the Mark
- * delivered button, "Reopen the order" the order's button. None says a line can never be changed: ROUTE and RETURN say an
- * admin can correct it in the next update (PR-1c, same merge window).
+ * delivered button, "Reopen the order" the order's button. None says a line can never be changed: ROUTE and RETURN name
+ * what bills less (a credit memo) and what bills more (a new order).
  */
 export const LOCKED_COPY = {
   REOPEN_FIRST: "Reopen the order to correct delivered items.",
   ON_RUN:
     "This order is on a delivery run. Complete its stop on the route, or take it off the run first.",
   ROUTE:
-    "A driver delivered this item. Admins can correct it in the next update, landing with this one.",
+    "A driver delivered this item, so this line can't be changed yet. For less, give a credit memo. For more, add a new order.",
   RETURN:
-    "An item on this order had a return. Admins can correct it in the next update, landing with this one.",
+    "This order has a return, so this line can't be changed yet. For a lower price, give a credit memo. For more items, add a new order.",
   RETURN_BASIS:
     "{item} has no Units per box set, so its return can't be counted. Set Units per box on the item, then try again.",
   RETURN_REMAINDER:
@@ -38,7 +38,7 @@ export const STATUS_COPY: Readonly<Record<string, string>> = {
   DRAFT: "Submit and confirm the order to correct delivered items.",
   OUT_FOR_DELIVERY: "Move the order back to Confirmed to correct delivered items.",
   REFUSED: "Use Deliver again, then correct delivered items.",
-  CANCELLED: "This order is cancelled. Add anything missed on a new order.",
+  CANCELLED: "This order is cancelled. Reopen this order to change its items.",
 };
 
 export const OPERATOR_NOTE = "Only an admin can correct a delivered line.";
@@ -56,7 +56,7 @@ export const CORRECT_IDENTITY_MESSAGE = "To swap this item, take it off and add 
 export const CORRECT_WITH_RETURN_MESSAGE =
   "Save the delivered-item changes first, then add the return.";
 
-/** The admin's cut would leave an invoice paid beyond its new total (PR-1a only; "For now" goes with PR-1b, SA-C change 3). */
+/** The admin's cut would leave an invoice paid beyond its new total (SA-C change 3). */
 export const CORRECT_OVERPAY_MESSAGE =
   "This change would leave the invoice below what the customer already paid. Record a return for the difference once the order is marked delivered.";
 
