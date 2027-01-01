@@ -106,7 +106,7 @@ describe("InventoryService.createPurchaseOrder: key, draft and number race (SA-1
     await service.createPurchaseOrder(body() as never, "u1", "key-1");
     const other = body({ items: [{ productId: "prod-1", qty: 9, unitCost: 1.5 }] });
     await expect(service.createPurchaseOrder(other as never, "u1", "key-1")).rejects.toMatchObject({
-      response: { code: "IDEMPOTENCY_KEY_CONFLICT" },
+      response: { code: "IDEMPOTENCY_KEY_CONFLICT", savedPurchaseOrderId: expect.any(String) },
     });
     expect(prisma.purchaseOrder.create).toHaveBeenCalledTimes(1);
   });

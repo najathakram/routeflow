@@ -373,6 +373,22 @@ describe("BookkeepingService.bulkMarkPaid", () => {
     );
   });
 
+  // W-3715: why this door needs no one-time key.
+  it("pressed again after a lost answer, it pays nothing more: a paid bill has nothing left", async () => {
+    const owed = bill({ payments: [{ amount: 20 }] });
+    stubList([owed]);
+    stubLedger([owed]);
+    prisma.billPayment.create.mockImplementation(async (a: any) => {
+      owed.payments.push({ amount: a.data.amount });
+      return { id: "bp-1", ...a.data };
+    });
+    const press = () => service.bulkMarkPaid({ ids: [owed.id], method: "CASH" as any } as any);
+
+    await expect(press()).resolves.toMatchObject({ paid: 1, totalAmount: 80 });
+    await expect(press()).resolves.toMatchObject({ paid: 0, totalAmount: 0 });
+    expect(prisma.billPayment.create).toHaveBeenCalledTimes(1);
+  });
+
   it("reports an id that resolves to neither a bill nor an expense as skipped", async () => {
     prisma.vendorBill.findMany.mockResolvedValue([]);
     prisma.expense.findMany.mockResolvedValue([]);

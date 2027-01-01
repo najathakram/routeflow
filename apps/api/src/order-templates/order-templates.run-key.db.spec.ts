@@ -20,6 +20,7 @@ import { Pool } from "pg";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { buildDbOrdersService } from "../common/testing/orders-service-db-harness";
 import { _resetLockPoolForTests } from "../common/db-locks";
+import { IdempotencyService } from "../common/idempotency.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { RegulatedVisibilityService } from "../buyer/regulated-visibility.service";
@@ -57,11 +58,11 @@ describeDb("W-3672: a standing order saved with its answer lost is made once", (
     (await all()).map((o) => o.lineItems.reduce((sum, line) => sum + Number(line.qty), 0));
   const stock = async () =>
     Number((await raw.product.findUniqueOrThrow({ where: { id: productId } })).currentStock);
-  const makeTemplate = (name: string) =>
+  const makeTemplate = (name: string, buyerId = customerId) =>
     raw.orderTemplate.create({
       data: {
         tenantId,
-        customerId,
+        customerId: buyerId,
         name,
         createdAt: new Date("2026-01-01T00:00:00Z"), // older than any run hour the spec stages
         daysOfWeek: [1, 2, 3, 4, 5, 6, 7],
@@ -281,5 +282,75 @@ describeDb("W-3672: a standing order saved with its answer lost is made once", (
     await as(() => orders.deleteOrder(id, operator));
     await as(() => templates.generateOrderForUser(templateId as string, operator));
     expect(await cases()).toEqual([AUTO]);
+  });
+
+  describe("W-3962: the clock stands still on one millisecond", () => {
+    const MS = Date.now();
+    const press = async () =>
+      Promise.allSettled(
+        (await raw.orderTemplate.findMany({ where: { tenantId } })).map((t) =>
+          as(() => templates.generateOrderForUser(t.id, operator)),
+        ),
+      );
+    const scheduled = () => templates.generateDailyOrders();
+
+    beforeEach(() => {
+      jest.spyOn(Date, "now").mockReturnValue(MS);
+      jest.spyOn(templates as any, "pause").mockResolvedValue(undefined);
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    // each standing order is another customer's, so nothing is folded together
+    it.each([
+      ["Generate now, one alone", press, 1],
+      ["Generate now, two at once", press, 2],
+      ["Generate now, four at once", press, 4],
+      ["the scheduled run, one alone", scheduled, 1],
+      ["the scheduled run, two due", scheduled, 2],
+      ["the scheduled run, three due", scheduled, 3],
+    ])("%s: one order each, stock down once, nobody told of a failure", async (_, make, count) => {
+      for (let i = 1; i < count; i++) {
+        const name = `acme-${randomUUID()}`;
+        const user = await raw.user.create({
+          data: { email: `${name}@example.test`, username: name, role: "CUSTOMER", tenantId },
+        });
+        const data = { userId: user.id, businessName: name, contactName: name, tenantId };
+        await makeTemplate(name, (await raw.customer.create({ data })).id);
+      }
+
+      await make(); // a refused press shows in the figures below
+
+      const made = await all();
+      expect({
+        orders: made.map((o) => o.orderNumber).sort(),
+        templates: new Set(made.map((o) => o.templateId)).size,
+        stock: await stock(),
+        notices: sendToUser.mock.calls.map(([, note]) => note.body),
+      }).toEqual({
+        orders: Array.from({ length: count }, (_row, i) => `ORD-${MS + i}`),
+        templates: count,
+        stock: 100 - count * AUTO,
+        notices: [],
+      });
+    });
+
+    it("another unique key that collides keeps its own answer: one try, nothing saved", async () => {
+      const save = jest
+        .spyOn(IdempotencyService.prototype, "saveOrThrow")
+        .mockImplementation((_key, _tenant, _scope, _made, db) =>
+          db.customer.create({
+            data: {
+              id: customerId,
+              userId: operator.sub,
+              businessName: "acme",
+              contactName: "acme",
+            },
+          }),
+        );
+      expect(await press()).toMatchObject([{ reason: { code: "P2002" } }]);
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(await all()).toEqual([]);
+      expect(await stock()).toBe(100);
+    });
   });
 });

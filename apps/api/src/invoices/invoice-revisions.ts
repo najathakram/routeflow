@@ -81,6 +81,7 @@ export async function readInvoiceRevisions(
       moneyEdit: m.figureFree !== true,
       before: m.before ?? null,
       after: m.after ?? null,
+      billedTo: m.billedTo,
     };
   });
 }

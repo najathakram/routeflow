@@ -90,6 +90,7 @@ const fakeTx = (zone: string | null = null): any => ({
       ...a.data,
     })),
     findUnique: jest.fn().mockResolvedValue({ id: "inv-1", reread: true }),
+    findFirst: jest.fn().mockResolvedValue(null), // W-3914: who it is billed to
   },
   invoiceItem: { update: jest.fn().mockResolvedValue({}) },
   buyerPaymentRequest: { findMany: jest.fn().mockResolvedValue([]) },
