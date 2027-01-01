@@ -2284,8 +2284,7 @@ export class InlineReturnsService {
           returnId: fresh.id,
         });
         amendedPeriod = settled?.amendedPeriod ?? null;
-        const lineIds = fresh.items.flatMap((i: any) => i.sourceInvoiceItemId ?? []);
-        await syncLedgerAfterReturnUndo(this.ledger, ret.invoiceIds, lineIds, tx);
+        await syncLedgerAfterReturnUndo(this.ledger, ret.invoiceIds, fresh.id, tx);
       }
 
       if (fresh.status === "REFUNDED" && fresh.creditNoteId) {
