@@ -614,9 +614,12 @@ async function readSaleEdit(
 function withoutTakeOff(e: unknown, items: Entry[], stored: StoredRow[], said: string[]) {
   const no = e instanceof HttpException ? (e.getResponse() as Record<string, string>) : null;
   const code = no?.code as string;
-  // Busy, or changed meanwhile: a second ask could pass and drop a take-off that was never refused.
+  // Busy, changed meanwhile, or a payment to ask about again (W-3353): a second ask could pass and drop a take-off that
+  // was never refused.
   const again =
-    TRANSIENT_CODES.has(code) || /^(ORDER_CHANGED_DURING_EDIT|CONCURRENT_UPDATE)$/.test(code);
+    !!no?.choices ||
+    TRANSIENT_CODES.has(code) ||
+    /^(ORDER_CHANGED_DURING_EDIT|CONCURRENT_UPDATE)$/.test(code);
   if (!no || again || (e as HttpException).getStatus() >= 500) throw e;
   const stays = stored.filter(
     (r) =>
@@ -664,7 +667,8 @@ async function editOrderOfSale(
   }
   const expectedRevisionNumber = sale.mirror?.orderRevision;
   const send = async (items: Entry[]): Promise<unknown> => {
-    const dto = { replaceAll: false, items, expectedRevisionNumber } as unknown;
+    const { paidCut } = sale;
+    const dto = { replaceAll: false, items, expectedRevisionNumber, paidCut } as unknown;
     try {
       return await deps.orders.updateOrderItems(orderId, dto as UpdateOrderItemsDto, actor, {
         sale,
@@ -707,6 +711,7 @@ export async function translateInvoiceEdit(
     reason: dto.revisionReason?.trim() || null,
     siblings: siblingTokens(live, inv.id), // IF-1S PR 8: every sibling is restated and token-checked
     header, // W-2580: the invoice's own details, written by the same restatement
+    paidCut: dto.paidCut,
     typed,
     ...(mirror ? { mirror: { orderRevision: dto.expectedOrderRevisionNumber } } : {}),
   })) as OrderEditInvoiceOutOfStep | undefined;
@@ -862,6 +867,7 @@ export async function previewSaleEdit(
         reason: null,
         siblings: siblingTokens(live, inv.id),
         header,
+        paidCut: dto.paidCut, // W-3353
         typed,
         dryRun: true,
         ...(mirror ? { mirror: { orderRevision: dto.expectedOrderRevisionNumber } } : {}),

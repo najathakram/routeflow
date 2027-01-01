@@ -3,6 +3,7 @@ import {
   addedLineQty,
   dismissOrderCreatedToast,
   orderCreatedToast,
+  posFinishToast,
   showOrderCreatedToast,
 } from "./order-created-toast";
 import { wasCreatedHere } from "@/lib/order-created-echo";
@@ -35,6 +36,37 @@ describe("orderCreatedToast", () => {
     expect(t.title).toBe("Merged into order ORD-00042");
     expect(t.action?.label).toBe("View merged order");
     t.action?.onClick();
+    expect(onViewOrder).toHaveBeenCalledWith("ord-123456789");
+  });
+
+  it.each([
+    [[{ name: "Cola", unitPrice: 10 }], "The price of Cola is $10.00"],
+    [
+      [
+        { name: "Cola", unitPrice: 10 },
+        { name: "Peach", unitPrice: 4.5 },
+      ],
+      "The price of Cola is $10.00 and of Peach $4.50",
+    ],
+  ])(
+    "W-3487: a price that stayed because of credit is said once, after the save",
+    (stayed, says) => {
+      const merged = { ...created, total: 135, pricesStayed: stayed };
+      expect(orderCreatedToast({ mergeChoice: "merge", created: merged }).description).toBe(
+        `new total $135.00. ${says}, because credit was already given on that invoice.`,
+      );
+    },
+  );
+
+  it("W-3487: POS mode's own message says it too, and nothing else when no price stayed", () => {
+    const stayed = { ...created, pricesStayed: [{ name: "Cola", unitPrice: 10 }] };
+    expect(posFinishToast(stayed).description).toBe(
+      "The price of Cola is $10.00, because credit was already given on that invoice.",
+    );
+    const onViewOrder = jest.fn();
+    const plain = posFinishToast(created, onViewOrder);
+    expect(plain).toMatchObject({ description: undefined, duration: ACTION_TOAST_MS });
+    plain.action?.onClick();
     expect(onViewOrder).toHaveBeenCalledWith("ord-123456789");
   });
 

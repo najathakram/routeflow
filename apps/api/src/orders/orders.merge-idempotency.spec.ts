@@ -124,6 +124,7 @@ import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
+import { noRevisions } from "./testing/no-revisions";
 
 const operatorPayload = {
   sub: "user-op",
@@ -264,7 +265,7 @@ async function buildOrdersService(
 }
 
 const buildController = (svc: any) =>
-  new OrdersController(svc, {} as any, {} as any, {} as any, {} as any);
+  new OrdersController({ prisma: noRevisions, ...svc }, {} as any, {} as any, {} as any, {} as any);
 
 const activeOrderFixture = {
   id: "ord-active",
@@ -577,7 +578,8 @@ describe("OrdersController.create — B215 pins P1-P2", () => {
     const controller = buildController(svc);
     await controller.create(mergeDto(), operatorPayload as any);
     expect(svc.updateOrderItems.mock.calls[0]).toHaveLength(4);
-    expect(svc.updateOrderItems.mock.calls[0][3]).toEqual({ isCreateMerge: true });
+    // W-3487: and the header fields a merge may change, all of them unset here.
+    expect(svc.updateOrderItems.mock.calls[0][3]).toEqual({ isCreateMerge: true, header: {} });
   });
 
   it("B215 pin P2: a key that sits only on the Order column (create()'s key) still replays a merge", async () => {

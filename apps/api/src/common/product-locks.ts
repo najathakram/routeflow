@@ -8,7 +8,8 @@
  * Strength (W-2949): `FOR NO KEY UPDATE` makes two stock writers wait for each other but lets a line or movement
  * insert that only points at the product (its foreign key's KEY SHARE) through, so it can no longer deadlock against
  * one. A caller that deletes the row, or reads the rows pointing at it and must have no new one appear before it
- * commits, passes `forUpdate`.
+ * commits, passes `forUpdate`. Never before an UPDATE of the same row that may change `sku`, `barcode` or `unitSku`: it needs
+ * the full lock, and raising one deadlocks with an open sale (W-3965).
  *
  * `rank` is the catalog HOUSE LOCK ORDER (products/product-catalog-sync.ts), ranked by ROLE, not by
  * `Product.kind`: catalog writers take the FAMILY row first, then the recipe-product row, then

@@ -20,7 +20,10 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { RegulatedVisibilityService } from "../buyer/regulated-visibility.service";
+import { readAuditHistory } from "../audit/audit-history-query";
+import * as productLocks from "../common/product-locks";
 import { describeDb } from "../common/testing/db-spec";
+import { VariantResolutionService } from "../import/variant-resolution.service";
 import {
   buildInvoiceLedHarness,
   deleteTestTenants,
@@ -32,6 +35,8 @@ import { loadCustomerPriceHistory } from "../orders/customer-price-history-query
 import { OrdersService } from "../orders/orders.service";
 import { PolicyService } from "../policy/policy.service";
 import { PrismaService } from "../prisma/prisma.service";
+import * as priceReading from "../products/price-reading";
+import { ProductFamiliesService } from "../products/product-families.service";
 import { ProductPriceGridService } from "../products/product-price-grid.service";
 import { ProductPriceWriteService } from "../products/product-price-write.service";
 import { ProductUnitsService } from "../products/product-units.service";
@@ -1384,5 +1389,422 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
         expect(await s.lists()).toEqual({ standing: [[240, MARK]], recurring: [[240, MARK, 6]] });
       },
     );
+
+    /** W-3965: every other change of the size leaves a row of its own, so a remembered price can tell its box. */
+    describe("the mark of a size that changed without that answer", () => {
+      const marks = async (s: { product: { id: string } }) =>
+        (
+          await h.prisma.auditLog.findMany({
+            where: {
+              entityId: s.product.id,
+              action: { in: ["product.box-size-changed", "product.prices-per-piece"] },
+            },
+            orderBy: { createdAt: "asc" },
+          })
+        ).map((r) => {
+          const { from, to, inUse } = r.meta as Record<string, unknown>;
+          return [r.action, { from, to, inUse }, r.userId];
+        });
+      const mark = (from: number, to: number, inUse: boolean) => [
+        "product.box-size-changed",
+        { from, to, inUse },
+      ];
+
+      it.each([
+        ["nobody was asked", 24, 12, {}, mark(24, 12, false)],
+        ["for a box", 24, 12, { priceAnswer: "box" }, mark(24, 12, false)],
+        ["a first size", null, 24, {}, mark(1, 24, false)],
+        ["the size is taken away", 24, null, {}, mark(24, 1, false)],
+        [
+          "for one piece: that answer's own row, and no mark",
+          24,
+          12,
+          { priceAnswer: "piece" },
+          ["product.prices-per-piece", { from: 24, to: 12, inUse: false }],
+        ],
+      ] as const)("the product page, %s: one row", async (_name, size, next, answer, row) => {
+        const s = await shop({ size, price: 12 });
+        await s.save({ unitsPerBox: next, ...answer });
+        expect(await marks(s)).toEqual([[...row, s.staff.sub]]);
+      });
+
+      /** The product as a flavor of a family, with the two doors that hold other locks than the product page does. */
+      const flavor = async (s: Awaited<ReturnType<typeof shop>>) => {
+        const family = await h.prisma.product.create({
+          data: {
+            tenantId: s.tenantId,
+            name: `Acme Family ${s.tenantId}`,
+            unit: "bottle",
+            pricePerUnit: 12,
+            kind: "FAMILY",
+          },
+        });
+        await h.prisma.product.update({
+          where: { id: s.product.id },
+          data: { kind: "VARIANT", parentProductId: family.id, variantName: "Lime" },
+        });
+        const families = new ProductFamiliesService(
+          h.prisma as never,
+          { emitProductUpdated: () => undefined } as never,
+          { log: async () => undefined } as never,
+          { getEffectiveMode: async () => "off" } as never,
+        );
+        const setup = new VariantResolutionService(h.prisma, products, {} as never);
+        const table = (unitsPerBox: number) =>
+          s.as(() =>
+            families.updateVariants(
+              family.id,
+              { update: [{ id: s.product.id, unitsPerBox }] } as never,
+              s.staff.sub,
+            ),
+          );
+        const finish = (unitsPerBox: number) =>
+          s.as(() => setup.completeSetup(s.product.id, { unitsPerBox }));
+        return { table, finish };
+      };
+
+      it("the variants table and Import's Finish setup: one row each, and none for the same size again", async () => {
+        const s = await shop({ size: 24, price: 12 });
+        const { table, finish } = await flavor(s);
+        await table(12);
+        await table(12);
+        await finish(6);
+        await finish(6);
+        expect((await marks(s)).map((r) => r.slice(0, 2))).toEqual([
+          mark(24, 12, false),
+          mark(12, 6, false),
+        ]);
+      });
+
+      const sizes = async (s: { product: { id: string } }) => {
+        const row = await h.prisma.product.findUniqueOrThrow({ where: { id: s.product.id } });
+        return { size: row.unitsPerBox, rows: (await marks(s)).map((r) => r[1]) };
+      };
+      const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+      const step = (from: number, to: number) => ({ from, to, inUse: false });
+      type Shop = Awaited<ReturnType<typeof shop>>;
+      type Doors = Awaited<ReturnType<typeof flavor>>;
+
+      it.each<[string, (s: Shop, d: Doors) => Promise<unknown>, number, object[]]>([
+        ["the page sets 6", (s) => s.save({ unitsPerBox: 6 }), 6, [step(24, 12), step(12, 6)]],
+        [
+          "the page sets 6, for a box",
+          (s) => s.save({ unitsPerBox: 6, priceAnswer: "box" }),
+          6,
+          [step(24, 12), step(12, 6)],
+        ],
+        ["the page sets 12 too", (s) => s.save({ unitsPerBox: 12 }), 12, [step(24, 12)]],
+        [
+          "the page saves another field and sends its old 24 back",
+          (s) => s.save({ unitsPerBox: 24, description: "Cold" }),
+          24,
+          [step(24, 12), step(12, 24)],
+        ],
+        // the prices of this answer start from the 24 that person saw, so the size goes back to it first
+        ...[12, 6].map((to): [string, (s: Shop) => Promise<unknown>, number, object[]] => [
+          `the page answers "for one piece" with ${to}`,
+          (s) => s.save({ unitsPerBox: to, priceAnswer: "piece" }),
+          to,
+          [step(24, 12), step(12, 24), step(24, to)],
+        ]),
+        ["Finish setup sets 6", (_s, d) => d.finish(6), 6, [step(24, 12), step(12, 6)]],
+        ["Finish setup sets 12 too", (_s, d) => d.finish(12), 12, [step(24, 12)]],
+        [
+          "Finish setup sends its old 24 back",
+          (_s, d) => d.finish(24),
+          24,
+          [step(24, 12), step(12, 24)],
+        ],
+      ])(
+        "while the variants table is setting 12, %s: each row starts at the size it replaced",
+        async (_name, other, size, rows) => {
+          const s = await shop({ size: 24, price: 12 });
+          const doors = await flavor(s);
+          let written = () => undefined as void;
+          const wrote = new Promise<void>((done) => (written = done));
+          const spy = rightAfter("product", "update", async () => {
+            written();
+            await pause(400); // the other save reads its size meanwhile, and then waits for this one
+          });
+          const first = doors.table(12);
+          await wrote;
+          const second = other(s, doors);
+          await Promise.all([first, second]);
+          spy.mockRestore();
+          expect(await sizes(s)).toEqual({ size, rows });
+        },
+      );
+
+      it("a variants table that takes longer than 5 seconds is still saved", async () => {
+        const s = await shop({ size: 24, price: 12 });
+        const { table } = await flavor(s);
+        const spy = rightAfter("product", "update", () => pause(5500));
+        await table(12);
+        spy.mockRestore();
+        expect(await sizes(s)).toEqual({ size: 12, rows: [step(24, 12)] });
+      }, 20_000);
+
+      it("five saves at once on one product: the rows are one chain, from 24 to the size it has", async () => {
+        for (let round = 0; round < 8; round += 1) {
+          const s = await shop({ size: 24, price: 12 });
+          const { table, finish } = await flavor(s);
+          await Promise.all([
+            table(12),
+            s.save({ unitsPerBox: 6 }),
+            finish(4),
+            table(10),
+            s.save({ unitsPerBox: 8, priceAnswer: "box" }),
+          ]);
+          const { size, rows } = await sizes(s);
+          const steps = rows as Array<{ from: number; to: number }>;
+          expect(steps).toHaveLength(5);
+          expect(steps.map((r) => r.from)).toEqual([24, ...steps.slice(0, -1).map((r) => r.to)]);
+          expect(steps[4].to).toBe(size);
+        }
+      });
+
+      it.each<[string, (s: Shop, d: Doors) => Promise<unknown>]>([
+        [
+          "the page, which sends its old 24 back",
+          (s) => s.save({ unitsPerBox: 24, description: "Cold" }),
+        ],
+        ["Finish setup", (_s, d) => d.finish(24)],
+      ])("a sale that is still open does not hold back %s", async (_name, save) => {
+        const s = await shop({ size: 24, price: 12 });
+        const doors = await flavor(s);
+        const { order } = await s.generate((await s.standing([{ qty: 1 }])).id);
+        const line = { tenantId: s.tenantId, productId: s.product.id, qty: 1, unitPrice: 12 };
+        await h.prisma.$transaction(
+          async (sale) => {
+            await sale.orderItem.create({ data: { ...line, orderId: order.id, subtotal: 12 } });
+            const saved = save(s, doors).then(() => "saved");
+            expect(await Promise.race([saved, pause(3000).then(() => "waiting")])).toBe("saved");
+            await sale.product.update({
+              where: { id: s.product.id },
+              data: { currentStock: { decrement: 24 } },
+            });
+          },
+          { timeout: 20_000 },
+        );
+        expect(await s.taken()).toBe(48);
+      });
+
+      /** The order page's own save: its lines are written, and it takes the stock 400 ms later. */
+      const orderInItsStockStep = async (s: Shop) => {
+        const { order } = await s.generate((await s.standing([{ qty: 1 }])).id);
+        const lock = productLocks.lockProductsForStock;
+        let wrote = () => undefined as void;
+        const written = new Promise<void>((done) => (wrote = done));
+        const spy = jest
+          .spyOn(productLocks, "lockProductsForStock")
+          .mockImplementation(async (...args) => {
+            if (/order-stock/.test(new Error().stack ?? "")) {
+              wrote();
+              await pause(400);
+            }
+            return lock(...args);
+          });
+        const items = [
+          { productId: s.product.id, qty: 2 },
+          { productId: s.product.id, qty: 1, notes: "Back door" },
+        ];
+        const saved = s
+          .as(() => h.orders.updateOrderItems(order.id, { items } as never, s.staff))
+          .then(() => "saved", String)
+          .finally(() => spy.mockRestore());
+        await Promise.race([written, saved]);
+        return { saved };
+      };
+      const CODE = { sku: "ACME-1", unitSku: "ACME-1-EA" };
+
+      it.each<[string, Record<string, unknown>]>([
+        ["a new SKU", { sku: "ACME-2" }],
+        ["a new barcode", { barcode: "4006381333931" }],
+        ["a new unit SKU", { unitSku: "ACME-2-EA" }],
+        ["no SKU any more", { sku: null }],
+      ])(
+        "an order is being saved, the page sends its 24 with %s: both are saved",
+        async (_name, dto) => {
+          const s = await shop({ size: 24, price: 12 });
+          await h.prisma.product.update({ where: { id: s.product.id }, data: CODE });
+          const order = await orderInItsStockStep(s);
+          const page = await s.save({ unitsPerBox: 24, ...dto }).then(() => "saved", String);
+          expect([await order.saved, page]).toEqual(["saved", "saved"]);
+          const row = await h.prisma.product.findUniqueOrThrow({ where: { id: s.product.id } });
+          expect(row).toMatchObject(dto);
+          expect(await sizes(s)).toEqual({ size: 24, rows: [] });
+        },
+      );
+
+      it("the same, and the SKU the page sends back is older than a colleague's: both are saved", async () => {
+        const s = await shop({ size: 24, price: 12 });
+        await h.prisma.product.update({ where: { id: s.product.id }, data: CODE });
+        let order: Awaited<ReturnType<typeof orderInItsStockStep>> | undefined;
+        const read = priceReading.priceReadingOf;
+        const spy = jest
+          .spyOn(priceReading, "priceReadingOf")
+          .mockImplementationOnce(async (...args) => {
+            await h.prisma.product.update({
+              where: { id: s.product.id },
+              data: { sku: "ACME-THEIRS" },
+            });
+            order = await orderInItsStockStep(s);
+            return read(...args);
+          });
+        const dto = { unitsPerBox: 24, sku: CODE.sku, description: "Cold" };
+        const page = await s.save(dto).then(() => "saved", String);
+        spy.mockRestore();
+        expect([await order?.saved, page]).toEqual(["saved", "saved"]);
+      });
+
+      it("the same size again: one UPDATE of the product and no row; another size: two and one", async () => {
+        const s = await shop({ size: 24, price: 12 });
+        const counted = async (unitsPerBox: number) => {
+          const writes: unknown[] = [];
+          const spy = rightAfter("product", "update", async () => {
+            writes.push(unitsPerBox);
+          });
+          await s.save({ unitsPerBox });
+          spy.mockRestore();
+          return [writes.length, (await marks(s)).length];
+        };
+        expect(await counted(24)).toEqual([1, 0]);
+        expect(await counted(12)).toEqual([2, 1]);
+      });
+
+      it("a new size with a barcode another product just got: refused whole, and no row", async () => {
+        const s = await shop({ size: 24, price: 12 });
+        const other = await h.prisma.product.create({
+          data: { tenantId: s.tenantId, name: "Acme Water", unit: "bottle", pricePerUnit: 1 },
+        });
+        const barcode = "4006381333931";
+        const read = priceReading.priceReadingOf;
+        const spy = jest
+          .spyOn(priceReading, "priceReadingOf")
+          .mockImplementationOnce(async (...args) => {
+            await h.prisma.product.update({ where: { id: other.id }, data: { barcode } });
+            return read(...args);
+          });
+        await expect(
+          s.save({ unitsPerBox: 12, barcode, description: "Cold" }),
+        ).rejects.toMatchObject({ status: 409 });
+        spy.mockRestore();
+        const row = await h.prisma.product.findUniqueOrThrow({ where: { id: s.product.id } });
+        expect([row.barcode, row.description]).toEqual([null, null]);
+        expect(await sizes(s)).toEqual({ size: 24, rows: [] });
+      });
+
+      it("sales, price saves and size saves at once: all are saved, none is refused or deadlocks", async () => {
+        const s = await shop({ size: 24, price: 12 });
+        const { table, finish } = await flavor(s);
+        const lists = [await s.standing([{ qty: 1 }]), await s.standing([{ qty: 2 }])];
+        for (const [a, b, c] of [
+          [12, 6, 4],
+          [24, 10, 8],
+          [12, 6, 4],
+        ]) {
+          const done = await Promise.allSettled([
+            s.generate(lists[0].id),
+            s.save({ unitsPerBox: a }),
+            s.save({ pricePerUnit: "11.00" }),
+            table(b),
+            s.generate(lists[1].id),
+            s.save({ pricePerUnit: "12.00", unitsPerBox: a + 1 }),
+            finish(c),
+          ]);
+          expect(done.filter((r) => r.status === "rejected")).toEqual([]);
+        }
+        const { size, rows } = await sizes(s);
+        const steps = rows as Array<{ from: number; to: number }>;
+        expect(steps.map((r) => r.from)).toEqual([24, ...steps.slice(0, -1).map((r) => r.to)]);
+        expect(steps[steps.length - 1].to).toBe(size);
+      });
+
+      it.each([
+        ["an order line that stores 12", "order", { unitsPerBox: 12 }, true],
+        ["an invoice line that stores 12", "invoice", { unitsPerBox: 12 }, true],
+        ["an order line that stores 24", "order", { unitsPerBox: 24 }, false],
+        [
+          "a line in its own unit",
+          "order",
+          { unitsPerBox: 12, unitLabel: "Dozen", boxes: 1 },
+          false,
+        ],
+      ] as const)("inUse, %s: 24 to 12", async (_name, kind, data, inUse) => {
+        for (const answer of ["box", "piece"]) {
+          const s = await shop({ size: 24, price: 12 });
+          const other = await shop({ size: 24, price: 12 });
+          if (kind === "order") {
+            const { order } = await s.generate((await s.standing([{ qty: 1 }])).id);
+            await h.prisma.orderItem.updateMany({ where: { orderId: order.id }, data });
+          } else {
+            const { invoice } = await s.bill((await s.schedule([{ qty: 1 }])).id);
+            await h.prisma.invoiceItem.updateMany({ where: { invoiceId: invoice.id }, data });
+          }
+          await s.save({ unitsPerBox: 12, priceAnswer: answer });
+          await other.save({ unitsPerBox: 12, priceAnswer: answer });
+          expect((await marks(s)).map((r) => r[1])).toEqual([{ from: 24, to: 12, inUse }]);
+          expect((await marks(other)).map((r) => r[1])).toEqual([
+            { from: 24, to: 12, inUse: false },
+          ]);
+        }
+      });
+
+      it.each([
+        ["the same size again", 24, { unitsPerBox: 24 }],
+        ["no box, and a box of 1", null, { unitsPerBox: 1 }],
+        ["another field", 24, { description: "Cold" }],
+      ])("no row: %s", async (_name, size, dto) => {
+        const s = await shop({ size, price: 12 });
+        await s.save(dto);
+        expect(await marks(s)).toEqual([]);
+      });
+
+      it("no row when the save fails after it", async () => {
+        const s = await shop({ size: 24, price: 12 });
+        const spy = rightAfter("auditLog", "create", async () => {
+          throw new Error("stopped");
+        });
+        await expect(s.save({ unitsPerBox: 12 })).rejects.toThrow("stopped");
+        spy.mockRestore();
+        expect(await marks(s)).toEqual([]);
+        await s.save({ unitsPerBox: 12 });
+        expect(await marks(s)).toHaveLength(1);
+      });
+
+      it("no amount moves: the special price typed for 24 bills as on master, 12.60", async () => {
+        const s = await shop({ size: 24, price: 12 });
+        const sold = await s.generate((await s.standing([{ qty: 1 }])).id);
+        await h.prisma.orderItem.updateMany({
+          where: { orderId: sold.order.id },
+          data: { unitPrice: 12.6, originalPrice: 12, priceType: "MANUAL", subtotal: 12.6 },
+        });
+        await h.prisma.order.update({
+          where: { id: sold.order.id },
+          data: { status: "DELIVERED" },
+        });
+        await s.save({ unitsPerBox: 12, pricePerUnit: "6.00" });
+        expect((await s.generate((await s.standing([{ qty: 1 }])).id)).total).toBe(12.6);
+        expect(await marks(s)).toHaveLength(1);
+      });
+
+      it("the product's History says both sizes; Activity leaves the line out", async () => {
+        const s = await shop({ size: 24, price: 12 });
+        await s.save({ unitsPerBox: 12 });
+        const read = (scope: object) =>
+          readAuditHistory(h.prisma as never, {
+            tenantId: s.tenantId,
+            tenantContext: null,
+            costVisible: false,
+            ...scope,
+          });
+        const said = async (scope: object) =>
+          (await read(scope)).entries.map((e) => [e.label, e.before, e.after]);
+        expect(await said({ entity: { type: "Product", id: s.product.id } })).toEqual([
+          ["Box size changed from 24 to 12", null, null],
+        ]);
+        expect(await said({ area: "PRICES" })).toEqual([]);
+      });
+    });
   });
 });

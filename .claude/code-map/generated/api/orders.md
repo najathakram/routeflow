@@ -243,6 +243,7 @@
 - `apps/api/src/orders/packing-slip.service.ts`: `interface PackingSlipsOut`, `PackingSlipService{generate(orderIds, invoiceIds)}`
 - `apps/api/src/orders/pickup-line.ts`: `interface PickupAddress`, `pickupLineOf(address)`, `readPickupAddress(prisma, tenantId)`
 - `apps/api/src/orders/policy-oversell-reader.ts`: `PolicyOversellReader{read(args)}`
+- `apps/api/src/orders/priced-at.ts`: `interface PricedLine`, `pricedAtOf(line)`, `repriced(was, next)`
 - `apps/api/src/orders/product-free-units.ts`: `interface FreeUnitLine`, `interface FreeUnitBaseline`, `interface FreeUnitOptions`, `interface FreeUnitChange`, `reallocateFreeUnits(lines, opts)`
 - `apps/api/src/orders/promoted-sale-ledger.ts`: `bookPromotedSale(tx, ledger, order)`
 - `apps/api/src/orders/promotion-rules.ts`: `loadActivePromotionRules(promotionsService, role)`
@@ -272,7 +273,7 @@
 - `apps/api/src/orders/shipment-text.ts`: `MAX_SHIPPING_CARRIER`, `MAX_SHIPPING_TRACKING`, `interface ShipmentTextInput`, `resolveShipmentText(dto, stored?)`
 - `apps/api/src/orders/shipped-push-copy.ts`: `shippedPushCopy(order)`
 - `apps/api/src/orders/shipping-fulfilment-modes.ts`: `SHIPPING_FULFILMENT_MODES`
-- `apps/api/src/orders/source-line.ts`: `interface SourceLine`, `type SourceLines`, `sourceLineFor(productId, sourceLines, draftItems)`
+- `apps/api/src/orders/source-line.ts`: `interface SourceLine`, `sourceTrail({…})`, `type SourceLines`, `sourceLineFor(productId, sourceLines, draftItems)`
 - `apps/api/src/orders/split-promo-group.ts`: `interface SplitPromoGroup`, `planSplitPromos(items, lineItems, productMap, pieceDenominated, namesLines)`
 - `apps/api/src/orders/staff-line-price.ts`: `interface StaffPricedLine`, `isOverride(d)`, `decideEditedLinePrice(input)`, `decideAddedLinePrice(input)`, `decideReplaceAllLinePrice(input)`
 - `apps/api/src/orders/staff-override.ts`: `packBaseline(product, tier, layer?)`, `packPriceMovesBaseline(product, tier, typedPrice, layer?)`, `decideTierOverride(product, tier, overridePrice, layer?)`, `takesReason(line)`, `reasonOnHeldPrice(sent, line)`, `assertPriceEditAllowed(priceEditAllowed)`, `isCustomPricedLine(line)`, `assertCustomPricesAllowed(lines, priceEditAllowed)`, `{staffMay} from ../auth/permissions/staff-capabilities`

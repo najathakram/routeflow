@@ -3,7 +3,11 @@ import { isPaidBackCharge } from "../common/invoiced-sales";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import type { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { hasSourceDeletedMarker } from "../credit-notes/sourced-credit-guard";
-import { moveInvoiceExcessToCreditInTx, planExcessMoveInTx } from "./excess-to-credit";
+import {
+  moveInvoiceExcessToCreditInTx,
+  planExcessMoveInTx,
+  type PlannedExcessMove,
+} from "./excess-to-credit";
 import { sourcedLiveNotesWhere } from "./invoice-void-tx";
 import {
   EDITABLE_ISSUED_STATUSES,
@@ -12,10 +16,12 @@ import {
 } from "./invoice-edit-policy";
 import {
   assertNotOverpaidByEdit,
+  belowPaidBody,
   type EditMode,
   type IssuedEditCtx,
   type LockedInvoiceForEdit,
 } from "./locked-invoice-edit";
+import { correctsPayment } from "./paid-cut-choice";
 import { sumConfirmed } from "./payment-predicates";
 import { recorderOf } from "./payment-row-writer";
 
@@ -75,7 +81,7 @@ async function appliedOn(db: any, invoiceId: string): Promise<{ from: any[]; stu
 
 /**
  * The move this cut would make, or null (today's answer). Reads only. What was paid with credit goes back to it first
- * (`from`); the rest of the excess becomes new credit, out of `rowId`'s payment. `said`: both, in the answers' own words.
+ * (`from`); the rest of the excess becomes new credit, out of `move`'s payment. `said`: both, in the answers' own words.
  * What neither covers is `stuck`: `moved` of it pays the goods this save puts on their own invoice, never more than `goods`.
  */
 export async function planOrderlessCut(
@@ -86,7 +92,7 @@ export async function planOrderlessCut(
   tenantId: string | null | undefined,
   goods = 0,
 ): Promise<{
-  rowId?: string;
+  move?: PlannedExcessMove;
   from: any[];
   stuck: any[];
   moved: number;
@@ -112,7 +118,9 @@ export async function planOrderlessCut(
     projectedTotal: roundMoney(newTotal),
   });
   if (!plan || "heldBy" in plan) return null;
-  return { rowId: plan.rowId, from, stuck, moved, said: { creditCreated: excess, ...returned } };
+  const body = belowPaidBody(payments as Parameters<typeof belowPaidBody>[0], newTotal);
+  const move = { invoiceId: invoice.id, rowId: plan.rowId, excess, body };
+  return { move, from, stuck, moved, said: { creditCreated: excess, ...returned } };
 }
 
 /**
@@ -153,13 +161,18 @@ export async function moveOrderlessCutInTx(
     assertNotOverpaidByEdit(payments, total, before.total);
     return false;
   }
+  const { move, from, stuck, moved, said } = plan;
+  const noCredit = await correctsPayment(tx, {
+    answer: edit.paidCut,
+    pending: move ? [move] : [],
+  });
+  if (noCredit) delete said.creditCreated; // W-3353: the payment goes down instead
   const tenantId = edit.tenantId ?? null;
   const timeZone = await tenantTimeZone(
     { tenantConfig: tx.tenantConfig, getTenantId: () => tenantId },
     { tenantId },
   );
   const ctx = { user: edit.actor as NonNullable<IssuedEditCtx["actor"]>, tenantId, timeZone };
-  const { rowId, from, stuck, moved, said } = plan;
   if (moved) {
     const to = { invoiceId: after.goodsInvoice.id, by: recorderOf(edit.actor, "STAFF") };
     await deps.creditNotes!.giveAppliedBackInTx(tx, ctx, stuck, moved, to);
@@ -170,10 +183,7 @@ export async function moveOrderlessCutInTx(
     const paidAt = before.paidAt ?? undefined; // over its total in between, yet paid since the same day
     await tx.invoice.update({ where: { id: before.id }, data: { paidAt } });
   }
-  if (rowId) {
-    const move = { invoiceId: before.id, rowId, excess: said.creditCreated!, body: {} };
-    await moveInvoiceExcessToCreditInTx(tx, ctx, move, { confirmedOnly: true });
-  }
+  if (move) await moveInvoiceExcessToCreditInTx(tx, ctx, move, { confirmedOnly: true, noCredit });
   const now = await tx.invoice.findUnique({
     where: { id: before.id },
     select: { status: true, paidAt: true, updatedAt: true, payments: true },
