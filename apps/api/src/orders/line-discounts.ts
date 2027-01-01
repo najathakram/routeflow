@@ -217,7 +217,7 @@ export async function refit(
   order: { discountAmount?: unknown },
   held: ReadonlyArray<any>,
   was: { discountAmount?: unknown } = order,
-  sale?: { typed?: { lines?: TypedLines } },
+  sale?: { typed?: { invoiceId?: string; lines?: TypedLines } },
 ): Promise<any[]> {
   const typed = sale?.typed?.lines;
   const off = Number(order.discountAmount ?? 0);
@@ -233,16 +233,20 @@ export async function refit(
     const own = l.lineDiscount == null ? (held.find((h) => h.id === l.id) ?? l) : l;
     const full = recordedDiscount(l) ?? orderLineDiscount(own);
     const was = Number(l.subtotal);
-    const { now: sent, before = 0 } = typed?.get(l.id) ?? {};
-    if (sent === undefined) return { l, full, was, own: roundMoney(was + takenDiscount(l, full)) };
-    // free units or a void bill: the line records none, so its own figures say what its amount lacks; they can't tell a
-    // cent from rounding, so an amount this save didn't rewrite lacks what it had
-    const lacks = takenDiscount(l, Math.max(full, Number(own.subtotal) === was ? before : 0));
-    const worth = roundMoney(was + Math.max(lacks, heldLineDiscount(l)));
-    // one nobody changed there never takes all the goods are worth now: it goes, as before W-3164
-    const now = l.lineDiscount == null && sent === before && worth <= sent ? 0 : sent;
-    return { l, full: now, was: lessDiscount(worth, now).subtotal, own: worth, typed: true };
+    const { now, before = 0 } = typed?.get(l.id) ?? {};
+    if (now === undefined) return { l, full, was, own: roundMoney(was + takenDiscount(l, full)) };
+    // the goods are worth what the line's count, packs, price and free units give now, whatever its amount was
+    const worth = roundMoney(was + heldLineDiscount(l, Math.max(full, before)));
+    // what is in the box comes off that; one nobody changed, on a line that records none, may go (below)
+    const gone = l.lineDiscount == null && now === before && worth <= now;
+    return { l, full: now, was: lessDiscount(worth, now).subtotal, own: worth, typed: true, gone };
   });
+  // it goes only where that invoice would be left at 0.00, which can't be saved, as before W-3164
+  const on = (l: any, it = true) =>
+    l.invoiceItems.some((r: any) => (r.invoiceId === sale?.typed?.invoiceId) === it);
+  const its = lines.some((l) => on(l, false)) ? all.filter((x) => on(x.l)) : all;
+  if (roundMoney(its.reduce((n, x) => n + lessDiscount(x.own, x.full).subtotal, -off)) <= 0)
+    for (const x of all) if (x.gone) Object.assign(x, { full: 0, was: x.own });
   const to = giveWay(all, off, again);
   for (const [i, { l, full, was, typed }] of all.entries()) {
     const subtotal = to[i];

@@ -250,6 +250,21 @@ describe("W-3164: the discount typed on a sent sale", () => {
     expect((await sent()).discount).toBeUndefined();
   });
 
+  it("a line given away beside 50.00, its price lowered: the page shows 50.00, as the save bills it", async () => {
+    const boxes = { boxes: 12, pieces: 0, unitsPerBox: 10, qty: 120, promoFreeUnits: 2 };
+    const given = line({ ...boxes, unitPrice: 35, discount: 350, lineDiscount: null, subtotal: 0 });
+    const other = line({ ...plain, id: "li-2", orderItemId: "oi-2", productId: "p-mint" });
+    open({}, { items: [given, other] });
+    const [price] = screen.getAllByLabelText(/^(unit )?price/i);
+    await user.clear(price);
+    await user.type(price, "28");
+    await user.tab();
+    figures("$50.00");
+    expect(screen.getAllByText("$0.00").length).toBeGreaterThan(0);
+    expect(screen.queryByText("$386.00")).toBeNull();
+    expect(await sent()).toMatchObject({ id: "li-1", unitPrice: 28, discount: 350 });
+  });
+
   it("more than the line: Save says so, nothing is sent", async () => {
     open(plain);
     await typeDiscount("60");

@@ -194,15 +194,24 @@ describeDb("W-3164: a line's discount on a sale's invoice, real Postgres", () =>
     T,
   );
 
-  /** A sent sale of 12 boxes at 35.00, 2 of them free, less a typed 10.00: 340.00. */
-  const withFree = async () => {
-    const w = await at("SENT", BOXES(12, 35));
+  const FREE = BOXES(12, 35).lines![0];
+  /** A sent sale of 12 boxes at 35.00, 2 of them free (350.00), beside `more`; an `off` on all of it. */
+  const freeBoxes = async (more: Line[] = [], off = 0) => {
+    const w = await at("SENT", { lines: [FREE, ...more], off });
     const where = { tenantId: w.tenantId };
     const data = { promoFreeUnits: 2, subtotal: 350 };
-    await w.p.orderItem.updateMany({ where, data });
-    await w.p.invoiceItem.updateMany({ where: { invoice: where }, data });
-    await w.p.order.updateMany({ where, data: { subtotal: 350, total: 350 } });
-    await w.p.invoice.updateMany({ where, data: { subtotal: 350, total: 350 } });
+    await w.p.orderItem.updateMany({ where: { ...where, unitPrice: 35 }, data });
+    await w.p.invoiceItem.updateMany({ where: { invoice: where, unitPrice: 35 }, data });
+    const { items } = await w.inv();
+    const subtotal = roundMoney(items.reduce((s: number, i: any) => s + n(i.subtotal), 0));
+    const figures = { data: { subtotal, total: roundMoney(subtotal - off) }, where };
+    await w.p.order.updateMany(figures);
+    await w.p.invoice.updateMany(figures);
+    return w;
+  };
+  /** Less a typed 10.00: 340.00. */
+  const withFree = async () => {
+    const w = await freeBoxes();
     await w.save(less(10));
     expect((await seen(w)).invoices).toEqual(["340: 340 less 10"]);
     return w;
@@ -398,15 +407,187 @@ describeDb("W-3164: a line's discount on a sale's invoice, real Postgres", () =>
     T,
   );
 
+  /** A void invoice of the same goods. */
+  const voidBehind = async (w: World) => {
+    const { items, payments: _p, id: _id, ...head } = (await w.inv()) as any;
+    (void _p, _id);
+    const rows = items.map(({ id: _row, invoiceId: _i, ...row }: any) => (void _row, _i, row));
+    const gone = { ...head, invoiceNumber: `${head.invoiceNumber}-V`, status: "VOID" };
+    await w.p.invoice.create({ data: { ...gone, items: { create: rows } } });
+  };
+
+  it.each<[string, () => Promise<World>, number, number, object, string, string]>([
+    ["free units", () => freeBoxes([GOODS]), 350, 0, { unitPrice: 28 }, "50", "386"],
+    ["free units, paid", () => freeBoxes([GOODS]), 350, 50, { unitPrice: 28 }, "50", "386"],
+    ["a void bill", () => at("SENT", { lines: TWO }), 50, 0, { unitPrice: 4 }, "50", "90"],
+  ])(
+    "row 16: a line given away beside another, %s: a lower price leaves it at 0.00",
+    async (what, start, all, paid, change, kept0, cleared) => {
+      const w = await start();
+      if (what === "a void bill") await voidBehind(w);
+      await w.save(less(all));
+      expect((await seen(w)).invoices).toEqual([`50: 0 less ${all}, 50 less 0`]);
+      if (paid) await w.pay(paid);
+      const now = await saves(w, { A: change });
+      expect(now).toMatchObject({ invoices: [`${kept0}: 0 less ${all}, 50 less 0`], credit: 0 });
+      expect(now.order.split(":")[0]).toBe(kept0);
+      const back = await saves(w, less(0));
+      expect([back.invoices[0], back.order].map((s) => s.split(":")[0])).toEqual([
+        cleared,
+        cleared,
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "row 16: two lines of free units whose discounts would take all of it: saved without them, not refused",
+    async () => {
+      const w = await freeBoxes([FREE]);
+      await w.save({ A: { discount: 340 }, B: { discount: 340 } });
+      const change = { A: { unitPrice: 28 }, B: { unitPrice: 28 } };
+      expect(await checked(w, change)).toBeNull();
+      expect(await saves(w, change)).toMatchObject(both("672: 336 less 0, 336 less 0"));
+    },
+    T,
+  );
+
+  it(
+    "row 16: the rest is worth no more than the order's own discount: saved without the line's, not refused",
+    async () => {
+      const w = await freeBoxes([GOODS], 10);
+      await w.save(less(350));
+      const change = { A: { unitPrice: 28 }, B: { unitPrice: 1 } };
+      expect(await checked(w, change)).toBeNull();
+      expect(await saves(w, change)).toMatchObject(both("336: 336 less 0, 10 less 0"));
+    },
+    T,
+  );
+
+  it(
+    "row 16: alone on its invoice, the sale's other line on another: saved without it, not refused",
+    async () => {
+      const w = await freeBoxes([GOODS]);
+      await w.save(less(10));
+      await w.split();
+      expect(await checked(w, { A: { unitPrice: 0.7 } })).toBeNull();
+      const now = await saves(w, { A: { unitPrice: 0.7 } });
+      expect(now.invoices).toEqual(["8.4: 8.4 less 0", "50: 50 less 0"]);
+      expect(now.order.split(":")[0]).toBe("58.4");
+    },
+    T,
+  );
+
+  /** A's price, and a new line of product `i` at 60.00, in one save. */
+  const withNew = async (w: World, i: number, unitPrice: number) => {
+    const { id } = await w.inv();
+    const dto: any = await w.body({ A: { unitPrice } });
+    dto.items.push({ productId: w.products[i].id, description: "N", qty: 12, unitPrice: 5 });
+    return refusal(w.run(() => all.h.invoicesService.update(id, dto, w.users.TENANT_ADMIN)));
+  };
+  it.each([
+    ["on the same invoice: 0.00 stays", false, ["60"]],
+    ["on the sale's other one: no invoice at 0.00", true, ["336", "110"]],
+  ])(
+    "row 16: a lower price on a line given away, and a new line in the same save %s",
+    async (_what, two, invoices) => {
+      const w = await freeBoxes(two ? [GOODS] : []);
+      await w.save(less(340));
+      if (two) await w.split();
+      expect(await withNew(w, two ? 1 : 0, 28)).toBe("saved");
+      const now = await seen(w);
+      expect(now.invoices.map((i) => i.split(":")[0])).toEqual(invoices);
+      await w.save();
+      expect(await seen(w)).toEqual(now);
+    },
+    T,
+  );
+
+  /**
+   * Row 17, one table against a plain calculation: a discount on 12 boxes at 35.00, then a change beside it. Right is the
+   * goods by count and price, less the discount in the box, never below 0. Then it is cleared: right is the goods.
+   */
+  interface Case {
+    kind: string;
+    start: number | "all of it";
+    alone: boolean;
+    change: string;
+    typed: number | undefined;
+  }
+  const CHANGES: Record<string, (amount: number) => object> = {
+    nothing: () => ({}),
+    "price 28.00": () => ({ unitPrice: 28 }),
+    "price 0.50": () => ({ unitPrice: 0.5 }),
+    "1 box at the same amount": (amount) => ({ boxes: 1, unitPrice: amount }),
+    "11 boxes and 5 pieces": () => ({ boxes: 11, pieces: 5 }),
+  };
+  const SAME = "1 box at the same amount";
+  const cases: Case[] = ["ordinary", "free units", "a void bill"].flatMap((kind) =>
+    ([0.01, 10, "all of it"] as const).flatMap((start) =>
+      [true, false].flatMap((alone) =>
+        Object.keys(CHANGES).flatMap((change) =>
+          [undefined, 5].map((typed) => ({ kind, start, alone, change, typed })),
+        ),
+      ),
+    ),
+  );
+  const possible = (c: Case) => c.start !== "all of it" || (!c.alone && c.change !== SAME);
+  const few = (c: Case) => (c.start === 0.01) === c.alone && (c.typed == null || c.change === SAME);
+  const plain = async (w: World, { kind, start, alone, change, typed }: Case) => {
+    if (kind === "a void bill") await voidBehind(w);
+    const was = kind === "free units" ? 350 : 420;
+    const first = start === "all of it" ? was : start;
+    await w.save(less(first));
+    const now = { boxes: 12, pieces: 0, unitPrice: 35, discount: typed ?? first };
+    Object.assign(now, CHANGES[change](roundMoney(was - first)));
+    const goods = async () => {
+      const a = (await w.inv()).items.find((i: any) => w.nameOf(i) === "A")!;
+      return roundMoney((now.boxes + now.pieces / 10 - n(a.promoFreeUnits)) * now.unitPrice);
+    };
+    const is = async (change: object, due: (goods: number) => [number, number]) => {
+      const got = await saves(w, { A: change }, await kept(w));
+      await w.save();
+      expect(await seen(w)).toEqual(got);
+      const [amount, off] = due(await goods());
+      const total = `${roundMoney(amount + (alone ? 0 : 50))}`;
+      expect(got.invoices[0].split(", 50")[0]).toBe(`${total}: ${amount} less ${off}`);
+      expect(got.order.split(":")[0]).toBe(total);
+    };
+    await is({ ...now, qty: now.boxes * 10 + now.pieces }, (all) => {
+      const left = Math.max(0, roundMoney(all - now.discount));
+      // as on master: alone on its invoice, such a line is billed in full before the invoice would be at 0.00
+      return alone && !left && kind !== "ordinary" ? [all, 0] : [left, now.discount];
+    });
+    await is({ discount: 0 }, (all) => [all, 0]);
+  };
+  it.each(cases.filter((c) => possible(c) && few(c)))(
+    "row 17: $kind, alone $alone, $start off: $change, typed $typed",
+    async (c) => {
+      const lines = c.alone ? [] : [GOODS];
+      const free = c.kind === "free units";
+      await plain(free ? await freeBoxes(lines) : await at("SENT", { lines: [FREE, ...lines] }), c);
+    },
+    T,
+  );
+
+  it(
+    "row 16: a void bill, 1 x 50.00 less 0.01, then price 49.99, then cleared: 49.98, 49.99",
+    async () => {
+      const w = await at("SENT", { lines: [{ qty: 1, price: 50, less: 0 }] });
+      await voidBehind(w);
+      expect((await saves(w, less(0.01))).invoices).toEqual(["49.99: 49.99 less 0.01"]);
+      const now = await saves(w, { A: { unitPrice: 49.99 } });
+      expect(now.invoices).toEqual(["49.98: 49.98 less 0.01"]);
+      expect(await saves(w, less(0))).toMatchObject(both("49.99: 49.99 less 0"));
+    },
+    T,
+  );
+
   it(
     "row 9: a void invoice behind the line: 8.00 instead of 5.00, then 10 to 8",
     async () => {
       const w = await at("SENT", DISCOUNTED);
-      const { items, payments: _p, id: _id, ...head } = (await w.inv()) as any;
-      const { id: _row, invoiceId: _i, ...row } = items[0];
-      (void _p, _id, _row, _i);
-      const gone = { ...head, invoiceNumber: `${head.invoiceNumber}-V`, status: "VOID" };
-      await w.p.invoice.create({ data: { ...gone, items: { create: row } } });
+      await voidBehind(w);
       expect((await saves(w, less(8))).invoices).toEqual(["42: 42 less 8"]);
       const now = await saves(w, { A: { qty: 8 } }, await kept(w));
       expect([now.invoices, now.order.split(":")[0]]).toEqual([["32: 32 less 8"], "32"]);
