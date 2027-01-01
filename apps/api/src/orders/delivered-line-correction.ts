@@ -44,6 +44,7 @@ import {
   entryChangesQuantity,
   entryTouchesLine,
   holdsLiveDeliveredLine,
+  isDeliveredLine,
   STAMPED_NOT_STAMPED_MESSAGE,
   isStampedAnswer,
   isStampedAnswerOnly,
@@ -479,13 +480,19 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       timeout: inLockClass ? EDIT_TX_BUDGET_MS.correction : EDIT_TX_BUDGET_MS.other,
     }),
     async restateInvoices(tx, corrected, resyncFollows, ret, credit) {
+      /** Beside a return, a new price: the sale as it was typed is noted before its invoice is rewritten. */
+      const noteSaleBefore = async (): Promise<boolean> => {
+        if (!ret || restatedByEdit) return false;
+        if (!POST_DELIVERY_EDIT_STATUSES.has(lockedStatus) && !preHolds) return false;
+        if (!(await pricesMoved(tx, i.order.id, heldBefore))) return false;
+        const order = { orderId: i.order.id, customerId: i.order.customerId! };
+        await noteSale(tx, ret, order, i.user as never);
+        return true;
+      };
       /** W-3747: what the after-save step would write, written now; that step then finds it done. */
       const invoicesFirst = async (): Promise<void> => {
         const staff = i.user?.role === UserRole.OPERATOR || i.user?.role === UserRole.TENANT_ADMIN;
-        if (!ret || restatedByEdit || !POST_DELIVERY_EDIT_STATUSES.has(lockedStatus)) return;
-        if (!(await pricesMoved(tx, i.order.id, heldBefore))) return;
-        const order = { orderId: i.order.id, customerId: i.order.customerId! };
-        await noteSale(tx, ret, order, i.user as never);
+        if (!(await noteSaleBefore())) return;
         if (resyncFollows) {
           const rows = await i.deps.invoicesService!.resyncOrderInvoicesForEdit(
             i.order.id,
@@ -608,6 +615,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
             tenantId,
           )
         : undefined;
+      await noteSaleBefore(); // W-3803
       const rebuilt = i.sale?.mirror // W-2592: an undelivered order's draft keeps its own writer
         ? await restateMirrorInTx({
             tx,
@@ -744,12 +752,19 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       const held = booked.map(asBilled);
       // W-3175: for a line it loaded as correctable the page sends a new price or unit with no quantity. The line's own
       // quantity goes along, whatever the line is by now (a return, another box size), or the change would be dropped
-      const kept = !factsOfModes(modes)?.inPlaceLineIds
-        ? items
-        : items?.map((e) => {
-            const line = held.find((l) => l.id === (e.id ?? e.orderItemId));
-            return line && line.status !== "CANCELLED" ? withHeldQtyWhenPriceOnly(e, line) : e;
-          });
+      const inPlace = !!factsOfModes(modes)?.inPlaceLineIds;
+      // W-3803: so does a new price beside a return, on any delivered line
+      const priced = (e: DeliveredLockEntry, l: (typeof held)[number]) =>
+        isDeliveredLine(l) && !renamesUnit(e, l) && entryTouchesLine(e, l);
+      const kept =
+        !inPlace && i.dto.inlineReturn == null
+          ? items
+          : items?.map((e) => {
+              const line = held.find((l) => l.id === (e.id ?? e.orderItemId));
+              return line && line.status !== "CANCELLED" && (inPlace || priced(e, line))
+                ? withHeldQtyWhenPriceOnly(e, line)
+                : e;
+            });
       return reduceDeliveredLineEntries(
         { status: lockedStatus },
         held,
