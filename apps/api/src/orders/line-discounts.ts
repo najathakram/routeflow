@@ -16,7 +16,6 @@ export const LINE_INVOICE_ROWS = {
     invoiceId: true,
     invoice: { select: { status: true } },
     qty: true,
-    unitsPerBox: true, // W-3985: whether the bill stored a size
     promoFreeUnits: true,
     discount: true,
     lineDiscount: true,

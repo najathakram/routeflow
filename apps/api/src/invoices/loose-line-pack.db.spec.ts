@@ -89,7 +89,7 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
   }, 120_000);
 
   /** A confirmed order of 24 loose pieces at 3.50, made a minute ago; `line` and `product` change it. */
-  async function seed({ line = {}, product = {} }: Change = {}) {
+  async function seed({ line = {}, product = {} }: Change = {}, leftStock = 24) {
     seq += 1;
     const slug = assertTestTenant(`qa-w3985-${RUN}-${seq}`, "loose-line-pack.db.spec.ts");
     const tenantId: string = (await db.tenant.create({ data: { slug, name: `Acme ${slug}` } })).id;
@@ -117,7 +117,7 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
       });
     const pieces = { qty: 24, unitPrice: 3.5, subtotal: 84, createdAt: MINUTE_AGO() };
     const item = await addLine({ ...pieces, ...line });
-    await h.bookSale(tenantId, order.id, [{ productId, qty: 24 }]);
+    if (leftStock) await h.bookSale(tenantId, order.id, [{ productId, qty: leftStock }]);
     const principal = (role = "TENANT_ADMIN"): any => ({
       ...{ sub: role === "CUSTOMER" ? buyer.id : staff.id, username: "a", role, status: "ACTIVE" },
       ...{ forcePasswordChange: false, tenantId, tenantSlug: slug },
@@ -167,11 +167,15 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
   const lines = async (s: Seeded) =>
     (await billed(s)).map((r) => [Number(r.qty), r.unitsPerBox, Number(r.subtotal)]);
 
+  /** The same with the boxes and the price. */
+  const printed = async (s: Seeded) =>
+    (await billed(s)).map((r) => [Number(r.qty), r.boxes, r.unitsPerBox, Number(r.unitPrice)]);
+
   /** The credit for `pieces`, asked at the counter. */
-  const quote = async (s: Seeded, pieces: number) => {
+  const quote = async (s: Seeded, pieces: number, boxes = 0) => {
     const dto: any = {
       customerId: s.customerId,
-      items: [{ productId: s.productId, boxes: 0, pieces }],
+      items: [{ productId: s.productId, boxes, pieces }],
     };
     return (await s.run(() => quotes.quote(dto, s.principal()))).total;
   };
@@ -231,9 +235,9 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
     await s.run(() => h.invoicesService.update(inv.id, dto, s.principal()));
   };
   /** The order has another count than its draft, which then takes it. */
-  const updateFromOrder = async (s: Seeded, qty: number) => {
+  const updateFromOrder = async (s: Seeded, qty: number, line: object = {}) => {
     const subtotal = qty * 3.5;
-    await db.orderItem.update({ where: { id: s.item.id }, data: { qty, subtotal } });
+    await db.orderItem.update({ where: { id: s.item.id }, data: { qty, subtotal, ...line } });
     await db.order.update({ where: { id: s.order.id }, data: { subtotal, total: subtotal } });
     const { id } = await db.invoice.findFirstOrThrow({ where: { orderId: s.order.id } });
     await s.run(async () => {
@@ -354,7 +358,7 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
     expect(await lines(s)).toEqual([[28, 1, 98]]);
   }, 90_000);
 
-  it("row 22 guard: as row 7, with Boxes at 4, cleared, then Pieces at 6: both edits save, at today's size", async () => {
+  it("row 22 guard: as row 7, with Boxes at 4, cleared, then Pieces at 6: both edits save", async () => {
     const s = await seed();
     await bill(s);
     await send(s);
@@ -468,13 +472,13 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
     });
   }, 90_000);
 
-  it("row 16: Boxes at 4, the size cleared, then Pieces at 6: billed at 4", async () => {
+  it("row 16: Boxes at 4, the size cleared, then Pieces at 6: today's size, as before", async () => {
     const s = await seed();
     await size(s, "box");
     await plainSize(s, null);
     await size(s, "piece", 6);
     await bill(s);
-    expect(await lines(s)).toEqual([[24, 4, 84]]);
+    expect(await lines(s)).toEqual([[24, 6, 84]]);
   }, 90_000);
 
   it("row 17: another business's answer on its own product is not read", async () => {
@@ -508,7 +512,7 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
   );
 
   it("row 19: 2 of 6 returned, then the invoice and the order saved as they are", async () => {
-    const s = await seed({ line: { qty: 6, subtotal: 21 } });
+    const s = await seed({ line: { qty: 6, subtotal: 21 } }, 6);
     await db.order.update({ where: { id: s.order.id }, data: { subtotal: 21, total: 21 } });
     await size(s, "piece");
     await bill(s);
@@ -536,7 +540,7 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
     90_000,
   );
 
-  it("row 21: Boxes at 4, then at 6: today's size, as before. Pieces at 12 after them: 4 times 6", async () => {
+  it("row 21: Boxes at 4, then at 6, also with Pieces at 12 after them: today's size, as before", async () => {
     const got: unknown[] = [];
     for (const last of [null, 12]) {
       const s = await seed();
@@ -552,7 +556,174 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
     }
     expect(got).toEqual([
       [24, 6, 84],
-      [24, 24, 84],
+      [24, 12, 84],
     ]);
   }, 90_000);
+
+  it.each([
+    ["Pieces at 4", 4, "a second order"],
+    ["Pieces at 4", 4, "the same order"],
+    ["Boxes at 4, cleared, Pieces at 6", 6, "a second order"],
+    ["Boxes at 4, cleared, Pieces at 6", 6, "the same order"],
+  ])(
+    "row 23: 24 pieces, %s, and 2 boxes of %i on %s: the counter takes both",
+    async (_w, n, on) => {
+      const s = await seed();
+      if (n === 6) {
+        await size(s, "box");
+        await plainSize(s, null);
+      }
+      await size(s, "piece", n);
+      const two = { qty: 2 * n, boxes: 2, pieces: 0, unitsPerBox: n, unitPrice: 3.5 * n };
+      const line = { ...two, subtotal: 7 * n };
+      if (on === "the same order") await s.addLine({ ...line, position: 1 });
+      await bill(s);
+      await deliver(s);
+      if (on === "a second order") {
+        const { tenantId, productId, customerId } = s;
+        const second = await db.order.create({
+          data: {
+            ...{ tenantId, customerId, status: "CONFIRMED", subtotal: 7 * n, total: 7 * n },
+            lineItems: { create: [{ ...line, tenantId, productId, status: "PENDING" }] },
+          },
+        });
+        await bill({ ...s, order: second });
+        await deliver({ ...s, order: second });
+      }
+      const got = [await quote(s, 1), await quote(s, 0, 2), await quote(s, 24)];
+      if (n === 4) return expect(got).toEqual([3.5, 28, 84]);
+      // as master: it saves, and two lines billed at the same instant are credited in either order
+      return expect([
+        [3.5, 42, 49],
+        [0.58, 7, 14],
+      ]).toContainEqual(got);
+    },
+    90_000,
+  );
+
+  it.each(["DRAFT", "SENT", "Update from order"])(
+    "row 24 (%s): billed as pieces, then 6 boxes at 14.00: the bill says 6 boxes",
+    async (how) => {
+      const s = await seed();
+      await size(s, "piece");
+      await bill(s);
+      const boxes = { boxes: 6, pieces: 0, unitPrice: 14 };
+      if (how === "SENT") await send(s);
+      if (how !== "Update from order") await byOrder(s, boxes);
+      else await updateFromOrder(s, 24, { ...boxes, unitsPerBox: 4 });
+      const once = await printed(s);
+      await byOrder(s, { boxes: 6, pieces: 0 });
+      const twice = await printed(s);
+      await byOrder(s, { boxes: 0, pieces: 23 });
+      expect([once, twice, await printed(s), await returned(s, 23)]).toEqual([
+        [[24, 6, 4, 14]],
+        [[24, 6, 4, 14]],
+        [[23, 5, 4, 14]],
+        [3.5, 80.5, 80.5],
+      ]);
+    },
+    90_000,
+  );
+
+  it.each([
+    ["the customer, 20", 20],
+    ["the office, 6", 6],
+    ["another product, 20", 20],
+  ])(
+    "row 25: priced at 14.00 a box after the answer by %s: counted in boxes",
+    async (who, qty) => {
+      const s = await seed();
+      const goods = { name: "Acme gadget", unit: "ea", pricePerUnit: 3.5, currentStock: 500 };
+      const other = await db.product.create({ data: { ...goods, tenantId: s.tenantId } });
+      const sold = who.startsWith("another") ? { ...s, productId: other.id } : s;
+      await size(sold, "piece");
+      if (who.startsWith("the customer")) {
+        const where = { id: s.productId };
+        await db.product.update({ where, data: { pricePerUnit: 14 } });
+        const items = [{ productId: s.productId, qty, orderItemId: s.item.id }];
+        const dto = { items, namesLines: true };
+        await s.run(() =>
+          h.orders.updateOrderItems(s.order.id, dto, s.principal("CUSTOMER"), {
+            buyerLineIds: true,
+          }),
+        );
+      } else
+        await byOrder(s, {
+          ...{ qty, unitPrice: 14 },
+          ...(sold === s ? {} : { substituteProductId: other.id }),
+        });
+      await bill(s);
+      const all = qty * 14;
+      expect([await lines(s), await returned(sold, qty * 4)]).toEqual([
+        [[qty, 4, all]],
+        [3.5, all, all],
+      ]);
+    },
+    90_000,
+  );
+
+  it.each([
+    ["cleared", null, "piece", 24, 2, 48],
+    ["set to 1, the variants table", 1, "kept", 24, 2, 48],
+    ["cleared, then 12", null, "piece", 12, 2, 48],
+    ["cleared, the order changed to 3 between", null, "piece", 24, 3, 48],
+    ["cleared, an order without stock rows", null, "piece", 24, 2, 0],
+  ] as const)(
+    "row 26: 2 boxes of 24, the size %s and set again: still boxes",
+    async (_what, none, reading, again, qty, out) => {
+      const line = { qty: 2, unitPrice: 42, createdAt: MINUTE_AGO() };
+      const s = await seed({ line, product: { unitsPerBox: 24, pricePerUnit: 42 } }, out);
+      await plainSize(s, none);
+      if (qty !== 2) await byOrder(s, { qty });
+      await size(s, reading, again);
+      await bill(s);
+      const all = qty * 42;
+      expect([await lines(s), await returned(s, qty * again)]).toEqual([
+        [[qty, again, all]],
+        [42 / again, all, all],
+      ]);
+    },
+    90_000,
+  );
+
+  it.each(["DRAFT", "SENT"])(
+    "row 27 (case A, %s), RED, expects master's figure: billed as pieces, then the office saves 6 at 14.00 a box",
+    async (status) => {
+      const s = await seed();
+      await size(s, "piece");
+      await bill(s);
+      if (status === "SENT") await send(s);
+      await byOrder(s, { qty: 6, unitPrice: 14 });
+      expect([await lines(s), await returned(s)]).toEqual([[[6, 4, 84]], [3.5, 84, 84]]);
+    },
+    90_000,
+  );
+
+  it("row 28 (case B), RED, expects master's figure: 2 boxes of 4, cleared, 4 again, then 5 boxes", async () => {
+    const line = { qty: 2, unitPrice: 14, subtotal: 28 };
+    const s = await seed({ line, product: { unitsPerBox: 4, pricePerUnit: 14 } }, 8);
+    await plainSize(s, null);
+    await size(s, "piece");
+    await byOrder(s, { qty: 5 });
+    await bill(s);
+    expect([await lines(s), await returned(s, 20)]).toEqual([[[5, 4, 70]], [3.5, 70, 70]]);
+  }, 90_000);
+
+  // still master's wrong figure; the right one stands in the title
+  it.each([
+    ["3.40 a piece after the answer (right: 3.40, 81.60)", 3.4, 24, 24, [0.85, 20.4, 20.4]],
+    ["the count cut from 24 to 10 (right: 3.50, 35.00)", 3.5, 10, 24, [0.88, 8.75, 8.75]],
+    ["an order without stock rows (right: 3.50, 84.00)", 3.5, 24, 0, [0.88, 21, 21]],
+  ])(
+    "row 29, as master: %s",
+    async (_what, unitPrice, qty, out, credits) => {
+      const s = await seed({}, out);
+      await size(s, "piece");
+      if (out) await byOrder(s, { qty, unitPrice });
+      await bill(s);
+      const [[, stored]] = await lines(s);
+      expect([stored, await returned(s, qty)]).toEqual([4, credits]);
+    },
+    90_000,
+  );
 });

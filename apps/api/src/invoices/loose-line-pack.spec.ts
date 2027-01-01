@@ -4,18 +4,25 @@ import { returnPricingAxis } from "../returns/returns-pieces.util";
 import { sameAxis } from "./kept-invoice-lines";
 import { withLoosePacks } from "./loose-line-pack";
 import { orderLineShape } from "./order-backsync-lines";
+import { billPackOf } from "./unit-line-bill-guard";
 
 /** W-3985, the pure half: which order lines count pieces, and what a stored size of 1 means to the places that read it. */
 const day = (n: number) => new Date(Date.UTC(2026, 0, n));
 const four = { name: "Acme widget", unitsPerBox: 4 };
 const line = (over: object = {}) => ({
   ...{ productId: "p1", unitLabel: null, boxes: null, pieces: null, unitsPerBox: null },
-  ...{ createdAt: day(1), product: four, ...over },
+  ...{ qty: 24, createdAt: day(1), product: four, ...over },
 });
 const answer = (reading: string, at: Date, to = 4, entityId = "p1") => ({
   ...{ id: `${reading}-${to}`, entityId, createdAt: at, meta: { from: null, to, reading } },
 });
-const dbOf = (...rows: object[]) => ({ auditLog: { findMany: jest.fn().mockResolvedValue(rows) } });
+const moved = (quantity: number, at = day(1), productId = "p1") => ({
+  ...{ productId, quantity, createdAt: at },
+});
+const dbOf = (...rows: object[]) => ({
+  auditLog: { findMany: jest.fn().mockResolvedValue(rows) },
+  stockMovement: { findMany: jest.fn().mockResolvedValue([moved(-24)]) },
+});
 const packs = (order: any) => order.lineItems.map((l: any) => l.product?.unitsPerBox);
 
 describe("withLoosePacks", () => {
@@ -30,8 +37,9 @@ describe("withLoosePacks", () => {
       "Boxes at 4, then Pieces at 6",
       line({ product: { unitsPerBox: 6 } }),
       [answer("box", day(2)), answer("piece", day(3), 6)],
-      4,
+      6,
     ],
+    ["the line priced after the answer", line({ pricedAt: day(3) }), [answer("piece", day(2))], 4],
   ])("%s", async (_what, li, rows, size) => {
     expect(packs(await withLoosePacks(dbOf(...rows), { lineItems: [li] }))).toEqual([size]);
   });
@@ -51,13 +59,16 @@ describe("withLoosePacks", () => {
   });
 
   it.each([
-    ["a live bill without a size", { unitsPerBox: null, invoice: { status: "SENT" } }, 6],
-    ["a void bill without a size", { unitsPerBox: null, invoice: { status: "VOID" } }, 4],
-    ["a live bill at 4", { unitsPerBox: 4, invoice: { status: "SENT" } }, 4],
-  ])("Boxes at 4, then Pieces at 6, and %s", async (_what, billed, size) => {
-    const db = dbOf(answer("box", day(2)), answer("piece", day(3), 6));
-    const li = line({ product: { unitsPerBox: 6 }, invoiceItems: [billed] });
-    expect(packs(await withLoosePacks(db, { lineItems: [li] }))).toEqual([size]);
+    ["the 24 pieces", [moved(-24)], 1],
+    ["fewer than twice the count", [moved(-47)], 1],
+    ["twice the count: boxes", [moved(-48)], 4],
+    ["nothing", [], 4],
+    ["only after the answer", [moved(-24, day(3))], 4],
+    ["another product", [moved(-24, day(1), "p2")], 4],
+  ])("the order's stock rows before the answer took out %s", async (_what, rows, size) => {
+    const db = dbOf(answer("piece", day(2)));
+    db.stockMovement.findMany.mockResolvedValue(rows);
+    expect(packs(await withLoosePacks(db, { id: "o1", lineItems: [line()] }))).toEqual([size]);
   });
 
   it("no order: nothing", async () => {
@@ -97,6 +108,14 @@ describe("a stored size of 1", () => {
   ])("back to the order: %s", (_what, existing, unitLabel, size) => {
     const sample = { boxes: null, pieces: null, unitsPerBox: 1, unitLabel };
     expect(orderLineShape(existing, { qty: 23, sample, n: 1 }).unitsPerBox).toBe(size);
+  });
+
+  it.each([
+    ["gives way to a line in boxes of its own size", { boxes: 6, unitsPerBox: 4 }, 4],
+    ["stays on a plain count", { boxes: null, unitsPerBox: null }, 1],
+    ["stays on a split without a size above 1", { boxes: 24, unitsPerBox: 1 }, 1],
+  ])("on the bill %s", (_what, li, size) => {
+    expect(billPackOf(li, 1, 4)).toBe(size);
   });
 
   const unproven = new Map([["p1", { unknown: true, singleUnit: true } as any]]);
