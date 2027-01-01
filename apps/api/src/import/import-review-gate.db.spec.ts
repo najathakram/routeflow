@@ -232,9 +232,9 @@ describeDb("SA-1130 the import honours the offline price-review gate (real Postg
     `Invoice ID,Customer Name,Invoice Date,Total,Balance Due,Invoice Status\n${ref},QA Import Co,2026-09-15,100,${balance},${status}\n`;
   const paymentsCsv = (number: string) =>
     `Invoice Number,Amount Applied to Invoice,Mode,Date\n${number},100,Cash,${YEAR}-01-02\n`;
-  const importInvoices = (tenantId: string, csv: string) =>
+  const importInvoices = (tenantId: string, csv: string, answers?: string) =>
     tenantCtx.run(tenantId, () =>
-      importService.importInvoices(Buffer.from(csv), "user-1", TEST_RECORDER),
+      importService.importInvoices(Buffer.from(csv), "user-1", TEST_RECORDER, null, answers),
     );
   const importPayments = (tenantId: string, csv: string) =>
     tenantCtx.run(tenantId, () =>
@@ -471,6 +471,58 @@ describeDb("SA-1130 the import honours the offline price-review gate (real Postg
       references: [],
     });
   }, 30_000);
+
+  /** One file row of 60.00; the DRAFT here has 100.00. `key` = its Invoice ID and Invoice Number cells. */
+  const lowerCsv = (key: string, day: string, rest: string) =>
+    `Invoice ID,Invoice Number,Customer Name,Invoice Date,Due Date,Total,Balance Due,Invoice Status\n${key},QA Import Co,${day},2026-10-15,60,${rest}\n`;
+  /** The file, its one question, and the file again with the answer. */
+  async function importAnswered(tenantId: string, csv: string, pick: string) {
+    const asked = await importInvoices(tenantId, csv);
+    expect(asked.questions).toHaveLength(1);
+    const choices = { [asked.questions[0].key]: pick };
+    return importInvoices(tenantId, csv, JSON.stringify({ file: asked.file, choices }));
+  }
+
+  // W-3478: paid by the file's 60.00 is part paid by the 100.00 here, so the status to write isn't the file's
+  it.each(["Invoice Number", "Invoice ID"])(
+    "F-T9 PAID with a lower total than the out-of-step DRAFT found by its %s is refused: still DRAFT, no payment, no dates",
+    async (way) => {
+      const { tenantId, customerId } = await seedTenant("f9d");
+      const number = `INV-${YEAR}-8304`;
+      const linked = await orderWithDraft(tenantId, customerId, number, false);
+      let id = linked.id;
+      let r: Awaited<ReturnType<typeof importInvoices>>;
+      if (way === "Invoice Number")
+        r = await importAnswered(tenantId, lowerCsv(`,${number}`, "2026-09-15", "0,Paid"), "same");
+      else {
+        // an ID used again on another day: that invoice is found by ID and day, also after its total was changed here
+        const ref = `ZF9-${RUN}-${seq}`;
+        await importInvoices(tenantId, lowerCsv(`${ref},`, "2026-09-15", "60,Sent"));
+        await importAnswered(tenantId, lowerCsv(`${ref},`, "2026-09-20", "60,Sent"), "new");
+        const where = { tenantId, issueDate: new Date("2026-09-20") };
+        ({ id } = await prisma.invoice.findFirstOrThrow({ where }));
+        const changed = { subtotal: 100, total: 100, dueDate: null };
+        await prisma.invoice.update({
+          where: { id },
+          data: { orderId: linked.orderId, status: "DRAFT", ...changed },
+        });
+        r = await importInvoices(tenantId, lowerCsv(`${ref},`, "2026-09-20", "0,Paid"));
+      }
+
+      const { dueDate, paidAt } = await prisma.invoice.findUniqueOrThrow({ where: { id } });
+      // without the judge: PARTIAL, one payment of 60.00 and the file's due date
+      expect({ ...(await state(id)), dueDate, paidAt }).toEqual({
+        status: InvoiceStatus.DRAFT,
+        payments: 0,
+        references: [],
+        dueDate: null,
+        paidAt: null,
+      });
+      expect(r.errors).toEqual([expect.stringContaining(OUT_OF_STEP_REASON)]);
+      expect([r.imported, r.updated, r.skipped]).toEqual([0, 0, 1]);
+    },
+    30_000,
+  );
 
   it("F-T9 guard: an in-step order-linked DRAFT re-syncs as today", async () => {
     const { tenantId, customerId } = await seedTenant("f9c");

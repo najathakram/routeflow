@@ -104,6 +104,7 @@ describe("db-locks — withAdvisoryLock (T1, R1)", () => {
       // "invoice-send" (2026-12-30, W-3664) serialises one invoice's emails across servers, keyed `tenantId:invoiceId`.
       // "customer-number" (2026-12-31, W-3827) serialises the next customer number with the insert per tenant: a
       // transaction-scoped lock keyed on the tenant id; it opens no lock pool.
+      // "import-row" (2027-01-01, W-3478) serialises ONE row of an invoices or payments import per tenant, never the file.
       expect(mod.LOCK_FAMILIES).toEqual([
         "order-merge",
         "cron",
@@ -130,6 +131,7 @@ describe("db-locks — withAdvisoryLock (T1, R1)", () => {
         "estimate-send",
         "credit-memo-send",
         "customer-number",
+        "import-row",
       ]);
     });
   });
