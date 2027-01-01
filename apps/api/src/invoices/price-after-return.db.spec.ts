@@ -31,6 +31,7 @@ import { readReceivables } from "../receivables/receivables-reader";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { InlineReturnsQuoteService } from "../returns/inline-returns-quote.service";
 import { InlineReturnsService } from "../returns/inline-returns.service";
+import { SalesFactsService } from "../sales-facts/sales-facts.service";
 import { SystemConfigService } from "../system-config/system-config.service";
 import {
   buildInvoiceLedHarness,
@@ -425,6 +426,7 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     /**
      * Every row's own check: a price change keeps the date of each memo, of each part of it on an invoice and of each paid
      * invoice, also of what was gone in between. A part that was never there before is of today, and so is a PAID with it.
+     * A return's first memo counts on the invoice its goods were sold on from its own day, not before that invoice's.
      */
     const priced = async (change: () => Promise<void>) => {
       await age();
@@ -434,7 +436,16 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
         else was.on.push(...d.on.filter(([i]) => !was.on.some(([j]) => i === j)));
       }
       for (const [id, at] of await paidDates()) firstPaid.set(id, at);
-      const returns = await prisma.return.findMany({ where: { tenantId } });
+      const returns = await prisma.return.findMany({
+        where: { tenantId },
+        include: { items: { take: 1 } },
+      });
+      const soldOn = new Map<string, [string, Date]>();
+      for (const { id, createdAt, items } of returns) {
+        const line = { items: { some: { id: items[0]?.sourceInvoiceItemId ?? "" } } };
+        const inv = await prisma.invoice.findFirst({ where: line });
+        if (inv) soldOn.set(id, [inv.id, inv.issueDate > createdAt ? inv.issueDate : createdAt]);
+      }
       await change();
       const now = await memoDates();
       const say = (d?: Date | null) => (!d ? "none" : recent(d) ? "today" : d.toISOString());
@@ -443,7 +454,11 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
         const d = now.get(id);
         left.set(id, d?.place ?? "");
         if (!d) continue;
-        const was = firstDates.get(id) ?? { memo: createdAt, refunded: createdAt, on: [] };
+        const was = firstDates.get(id) ?? {
+          memo: createdAt,
+          refunded: createdAt,
+          on: [soldOn.get(id)].flatMap((on) => (on ? [on] : [])),
+        };
         // after 0.00 the return takes the memo's own time, some milliseconds before its first one
         if (Math.abs(Number(d.refunded) - Number(was.refunded)) < 1000) d.refunded = was.refunded;
         got.push(`memo ${say(d.memo)}`, `refunded ${say(d.refunded)}`);
@@ -1477,6 +1492,118 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     );
   });
 
+  /** The return came back last month or earlier; the price goes up from 0.00 now. What the new memo says, and where its month's figures are. */
+  const kept: Step = async (w) =>
+    h.prisma.creditNote.update({
+      where: { id: (await w.memo()).id },
+      data: { expiresAt: new Date(Date.now() + 90 * DAY), autoApplyExcluded: true },
+    });
+  // prettier-ignore
+  const FROM_ZERO: Array<[string, Step[], number | null, boolean]> = [
+    ["50.00, 0.00, then 50.00", [back(2), kept, adjust(0), adjust(50)], 90, true],
+    ["0.00 when it came back, then 50.00", [adjust(0), back(2), adjust(50)], null, false],
+  ];
+  it.each(FROM_ZERO)("a memo made again in a later month: %s", async (_n, list, expiry, aside) => {
+    const { w } = await run({}, list);
+    const memo = await w.memo();
+    const ret = await h.prisma.return.findFirstOrThrow({ where: { tenantId: w.tenantId } });
+    const now = new Date();
+    const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth()));
+    const facts = new SalesFactsService(h.prisma as any);
+    const windows = [
+      { gte: new Date(0), lt: month },
+      { gte: month, lt: new Date(now.getTime() + DAY) },
+    ];
+    const [then, later] = await w.inTenant(() =>
+      Promise.all(windows.map((m) => facts.productCreditEvents(w.tenantId, w.products[0], m))),
+    );
+    const credit = (e: typeof then) =>
+      cents([...e.attributed, ...e.unattributed].reduce((t, c) => t + c.amount, 0));
+    const pieces = (e: typeof then) => e.returned.reduce((t, c) => t + Number(c.qty), 0);
+    expect({
+      withTheReturn: Math.abs(Number(memo.createdAt) - Number(ret.createdAt)) < 1000,
+      expiry: memo.expiresAt && Math.round((Number(memo.expiresAt) - Date.now()) / DAY),
+      notUsedAutomatically: memo.autoApplyExcluded,
+      credit: [credit(then), credit(later)],
+      pieces: [pieces(then), pieces(later)],
+    }).toEqual({
+      withTheReturn: true,
+      expiry,
+      notUsedAutomatically: aside,
+      credit: [100, 0],
+      pieces: [2, 0],
+    });
+    expect(await w.months()).toEqual({ owedThen: 450, netThen: 450, netNow: 0 });
+  });
+
+  /** The credit on each invoice, and its day. */
+  const credits = async (w: W) => {
+    const where = { tenantId: w.tenantId, method: "CREDIT_NOTE" as const, status: "PAID" as const };
+    const pays = await h.prisma.invoicePayment.findMany({ where, orderBy: { paidAt: "asc" } });
+    return pays.map((p) => [w.invoices.indexOf(p.invoiceId), cents(p.amount), p.paidAt]);
+  };
+
+  it("0.00 when it came back, then 50.00: today's balance, and a second save changes nothing", async () => {
+    const { w, got } = await run({}, [adjust(0), back(2), adjust(50)]);
+    expect(got).toMatchObject({ invoiced: 550, memo: 100, owes: 450, open: 0 });
+    const ret = await h.prisma.return.findFirstOrThrow({ where: { tenantId: w.tenantId } });
+    const seen = async () => [await credits(w), await w.memo(), await w.months()];
+    const before = await seen();
+    expect(before[0]).toEqual([[0, 100, ret.createdAt]]);
+    await w.adjust(50);
+    expect(await seen()).toEqual(before);
+    await w.adjust(45);
+    await w.adjust(50);
+    expect([await credits(w), await w.months()]).toEqual([before[0], before[2]]);
+  });
+
+  it("0.00 when it came back, then 50.00, part of the memo on another invoice: that part is of today", async () => {
+    // the goods' own invoice is 260.00 with a 190.00 check on it, so 30.00 of the 100.00 goes to the other one
+    const check: Step = async (w) =>
+      h.prisma.invoicePayment.create({
+        data: {
+          tenantId: w.tenantId,
+          invoiceId: w.invoices[1],
+          amount: 190,
+          method: "CHECK",
+          status: "PENDING",
+          checkStatus: "DEPOSITED",
+        },
+      });
+    const { w } = await run(
+      {
+        bills: [
+          [5, 4],
+          [5, 1],
+        ],
+      },
+      [adjust(0), back(2), check, second(50)],
+    );
+    const ret = await h.prisma.return.findFirstOrThrow({ where: { tenantId: w.tenantId } });
+    expect(await credits(w)).toEqual([
+      [1, 70, ret.createdAt],
+      [0, 30, expect.any(Date)],
+    ]);
+    const other = (await credits(w))[1][2] as Date;
+    expect(Date.now() - Number(other)).toBeLessThan(DAY);
+  });
+
+  it("0.00 when it came back, then 50.00, the invoice dated after the return: from the invoice's date", async () => {
+    const issueDate = new Date(new Date(Date.now() - 5 * DAY).toISOString().slice(0, 10));
+    const dated: Step = async (w) =>
+      h.prisma.invoice.update({ where: { id: w.invoices[0] }, data: { issueDate } });
+    const { w } = await run({}, [adjust(0), back(2), dated, adjust(50)]);
+    expect(await credits(w)).toEqual([[0, 100, issueDate]]);
+  });
+
+  it("0.00 when all Tea came back, then 50.00 and the Mugs 0.00: the credit pays the invoice in full, and it is paid today", async () => {
+    const { w, got } = await run({}, [adjust(0), back(10), adjust(50, 0)]);
+    expect(got).toMatchObject({ invoiced: 500, memo: 500, owes: 0, open: 0 });
+    const inv = await h.prisma.invoice.findUniqueOrThrow({ where: { id: w.invoices[0] } });
+    expect([inv.status, Date.now() - Number(inv.paidAt) < DAY]).toEqual(["PAID", true]);
+    expect(await w.months()).toEqual({ owedThen: 0, netThen: 0, netNow: 0 });
+  });
+
   /** The sale, the return and its memo a month or more ago, the price now: what Acme owed at that month's end, and each month's net sales. */
   // prettier-ignore
   const MONTHS: Array<[string, Sale, Step[], number, number]> = [
@@ -1616,14 +1743,10 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     expect(await putBy(w)).toEqual(["100 STAFF office-2 true first", "10 SYSTEM  false ", true]);
   });
 
-  it("45.00, taken off and put back by another person at the same amount, then 50.00: that person's", async () => {
-    const { w } = await run({}, [
-      back(2),
-      adjust(45),
-      takeOff,
-      byOther("office-2", 90),
-      adjust(50),
-    ]);
+  it("put there by one person, 45.00, taken off and put back at the same amount by another, then 50.00: the other's", async () => {
+    const one = steps(takeOff, byOther("office-3", 100));
+    const other = steps(takeOff, byOther("office-2", 90));
+    const { w } = await run({}, [back(2), one, adjust(45), other, adjust(50)]);
     expect(await putBy(w)).toEqual(["100 STAFF office-2 false ", false]);
   });
 

@@ -122,7 +122,7 @@ async function withPlaces(db: any, ret: any, inv: any): Promise<any> {
       status: { not: "VOID" },
       creditApplyBlocks: { none: { creditNoteId: noteId } }, // staff took it off
     },
-    select: { id: true, orderId: true },
+    select: { id: true, orderId: true, issueDate: true },
     orderBy: { invoiceNumber: "asc" },
   });
   const rank = (b: any) => (ids.includes(b.id) ? ids.indexOf(b.id) : ids.length);
@@ -131,6 +131,9 @@ async function withPlaces(db: any, ret: any, inv: any): Promise<any> {
     .map((b) => {
       const [was, is] = [on(set, b.id), on(own, b.id)];
       const since = (was.length > 0 ? was : is).map(([, n, at, , k]) => [n, at && new Date(at), k]);
+      // The return's first memo: on its goods' own invoice it counts from the memo's day, not before the invoice's.
+      if (!own && !set && b.id === inv.id)
+        since.push([0, new Date(Math.max(Number(ret.createdAt), Number(b.issueDate)))]);
       const paidAt = [...is, ...was].find(([, , , at]) => at)?.[3];
       return {
         ...b,
