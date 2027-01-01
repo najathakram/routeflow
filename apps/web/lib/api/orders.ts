@@ -1,6 +1,7 @@
 import { useStaffAccess } from "../staff-access";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
+import { invalidateInvoiceMoney } from "./invoices";
 import type { ChangeRequest, ChangeRequestResolveAction } from "@/lib/change-requests";
 import { fetchPdfBlob } from "../fetch-pdf-blob";
 import { savedWithoutInvoice } from "@routeflow/types";
@@ -124,6 +125,8 @@ export interface Order {
     status: string;
     total: number;
     updatedAt: string;
+    /** W-3627: the invoice's own day (GET /orders/:id, staff reads). */
+    issueDate?: string;
     /** The server's default PDF stage for this invoice: "final" once issued or settled at shipment. */
     pdfVariant?: "draft" | "final";
     /** Each line's STORED tax rate (a fraction) and nothing else of the line: the edit panel names a rate only from these. */
@@ -858,6 +861,20 @@ export function usePatchOrderCommissionRate() {
     mutationFn: ({ id, commissionRatePct }) =>
       apiClient.patch(`/orders/${id}/commission-rate`, { commissionRatePct }).then((r) => r.data),
     onSuccess: (_d, vars) => qc.invalidateQueries({ queryKey: ["orders", vars.id] }),
+  });
+}
+
+/** W-3627: a saved order's two days; the answer names each invoice that moved with the order day. The dialog words every refusal. */
+export function usePatchOrderDates() {
+  const qc = useQueryClient();
+  return useMutation<
+    { invoices: { invoiceNumber: string; issueDate: string; dueDate: string | null }[] },
+    Error,
+    { id: string; orderDate?: string; requestedDeliveryDate?: string | null }
+  >({
+    meta: { localErrorToast: true },
+    mutationFn: ({ id, ...dto }) => apiClient.patch(`/orders/${id}/dates`, dto).then((r) => r.data),
+    onSettled: () => invalidateInvoiceMoney(qc), // the orders too
   });
 }
 

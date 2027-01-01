@@ -69,6 +69,15 @@ import { AuditService } from "../audit/audit.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { wireStockHelper } from "../inventory/testing/stock-helper-mock";
 
+/** The lock needs a real database: import-questions.w3478.db.spec.ts proves it. */
+jest.mock("../common/db-locks", () => ({
+  ...jest.requireActual("../common/db-locks"),
+  withAdvisoryLock: async (_o: unknown, fn: () => Promise<unknown>) => ({
+    acquired: true,
+    value: await fn(),
+  }),
+}));
+
 // W-3827: the number itself is proved on a real database (customers/customer-number.db.spec.ts)
 jest.mock("../customers/customer-number", () => ({
   ...jest.requireActual("../customers/customer-number"),
@@ -217,7 +226,7 @@ describe("ImportService — import robustness (F17)", () => {
 
   describe("REG-B98 — comma-thousands and currency-symbol money parsing", () => {
     it("REG-B98 (T-B98): importInvoices stores comma/currency money cent-exact across total/subtotal/discount/shipping/line unitPrice", async () => {
-      prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
+      prisma.customer.findMany.mockResolvedValue([{ id: "cust-1", businessName: "Acme Corp" }]);
 
       const csv =
         "Invoice Number,Customer Name,Invoice Date,Invoice Status,Total,SubTotal,Entity Discount Amount,Shipping Charge,Item Name,Quantity,Item Price,Item Total\n" +
@@ -242,7 +251,7 @@ describe("ImportService — import robustness (F17)", () => {
     });
 
     it("REG-B98 (T-B98): a comma/currency Discount Amount is read cent-exact and applied once on the invoice, never on the line", async () => {
-      prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
+      prisma.customer.findMany.mockResolvedValue([{ id: "cust-1", businessName: "Acme Corp" }]);
 
       // No "Item Total" column, so the line subtotal must come from the
       // `qty * unitPrice - itemDiscount` fallback — the only path that reads
@@ -471,7 +480,7 @@ describe("ImportService — import robustness (F17)", () => {
     });
 
     it("REG-B98 (T-B98): a comma/currency Balance Due drives PAID vs PARTIAL, and an absent Balance Due still falls back to the Zoho status label", async () => {
-      prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
+      prisma.customer.findMany.mockResolvedValue([{ id: "cust-1", businessName: "Acme Corp" }]);
 
       const csv =
         "Invoice Number,Customer Name,Invoice Date,Total,Balance Due,Invoice Status\n" +
@@ -497,7 +506,7 @@ describe("ImportService — import robustness (F17)", () => {
 
   describe("REG-B779 — the synthetic PAID/PARTIAL payment amount is rounded to the cent", () => {
     it("REG-B779: a PARTIAL invoice's synthetic payment (total - balanceDue) is cent-exact, not a float artifact", async () => {
-      prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
+      prisma.customer.findMany.mockResolvedValue([{ id: "cust-1", businessName: "Acme Corp" }]);
 
       // 100.10 - 55.33 === 44.769999999999996 in plain JS float subtraction —
       // both operands are already individually cent-rounded by parseImportMoney,
@@ -1039,78 +1048,74 @@ describe("ImportService — import robustness (F17)", () => {
       expect(paymentStore).toHaveLength(2);
     });
 
-    it("REG-B99 (T-B99): a row whose InvoicePayment ID is already a payment reference on the invoice is SKIPPED by the reference check, not counted as an amount/date duplicate", async () => {
-      // ID-bearing rows take the reference branch. The row below ALSO collides with
-      // history on amount/method/date, so if that branch were bypassed the fallback
-      // would classify it as a `duplicates` hit instead — a different tally the
-      // operator reads on the import summary.
-      const invoice = {
-        id: "inv-zoho",
-        invoiceNumber: "INV-9301",
-        total: 1000,
-        status: InvoiceStatus.PARTIAL,
-        dueDate: null,
-        paidAt: null,
-      };
-      prisma.invoice.findFirst.mockResolvedValue(invoice);
+    it.each(["PAID", "PENDING", "DRAFT"])(
+      "REG-B99 (T-B99): a row whose InvoicePayment ID is already a payment reference on the invoice is SKIPPED by the reference check, not counted as an amount/date duplicate (%s)",
+      async (status) => {
+        // ID-bearing rows take the reference branch. The row below ALSO collides with
+        // history on amount/method/date, so if that branch were bypassed the fallback
+        // would classify it as a `duplicates` hit instead — a different tally the
+        // operator reads on the import summary.
+        const invoice = {
+          id: "inv-zoho",
+          invoiceNumber: "INV-9301",
+          total: 1000,
+          status: InvoiceStatus.PARTIAL,
+          dueDate: null,
+          paidAt: null,
+        };
+        prisma.invoice.findFirst.mockResolvedValue(invoice);
 
-      const existing = {
-        id: "pay-zoho-history",
-        invoiceId: "inv-zoho",
-        amount: 500,
-        method: "CASH",
-        reference: "PAY-778899",
-        status: "PAID",
-        createdAt: new Date("2026-08-01"),
-      };
-      const paymentStore: any[] = [existing];
-      prisma.invoicePayment.findMany.mockImplementation(async ({ where }: any) =>
-        paymentStore.filter(
-          (p) =>
-            p.invoiceId === where.invoiceId &&
-            (where.reference === undefined || p.reference === where.reference),
-        ),
-      );
-      prisma.invoicePayment.findFirst.mockImplementation(
-        async ({ where }: any) =>
-          // W-1573: honour the query's `status` filter the way Postgres would.
-          paymentStore.find(
+        const existing = {
+          id: "pay-zoho-history",
+          invoiceId: "inv-zoho",
+          amount: 500,
+          method: "CASH",
+          reference: "PAY-778899",
+          status,
+          createdAt: new Date("2026-08-01"),
+        };
+        const paymentStore: any[] = [existing];
+        prisma.invoicePayment.findMany.mockImplementation(async ({ where }: any) =>
+          paymentStore.filter(
             (p) =>
               p.invoiceId === where.invoiceId &&
-              p.reference === where.reference &&
-              statusMatches(where.status, p.status),
-          ) ?? null,
-      );
-      prisma.invoicePayment.create.mockImplementation(async ({ data }: any) => {
-        const rec = { id: `pay-${paymentStore.length + 1}`, status: "PAID", ...data };
-        paymentStore.push(rec);
-        return rec;
-      });
-      prisma.invoice.findMany.mockResolvedValue([]); // status recalc is not under test here
+              (where.reference === undefined || p.reference === where.reference),
+          ),
+        );
+        prisma.invoicePayment.findFirst.mockImplementation(
+          async ({ where }: any) =>
+            // W-1573: honour the query's `status` filter the way Postgres would.
+            paymentStore.find(
+              (p) =>
+                p.invoiceId === where.invoiceId &&
+                p.reference === where.reference &&
+                statusMatches(where.status, p.status),
+            ) ?? null,
+        );
+        prisma.invoicePayment.create.mockImplementation(async ({ data }: any) => {
+          const rec = { id: `pay-${paymentStore.length + 1}`, status: "PAID", ...data };
+          paymentStore.push(rec);
+          return rec;
+        });
+        prisma.invoice.findMany.mockResolvedValue([]); // status recalc is not under test here
 
-      const csv =
-        "Invoice Number,InvoicePayment ID,Amount Applied to Invoice,Mode,Date\n" +
-        "INV-9301,PAY-778899,500.00,Cash,2026-08-01\n";
+        const csv =
+          "Invoice Number,InvoicePayment ID,Amount Applied to Invoice,Mode,Date\n" +
+          "INV-9301,PAY-778899,500.00,Cash,2026-08-01\n";
 
-      const result = await service.importPayments(Buffer.from(csv), "user-1", TEST_RECORDER);
+        const result = await service.importPayments(Buffer.from(csv), "user-1", TEST_RECORDER);
 
-      // The reference branch increments `skipped`, NOT `duplicates`.
-      expect(result.skipped).toBe(1);
-      expect(result.duplicates).toBe(0);
-      expect(result.imported).toBe(0);
-      expect(prisma.invoicePayment.create).not.toHaveBeenCalled();
-      // W-1469 H-1: the dedupe reads non-VOID rows only (row 498 DEDUPE_STATUSES). W-1573: the
-      // set is pinned, not the order DEDUPE_STATUSES happens to list it in.
-      expect(prisma.invoicePayment.findFirst).toHaveBeenCalledTimes(1);
-      const { where: dupWhere } = (prisma.invoicePayment.findFirst.mock.calls[0] as any)[0];
-      expect(dupWhere).toEqual({
-        invoiceId: "inv-zoho",
-        reference: "PAY-778899",
-        status: { in: expect.any(Array) },
-      });
-      expect([...dupWhere.status.in].sort()).toEqual(["DRAFT", "PAID", "PENDING"]);
-      expect(paymentStore).toHaveLength(1);
-    });
+        // The reference branch increments `skipped`, NOT `duplicates`.
+        expect(result.skipped).toBe(1);
+        expect(result.duplicates).toBe(0);
+        expect(result.imported).toBe(0);
+        expect(prisma.invoicePayment.create).not.toHaveBeenCalled();
+        // W-1469 H-1, W-1573: every status of DEDUPE_STATUSES blocks the row; the next test has VOID, which doesn't.
+        // W-3478: the payments of an invoice are read once, and the importer filters them.
+        expect(prisma.invoicePayment.findMany).toHaveBeenCalledTimes(1);
+        expect(paymentStore).toHaveLength(1);
+      },
+    );
 
     it("REG-W1573 (T-B99): an ID-bearing row whose InvoicePayment ID is only on a VOID row imports (the reference check reads DEDUPE_STATUSES)", async () => {
       // The fake honours `status`, so a reference check that dropped its status filter would find
@@ -1290,7 +1295,7 @@ describe("ImportService — import robustness (F17)", () => {
 
   describe("REG-B268 — a fallback row whose number reservation fails is a labelled error row", () => {
     it("REG-B268-E: importInvoices reports a source-numberless row whose reserveNext throws as ONE error row identified by its 'Invoice ID', and writes no invoice", async () => {
-      prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
+      prisma.customer.findMany.mockResolvedValue([{ id: "cust-1", businessName: "Acme Corp" }]);
       // The number-space is exhausted / contended: reserveNext gives up rather than
       // returning a number. Before B268/D4 the row still carried a synthesized
       // number, so the error line at least named the row; the fix must keep an
@@ -1328,7 +1333,7 @@ describe("ImportService — import robustness (F17)", () => {
   // twice.
   describe("REG-B268-E — whitespace-only Invoice ID is rejected, never minted twice", () => {
     it("a space-only 'Invoice ID' cell is reported as a missing-id error row and mints nothing, on either import", async () => {
-      prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
+      prisma.customer.findMany.mockResolvedValue([{ id: "cust-1", businessName: "Acme Corp" }]);
 
       // A single space in the "Invoice ID" column — truthy before `.trim()`.
       const csv =
@@ -1357,7 +1362,7 @@ describe("ImportService — import robustness (F17)", () => {
     // id". Only a row where BOTH sources are blank after their OWN trim is
     // actually missing.
     it("a whitespace-only 'Invoice ID' alongside a valid 'Invoice Number' still imports normally", async () => {
-      prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
+      prisma.customer.findMany.mockResolvedValue([{ id: "cust-1", businessName: "Acme Corp" }]);
       prisma.invoice.findFirst.mockResolvedValue(null);
       prisma.invoice.create.mockResolvedValue({ id: "inv-1" });
 
@@ -1376,7 +1381,7 @@ describe("ImportService — import robustness (F17)", () => {
     });
 
     it("both 'Invoice ID' and 'Invoice Number' whitespace-only is reported as a missing-id error row", async () => {
-      prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
+      prisma.customer.findMany.mockResolvedValue([{ id: "cust-1", businessName: "Acme Corp" }]);
 
       const csv =
         'Invoice Number,Invoice ID,Customer Name,Invoice Date,Total,Invoice Status\n" "," ",Acme Corp,2026-09-15,100,Open\n';

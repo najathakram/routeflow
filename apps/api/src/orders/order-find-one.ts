@@ -99,7 +99,8 @@ export async function findOneImpl(self: OrdersService, id: string, user: JwtPayl
       // row 342: who handed it over (staff only; `registerKey` is a scalar already on the row)
       ...(seesHandOverStamp(user) ? { soldBy: HANDOVER_SOLD_BY_SELECT } : {}),
       transaction: true,
-      invoices: { select: ORDER_INVOICES_SELECT }, // + each line's stored taxRate (row 329a)
+      // + each line's stored taxRate (row 329a); staff also get the day (W-3627)
+      invoices: { select: { ...ORDER_INVOICES_SELECT, issueDate: flags.seesReviewFlags(user) } },
       // Credit-note INTENTS selected for this order (join table) — the reason/
       // amount/status render at read time via the relation so an edit to the
       // credit note's reason shows up everywhere automatically.

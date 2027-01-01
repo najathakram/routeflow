@@ -130,6 +130,11 @@ const INVENTORY: Record<string, Row> = {
     n: 1,
     why: "the header merge: notes, urgent and requestedDeliveryDate only",
   },
+  "orders/order-dates-edit.ts::changeOrderDates": {
+    how: "NO_STATUS",
+    n: 1,
+    why: "W-3627: a saved order's days; its data is built there from orderDate, skipAutoMerge, deliveredAt and requestedDeliveryDate only, never the request body",
+  },
   "orders/order-lifecycle.ts::releaseFinishedRunLink": {
     how: "NO_STATUS",
     n: 1,

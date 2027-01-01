@@ -687,6 +687,7 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     "orders/order-cancel-impact.ts#lockOrderAndInvoicesInTx": "Order > Invoice",
     "orders/order-cancel-impact.ts#lockOrderForCancel": "Order > Invoice",
     "orders/order-cancel-tx.ts#cancelOrderInTx": "Order > Invoice",
+    "orders/order-dates-edit.ts#changeOrderDates": "Order > Invoice", // W-3627: lockOrderRow first, then lockInvoiceRow(tx, id, null) by id
     "orders/order-merge-fold.ts#forceConsolidateCustomerImpl": "Order > Invoice", // SA-1162: moved out of orders.service.ts
     "orders/orders.service.ts#approveChangeRequestAtStop": "Order > Invoice",
     "orders/orders.service.ts#deleteOrder": "Order > Invoice",
