@@ -30,6 +30,7 @@ const NO_TIME: Record<string, string> = {
     "2: place and levy of a kept line, and buildInvoiceItemData's lines",
   "order-templates/order-templates.service.ts":
     "3: a standing order's own lines (no price on them), twice, and the new order made from it",
+  "orders/kept-counts.ts": "1: a count put back with its amount and levy, no price",
   "orders/merge-unlisted-lines.ts": "1: a line without a product has no remembered price",
   "orders/order-line-removal.ts":
     "2: a line struck off, and writeLineUpdate, whose two callers name the time",
