@@ -1,5 +1,5 @@
 import * as React from "react";
-import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import userEvent from "@testing-library/user-event";
 import SuppliersPage from "./page";
 
@@ -102,4 +102,24 @@ it("list: ✕ takes the trash's place and size; Delete is under it", async () =>
   expect(screen.getByTitle("Edit")).toBeInTheDocument();
   await userEvent.click(cancel);
   expect(screen.getByTitle("Delete")).toBeInTheDocument();
+});
+
+it("list: each row keeps its own question", async () => {
+  const supplier = (id: string) => ({ id, name: id, isActive: true, outstandingBalance: 0 });
+  const list = jest.spyOn(jest.requireMock("@/lib/api/suppliers"), "useSuppliers").mockReturnValue({
+    data: { data: [supplier("s1"), supplier("s2")], meta: { total: 2 } },
+    isLoading: false,
+    isError: false,
+  });
+  renderWithProviders(<SuppliersPage />);
+  await screen.findByRole("table");
+  const [upper, lower] = screen.getAllByRole("row").slice(1);
+  const asks = () =>
+    [upper, lower].map((r) => !!within(r).queryByRole("button", { name: "Cancel" }));
+  await userEvent.click(within(upper).getByTitle("Delete"));
+  await userEvent.click(within(lower).getByTitle("Delete"));
+  expect(asks()).toEqual([true, true]);
+  await userEvent.click(within(lower).getByRole("button", { name: "Cancel" }));
+  expect(asks()).toEqual([true, false]);
+  list.mockRestore();
 });

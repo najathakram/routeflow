@@ -735,7 +735,7 @@ function SupplierRow({
               <button
                 onClick={() => setConfirmDelete(false)}
                 aria-label="Cancel"
-                className="h-[22px] w-[22px] [@media(hover:none)]:h-11 [@media(hover:none)]:w-11 text-xs text-navy/70 hover:text-navy"
+                className="relative rounded h-[22px] w-[22px] [@media(hover:none)]:h-11 [@media(hover:none)]:w-11 text-xs text-navy/70 hover:text-navy"
               >
                 ✕
               </button>

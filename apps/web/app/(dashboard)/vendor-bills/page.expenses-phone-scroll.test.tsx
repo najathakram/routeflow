@@ -1,5 +1,5 @@
 import * as React from "react";
-import { fireEvent, screen, renderWithProviders } from "@/test-utils/render";
+import { fireEvent, screen, renderWithProviders, waitFor, within } from "@/test-utils/render";
 import ExpensesPage from "./page";
 
 /**
@@ -59,5 +59,39 @@ describe("Other expenses on a phone (W-2753)", () => {
     expect(cancel).toHaveClass("h-11");
     expect(cancel.parentElement!.firstElementChild).toBe(cancel);
     expect(cancel.nextElementSibling).toBe(screen.getByRole("button", { name: "Delete" }));
+  });
+
+  // One question for the whole table closed the upper one on a press below: the rows moved up under the finger.
+  it("each row keeps its own question: a press on a lower trash closes nothing above it", async () => {
+    const row = (id: string) => ({ id, amount: 10, date: "2026-03-10" });
+    const list = jest.spyOn(jest.requireMock("@/lib/api/finance"), "useExpenses").mockReturnValue({
+      data: {
+        data: [row("e1"), row("e2")],
+        meta: { page: 1, limit: 25, total: 2, totalPages: 1 },
+      },
+      isLoading: false,
+    });
+    const del = jest.fn().mockResolvedValue({ data: {} });
+    const api = jest.requireMock("@/lib/api-client").apiClient;
+    api.get.mockResolvedValue({ data: [] });
+    api.post = del;
+    renderWithProviders(<ExpensesPage />);
+    const [upper, lower] = screen.getAllByRole("row").slice(1);
+    const press = (el: HTMLElement, name: string) =>
+      fireEvent.click(within(el).getByRole("button", { name }));
+    const asks = (el: HTMLElement) => !!within(el).queryByRole("button", { name: "Delete" });
+
+    press(upper, "Delete expense");
+    press(lower, "Delete expense");
+    expect([asks(upper), asks(lower)]).toEqual([true, true]);
+    press(lower, "Cancel"); // the second tap of a double tap
+    expect([asks(upper), asks(lower)]).toEqual([true, false]);
+    expect(del).not.toHaveBeenCalled();
+
+    press(lower, "Delete expense");
+    press(lower, "Delete");
+    await waitFor(() => expect([asks(upper), asks(lower)]).toEqual([true, false]));
+    expect(del.mock.calls.map((c) => c[0])).toEqual(["/bookkeeping/expenses/e2/delete"]);
+    list.mockRestore();
   });
 });
