@@ -37,7 +37,17 @@ const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs")
 const RUN = randomUUID().slice(0, 8);
 const cents = (n: unknown) => roundMoney(Number(n));
 
-type Sale = { status?: "DRAFT"; untracked?: boolean; levy?: number; off?: number };
+/** 10 Tea at `price`. `box`: each is a case of that many; `mugs`: 50.00 of untracked goods too; `twice`: 10 more, on a newer invoice. */
+type Sale = {
+  status?: "DRAFT";
+  untracked?: boolean;
+  levy?: number;
+  off?: number;
+  price?: number;
+  box?: number;
+  mugs?: boolean;
+  twice?: boolean;
+};
 
 describeDb("the tax ledger after a return is undone (real Postgres)", () => {
   let h: Awaited<ReturnType<typeof buildInvoiceLedHarness>>;
@@ -131,25 +141,38 @@ describeDb("the tax ledger after a return is undone (real Postgres)", () => {
             },
           })
         ).id;
-    const subtotal = 500 - (o.off ?? 0);
+    const price = o.price ?? 50;
+    const unitsPerBox = o.box ?? null;
+    const subtotal = price * 10 - (o.off ?? 0);
     const tax = roundMoney(subtotal * (o.levy ?? 0));
-    const total = subtotal + tax;
+    const mugs = o.mugs ? 50 : 0;
+    const total = subtotal + tax + mugs;
+    const bills = o.twice ? 2 : 1;
+    const sold = { deliveredQty: 10 * bills, invoicedQty: 10 * bills, qty: 10 * bills };
     const { id: productId } = await prisma.product.create({
       data: {
         name: `Tea ${slug}`,
-        unit: "ea",
-        pricePerUnit: 50,
+        unit: o.box ? "box" : "ea",
+        unitsPerBox,
+        pricePerUnit: price,
         currentStock: 1000,
         trackedCategoryId,
         tenantId,
       },
     });
     const { id: orderId } = await prisma.order.create({
-      data: { customerId, status: "DELIVERED", subtotal, tax, total, tenantId },
+      data: {
+        customerId,
+        status: "DELIVERED",
+        subtotal: subtotal * bills,
+        tax,
+        total: total * bills,
+        tenantId,
+      },
     });
-    const line = { tenantId, productId, qty: 10, unitPrice: 50, subtotal };
+    const line = { tenantId, productId, qty: 10, unitPrice: price, unitsPerBox, subtotal };
     const { id: orderItemId } = await prisma.orderItem.create({
-      data: { ...line, orderId, status: "DELIVERED", deliveredQty: 10, invoicedQty: 10 },
+      data: { ...line, ...sold, orderId, status: "DELIVERED", subtotal: subtotal * bills },
     });
     await prisma.deliveryMutation.create({
       data: {
@@ -158,56 +181,77 @@ describeDb("the tax ledger after a return is undone (real Postgres)", () => {
         orderItemId,
         productId,
         type: "DELIVERED",
-        quantityDelivered: 10,
+        quantityDelivered: sold.qty,
         note: OFFICE_MARKED_NOTE,
       },
     });
-    await h.bookSale(tenantId, orderId, [{ productId, qty: 10 }]);
-    const inv = await prisma.invoice.create({
-      data: {
-        tenantId,
-        customerId,
-        orderId,
-        invoiceNumber: `INV-UL-${RUN}-${tenants.length}`,
-        status: o.status ?? "SENT",
-        subtotal,
-        taxAmount: tax,
-        total,
-        items: {
-          create: {
-            ...line,
-            ...levy,
-            orderItemId,
-            description: "Tea",
-            discount: o.off ?? 0,
-            taxRate: 0,
-            trackedCategoryId,
-            categoryTaxAmount: tax,
+    await h.bookSale(tenantId, orderId, [{ productId, qty: sold.qty }]);
+    const invoices: Array<{ id: string; items: Array<{ id: string }> }> = [];
+    for (let n = 0; n < bills; n++) {
+      const inv = await prisma.invoice.create({
+        data: {
+          tenantId,
+          customerId,
+          orderId,
+          invoiceNumber: `INV-UL-${RUN}-${tenants.length}-${n}`,
+          status: o.status ?? "SENT",
+          subtotal: subtotal + mugs,
+          taxAmount: tax,
+          total,
+          items: {
+            create: [
+              {
+                ...line,
+                ...levy,
+                orderItemId,
+                description: "Tea",
+                position: 0,
+                discount: o.off ?? 0,
+                taxRate: 0,
+                trackedCategoryId,
+                categoryTaxAmount: tax,
+              },
+              ...(o.mugs
+                ? [
+                    {
+                      tenantId,
+                      description: "Mugs",
+                      qty: 5,
+                      unitPrice: 10,
+                      subtotal: 50,
+                      position: 1,
+                    },
+                  ]
+                : []),
+            ],
           },
         },
-      },
-      include: { items: true },
-    });
-    const invoiceItemId = inv.items[0].id;
-    if (trackedCategoryId)
-      await ledger.writeSaleEntries({
-        tenantId,
-        orderId,
-        invoiceId: inv.id,
-        soldAt: new Date(),
-        lines: [
-          {
-            invoiceItemId,
-            orderItemId,
-            trackedCategoryId,
-            qty: 10,
-            netSales: subtotal,
-            categoryTax: tax,
-          },
-        ],
-        db: prisma,
-        lockedPeriod: "REFUSE",
+        include: { items: { orderBy: { position: "asc" } } },
       });
+      invoices.push(inv);
+      if (trackedCategoryId)
+        await ledger.writeSaleEntries({
+          tenantId,
+          orderId,
+          invoiceId: inv.id,
+          soldAt: new Date(),
+          lines: [
+            {
+              invoiceItemId: inv.items[0].id,
+              orderItemId,
+              trackedCategoryId,
+              qty: 10,
+              packAtSale: unitsPerBox,
+              netSales: subtotal,
+              categoryTax: tax,
+            },
+          ],
+          db: prisma,
+          lockedPeriod: "REFUSE",
+        });
+    }
+    const inv = invoices[0];
+    const invoiceItemId = inv.items[0].id;
 
     const inTenant = <T>(run: () => Promise<T>): Promise<T> => h.tenantCtx.run(tenantId, run);
     return {
@@ -226,7 +270,9 @@ describeDb("the tax ledger after a return is undone (real Postgres)", () => {
         ),
       /** "Adjust prices" on the invoice page. */
       adjust: async (newUnitPrice: number) => {
-        const [item] = await prisma.invoiceItem.findMany({ where: { invoiceId: inv.id } });
+        const item = await prisma.invoiceItem.findFirstOrThrow({
+          where: { invoiceId: inv.id, description: "Tea" },
+        });
         await inTenant(() =>
           h.invoicesService.applyPriceAdjustment(inv.id, {
             scope: "SINGLE",
@@ -234,11 +280,11 @@ describeDb("the tax ledger after a return is undone (real Postgres)", () => {
           }),
         );
       },
-      /** "Undo" on the newest return. */
-      undo: async () => {
+      /** "Undo" on the newest return, or on the oldest. */
+      undo: async (createdAt: "desc" | "asc" = "desc") => {
         const ret = await prisma.return.findFirstOrThrow({
-          where: { tenantId },
-          orderBy: { createdAt: "desc" },
+          where: { tenantId, status: { not: "CANCELLED" } },
+          orderBy: { createdAt },
         });
         await inTenant(() => inline.cancel(ret.id, admin));
       },
@@ -257,6 +303,16 @@ describeDb("the tax ledger after a return is undone (real Postgres)", () => {
         });
         await inTenant(() =>
           ledger.reverseCreditNoteEntries({ creditNoteId: note.id, db: prisma }),
+        );
+      },
+      /** That credit memo, voided. */
+      unallow: async () => {
+        const { id } = await prisma.creditNote.findFirstOrThrow({
+          where: { tenantId, creditNoteNumber: { startsWith: "CN-UL" } },
+        });
+        await prisma.creditNote.update({ where: { id }, data: { status: "VOID" } });
+        await inTenant(() =>
+          ledger.settleRegulatedLedger(prisma, { kind: "ADJUSTMENT_UNDONE", creditNoteId: id }),
         );
       },
       /** The ledger, oldest row first: what wrote it, pieces, net sales. */
@@ -308,6 +364,8 @@ describeDb("the tax ledger after a return is undone (real Postgres)", () => {
       w.adjust(price);
   const undo: Step = (w) => w.undo();
   const allow: Step = (w) => w.allow();
+  const unallow: Step = (w) => w.unallow();
+  const undoOldest: Step = (w) => w.undo("asc");
   const send: Step = (w) => w.send();
 
   const PLAIN = ["SALE sale 10 500", "REVERSAL return -2 -100", "REVERSAL return 2 100"];
@@ -343,6 +401,26 @@ describeDb("the tax ledger after a return is undone (real Postgres)", () => {
     ["45.00 on a draft, then sent", DRAFT, [back(2), adjust(45), undo, send], [10, 450, 0], 5],
     ["45.00 on a draft, sent before the undo", DRAFT, [back(2), adjust(45), send, undo], [10, 450, 0], 5],
     ["45.00 on a draft, 40.00 when sent", DRAFT, [back(2), adjust(45), send, adjust(40), undo], [10, 400, 0], 7],
+    // the price changed before the returns: each is undone at its own amount, to the cent
+    ["590.00, then 1 of 3 back twice", { price: 600, box: 3 }, [adjust(590), back(1), back(1), undo], [9.67, 5703.33, 0], 5],
+    ["45.00, then 1 of 12 back twice", { box: 12 }, [adjust(45), back(1), back(1), undo], [9.92, 446.25, 0], 5],
+    ["450.00, then 1 and 2 of 12 back", { price: 500, box: 12 }, [adjust(450), back(1), back(2), undo], [9.92, 4462.5, 0], 5],
+    ["450.00, then 5 and 1 of 12 back", { price: 500, box: 12 }, [adjust(450), back(5), back(1), undo], [9.58, 4312.5, 0], 5],
+    ["45.00 on an uneven line, 3 and 2 back", { off: 0.05 }, [adjust(45), back(3), back(2), undo], [7, 314.96, 0], 5],
+    ["45.00 on an uneven line, 1 and 1 back", { off: 0.05 }, [adjust(45), back(1), back(1), undo], [9, 404.95, 0], 5],
+    ["no price change, 1 of 3 back twice", { price: 600, box: 3 }, [back(1), back(1), undo], [9.67, 5800, 0], 4],
+    ["no price change, 1 of 12 back twice", { box: 12 }, [back(1), back(1), undo], [9.92, 495.83, 0], 4],
+    ["45.00 with 1 of 12 back", { box: 12 }, [back(1), adjust(45), undo], [10, 450, 0], 5],
+    // nothing was left, so the price change wrote no row
+    ["all back, then 45.00", { mugs: true }, [back(10), adjust(45), undo], [10, 450, 0], 4],
+    ["45.00, all back, then 40.00", { mugs: true }, [adjust(45), back(10), adjust(40), undo], [10, 400, 0], 5],
+    ["all back in two, 45.00, one undone", { mugs: true }, [back(4), back(6), adjust(45), undo], [6, 270, 0], 5],
+    ["all back in two, 45.00, both undone", { mugs: true }, [back(4), back(6), adjust(45), undo, undo], [10, 450, 0], 7],
+    ["two invoices, the older one to 45.00", { twice: true }, [back(2), adjust(45), undo], [20, 950, 0], 6],
+    ["45.00, then a credit memo by hand", {}, [back(2), adjust(45), allow, undo], [9, 430, 0], 6],
+    ["a credit memo by hand, then 45.00", {}, [allow, back(2), adjust(45), undo], [9, 430, 0], 6],
+    ["a voided credit memo by hand", {}, [allow, unallow, back(2), adjust(45), undo], [10, 450, 0], 7],
+    ["returns on both sides of 45.00, all undone", { mugs: true }, [back(2), adjust(45), back(3), undoOldest, undo], [10, 450, 0], 7],
   ];
 
   it.each(UNDONE)("undone after %s", async (_name, sale, steps, net, rows) => {
@@ -364,7 +442,8 @@ describeDb("the tax ledger after a return is undone (real Postgres)", () => {
     expect([await w.rows(), await w.saved()]).toEqual(before);
   });
 
-  it("undone while the price changes: the whole sale at 45.00", async () => {
+  /** Either may win. Undone first, master is right too; the price first, master holds 460.00. */
+  it("undone while the price changes: whichever is first, the whole sale at 45.00", async () => {
     const w = await run({}, [back(2)]);
     await Promise.all([w.undo(), w.adjust(45)]);
     expect(await w.net()).toEqual([10, 450, 0]);

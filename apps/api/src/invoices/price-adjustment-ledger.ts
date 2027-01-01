@@ -109,35 +109,63 @@ export async function syncLedgerAfterPriceChange(
 }
 
 /**
- * W-3907: a return gives its goods back at the price they were billed at when they came back. Undone after a
- * price change, they count at the new price: the lines' net is brought to the invoice's own figures. Only a line with a
- * price correction, so an undo without a price change writes what it always did; and never a line with a hand-made
- * credit memo, whose amount is not a share of the line. A draft is re-synced by its own save.
+ * W-3907: a return gives its goods back at the price they were billed at when they came back. Undone after a price
+ * change, they count at the new price: the lines they were booked on are brought to the invoice's own figures. Only a
+ * line the price change left to do, so any other undo writes what it always did. A draft is re-synced by its own save.
  */
 export async function syncLedgerAfterReturnUndo(
   ledger: Pick<RegulatedLedgerService, "correctSaleForPriceChange">,
   invoiceIds: string[],
-  lineIds: string[],
+  returnId: string,
   tx: any,
 ): Promise<void> {
   if (invoiceIds.length === 0) return; // not regulated
   const rows: any[] = await tx.regulatedSalesLedger.findMany({
-    where: { invoiceId: { in: invoiceIds }, invoiceItemId: { in: lineIds } },
+    where: { invoiceId: { in: invoiceIds } },
   });
-  const byHand = new Set(rows.filter((r) => r.creditNoteId).map((r) => r.invoiceItemId));
-  const repriced = new Set<string>(
-    rows
-      .filter((r) => r.correctsEntryId && !r.returnId && !byHand.has(r.invoiceItemId))
-      .filter((r) => Number(r.netSales) !== 0 || Number(r.categoryTax) !== 0)
-      .map((r) => r.invoiceItemId),
-  );
-  if (repriced.size === 0) return;
-  const invoices = await tx.invoice.findMany({
-    where: { id: { in: invoiceIds }, status: { not: InvoiceStatus.VOID } },
+  const invoices: any[] = await tx.invoice.findMany({
+    where: {
+      id: { in: invoiceIds },
+      status: { notIn: [InvoiceStatus.VOID, InvoiceStatus.DRAFT] },
+    },
     include: { items: true },
   });
-  const deps = { ledger, resync: async () => undefined };
-  for (const inv of invoices) await syncLedgerAfterPriceChange(deps, inv, inv.items, repriced, tx);
+  const deps = {
+    ledger: {
+      correctSaleForPriceChange: (p: Parameters<typeof ledger.correctSaleForPriceChange>[0]) =>
+        ledger.correctSaleForPriceChange({ ...p, besideMemos: true }),
+    },
+    resync: async () => undefined,
+  };
+  for (const inv of invoices) {
+    const due = inv.items.filter((li: any) =>
+      repricedWhileBack(
+        li,
+        rows.filter((r) => r.invoiceItemId === li.id),
+        returnId,
+      ),
+    );
+    await syncLedgerAfterPriceChange(deps, inv, due, new Set(due.map((li: any) => li.id)), tx);
+  }
+}
+
+/** Whether the line got a new price while this return's goods were back: its sale rows miss it, or it wrote none. */
+function repricedWhileBack(line: any, rows: any[], returnId: string): boolean {
+  const own = rows.filter((r) => r.returnId === returnId);
+  if (own.length === 0) return false;
+  const sale = rows.filter((r) => !r.returnId && !r.creditNoteId);
+  const sum = (of: any[], field: string) =>
+    roundMoney(of.reduce((n, r) => n + Number(r[field]), 0));
+  if (
+    sum(sale, "netSales") === roundMoney(Number(line.subtotal)) &&
+    sum(sale, "categoryTax") === roundMoney(Number(line.categoryTaxAmount ?? 0))
+  )
+    return false;
+  const cameBack = Math.min(...own.map((r) => +r.createdAt));
+  if (sale.some((r) => r.correctsEntryId && +r.createdAt > cameBack)) return true;
+  // "Adjust prices" writes no row for a line with nothing left.
+  const before = rows.filter((r) => !(r.returnId === returnId && r.correctsEntryId));
+  return before.reduce((n, r) => n + Number(r.qty), 0) < 0.0005;
 }
 
 /**

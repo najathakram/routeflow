@@ -1604,11 +1604,17 @@ export class RegulatedLedgerService {
     invoiceId: string;
     lines: PriceCorrectionLine[];
     db: any;
+    /** W-3907: hand-made credit memos keep their own amount (the undo of a return). */
+    besideMemos?: boolean;
   }): Promise<number> {
-    const { invoiceId, lines, db } = params;
+    const { invoiceId, lines, db, besideMemos } = params;
     if (lines.length === 0) return 0;
     const all: any[] = await db.regulatedSalesLedger.findMany({
-      where: { invoiceId, invoiceItemId: { in: lines.map((l) => l.invoiceItemId) } },
+      where: {
+        invoiceId,
+        invoiceItemId: { in: lines.map((l) => l.invoiceItemId) },
+        ...(besideMemos && { creditNoteId: null }),
+      },
     });
     const byItem = new Map<string, any[]>();
     for (const r of all) byItem.set(r.invoiceItemId, [...(byItem.get(r.invoiceItemId) ?? []), r]);
