@@ -118,11 +118,13 @@ function planOf({ bill, payment, credit }: Awaited<ReturnType<typeof load>>, amo
     short = roundMoney(short - back);
     return [{ use, billId: use.vendorBillId, billNumber: use.vendorBill.billNumber, amount: back }];
   });
+  // What is left of the credit: the window says this figure and the save stores it.
+  const creditLeft = roundMoney(Number(credit?.balance ?? 0) + toCredit - inCredit + sumOf(backOn));
   const owes =
     bill.status === "VOID"
       ? null
       : roundMoney(Math.max(0, Number(bill.totalOwed) - others - toBill));
-  return { total, same, toBill, toCredit, owes, backOn };
+  return { total, same, toBill, toCredit, creditLeft, owes, backOn };
 }
 
 export async function billPaymentImpact(
@@ -133,11 +135,15 @@ export async function billPaymentImpact(
 ) {
   return prisma.tenantTransaction(async (tx: Tx) => {
     const state = await load(tx, prisma.getTenantId() ?? "", billId, paymentId);
-    const { total, toBill, toCredit, owes, backOn } = planOf(state, amount && roundMoney(amount));
+    const plan = planOf(state, amount && roundMoney(amount));
+    const { total, toBill, toCredit, creditLeft, owes, backOn } = plan;
+    const { method, paidAt, reference, notes } = state.payment;
     return {
+      payment: { method, paidAt, reference, notes },
       total,
       toBill,
       toCredit,
+      creditLeft,
       owes,
       backOn: backOn.map(({ use: _use, ...on }) => on),
       needsSupplier: toCredit > 0 && !state.credit && !state.bill.supplierId,
@@ -236,15 +242,21 @@ export async function correctBillPayment(
     }
     // The credit is never deleted: made by mistake, it stays at 0.00 and the next correction finds it again.
     if (credit) {
-      balance = roundMoney(balance + plan.toCredit - Number(credit.amount));
       const { method, paidAt: receivedAt, reference, notes } = facts;
       await tx.supplierCredit.update({
         where: { id: credit.id },
-        data: { amount: plan.toCredit, balance, method, receivedAt, reference, notes },
+        data: {
+          amount: plan.toCredit,
+          balance: plan.creditLeft,
+          method,
+          receivedAt,
+          reference,
+          notes,
+        },
       });
     } else if (plan.toCredit > 0) {
       const { paidAt: receivedAt, ...rest } = facts;
-      const data = { ...rest, receivedAt, amount: plan.toCredit, balance: plan.toCredit };
+      const data = { ...rest, receivedAt, amount: plan.toCredit, balance: plan.creditLeft };
       const made = await tx.supplierCredit.create({
         data: { ...data, supplierId: supplierId as string },
       });

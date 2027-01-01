@@ -185,6 +185,48 @@ describeDb("W-3629 correct a payment on one supplier bill — real Postgres", ()
     expect((await bill(other)).owes).toBe(150);
   });
 
+  it.each([
+    [undefined, 0, 50, 0],
+    [1100, 0, 150, 0],
+    [1000.01, 0, 50.01, 0],
+    [950, 0, 0, 0],
+    [900, 0, 0, 50],
+    [500, 300, 0, 150],
+    [0, 800, 0, 150],
+  ])(
+    "150.00 of 200.00 credit used, typed %s: the window's figures are what the save leaves",
+    async (amount, owes, creditLeft, back) => {
+      const w = await newWorld();
+      const id = await billOf(w, 800);
+      const p = await pay(w, id, 500);
+      await edit(w, id, p, { amount: 1000 });
+      const other = await billOf(w, 150);
+      const seen = await impact(w, id, p, amount);
+      expect([seen.owes, seen.creditLeft]).toEqual([owes, creditLeft]);
+      expect(seen.backOn.map((on: any) => on.amount)).toEqual(back ? [back] : []);
+      if (amount === 0) await remove(w, id, p);
+      else await edit(w, id, p, amount ? { amount } : { method: "ACH" });
+      expect((await bill(id)).owes).toBe(owes);
+      expect((await bill(other)).owes).toBe(back);
+      expect((await credits(w))[0].balance).toBe(creditLeft);
+    },
+  );
+
+  it("the window reads the payment as it is stored now, and says when it is gone", async () => {
+    const w = await newWorld();
+    const id = await billOf(w, 800);
+    const p = await pay(w, id, 500);
+    await edit(w, id, p, { amount: 700, method: "ACH", paidAt: "2026-11-03", reference: "R-2" });
+    const stored = await rig.prisma.billPayment.findUniqueOrThrow({ where: { id: p } });
+    expect(await impact(w, id, p)).toMatchObject({
+      total: 700,
+      owes: 100,
+      payment: { method: "ACH", paidAt: stored.paidAt, reference: "R-2", notes: null },
+    });
+    await remove(w, id, p);
+    await expect(impact(w, id, p, 600)).rejects.toMatchObject({ status: 404 });
+  });
+
   it("removing a payment whose credit was used takes back both", async () => {
     const w = await newWorld();
     const id = await billOf(w, 800);
@@ -427,7 +469,12 @@ describeDb("W-3629 correct a payment on one supplier bill — real Postgres", ()
         typed.delete(p);
       } else if (still) {
         const amount = cents(1200);
+        const [was, seen] = [await impact(w, id, p), await impact(w, id, p, amount)];
+        const inAccount = async () => (await credits(w)).reduce((s, c) => s + c.balance, 0);
+        const before = await inAccount();
         await edit(w, id, p, { amount });
+        expect((await bill(id)).owes).toBe(seen.owes);
+        expect((await inAccount()) - before).toBeCloseTo(seen.creditLeft - was.creditLeft, 2);
         typed.set(p, amount);
       }
       if (i % 3 === 0) others.push(await billOf(w, cents(200)));

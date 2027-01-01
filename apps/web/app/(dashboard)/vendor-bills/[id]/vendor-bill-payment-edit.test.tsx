@@ -44,13 +44,26 @@ const bill = {
 /** Typed 1,000.00 on a bill of 800.00; 150.00 of the 200.00 credit paid BILL-000002. */
 let mockNeedsSupplier = false;
 let mockTotal = 1000;
+let mockMethod = "CHECK";
+/** Set: the payment can't be read; 404 is a payment that is not there any more. */
+let mockReadFails: number | null = null;
+/** The server's answer: what is left of the credit after the save, not what the payment put in it. */
 const mockImpact = (amount = mockTotal) => ({
   total: mockTotal,
   owes: Math.max(0, 800 - amount),
-  toBill: Math.min(amount, 800),
   toCredit: Math.max(0, amount - 800),
-  backOn: amount < 950 ? [{ billId: "b2", billNumber: "BILL-000002", amount: 150 }] : [],
+  creditLeft: Math.max(0, amount - 950),
+  backOn:
+    amount < 950
+      ? [{ billId: "b2", billNumber: "BILL-000002", amount: Math.min(150, 950 - amount) }]
+      : [],
   needsSupplier: mockNeedsSupplier && amount > 1000,
+  payment: {
+    method: mockMethod,
+    paidAt: "2026-11-03T18:00:00.000Z",
+    reference: "CHK-1",
+    notes: null,
+  },
 });
 let mockHistory: object[] = [];
 const mockPatch = jest.fn();
@@ -60,7 +73,9 @@ jest.mock("@/lib/api-client", () => ({
     get: (url: string, opts?: { params?: { amount?: number } }) => {
       if (url === "/vendor-bills/bill-1") return Promise.resolve({ data: bill });
       if (url.endsWith("/impact"))
-        return Promise.resolve({ data: mockImpact(opts?.params?.amount) });
+        return mockReadFails
+          ? Promise.reject({ response: { status: mockReadFails, data: {} } })
+          : Promise.resolve({ data: mockImpact(opts?.params?.amount) });
       if (url === "/audit/history")
         return Promise.resolve({ data: { entries: mockHistory, nextCursor: null } });
       if (url === "/inventory/suppliers")
@@ -83,6 +98,8 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockNeedsSupplier = false;
   mockTotal = 1000;
+  mockMethod = "CHECK";
+  mockReadFails = null;
   mockHistory = [];
   mockPatch.mockResolvedValue({ data: { bill } });
   mockDelete.mockResolvedValue({ data: { bill } });
@@ -100,7 +117,7 @@ describe("Edit a supplier payment (W-3629)", () => {
     renderWithProviders(<VendorBillDetailPage />);
     const amount = await open();
     expect(amount).toHaveValue(1000);
-    expect(await screen.findByText("$200.00 stays as credit with the supplier.")).toBeVisible();
+    expect(await screen.findByText("$50.00 stays as credit with the supplier.")).toBeVisible();
     fireEvent.change(amount, { target: { value: "500" } });
     expect(save()).toBeDisabled(); // not before the person can read what it does
     expect(
@@ -121,8 +138,10 @@ describe("Edit a supplier payment (W-3629)", () => {
 
   /** The save fails in the browser; `stored` is what the server holds when the window reads the payment again. */
   const failedSave = async (stored: number) => {
-    mockTotal = stored;
-    mockPatch.mockRejectedValueOnce(new Error("Network Error"));
+    mockPatch.mockImplementationOnce(() => {
+      mockTotal = stored;
+      return Promise.reject(new Error("Network Error"));
+    });
     await waitFor(() => expect(save()).toBeEnabled());
     await userEvent.click(save());
     await waitFor(() => expect(mockToast).toHaveBeenCalled());
@@ -178,6 +197,118 @@ describe("Edit a supplier payment (W-3629)", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Enter an amount greater than 0.");
     expect(amount).toHaveValue(null);
     expect(mockPatch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["1100", "$150.00 stays as credit with the supplier.", 0],
+    ["900", null, 1],
+  ])("typed %s: the credit named is what the save leaves", async (typed, credit, back) => {
+    renderWithProviders(<VendorBillDetailPage />);
+    fireEvent.change(await open(), { target: { value: typed } });
+    await waitFor(() => expect(save()).toBeEnabled());
+    expect(screen.queryByText(/stays as credit/)?.textContent ?? null).toBe(credit);
+    expect(screen.queryAllByText(/^\$50\.00 of this payment's credit paid bill/)).toHaveLength(
+      back,
+    );
+  });
+
+  const CHANGED = /^This payment or its bill changed while this window was open\./;
+  it("changed in another window: Save first shows the new figures and says so, the next Save saves", async () => {
+    mockTotal = 500;
+    renderWithProviders(<VendorBillDetailPage />);
+    const amount = await open();
+    expect(await screen.findByText("This bill will owe $300.00.")).toBeVisible();
+    expect(screen.queryByText(CHANGED)).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(/^Notes/), "paid twice");
+    [mockTotal, mockMethod] = [700, "ACH"];
+    await userEvent.click(save());
+    expect(await screen.findByText(CHANGED)).toBeVisible();
+    expect(screen.getByText("This bill will owe $100.00.")).toBeVisible();
+    expect(amount).toHaveValue(700);
+    expect(screen.getByLabelText("Payment method")).toHaveValue("ACH");
+    expect(screen.getByLabelText(/^Notes/)).toHaveValue("paid twice");
+    expect(mockPatch).not.toHaveBeenCalled();
+    await waitFor(() => expect(save()).toBeEnabled());
+    await userEvent.click(save());
+    await waitFor(() => expect(bodies()).toEqual([{ notes: "paid twice" }]));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("changed while the removal is asked: it says so before it removes; closing it stops the removal", async () => {
+    renderWithProviders(<VendorBillDetailPage />);
+    await open();
+    await userEvent.click(screen.getByRole("button", { name: "Remove" }));
+    const confirm = await screen.findByRole("dialog", { name: "Remove this payment?" });
+    const press = within(confirm).getByRole("button", { name: "Remove" });
+    await waitFor(() => expect(press).toBeEnabled());
+    mockTotal = 700;
+    await userEvent.click(press);
+    expect(await within(confirm).findByText(CHANGED)).toBeVisible();
+    expect(mockDelete).not.toHaveBeenCalled();
+    await waitFor(() => expect(press).toBeEnabled());
+    fireEvent.click(press);
+    fireEvent.keyDown(confirm, { key: "Escape" }); // before the re-read has answered
+    await waitFor(() => expect(confirm).not.toBeInTheDocument());
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    expect(mockDelete).not.toHaveBeenCalled();
+  });
+
+  const gone = async () => {
+    const window_ = await screen.findByRole("dialog", { name: "Payment removed" });
+    expect(window_).toHaveTextContent("This payment was removed from the bill");
+    expect(window_).not.toHaveTextContent(/will owe|Couldn't/);
+    expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+    await userEvent.click(within(window_).getAllByRole("button", { name: "Close" }).at(-1)!);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  };
+  it("removed in another window: an amount is typed", async () => {
+    renderWithProviders(<VendorBillDetailPage />);
+    const amount = await open();
+    mockReadFails = 404;
+    fireEvent.change(amount, { target: { value: "600" } });
+    await gone();
+  });
+  it("removed in another window: only the method is changed, then Save", async () => {
+    renderWithProviders(<VendorBillDetailPage />);
+    await open();
+    await userEvent.selectOptions(screen.getByLabelText("Payment method"), "ACH");
+    mockReadFails = 404;
+    await userEvent.click(save());
+    await gone();
+    expect(mockPatch).not.toHaveBeenCalled();
+  });
+  it("removed in another window: this one is opened, or removes it too", async () => {
+    mockReadFails = 404;
+    renderWithProviders(<VendorBillDetailPage />);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit payment" }));
+    await gone();
+    mockReadFails = null;
+    await open();
+    await userEvent.click(screen.getByRole("button", { name: "Remove" }));
+    const confirm = await screen.findByRole("dialog", { name: "Remove this payment?" });
+    const press = within(confirm).getByRole("button", { name: "Remove" });
+    await waitFor(() => expect(press).toBeEnabled());
+    mockReadFails = 404;
+    await userEvent.click(press);
+    await gone();
+    expect(mockDelete).not.toHaveBeenCalled();
+  });
+
+  it("the figures can't be read: no old figure stays, nothing is sent, and Retry brings them back", async () => {
+    renderWithProviders(<VendorBillDetailPage />);
+    await open();
+    await userEvent.selectOptions(screen.getByLabelText("Payment method"), "ACH");
+    mockReadFails = 500;
+    await userEvent.click(save());
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(screen.queryByText(/will owe|stays as credit/)).not.toBeInTheDocument();
+    expect(mockPatch).not.toHaveBeenCalled();
+    mockReadFails = null;
+    await userEvent.click(retry);
+    expect(await screen.findByText(/stays as credit/)).toBeVisible();
+    await waitFor(() => expect(save()).toBeEnabled());
+    await userEvent.click(save());
+    await waitFor(() => expect(bodies()).toEqual([{ method: "ACH" }]));
   });
 
   it("a wrong amount and a missing supplier are said in the window; nothing changed sends nothing", async () => {

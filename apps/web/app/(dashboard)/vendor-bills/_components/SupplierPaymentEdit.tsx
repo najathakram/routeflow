@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { roundMoney } from "@routeflow/pricing";
+import { useQueryClient } from "@tanstack/react-query";
 import { Button, Modal, cn, useToast } from "@routeflow/ui/web";
 import { CostField, useCostDisplay } from "@/components/cost/CostDisplay";
 import { SupplierSelect } from "@/components/SupplierSelect";
@@ -144,11 +145,34 @@ function useReturnFocus() {
   };
 }
 
+type Read = ReturnType<typeof useBillPaymentImpact>;
+const isGone = (read: Read) =>
+  (read.error as { response?: { status?: number } } | null)?.response?.status === 404;
+
+function PaymentGone({ onClose }: { onClose: () => void }) {
+  const qc = useQueryClient();
+  React.useEffect(() => void qc.invalidateQueries({ queryKey: ["vendor-bills"] }), [qc]);
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Payment removed"
+      footer={<Button onClick={onClose}>Close</Button>}
+    >
+      <p className="text-sm text-navy/70">
+        This payment was removed from the bill, so there is nothing to change here. Close this
+        window to see the bill as it is now.
+      </p>
+    </Modal>
+  );
+}
+
 /** W-3629: a payment typed wrong is corrected or removed here. Mounted only while it is open. */
 export function SupplierPaymentEdit(props: Props) {
   const returnFocus = useReturnFocus();
   const now = useBillPaymentImpact(props.billId, props.payment.id);
-  if (now.data) return <EditForm {...props} now={now.data} returnFocus={returnFocus} />;
+  if (isGone(now)) return <PaymentGone onClose={props.onClose} />;
+  if (now.data) return <EditForm {...props} read={now} now={now.data} returnFocus={returnFocus} />;
   return (
     <Modal open onClose={props.onClose} title="Edit payment">
       {now.isError ? (
@@ -169,9 +193,10 @@ function EditForm({
   billId,
   payment,
   onClose,
+  read,
   now,
   returnFocus,
-}: Props & { now: BillPaymentImpact; returnFocus: (e: Event) => void }) {
+}: Props & { read: Read; now: BillPaymentImpact; returnFocus: (e: Event) => void }) {
   const { toast } = useToast();
   const zone = useTenantTimeZone();
   const id = React.useId();
@@ -182,10 +207,10 @@ function EditForm({
   const [typed, setTyped] = React.useState<Partial<SupplierPaymentForm & Extra>>({});
   const form = {
     amount: roundMoney(now.total).toFixed(2),
-    method: payment.method as SelectablePaymentMethod,
-    paidAt: tenantDateOf(payment.paidAt ?? payment.createdAt, zone),
-    reference: payment.reference ?? "",
-    notes: payment.notes ?? "",
+    method: now.payment.method as SelectablePaymentMethod,
+    paidAt: tenantDateOf(now.payment.paidAt ?? payment.createdAt, zone),
+    reference: now.payment.reference ?? "",
+    notes: now.payment.notes ?? "",
     supplierId: "",
     ...typed,
   };
@@ -198,9 +223,33 @@ function EditForm({
   const ask = typed.amount !== undefined && amount > 0 ? amount : undefined;
   const asked = useDebounce(ask);
   const impact = useBillPaymentImpact(billId, payment.id, asked);
-  const known = impact.data && amount > 0 && asked === ask ? impact.data : null;
+  const removal = useBillPaymentImpact(billId, payment.id, 0, removing);
+  const reads = [read, impact];
+  const failed = reads.some((r) => r.isError);
+  const known = impact.data && !failed && amount > 0 && asked === ask ? impact.data : null;
 
-  const save = (body: Parameters<typeof correct.mutate>[0]["body"]) =>
+  // An equal answer keeps its object, so another object is another payment or bill than the person saw.
+  const [opened] = React.useState(now);
+  const [moved, setMoved] = React.useState(false);
+  const changed = moved || now !== opened;
+  const [checking, setChecking] = React.useState(false);
+  const press = React.useRef(0);
+  const stop = () => {
+    press.current += 1;
+    setChecking(false);
+  };
+  React.useEffect(() => () => void (press.current += 1), []);
+
+  /** Reads again first: what is saved is what the window says. Closing the window before the answer stops the save. */
+  const save = async (body: Parameters<typeof correct.mutate>[0]["body"]) => {
+    const mine = (press.current += 1);
+    const shown = body ? reads : [read, removal];
+    setChecking(true);
+    const fresh = await Promise.all(shown.map((r) => r.refetch({ cancelRefetch: false })));
+    if (press.current !== mine) return;
+    setChecking(false);
+    if (fresh.some((r) => !r.isSuccess)) return;
+    if (fresh.some((r, i) => r.data !== shown[i]?.data)) return setMoved(true);
     correct.mutate(
       { billId, paymentId: payment.id, body },
       {
@@ -218,6 +267,7 @@ function EditForm({
         },
       },
     );
+  };
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -226,9 +276,11 @@ function EditForm({
     if (!(amount > 0)) return;
     if (!form.paidAt) return setError("Enter the payment date.");
     if (known?.needsSupplier && !form.supplierId) return setError("Choose the supplier.");
-    if (Object.keys(typed).length) save(ask ? { ...typed, amount: ask } : typed);
+    if (Object.keys(typed).length) void save(ask ? { ...typed, amount: ask } : typed);
     else onClose();
   };
+
+  if ([...reads, removal].some(isGone)) return <PaymentGone onClose={onClose} />;
 
   return (
     <Modal
@@ -252,7 +304,7 @@ function EditForm({
           <Button
             type="submit"
             form={FORM}
-            loading={correct.isPending}
+            loading={correct.isPending || (checking && !removing)}
             disabled={amount > 0 && !known}
           >
             Save
@@ -262,7 +314,7 @@ function EditForm({
     >
       <form id={FORM} onSubmit={submit} noValidate className="space-y-4">
         <SupplierPaymentFields form={form} onChange={set} amountError={amountError} hideAmount>
-          <ImpactLines read={impact} known={known} />
+          <ImpactLines reads={reads} known={known} changed={changed} />
           {known?.needsSupplier && (
             <div>
               <label htmlFor={`${id}-supplier`} className={labelCls}>
@@ -297,11 +349,15 @@ function EditForm({
       </form>
       {removing && (
         <RemoveConfirm
-          billId={billId}
-          paymentId={payment.id}
+          reads={[read, removal]}
+          changed={changed}
+          checking={checking}
           isPending={correct.isPending}
-          onClose={() => setRemoving(false)}
-          onConfirm={() => save(null)}
+          onClose={() => {
+            stop();
+            setRemoving(false);
+          }}
+          onConfirm={() => void save(null)}
         />
       )}
     </Modal>
@@ -310,18 +366,26 @@ function EditForm({
 
 /** What the bill will owe, what stays as credit, and which bills owe again because they were paid with it. `known`: the answer for what is typed. */
 function ImpactLines({
-  read,
-  known = read.data,
+  reads,
+  known,
+  changed,
 }: {
-  read: ReturnType<typeof useBillPaymentImpact>;
+  reads: Read[];
   known?: BillPaymentImpact | null;
+  changed: boolean;
 }) {
   const { shown } = useCostDisplay();
   return (
     <div aria-live="polite" className="mt-1.5 space-y-1 text-sm text-navy/70">
+      {changed && (
+        <p className="font-medium text-navy">
+          This payment or its bill changed while this window was open. The window now shows the
+          latest, so check it before you go on.
+        </p>
+      )}
       {shown && typeof known?.owes === "number" && <p>This bill will owe {fmt(known.owes)}.</p>}
-      {known && known.toCredit > 0 && (
-        <p>{shown ? fmt(known.toCredit) : "Part of it"} stays as credit with the supplier.</p>
+      {known && known.creditLeft > 0 && (
+        <p>{shown ? fmt(known.creditLeft) : "Part of it"} stays as credit with the supplier.</p>
       )}
       {known?.backOn.map((on, i) => (
         <p key={i}>
@@ -329,10 +393,14 @@ function ImpactLines({
           {on.billNumber}. That bill will owe it again.
         </p>
       ))}
-      {read.isError && (
+      {reads.some((r) => r.isError) && (
         <p>
           Couldn&apos;t check what this changes.{" "}
-          <button type="button" className="underline" onClick={() => void read.refetch()}>
+          <button
+            type="button"
+            className="underline"
+            onClick={() => reads.forEach((r) => void r.refetch({ cancelRefetch: false }))}
+          >
             Retry
           </button>
         </p>
@@ -342,20 +410,22 @@ function ImpactLines({
 }
 
 function RemoveConfirm({
-  billId,
-  paymentId,
+  reads,
+  changed,
+  checking,
   isPending,
   onClose,
   onConfirm,
 }: {
-  billId: string;
-  paymentId: string;
+  reads: [Read, Read];
+  changed: boolean;
+  checking: boolean;
   isPending: boolean;
   onClose: () => void;
   onConfirm: () => void;
 }) {
   const returnFocus = useReturnFocus();
-  const impact = useBillPaymentImpact(billId, paymentId, 0);
+  const known = reads.some((r) => r.isError) ? null : reads[1].data;
   return (
     <Modal
       open
@@ -368,13 +438,18 @@ function RemoveConfirm({
           <Button variant="secondary" onClick={onClose} disabled={isPending}>
             Cancel
           </Button>
-          <Button variant="danger" onClick={onConfirm} loading={isPending} disabled={!impact.data}>
+          <Button
+            variant="danger"
+            onClick={onConfirm}
+            loading={isPending || checking}
+            disabled={!known}
+          >
             Remove
           </Button>
         </>
       }
     >
-      <ImpactLines read={impact} />
+      <ImpactLines reads={reads} known={known} changed={changed} />
     </Modal>
   );
 }

@@ -614,25 +614,34 @@ export function useMoveVendorBillPaymentToCredit() {
 
 /** W-3629: what a payment is, or would be at `amount` (0: removed): on this bill, as credit, and owed again on others. */
 export interface BillPaymentImpact {
+  /** The payment as it is stored now. */
+  payment: Pick<VendorBillPayment, "method" | "paidAt" | "reference" | "notes">;
   total: number;
-  toBill: number;
-  toCredit: number;
+  /** What is left of this payment's credit after the save; the part that paid other bills is not in it. */
+  creditLeft: number;
   /** What this bill owes after the save; null when it is void. */
   owes: number | null;
   backOn: { billId: string; billNumber: string; amount: number }[];
   needsSupplier: boolean;
 }
 
-export function useBillPaymentImpact(billId: string, paymentId: string, amount?: number) {
+export function useBillPaymentImpact(
+  billId: string,
+  paymentId: string,
+  amount?: number,
+  enabled = true,
+) {
   return useQuery<BillPaymentImpact>({
     queryKey: ["bill-payment-impact", billId, paymentId, amount],
     queryFn: () =>
       apiClient
         .get(`/vendor-bills/${billId}/payments/${paymentId}/impact`, { params: { amount } })
         .then((r) => r.data),
+    enabled,
     // never an answer from before another save
     staleTime: 0,
     gcTime: 0,
+    refetchOnWindowFocus: true,
   });
 }
 
