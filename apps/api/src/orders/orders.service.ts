@@ -3357,7 +3357,7 @@ export class OrdersService implements OnApplicationBootstrap {
                   unitEdit.totalWithoutKeptPieces(tx, activeItems, [...heldById.values()], priced, {
                     taxRate,
                     isTaxExempt,
-                    shipping: shippingFee,
+                    shipping: opts?.isCreateMerge ? Number(stored.shippingFee ?? 0) : shippingFee,
                   }),
                 // B577: do the issued invoices survive this edit? Only a delivered, partially invoiced
                 // order (re-sync skipped) is SURE to; pre-delivery a deposit mirror is rewritten.
@@ -3391,12 +3391,12 @@ export class OrdersService implements OnApplicationBootstrap {
             total,
             ...figures,
             hasRegulated: activeItems.some((li) => li.trackedCategoryId != null), // from the edited line set
-            requestedDeliveryDate: opts?.requestedDeliveryDate, // W-3578: undefined leaves it
+            ...opts?.header, // W-3578, W-3487: undefined leaves a field as it is
             ...(shouldRevert ? { status: "PENDING" } : {}),
             ...(dto.orderNotes !== undefined
               ? { notes: (order.notes ?? "") + (revertNote ?? "") + "\n" + dto.orderNotes }
               : revertNote
-                ? { notes: (order.notes ?? "") + revertNote }
+                ? { notes: (opts?.header?.notes ?? order.notes ?? "") + revertNote }
                 : {}),
           },
         });

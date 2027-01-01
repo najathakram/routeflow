@@ -57,6 +57,8 @@ import { ReopenOrderDto } from "./dto/reopen-order.dto";
 import { CreateChangeRequestDto } from "./dto/create-change-request.dto";
 import { ResolveChangeRequestDto } from "./dto/resolve-change-request.dto";
 import { backToDelivered } from "./back-to-delivered";
+import { foldTarget } from "./fold-target";
+import { joinedHeader } from "./merge-header";
 import { foldMergeItems } from "./merge-items";
 import { assertNoUnitAwareLines } from "./unit-aware-guard";
 import { mergeRequestHash } from "./merge-idempotency";
@@ -85,6 +87,7 @@ import { MAX_STOCK_AVAILABILITY_IDS } from "./stock-availability";
 import { RequirePermission, PermissionBase } from "../auth/permissions/permission.decorators";
 import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
 import { permissionDeniedException } from "../auth/permissions/permission-errors";
+import { priceEditAllowedFor } from "../auth/permissions/price-edit";
 import type { OperatorPermissionGroup } from "@routeflow/types";
 
 /** Who may print an order's slip; an invoice's slip adds FINANCE. */
@@ -219,15 +222,7 @@ export class OrdersController {
           throw new ConflictException({
             code: API_ERROR_CODES.MERGE_CHOICE_REQUIRED,
             message: "An open draft/pending order exists for this customer.",
-            activeOrder: {
-              id: activeOrder.id,
-              orderNumber: activeOrder.orderNumber,
-              status: activeOrder.status,
-              itemCount: activeOrder.lineItems.length,
-              total: Number(activeOrder.total),
-              createdAt: activeOrder.createdAt,
-              requestedDeliveryDate: activeOrder.requestedDeliveryDate,
-            },
+            activeOrder: await this.mergeSummary(activeOrder),
           });
         }
         if (choice === "merge") {
@@ -263,6 +258,12 @@ export class OrdersController {
           const typed = day ? calendarStampFromInput(day) : undefined;
           const today = typed && tenantTodayDay(await tenantTimeZone(this.ordersService.prisma));
           const typedDay = typed && typed.toISOString().slice(0, 10) >= today! ? typed : undefined;
+          // W-3487: read before the lock. Without the right the open order's prices stay, and the merge still saves.
+          const mayPrice = await priceEditAllowedFor(
+            this.ordersService.prisma,
+            user,
+            "OrdersController.create merge",
+          );
           let joining = "";
           let merged:
             | { kind: "merged"; orderId: string; replayed: boolean }
@@ -371,13 +372,19 @@ export class OrdersController {
                   ]),
                   // REG-B199: a bare staff scan qty is loose pieces
                   bare: "pieces",
+                  mayPrice,
                 });
                 if (foldResult.livePackFallbackProductIds.length > 0) {
                   this.logger.warn(
                     `foldMergeItems: order ${current.id} product(s) [${foldResult.livePackFallbackProductIds.join(", ")}] had box data but no resolvable pack of their own — deferred to the live product pack in updateOrderItems (B776/SA-124)`,
                   );
                 }
+                const header = joinedHeader(current, dto);
                 const foldDto = {
+                  // W-3487: the larger fee, once. Sent only when it is the new order's.
+                  ...(header.shippingFee > Number(current.shippingFee ?? 0)
+                    ? { shippingFee: header.shippingFee }
+                    : {}),
                   items: foldResult.items,
                   // foldMergeItems returns the order's COMPLETE new line set, so
                   // this is a full replace. R10 made `replaceAll` explicit-only —
@@ -407,7 +414,11 @@ export class OrdersController {
                 // the request body or the order's own state.
                 await this.ordersService.updateOrderItems(current.id, foldDto, user, {
                   isCreateMerge: true,
-                  requestedDeliveryDate: typedDay,
+                  header: {
+                    requestedDeliveryDate: typedDay,
+                    notes: dto.notes ? header.notes : undefined,
+                    urgent: dto.urgent ? header.urgent : undefined,
+                  },
                   ...(idempotencyKey
                     ? { idempotency: { key: idempotencyKey, responseHash: requestHash! } }
                     : {}),
@@ -730,7 +741,15 @@ export class OrdersController {
       day,
       orOtherDay: true,
     });
-    if (!order) return null;
+    return order && this.mergeSummary(order);
+  }
+
+  /** The open order as the merge question shows it. `lines`: those that take an added quantity of their product (`foldTarget`). */
+  private async mergeSummary(
+    order: NonNullable<Awaited<ReturnType<OrdersService["findActiveOrder"]>>>,
+  ) {
+    const products = order.lineItems.flatMap((li) => li.productId ?? []);
+    const live = await this.ordersService.liveTrioByProduct(products);
     return {
       id: order.id,
       orderNumber: order.orderNumber,
@@ -739,6 +758,14 @@ export class OrdersController {
       total: Number(order.total),
       createdAt: order.createdAt,
       requestedDeliveryDate: order.requestedDeliveryDate,
+      shippingFee: Number(order.shippingFee ?? 0),
+      urgent: order.urgent,
+      lines: order.lineItems.flatMap((li) => {
+        const { productId, qty, unitPrice, unitsPerBox } = li;
+        const sells = productId && live.get(productId);
+        if (!productId || (sells && foldTarget(li, sells) !== "ADD")) return [];
+        return [{ productId, qty: Number(qty), unitPrice: Number(unitPrice), unitsPerBox }];
+      }),
     };
   }
 

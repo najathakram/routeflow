@@ -15,6 +15,15 @@ export interface ActiveOrderSummary {
   createdAt: string;
   /** The day it is wanted, for the merge question (W-3578). */
   requestedDeliveryDate?: string | null;
+  /** What a merge may change, for its question (W-3487). `lines`: those a new quantity of the product joins. */
+  shippingFee?: number;
+  urgent?: boolean;
+  lines?: Array<{
+    productId: string;
+    qty: number;
+    unitPrice: number;
+    unitsPerBox: number | null;
+  }>;
 }
 
 export interface CancelImpact {

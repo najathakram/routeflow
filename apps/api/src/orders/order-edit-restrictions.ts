@@ -84,6 +84,7 @@ export const HELD_LINE_SELECT = {
   // W-2667: the invoice rows a full list that leaves this line out takes off (relinkFullList)
   name: true,
   lineDiscount: true, // W-3647: and what an old line's discount is read from
+  createdAt: true, // W-3487: tells which held line a rebuilt one was (totalWithoutKeptPieces)
   ...LINE_DISCOUNT_INCLUDE,
 } as const;
 

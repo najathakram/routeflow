@@ -72,6 +72,7 @@ const CUSTOM_ASSERT_COUNTS: Record<string, number> = {
 /** Exact: the `priceEditAllowedFor(` compute sites (the helper's own definition is not a call). */
 const COMPUTE_COUNTS: Record<string, number> = {
   "orders/orders.service.ts": 2, // create, updateOrderItems (each once, before its transaction)
+  "orders/orders.controller.ts": 1, // W-3487: the staff Merge, before its lock: may a typed price replace the open line's
   "invoices/invoice-line-override.ts": 1, // loadOverride: invoice create and edit
   "returns/inline-returns-quote.service.ts": 1, // priceInlineReturn: the quote and the capture's credit price
   "estimates/estimates.service.ts": 1, // priceEstimate (create + draft edit)

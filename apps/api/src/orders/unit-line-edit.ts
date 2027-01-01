@@ -579,6 +579,8 @@ export async function updateUnitLine(
  * W-2801, the credit limit: the edited order's total with each unit line at its whole units, where its loose pieces were
  * already on it before the save (`held`) and its count stays. A credit refusal is judged on it (`CreditFacts.refusalTotal`),
  * so pieces the save only keeps never cause one; the order stores its full total. Same formula, tax and discount included.
+ * W-3487: a line staff's Merge rebuilt (a new id, the held line's product and time) counts at the open order's price and
+ * free units where those come to less: the newer price typed on it is saved, never refused over the limit.
  */
 export async function totalWithoutKeptPieces(
   tx: unknown,
@@ -593,8 +595,19 @@ export async function totalWithoutKeptPieces(
     Number(li.pieces) > 0 &&
     (["productId", "unitLabel"] as const).every((k) => li[k] === was?.[k]) &&
     (["qty", "boxes", "pieces"] as const).every((k) => Number(li[k]) === Number(was?.[k]));
+  const units = (l: any) => Number(l.boxes ?? l.qty);
+  const agreed = (li: any) => {
+    const was =
+      !before.has(li.id) &&
+      held.find((l) => l.productId === li.productId && +l.createdAt === +li.createdAt);
+    if (!was || !["MANUAL", "DISCOUNTED"].includes(li.priceType)) return { ...li };
+    const free = (Number(was.promoFreeUnits ?? 0) * units(li)) / units(was);
+    const at = { ...li, unitPrice: Number(was.unitPrice), freeUnits: Math.ceil(free) };
+    const money = keepLineDiscount(was, at);
+    return money.subtotal < Number(li.subtotal) ? { ...at, ...money } : { ...li };
+  };
   const whole = lines.map((li) => {
-    if (!keeps(li, before.get(li.id))) return { ...li };
+    if (!keeps(li, before.get(li.id))) return agreed(li);
     const boxes = Number(li.boxes ?? 0);
     const unitsPerBox = Number(li.unitsPerBox);
     const split = { qty: boxes * unitsPerBox, boxes, pieces: 0 };

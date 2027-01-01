@@ -991,3 +991,39 @@ describe("merge-items: W-3100, beside a line of an older pack a quantity opens i
     expect(fold([at12], [empty, empty], 0)[1]).toEqual({ productId: "p", qty: 4 });
   });
 });
+
+describe("merge-items: W-3487, staff's Merge keeps what was agreed and takes what was typed last", () => {
+  const open = (more: Partial<MergeLineSnapshot>): MergeLineSnapshot[] => [
+    { productId: "p1", qty: 1, unitPrice: 8, priceType: "DISCOUNTED", ...more },
+  ];
+  const fold = (lines: MergeLineSnapshot[], add: Partial<MergeIncomingItem>, mayPrice: boolean) =>
+    foldMergeItems(lines, [{ productId: "p1", qty: 1, ...add }], {
+      liveUnitsPerBoxByProductId: new Map(),
+      bare: "pieces",
+      mayPrice,
+    }).items[0];
+
+  it.each([
+    ["a discounted price stays", {}, {}, true, 8, undefined],
+    ["a typed price counts for the whole line", {}, { unitPrice: 9 }, true, 9, undefined],
+    ["and brings its own reason", { overrideReason: "old" }, { unitPrice: 9 }, true, 9, undefined],
+    [
+      "the same price keeps the reason",
+      { overrideReason: "old", priceType: "MANUAL" },
+      { unitPrice: 8 },
+      true,
+      8,
+      "old",
+    ],
+    ["without the right the open price stays", {}, { unitPrice: 9 }, false, 8, undefined],
+  ])("%s", (_name, line, add, mayPrice, price, reason) => {
+    const folded = fold(open(line), add, mayPrice);
+    expect(folded).toMatchObject({ qty: 2, unitPrice: price });
+    expect(folded.overrideReason ?? undefined).toBe(reason);
+  });
+
+  it("the notes of both lines stay, the older first and each once", () => {
+    expect(fold(open({ notes: "cold" }), { notes: "ripe" }, true).notes).toBe("cold\nripe");
+    expect(fold(open({ notes: "cold" }), { notes: "cold" }, true).notes).toBe("cold");
+  });
+});

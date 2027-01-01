@@ -163,6 +163,7 @@ import {
   OrderInlineReturnsSection,
   type OrderInlineReturnsSectionHandle,
 } from "./OrderInlineReturnsSection";
+import { MergeChanges } from "./MergeChanges";
 import { useMergeReturnChange } from "./use-merge-return-change";
 import { RETURN_SAVE_BLOCKED, useOrderInlineReturnSave } from "./use-order-inline-return-save";
 import {
@@ -3453,6 +3454,12 @@ export function CreateOrderModal({
             </div>
             {/* W-3578 (owner Q57): on a merge the typed day counts, and the question says so first. */}
             {mergeDayLine && !orderDate && <p className="text-sm text-navy">{mergeDayLine}</p>}
+            {!orderDate && (
+              <MergeChanges
+                {...{ ...pendingFormValuesRef.current, open: mergePrompt, lines: lineItems }}
+                {...{ shippingFee: shippingAmt, mayPrice: priceEditAllowed, pos: posMode }}
+              />
+            )}
             <div role="status" data-testid="merge-return-status">
               {mergeReturnLine && (
                 <p data-testid="merge-return-change" className="text-sm text-navy">
