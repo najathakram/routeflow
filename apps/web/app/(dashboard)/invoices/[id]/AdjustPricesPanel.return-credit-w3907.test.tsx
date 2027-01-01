@@ -32,9 +32,9 @@ function open(returnMemos?: { follow: string[]; stay: string[] }) {
 }
 
 /** Saves 45.00 and gives the message's text. */
-async function said(answer: object): Promise<string> {
+async function said(answer: object, stay: string[] = []): Promise<string> {
   post.mockResolvedValueOnce({ data: { id: "inv-1", ...answer } });
-  open({ follow: ["CN-12"], stay: [] });
+  open({ follow: ["CN-12"], stay });
   fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "45" } });
   fireEvent.click(screen.getByRole("button", { name: "Apply price changes" }));
   await waitFor(() => expect(toast).toHaveBeenCalled());
@@ -83,4 +83,15 @@ it.each([
   ]),
 ])("after saving, %s", async (_name, answer, text) => {
   expect(await said(answer)).toBe(text);
+});
+
+it("after saving, a memo made by hand for the whole invoice is named, one already named is not", async () => {
+  const kept = [{ number: "CN-12", amount: 100, atNewPrice: 90, reason: "TYPED" }];
+  expect(await said({ kept }, ["CN-12", "CN-13"])).toBe(
+    `${SAVED} CN-12 stays at $100.00 because its amount was set by hand. At the new price the returned goods are worth $90.00. CN-13 keeps its amount.`,
+  );
+});
+
+it("after saving, an invoice that was not changed names no memo", async () => {
+  expect(await said({ bulkSourceNotChanged: true }, ["CN-13"])).not.toContain("CN-13");
 });

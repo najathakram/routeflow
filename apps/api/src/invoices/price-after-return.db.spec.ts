@@ -47,6 +47,8 @@ type Sale = {
   bills?: Array<[number, number]>;
   rate?: number;
   lineOff?: number;
+  /** That discount is also on file in full, as on every sale saved since W-3647. */
+  onFile?: boolean;
   orderOff?: number;
   status?: "SENT" | "DRAFT";
   paid?: number;
@@ -247,6 +249,7 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
           invoicedQty: bills.reduce((n, b) => n + b[i], 0),
           unitPrice: g.price,
           subtotal: g.sold - g.off,
+          lineDiscount: o.onFile ? g.off : null,
           ...(i ? {} : asBoxes),
         },
       });
@@ -282,6 +285,7 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
                 qty: bill[i],
                 unitPrice: g.price,
                 discount: n ? 0 : g.off,
+                lineDiscount: o.onFile ? g.off : null,
                 subtotal: (g.sold * bill[i]) / g.qty - (n ? 0 : g.off),
                 taxRate: rate,
                 trackedCategoryId: i ? null : trackedCategoryId,
@@ -687,6 +691,7 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
   const SPLIT: Sale = { bills: [[6, 5], [4, 0]] };
   const TAX = 0.0825;
   const LEVY: Sale = { levy: 0.1 };
+  const ON_FILE: Sale = { lineOff: 120, onFile: true };
   const all =
     (tea: number): Step =>
     (w) =>
@@ -712,6 +717,9 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     ["55.00, two returns", {}, [back(2), back(3)], adjust(55), 275, 325],
     ["45.00, line discount 20", { lineOff: 20 }, [back(2)], adjust(45), 86, 394],
     ["55.00, line discount 20", { lineOff: 20 }, [back(2)], adjust(55), 106, 474],
+    ["45.00, line discount 20 on file", { ...ON_FILE, lineOff: 20 }, [back(2)], adjust(45), 86, 394],
+    ["10.00, less than the line discount of 120", ON_FILE, [back(2)], adjust(10), 0, 50],
+    ["10.00, then 50.00 again, line discount 120", ON_FILE, [back(2)], steps(adjust(10), adjust(50)), 76, 354],
     ["45.00, order discount 20", { orderOff: 20 }, [back(2)], adjust(45), 86.4, 393.6],
     ["55.00, order discount 20", { orderOff: 20 }, [back(2)], adjust(55), 106.33, 473.67],
     ["45.00, tax 8.25", { rate: TAX }, [back(2)], adjust(45), 97.43, 443.82],
@@ -945,6 +953,15 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     expect(got).toMatchObject({ memo: 90, owes: 10, open: 0 });
     await w.adjust(40);
     expect(await w.figures()).toMatchObject({ memo: 80, owes: 0, open: 30 });
+  });
+
+  /** Since W-3647 a paid invoice whose lines hold a discount takes a new price. */
+  it("line discount 120, paid in full by 354.00 cash and the memo, then 45.00", async () => {
+    const { w, got } = await run({ ...ON_FILE, paid: 354 }, [back(2)]);
+    expect(got).toMatchObject({ invoiced: 430, memo: 76, owes: 0, open: 0 });
+    await w.adjust(45);
+    expect(await w.figures()).toMatchObject({ invoiced: 380, memo: 66, owes: 0, open: 40 });
+    expect(await w.memos()).toEqual(["void 76", "live 66"]);
   });
 
   it("the same, every invoice since", async () => {

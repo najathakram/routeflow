@@ -91,6 +91,32 @@ describe("HeldReturnActions: Approve and Reject send what the API takes", () => 
   });
 });
 
+describe("HeldReturnActions: what the approval window says", () => {
+  const texts = (over: object) => {
+    renderWithProviders(<HeldReturnActions ret={held(over as never)} />);
+    const banner = screen.getByTestId("held-return-banner").textContent;
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    return `${banner} ${screen.getByRole("dialog").textContent}`;
+  };
+
+  it.each(["DRIVER_CAP", "ALREADY_RETURNED"])(
+    "%s, worth 0.00 since a price change: no credit is promised",
+    (holdReason) => {
+      const said = texts({ holdReason, heldAmount: "0.0000" });
+      expect(said).toContain("received and worth $0.00, so there's no credit to issue.");
+      expect(said).toContain("The goods on R-100 are worth $0.00, so no credit memo is made.");
+      expect(said).not.toMatch(/issues the credit|held credit|credited again/);
+    },
+  );
+
+  it("worth 40.00: as before", () => {
+    const said = texts({});
+    expect(said).toContain("received, and the $40.00 credit isn't issued yet.");
+    expect(said).toContain("Approving R-100 issues the credit.");
+    expect(said).toContain("The customer gets the held credit.");
+  });
+});
+
 describe("HeldReturnActions: a refusal shows fixed copy, never the server's text", () => {
   const refuse = (response: unknown) => {
     renderWithProviders(<HeldReturnActions ret={held()} />);

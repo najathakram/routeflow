@@ -4053,7 +4053,6 @@ export class InvoicesService {
 
     const priceMap = new Map(dto.items.map((i) => [i.itemId, i.newUnitPrice]));
     const credits = new ReturnCreditSwaps(this); // W-3907: a return's credit follows the price
-
     let notice: string | undefined; // W-3647
     // Helper: update items on a single invoice and recalculate totals
     const applyToInvoice = async (

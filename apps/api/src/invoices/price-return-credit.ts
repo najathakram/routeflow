@@ -19,6 +19,7 @@ import { projectedTotals } from "./price-adjustment-ledger";
  * W-3907: a price change after a return gives what "price first, return after" gives. The return's credit memo is
  * replaced (void and mint, never changed in place) in the price's own transaction, when it still is what the return
  * step worked out. Any other memo stays, the price is saved, and the answer names it.
+ * discount-source: exempt (loads no invoice with its lines; `plan` gets the one `lockInvoiceForPriceAdjustment` loaded with its source)
  */
 type Swap = { ret: any; rows: any[]; changed: any[]; amount: number };
 export type ReturnCreditPlan = {

@@ -69,12 +69,16 @@ const KEPT_BECAUSE: Record<PriceAdjustmentKeptMemo["reason"], string> = {
   OTHER: "",
 };
 
-/** W-3907: what became of the credit memos of goods that came back, one sentence pair each. */
-function memoLines(answer: unknown): string[] {
+const keepsAmount = (numbers: string[]): string =>
+  `${numbers.join(", ")} ${numbers.length > 1 ? "keep their amounts" : "keeps its amount"}.`;
+
+/** W-3907: what became of the invoice's credit memos; `stay` are the ones the panel said keep their amount. */
+function memoLines(answer: unknown, stay: string[]): string[] {
   const { memos = [], kept = [] } = (answer ?? {}) as {
     memos?: PriceAdjustmentMemo[];
     kept?: PriceAdjustmentKeptMemo[];
   };
+  const others = stay.filter((n) => !kept.some((k) => k.number === n));
   return [
     ...memos.map((m) =>
       m.new
@@ -85,6 +89,7 @@ function memoLines(answer: unknown): string[] {
       (k) =>
         `${k.number} stays at ${fmt(k.amount)}${KEPT_BECAUSE[k.reason]}. At the new price the returned goods are worth ${fmt(k.atNewPrice)}.`,
     ),
+    ...(others.length > 0 ? [keepsAmount(others)] : []),
   ];
 }
 
@@ -148,8 +153,7 @@ export function AdjustPricesPanel({
   const { follow = [], stay = [] } = invoice.returnMemos ?? {};
   const beforeSaving = [
     follow.length > 0 && "Goods came back on this invoice. The credit memo changes with the price.",
-    stay.length > 0 &&
-      `${stay.join(", ")} ${stay.length > 1 ? "keep their amounts" : "keeps its amount"}.`,
+    stay.length > 0 && keepsAmount(stay),
   ].filter(Boolean);
 
   const items = invoice.items ?? [];
@@ -248,6 +252,9 @@ export function AdjustPricesPanel({
     adjust.mutate(dto, {
       onSuccess: (updated) => {
         const { notice } = (updated ?? {}) as { notice?: string }; // W-3647: the paid ones left as they are
+        const leftOut =
+          (updated as { bulkSourceNotChanged?: boolean })?.bulkSourceNotChanged ||
+          leaveOutInvoiceIds?.includes(invoice.id);
         toast({
           title: "Prices updated",
           description: [
@@ -260,7 +267,7 @@ export function AdjustPricesPanel({
                   : leaveOutInvoiceIds
                     ? "Prices updated on the other invoices."
                     : "Prices updated across matching invoices.",
-            ...memoLines(updated),
+            ...memoLines(updated, leftOut ? [] : stay),
             notice,
           ]
             .filter(Boolean)

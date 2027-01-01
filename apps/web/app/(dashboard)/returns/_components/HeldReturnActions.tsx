@@ -51,6 +51,7 @@ export function HeldReturnActions({ ret }: { ret: Return }) {
   const needsReason = ret.holdReason === "ALREADY_RETURNED";
   const trimmed = reason.trim();
   const heldAmount = ret.heldAmount != null ? Number(ret.heldAmount) : null;
+  const noCredit = heldAmount === 0; // W-3907: a later price change left the goods worth nothing
 
   const doApprove = () => {
     approve.mutate(needsReason ? { id: ret.id, reason: trimmed } : { id: ret.id }, {
@@ -95,9 +96,11 @@ export function HeldReturnActions({ ret }: { ret: Return }) {
         <p className="font-semibold">Waiting for approval</p>
         <p className="text-navy/70">
           {WHY[ret.holdReason as string]} The goods are received
-          {heldAmount != null && Number.isFinite(heldAmount)
-            ? `, and the $${heldAmount.toFixed(2)} credit isn't issued yet.`
-            : ", and the credit isn't issued yet."}
+          {noCredit
+            ? " and worth $0.00, so there's no credit to issue."
+            : heldAmount != null && Number.isFinite(heldAmount)
+              ? `, and the $${heldAmount.toFixed(2)} credit isn't issued yet.`
+              : ", and the credit isn't issued yet."}
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -122,7 +125,11 @@ export function HeldReturnActions({ ret }: { ret: Return }) {
         open={approveOpen}
         onClose={() => setApproveOpen(false)}
         title="Approve this return?"
-        description={`Approving ${ret.returnNumber} issues the credit.`}
+        description={
+          noCredit
+            ? `The goods on ${ret.returnNumber} are worth $0.00, so no credit memo is made.`
+            : `Approving ${ret.returnNumber} issues the credit.`
+        }
         footer={
           <>
             <Button
@@ -155,10 +162,14 @@ export function HeldReturnActions({ ret }: { ret: Return }) {
               rows={3}
               className="w-full rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
             />
-            <p className="text-xs text-navy/60">Say why these goods are credited again.</p>
+            <p className="text-xs text-navy/60">
+              Say why these goods are {noCredit ? "returned" : "credited"} again.
+            </p>
           </div>
         ) : (
-          <p className="text-sm text-navy/70">The customer gets the held credit.</p>
+          <p className="text-sm text-navy/70">
+            {noCredit ? "The return no longer waits." : "The customer gets the held credit."}
+          </p>
         )}
       </Modal>
 
