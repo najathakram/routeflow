@@ -127,7 +127,7 @@ import {
   entryTouchesLine,
   ORDER_HAS_NO_LIVE_DELIVERED_LINE,
 } from "./delivered-line-lock";
-import { confirmedEditReverts, deliveredLineEdit } from "./delivered-line-correction";
+import { confirmedEditReverts, deliveredLineEdit, ofOpts } from "./delivered-line-correction";
 import { lockEditedOrder, editGuards, assertStatusUnchanged } from "./replace-after-delivery";
 import { assertPartKeepsALine, readPartLines } from "../invoices/assert-part-keeps-a-line";
 import { unbilledDiscount } from "../invoices/order-discount-share";
@@ -2087,8 +2087,7 @@ export class OrdersService implements OnApplicationBootstrap {
       user,
       isDiffPayload,
       prisma: this.prisma,
-      sale: opts?.sale, // IF-1S PR 3: the invoice translator's token and reason (no transaction is ever passed)
-      correction: opts?.correction, // W-1726 PR1b
+      ...ofOpts(opts), // the invoice translator's `sale`, the runner's `correction`, an ask's typed return
       mergesCart: opts?.isCreateMerge || (user?.role === UserRole.CUSTOMER && !opts?.buyerLineIds),
     });
     await dl.assertPre(); // B1234: before any side effect (SA-1506: the decider's CORRECT / LOCKED)
@@ -3332,7 +3331,7 @@ export class OrdersService implements OnApplicationBootstrap {
         // create()'s decrement at order time.
         const corrected = await dl.applyCorrections(tx, modes, heldItems, lineIdentity); // SA-1506: after the line writes, before the settle
         let creditGate: (() => Promise<unknown>) | null = null; // re-run after an inline return (SA-221)
-        if (order.status !== "DRAFT" && !opts?.askOnly) {
+        if (order.status !== "DRAFT" && (!opts?.askOnly || dl.letsIn())) {
           const settleHeld = heldFloored; // SA-763r: input only; the same read as the per-line floor (SA-1149 F1)
           await this.settleStockForEdit(tx, order, settleHeld, activeItems, user, undefined, {
             allowOversell,
@@ -3365,9 +3364,10 @@ export class OrdersService implements OnApplicationBootstrap {
                 invoicesSurviveEdit:
                   postDeliveryEdit && shouldSkipInPlaceResync(order.lineItems ?? []),
                 principal: user,
+                preview: !!(inlineRet?.preview || opts?.askOnly),
               },
             );
-          if (!inlineRet?.preview && !opts?.sale) await creditGate();
+          if ((!inlineRet?.preview || dl.letsIn()) && !opts?.sale) await creditGate();
         }
 
         await restrictionPlan?.stamp(tx, orderId); // row 510: stamps after every line write
@@ -3448,7 +3448,7 @@ export class OrdersService implements OnApplicationBootstrap {
         );
         return { subtotal, tax, total, shouldRevert, shippingFee };
       },
-      opts?.askOnly ?? dl.txOptions(), // SA-1544 (as): 20 s for the correction lock class, 15 s otherwise
+      { ...dl.txOptions(), again: dl.again, ...opts?.askOnly }, // SA-1544 (as): 20 s for the correction lock class, 15 s otherwise
       this,
     );
     dl.flushAfterCommit(); // SA-1536 (ab): the in-tx invoice rebuild's emits

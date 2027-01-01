@@ -706,7 +706,7 @@ export function patchOrderItems<T = Order>(
 }
 
 /** W-3683: what the save of this edit would store. Nothing is kept, so the save itself still asks about a sent invoice. */
-export const askOrderEditTotal = (edit: OrderItemsSave) =>
+export const askOrderEditTotal = (edit: OrderItemsSave & { previewReturn?: true }) =>
   patchOrderItems<OrderEditTotal>(
     { ...edit, ackSentRevert: true, expectedRevisionNumber: undefined },
     true,
