@@ -85,12 +85,21 @@ export function packSizeOf(raw: unknown): { packSize?: number } {
 
 /**
  * W-3478: the read tax that is owed on top of the lines, else 0. The printed total decides: the tax counts when it
- * brings the bill nearer to that total. Without one, the printed subtotal must equal the lines.
+ * brings the bill nearer to that total, and above it only by rounding (a cent per line, at least 0.05). Without a
+ * total, the printed subtotal must equal the lines.
  */
-function taxOnTop(tax: number, lines: number, total: number, subtotal: number): number {
-  if (tax <= 0 || tax > (total || lines)) return 0;
-  const nearer = Math.abs(roundMoney(total - lines - tax)) < Math.abs(roundMoney(total - lines));
-  return (total ? nearer : subtotal === lines) ? tax : 0;
+function taxOnTop(
+  tax: number,
+  lines: number,
+  total: number,
+  subtotal: number,
+  lineCount: number,
+): number {
+  const over = roundMoney(lines + tax - total);
+  const fits = total
+    ? over <= Math.max(5, lineCount) / 100 && Math.abs(over) < Math.abs(roundMoney(total - lines))
+    : subtotal === lines && tax <= lines;
+  return tax > 0 && fits ? tax : 0;
 }
 
 /** The date the scan read, or null when it read none or an unreadable one. */
@@ -577,7 +586,7 @@ export class BatchImportService {
       const readTax = roundMoney(Number(payload.tax));
       const lines = billLinesTotal(billItems);
       const tax = billItems.length
-        ? taxOnTop(readTax, lines, total, roundMoney(Number(payload.subtotal)))
+        ? taxOnTop(readTax, lines, total, roundMoney(Number(payload.subtotal)), billItems.length)
         : 0;
       const owed = billItems.length ? roundMoney(lines + tax) : total;
       const taxLeftOut = readTax > 0 && !tax && !(total && owed === total);

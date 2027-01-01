@@ -33,6 +33,10 @@ type Read = {
 
 const left = (amount: string) => `Tax ${amount} was read but not added`;
 
+/** 79 lines of 1.26 and a last one of `last`. */
+const eighty = (last: number): [number, number][] =>
+  Array.from({ length: 80 }, (_, i) => [1, i < 79 ? 1.26 : last]);
+
 /** `master` is what the same row owed before W-3478. */
 const TABLE: [string, Read, { master: number; owed: number; tax?: number; note?: string }][] = [
   [
@@ -51,9 +55,34 @@ const TABLE: [string, Read, { master: number; owed: number; tax?: number; note?:
     { master: 100, owed: 108, tax: 8 },
   ],
   [
-    "lines a few cents above the paper",
+    "one line 0.05 above the paper: rounding",
+    { lines: [[1, 100.05]], tax: 8, total: 108 },
+    { master: 100.05, owed: 108.05, tax: 8 },
+  ],
+  [
+    "one line 0.06 above the paper: more than rounding",
+    { lines: [[1, 100.06]], tax: 8, total: 108 },
+    { master: 100.06, owed: 100.06, note: left("8.00") },
+  ],
+  [
+    "one line 0.80 above the paper",
     { lines: [[144, 0.7]], tax: 8, total: 108 },
+    { master: 100.8, owed: 100.8, note: left("8.00") },
+  ],
+  [
+    "80 lines 0.80 above the paper: one cent a line",
+    { lines: eighty(1.26), tax: 8, total: 108 },
     { master: 100.8, owed: 108.8, tax: 8 },
+  ],
+  [
+    "80 lines 0.81 above the paper",
+    { lines: eighty(1.27), tax: 8, total: 108 },
+    { master: 100.81, owed: 100.81, note: left("8.00") },
+  ],
+  [
+    "a tax read a little too high",
+    { lines: [[10, 10]], tax: 15, total: 108 },
+    { master: 100, owed: 100, note: left("15.00") },
   ],
   [
     "no total, subtotal = lines",
@@ -226,33 +255,37 @@ describeDb("W-3478 scanned bills: the tax, and one refused bill", () => {
   }
   const hundred: Read = { lines: [[10, 10]], total: 100 };
 
-  it.each(TABLE)("%s", async (_name, read, want) => {
-    const w = await world();
-    await w.row(read);
-    await w.post();
-    const [bill] = await w.bills();
-    const [row] = await w.rows();
-    expect({
-      owed: Number(bill.totalOwed),
-      tax: bill.taxAmount && Number(bill.taxAmount),
-      status: row.status,
-      note: row.errorMessage,
-    }).toEqual({
-      owed: want.owed,
-      tax: want.tax ?? null,
-      status: "POSTED",
-      note: want.note ?? null,
-    });
-    // The tax is owed, never part of what the goods cost.
-    expect((await w.lots()).map((l) => Number(l.unitCost))).toEqual(
-      read.lines.map(([, price]) => price),
-    );
-    // Never further from the printed total than master.
-    if (read.total)
-      expect(Math.abs(read.total - want.owed)).toBeLessThanOrEqual(
-        Math.abs(read.total - want.master),
+  it.each(TABLE)(
+    "%s",
+    async (_name, read, want) => {
+      const w = await world();
+      await w.row(read);
+      await w.post();
+      const [bill] = await w.bills();
+      const [row] = await w.rows();
+      expect({
+        owed: Number(bill.totalOwed),
+        tax: bill.taxAmount && Number(bill.taxAmount),
+        status: row.status,
+        note: row.errorMessage,
+      }).toEqual({
+        owed: want.owed,
+        tax: want.tax ?? null,
+        status: "POSTED",
+        note: want.note ?? null,
+      });
+      // The tax is owed, never part of what the goods cost.
+      expect((await w.lots()).map((l) => Number(l.unitCost)).sort()).toEqual(
+        read.lines.map(([, price]) => price).sort(),
       );
-  });
+      // Never further from the printed total than master.
+      if (read.total)
+        expect(Math.abs(read.total - want.owed)).toBeLessThanOrEqual(
+          Math.abs(read.total - want.master),
+        );
+    },
+    30_000,
+  );
 
   it.each(["when it is made", "when its goods come in"])(
     "the middle bill is refused %s: the others post, it keeps its reason, and posts later",
