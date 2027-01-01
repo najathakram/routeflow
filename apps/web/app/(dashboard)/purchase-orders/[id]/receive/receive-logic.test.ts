@@ -73,6 +73,14 @@ describe("receive-logic", () => {
     expect(lineStatus(l, { arriving: 12, damaged: 2 }).damagedValue).toBe(10);
   });
 
+  it.each([
+    ["10 boxes of 24 set to 50.00", 240, 2.0833, 500],
+    ["1,000 boxes of 12 set to 11.00", 12000, 0.9167, 11000],
+  ])("W-3632: %s without a pack, all damaged: the line's own total", (_n, qty, unitCost, total) => {
+    const l = line({ qtyOrdered: qty, totalCost: total, unitCost, unitsPerBox: 24 });
+    expect(lineStatus(l, { arriving: qty, damaged: qty }).damagedValue).toBe(total);
+  });
+
   it("builds the body: damaged only when set, blank notes and reference left out", () => {
     const body = buildReceiveBody(
       [line({ id: "a" }), line({ id: "b" })],

@@ -164,13 +164,16 @@ describe("W-3632: a bulk cost change says nothing about the box", () => {
 
   it("+5% on 10 at 48.00 with no pack, a box of 24 today: 1,209.60 a box, and the pack stays as stored", () => {
     const [l] = bulkChangeCost([unstated()], picked, 5).lines;
-    expect(sent(l)).toMatchObject({ caseCost: 1209.6, cases: 0, loosePieces: 10, keepPack: true });
+    expect(sent(l)).toMatchObject({ caseCost: 1209.6, cases: 0, loosePieces: 10 });
+    expect(sent(l)).not.toHaveProperty("packStated");
+    expect(sent({ ...l, costTyped: true })).toMatchObject({ caseCost: 1209.6, packStated: true });
     expect(resolvePOLineAmounts(l, 24)).toMatchObject({ unitCost: 50.4, totalCost: 504 });
   });
 
   it("Set cost on the picked line: the same", () => {
     const [l] = bulkSetCost([unstated()], picked, 1200).lines;
-    expect(sent(l)).toMatchObject({ caseCost: 1200, keepPack: true });
+    expect(sent(l)).toMatchObject({ caseCost: 1200 });
+    expect(sent(l)).not.toHaveProperty("packStated");
   });
 
   it("a line that states its pack, and a new line, send exactly what they sent before", () => {
@@ -219,8 +222,7 @@ describe("exact case cost (PO line money)", () => {
   });
 
   it("re-entering the case cost as 11.00 IS an edit: the quantity and 4 dp cost match but the total moves 11,000.40 -> 11,000.00", () => {
-    const typed = { ...toEditLine(stored, 12), unitCost: "11", costTyped: true };
-    const built = buildUpdateItems([typed], p);
+    const built = buildUpdateItems([{ ...toEditLine(stored, 12), unitCost: "11" }], p);
     expect(built[0]).toEqual({
       id: "i1",
       productId: "p2",

@@ -161,7 +161,7 @@ export function buildUpdateItems(
           cases: a.cases ?? 0,
           loosePieces: a.loosePieces ?? 0,
           ...(l.id ? { sku: l.sku ?? null } : {}),
-          ...(l.id && !l.costTyped && !(Number(l.packSize) > 1) ? { keepPack: true } : {}),
+          ...(l.id && l.costTyped && !(Number(l.packSize) > 1) ? { packStated: true } : {}),
         };
       }
       const { qty, unitCost } = resolvePOLine(l, upb);

@@ -2907,8 +2907,8 @@ export class InventoryService {
         // R-2388: the stored row is the same line id AND the same product; a swapped product is a new line's figures
         const stored = po.items.find((i) => i.id === l.id && i.productId === l.productId) ?? null;
         const amounts = poLineFromInput(l, stored);
-        // W-3632: nobody stated the box this line was shown at, so a line that stored none still stores none
-        if (l.keepPack && stored && !(Number(stored.packSize) > 1))
+        // W-3632: a line that stored no pack still stores none, unless the save says a person stated one
+        if (!l.packStated && stored && !(Number(stored.packSize) > 1))
           amounts.packSize = stored.packSize;
         // A case line's `cases` may be 0 (@Min(0)) with no loose pieces, so the DTO's per-piece @Min(0.001) no
         // longer covers it: the same positive-quantity gate createPurchaseOrder has.

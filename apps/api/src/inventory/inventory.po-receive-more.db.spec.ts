@@ -412,10 +412,10 @@ describeDb("W-3632: receive more than ordered, or on a draft (real Postgres)", (
       expect(await stock(po.productId)).toMatchObject({ onHand: 10, average: 48 });
     });
 
-    it("+5% on the picked line says nothing about the box: 50.40, 504.00, no pack, 120 refused", async () => {
+    it("+5% on the picked line, or any save that does not say a cost was typed: 50.40, 504.00, no pack, 120 refused", async () => {
       const po = await order({ lines: perBox });
       await prisma.product.update({ where: { id: po.productId }, data: boxed });
-      await save(po.id, {}, { [po.productId]: { caseCost: 1209.6, keepPack: true } });
+      await save(po.id, {}, { [po.productId]: { caseCost: 1209.6 } });
       const line = (await row(po.id)).items[0];
       expect(line).toMatchObject({ packSize: null });
       expect([Number(line.unitCost), Number(line.totalCost)]).toEqual([50.4, 504]);
@@ -438,7 +438,11 @@ describeDb("W-3632: receive more than ordered, or on a draft (real Postgres)", (
 
     it("its cost retyped as 10 boxes at 48.00: it stores the pack and takes 264 pieces at 2.00", async () => {
       const po = await order({ lines: perBox, product: boxed });
-      await save(po.id, {}, { [po.productId]: { caseCost: 48, cases: 10, loosePieces: 0 } });
+      await save(
+        po.id,
+        {},
+        { [po.productId]: { caseCost: 48, cases: 10, loosePieces: 0, packStated: true } },
+      );
       expect((await row(po.id)).items[0]).toMatchObject({ packSize: 24 });
       await receive(po.id, 264, { over: true });
       expect(await stock(po.productId)).toMatchObject({ onHand: 264, average: 2 });

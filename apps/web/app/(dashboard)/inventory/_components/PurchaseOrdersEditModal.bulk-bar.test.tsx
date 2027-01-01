@@ -438,8 +438,12 @@ describe("cost actions on the bulk bar (W-1991 PR3b)", () => {
   });
 
   it.each([
-    ["a percent alone leaves the pack as stored", false, { caseCost: 13.2, keepPack: true }],
-    ["a cost typed on the line, then a percent, states the box", true, { caseCost: 52.8 }],
+    ["a percent alone leaves the pack as stored", false, { caseCost: 13.2 }],
+    [
+      "a cost typed on the line, then a percent, states the box",
+      true,
+      { caseCost: 52.8, packStated: true },
+    ],
   ])("W-3632: %s", (_name, typed, want) => {
     open(withItems([boxedItem("b1")]));
     if (typed) fireEvent.change(screen.getByLabelText(/^Cost per /), { target: { value: "48" } });

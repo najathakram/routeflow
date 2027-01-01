@@ -528,8 +528,8 @@ export interface UpdatePurchaseOrderItemInput {
   caseCost?: number;
   cases?: number;
   loosePieces?: number;
-  /** W-3632: nobody stated `packSize` on this line; the server keeps the stored one. */
-  keepPack?: boolean;
+  /** W-3632: a cost was typed on the line; without it a line that stored no pack still stores none. */
+  packStated?: boolean;
   sku?: string | null;
   packSize?: number | null;
 }

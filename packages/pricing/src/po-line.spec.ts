@@ -245,6 +245,11 @@ describe("poLineValueOf: the value of part of a received line (W-1482 B)", () =>
       12,
     );
   });
+  it("W-3632: a plain piece line never takes its rate from a rounded total, nor from a missing one", () => {
+    const pieces = { totalCost: 0.46, qtyOrdered: 3, unitCost: 0.1517, packSize: null };
+    expect(poLineValueOf(pieces, 2)).toBe(0.3); // from the total it would be 0.31
+    expect(poLineValueOf({ ...pieces, totalCost: 0 }, 2)).toBe(0.3);
+  });
   it("zero or negative quantity is 0", () => {
     expect(poLineValueOf({ totalCost: 36, qtyOrdered: 6, unitCost: 6, packSize: null }, 0)).toBe(0);
   });

@@ -217,11 +217,14 @@ export interface POLineValueInput {
 /**
  * W-1482 B: the money value of `qty` pieces of one PO line (the damaged value, shown live from the line's stored cost).
  * A case line prorates from its stored total (12 pieces at 60.00, 2 pieces = 10.00, never the 4 dp piece cost times 2
- * re-rounded); a per-piece line is qty x unitCost. Always rounded to cents.
+ * re-rounded); a per-piece line is qty x unitCost. Always rounded to cents. W-3632: a line priced by the box that
+ * stored no pack (240 pieces for 500.00 at 2.0833) is known by a total its pieces do not make: that total is prorated.
  */
 export function poLineValueOf(line: POLineValueInput, qty: number): number {
   if (!(qty > 0)) return 0;
-  if (line.packSize != null && line.qtyOrdered > 0) {
+  const byTotal =
+    line.totalCost > 0 && line.totalCost !== roundMoney(line.qtyOrdered * line.unitCost);
+  if ((line.packSize != null || byTotal) && line.qtyOrdered > 0) {
     return roundMoney((line.totalCost * qty) / line.qtyOrdered);
   }
   return roundMoney(qty * line.unitCost);
