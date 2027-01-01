@@ -783,6 +783,121 @@ describeDb("W-3164: a line's discount on a sale's invoice, real Postgres", () =>
     T,
   );
 
+  /** Row 20: a line that gives way to the order's own discount; either line may, so only the total and the boxes count. */
+  const boxed = ({ invoices: [figure], order }: Awaited<ReturnType<typeof seen>>) => [
+    figure.split(":")[0],
+    order.split(":")[0],
+    ...figure.match(/less [\d.]+/g)!,
+  ];
+  const voided = async (off: number) => {
+    const w = await at("SENT", { lines: TWO, off });
+    await voidBehind(w);
+    return w;
+  };
+  it.each<[string, string, () => Promise<World>, number, string]>([
+    ["an ordinary line", "A", () => at("SENT", { lines: TWO, off: 10 }), 50, "40"],
+    ["a void bill", "A", () => voided(10), 50, "40"],
+    ["a void bill", "B", () => voided(10), 50, "40"],
+    ["free units", "A", () => freeBoxes([FREE], 10), 350, "340"],
+    ["free units", "B", () => freeBoxes([FREE], 10), 350, "340"],
+  ])(
+    "row 20: %s, both lines given away beside the order's 10.00, then %s cleared",
+    async (_what, line, start, all, due) => {
+      const w = await start();
+      expect(boxed(await saves(w, less(all))).slice(0, 2)).toEqual([due, due]);
+      const given = boxed(await saves(w, { B: { discount: all } }));
+      const now = boxed(await saves(w, { [line]: { discount: 0 } }));
+      expect([given, now.slice(0, 2)]).toEqual([
+        ["0", "0", `less ${all}`, `less ${all}`],
+        [due, due],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "row 20: a void bill, both lines given away, then the order's 10.00 goes: still 0.00",
+    async () => {
+      const w = await voided(10);
+      await saves(w, less(50));
+      await saves(w, { B: { discount: 50 } });
+      const now = await saves(w, {}, { discount: 0 });
+      expect(boxed(now)).toEqual(["0", "0", "less 50", "less 50"]);
+    },
+    T,
+  );
+
+  it.each([
+    ["ordinary lines", "A"],
+    ["a void bill", "A"],
+    ["a void bill", "B"],
+    ["a void bill", "C"],
+  ])(
+    "row 20: %s, three given away beside the order's 50.00, then %s cleared: 0.00, the others keep their 50.00",
+    async (what, line) => {
+      const w = await at("SENT", { lines: [GOODS, GOODS, GOODS], off: 50 });
+      if (what === "a void bill") await voidBehind(w);
+      for (const name of ["A", "B", "C"]) await saves(w, { [name]: { discount: 50 } });
+      const given = boxed(await seen(w));
+      const now = boxed(await saves(w, { [line]: { discount: 0 } }));
+      const box = (name: string) => `less ${name === line ? 0 : 50}`;
+      expect([given, now]).toEqual([
+        ["0", "0", "less 50", "less 50", "less 50"],
+        ["0", "0", ...["A", "B", "C"].map(box)],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "row 20: a void bill beside the order's 50.00 and a line given away: 5.00 off A and B at 0.01, then B back: 45.00",
+    async () => {
+      const w = await at("SENT", { lines: [GOODS, GOODS, GOODS], off: 50 });
+      await voidBehind(w);
+      // without C's kept discount that save is refused: a typed discount may not leave an invoice at 0.00
+      await saves(w, { C: { discount: 50 } });
+      const given = boxed(await saves(w, { ...less(5), B: { unitPrice: 0.01 } }));
+      const now = boxed(await saves(w, { B: { unitPrice: 5 } }));
+      expect([given, now]).toEqual([
+        ["0", "0", "less 5", "less 0", "less 50"],
+        ["45", "45", "less 5", "less 0", "less 50"],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "row 20, as on master: 10.00 on the order line, a void bill, 4 of 10 billed: 16.00 without a discount",
+    async () => {
+      const w = await at("NO_BILL", { lines: [{ ...GOODS, less: 10 }] });
+      await w.part(10);
+      await w.voidAt(0);
+      await w.p.orderItem.updateMany({
+        where: { tenantId: w.tenantId },
+        data: { lineDiscount: 10, subtotal: 40 },
+      });
+      await w.part(4);
+      expect((await seen(w)).invoices).toEqual(["16: 16 less 0"]);
+    },
+    T,
+  );
+
+  it(
+    "row 20, as on master: a line that gave way, its price set to 4.00 on the order page: 30.00",
+    async () => {
+      const w = await voided(10);
+      await saves(w, less(50));
+      await saves(w, { B: { discount: 50 } });
+      const gave = (await w.order()).lineItems.find((l: any) => n(l.subtotal) === 10);
+      await w.edit({ [w.nameOf(gave)]: { unitPrice: 4, billOnly: true } });
+      const now = await seen(w);
+      expect(boxed(now).slice(0, 2)).toEqual(["30", "30"]);
+      await w.save();
+      expect(await seen(w)).toEqual(now);
+    },
+    T,
+  );
+
   it(
     "W-3965: a discount leaves the time a price was chosen; a new price beside it is chosen now",
     async () => {

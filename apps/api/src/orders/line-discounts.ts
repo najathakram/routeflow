@@ -119,18 +119,20 @@ export function billShare(
     less: (part: number) => {
       if (kept == null) {
         // the whole line billed again after a void bill, or rebuilt: the box shows the discount its amount lacks, in full at
-        // 0.00
+        // 0.00 and where the line gave way to the order's own
         const bills = line.invoiceItems ?? [];
         const again = bills.some((r: any) => r.invoice?.status === "VOID");
         const was = bills
           .filter((r: any) => (again || r === own) && same(r.qty, line.qty))
           .map((r: any) => Number(r.lineDiscount ?? r.discount ?? 0));
         const had = Number(line.lineDiscount ?? was.findLast((n: number) => n > 0) ?? 0);
-        const off = same(qty, line.qty) ? takenDiscount(line, had) : 0;
+        const all = same(qty, line.qty);
+        const off = all ? takenDiscount(line, had) : 0;
+        const gave = all && off < Number(line.lineDiscount ?? 0);
         return {
           subtotal: part,
           discount: off,
-          lineDiscount: off && off < had && !part ? had : null,
+          lineDiscount: gave || (off && off < had && !part) ? had : null,
         };
       }
       const discount = Math.max(0, roundMoney(Math.min(Number(kept), part) - gaveWay));
@@ -237,7 +239,18 @@ export async function refit(
     const full = recordedDiscount(l) ?? orderLineDiscount(l.lineDiscount == null ? h : l);
     const was = Number(l.subtotal);
     const { now, before = 0 } = typed?.get(l.id) ?? {};
-    if (now === undefined) return { l, full, was, own: roundMoney(was + takenDiscount(l, full)) };
+    if (now === undefined) {
+      // one that gave way, on a line that doesn't record it (`keepsDiscount`): its bill has it, unless this edit changed it
+      const bill = l.invoiceItems?.find((r: any) => r.invoice?.status !== "VOID"); // scan-ok: draft-payment-not-void (invoices, not payments)
+      const gave =
+        again &&
+        !full &&
+        same(bill?.qty, l.qty) &&
+        same(l.subtotal, h.subtotal) &&
+        Number(bill.lineDiscount) > Number(bill.discount);
+      const all = gave ? Number(bill.lineDiscount) : full;
+      return { l, full: all, was, own: roundMoney(was + takenDiscount(l, all)) };
+    }
     // the goods are worth what the line's count, packs, price and free units give now, whatever its amount was
     const worth = roundMoney(was + heldLineDiscount(l, Math.max(full, before)));
     // the box comes off that; where nobody typed one, a discount every save dropped before W-3164 may go (below)

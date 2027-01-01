@@ -56,6 +56,7 @@ describe("one bill of it", () => {
     ["6 of 10: as before", line(10), 6, {}, 114, null],
     ["6 of 10 after a short delivery: as before", line(10, bill(10, 10, 10)), 6, of10, 114, null],
     ["all of it after a void one: as before", line(10, VOID), 10, {}, 190, null],
+    ["4 of 10 after a void one: as before", line(10, VOID), 4, {}, 76, null],
     ["the 2 a line grew by", grown, 2, { priorBilledQty: 10 }, 40, null],
     ["the bill beside them, made again", grown, 10, of10, 190, 10],
     ["a line without one", { ...line(0), subtotal: 200 }, 10, {}, 200, 0],
