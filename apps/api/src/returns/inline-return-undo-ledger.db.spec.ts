@@ -293,14 +293,25 @@ describeDb("the tax ledger after a return is undone (real Postgres)", () => {
       },
       /** The rows as they were written before each held its pieces: a case counted as 1. */
       legacy: async () => {
-        for (const r of await prisma.regulatedSalesLedger.findMany({ where: { tenantId } }))
+        const held = await prisma.regulatedSalesLedger.findMany({
+          where: { tenantId },
+          orderBy: { createdAt: "asc" },
+        });
+        for (const [n, r] of held.entries())
           await prisma.regulatedSalesLedger.update({
             where: { id: r.id },
             data: {
               unitBasisQty: r.qty,
-              createdAt: new Date(`2026-01-0${r.entryType === "SALE" ? 5 : 6}T12:00:00Z`),
+              createdAt: new Date(Date.UTC(2026, 0, 5 + n, 12)),
             },
           });
+      },
+      /** The pack is changed while the invoice is a draft: its next save books the sale in the new one. */
+      repack: async (pack: number) => {
+        const data = { unitsPerBox: pack };
+        await prisma.product.update({ where: { id: productId }, data });
+        await prisma.orderItem.update({ where: { id: orderItemId }, data });
+        await prisma.invoiceItem.update({ where: { id: invoiceItemId }, data });
       },
       /** The office says how many were in a case, for the return that waits on it. */
       answer: async () => {
@@ -383,6 +394,10 @@ describeDb("the tax ledger after a return is undone (real Postgres)", () => {
     (price: number): Step =>
     (w) =>
       w.adjust(price);
+  const repack =
+    (pack: number): Step =>
+    (w) =>
+      w.repack(pack);
   const undo: Step = (w) => w.undo();
   const allow: Step = (w) => w.allow();
   const unallow: Step = (w) => w.unallow();
@@ -408,6 +423,16 @@ describeDb("the tax ledger after a return is undone (real Postgres)", () => {
 
   const DRAFT: Sale = { status: "DRAFT" };
   const OLD: Sale = { price: 600, box: 24 };
+  /** 1 back on a draft, the pack changed, sent, 1 back in the new pack, a new price: the newest undone. */
+  const packs = (to: number, price = 588): Step[] => [
+    back(1),
+    repack(to),
+    adjust(590),
+    send,
+    back(1),
+    adjust(price),
+    undo,
+  ];
 
   /** The last numbers: pieces, net sales and excise the ledger holds, and the rows it took. */
   // prettier-ignore
@@ -461,6 +486,18 @@ describeDb("the tax ledger after a return is undone (real Postgres)", () => {
     ["2.5 cases of 12 sold, on both sides of 540.00, the oldest undone", { price: 600, box: 12, qty: 2.5 }, [back(1), adjust(540), back(5), undoOldest], [2.08, 1125, 0], 6],
     ["10.002 sold by weight, 450.00, undone", { price: 500, qty: 10.002 }, [back(2), adjust(450), undo], [10, 4500.9, 0], 5],
     ["cases on a draft, priced again once sent, the oldest undone", { ...DRAFT, price: 600, box: 24 }, [adjust(590), send, back(1), adjust(588), back(1), undoOldest], [9.96, 5855.5, 0], 8],
+    // what came back counts in the pack it was sold in
+    ["a pack of 24 changed to 25", { ...DRAFT, price: 600, box: 24 }, packs(25), [9.96, 5855.5, 0], 8],
+    ["a pack of 30 changed to 32", { ...DRAFT, price: 600, box: 30 }, packs(32), [9.97, 5860.4, 0], 8],
+    ["a pack of 48 changed to 50", { ...DRAFT, price: 600, box: 48 }, packs(50), [9.98, 5867.75, 0], 8],
+    ["a pack of 24 changed to 25, 599.50", { ...DRAFT, price: 600, box: 24 }, packs(25, 599.5), [9.96, 5970.02, 0], 8],
+    ["10.002 cases of 24, the oldest undone", { price: 600, box: 24, qty: 10.002 }, [back(1), adjust(588), back(1), undoOldest], [9.96, 5856.68, 0], 6],
+    ["pieces of 24, an old sale the office never answered, the oldest undone", OLD, [back(1), back(19), adjust(588), back(1), back(4), legacy, undoOldest], [9, 5292, 0], 8],
+    // the return that takes the last goods also holds the other rows' roundings
+    ["pieces of 3, all back, 599.50, one piece undone", { price: 600, box: 3, mugs: true }, [back(1), back(1), back(28), adjust(599.5), undoOldest], [0.33, 199.83, 0], 6],
+    ["pieces of 24 on both sides of 599.50, all back, the oldest undone", { price: 600, box: 24, mugs: true }, [back(7), adjust(599.5), back(7), back(7), back(219), undoOldest], [0.29, 174.85, 0], 8],
+    ["10.002 cases of 24, 599.00, undone", { price: 600, box: 24, qty: 10.002 }, [back(1), adjust(599), undo], [10, 5991.2, 0], 5],
+    ["pieces of 400 on both sides of 588.00, the oldest undone", { price: 600, box: 400 }, [back(1), back(1), adjust(588), back(1), back(1), undoOldest], [9.99, 5875.59, 0], 8],
   ];
 
   it.each(UNDONE)("undone after %s", async (_name, sale, steps, net, rows) => {

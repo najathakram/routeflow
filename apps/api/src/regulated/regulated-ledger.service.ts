@@ -1622,7 +1622,6 @@ export class RegulatedLedgerService {
     const now = new Date();
     const bucket = periodBucketOf(now);
     const EPS = 0.005;
-    const total = (of: any[], field: string) => of.reduce((n, r) => n + Number(r[field]), 0);
     const rows: any[] = [];
     for (const line of lines) {
       const held = byItem.get(line.invoiceItemId) ?? [];
@@ -1631,13 +1630,33 @@ export class RegulatedLedgerService {
         .filter((r) => r.entryType === "SALE" && r.correctsEntryId == null && Number(r.qty) > 0)
         .sort((a, b) => +new Date(b.createdAt ?? 0) - +new Date(a.createdAt ?? 0))[0];
       if (!base) continue;
-      // Part of a case is held to 3 decimals: the undo counts what is left in whole pieces of the sale's own pack.
-      const own = held.filter((r) => r.id === base.id || r.correctsEntryId === base.id);
-      const pack = Math.round(total(own, "unitBasisQty") / Number(base.qty)) || 1;
-      const byQty = total(held, "qty");
-      const whole = Math.round(byQty * pack) / pack;
-      const near = Math.abs(whole - byQty) <= 0.0005 * held.length + 1e-9;
-      const heldQty = besideMemos && pack > 1 && near ? whole : byQty;
+      // Part of a case is held to 3 decimals: the undo counts each return in whole pieces of a pack the line was sold in.
+      const packs = held
+        .filter((s) => s.entryType === "SALE" && s.correctsEntryId == null && Number(s.qty) > 0)
+        .map((s) => {
+          const own = held.filter((r) => r.id === s.id || r.correctsEntryId === s.id);
+          return own.reduce((n, r) => n + Number(r.unitBasisQty), 0) / Number(s.qty);
+        })
+        .concat(line.unitsPerBox ?? 1)
+        .map((n) => Math.round(n))
+        .filter((n) => n > 0);
+      const exact = (q: number) =>
+        packs.map((p) => Math.round(q * p) / p).find((k) => Math.abs(k - q) < 0.00051) ?? q;
+      // The row's own piece count comes first: the return that takes the last goods also holds the others' roundings.
+      const part = (r: { qty: unknown; unitBasisQty: unknown }) => {
+        const q = Number(r.qty);
+        const pieces = Number(r.unitBasisQty) || NaN; // a row without pieces goes by its quantity
+        const off = (k: number) => Math.abs(k - q);
+        const [k = Infinity] = packs
+          .filter((p) => p > 1)
+          .map((p) => pieces / p)
+          .sort((x, y) => off(x) - off(y));
+        return off(k) <= 0.0005 * held.length + 1e-9 ? k : exact(q);
+      };
+      const heldQty = held.reduce(
+        (n, r) => n + (besideMemos && r.returnId ? part(r) : Number(r.qty)),
+        0,
+      );
       if (!(heldQty > 0.0005)) continue; // nothing left in the ledger for this line
       const heldNet = held.reduce((n, r) => n + Number(r.netSales), 0);
       const heldTax = held.reduce((n, r) => n + Number(r.categoryTax), 0);
