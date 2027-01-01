@@ -1469,6 +1469,41 @@ describeDb("W-3683: the answer is what the Save stores", () => {
       expect((await Promise.all(all)).map((a) => a.total ?? a.message)).toEqual(Array(10).fill(70));
       expect(took).toBeLessThan(3_000); // 5.3 s when an ask waited for a second connection
     });
+    it.each([
+      ["a quantity", { qty: 7 }],
+      ["a price", { unitPrice: 12, overrideReason: "Agreed" }],
+    ])(
+      "an ask about %s on a delivered, sent order makes no more statements than before W-3353",
+      async (_what, change) => {
+        const client = await (w.prisma as any).pgPool.connect();
+        const wire = Object.getPrototypeOf(client);
+        client.release();
+        const query = wire.query;
+        let sent: string[] = [];
+        try {
+          for (const _ of ["settings read", "counted"]) {
+            const { o, id } = await open();
+            const delivered: any = { status: "DELIVERED", deliveredQty: 1 };
+            await w.prisma.order.update({ where: { id: o }, data: { status: "DELIVERED" } });
+            await w.prisma.orderItem.updateMany({ where: { orderId: o }, data: delivered });
+            await bill(o, [id], { status: "SENT", sentAt: new Date() });
+            sent = [];
+            wire.query = function (...a: any[]) {
+              sent.push(String(a[0]?.text ?? a[0]));
+              return query.apply(this, a);
+            };
+            await ask(o, { items: [{ id, ...change }] });
+            wire.query = query;
+          }
+        } finally {
+          wire.query = query;
+        }
+        const inside = sent.slice(sent.indexOf("BEGIN") + 1, sent.lastIndexOf("ROLLBACK"));
+        expect(inside.length).toBeGreaterThan(50); // the edit's own transaction was seen
+        expect(sent.length).toBeLessThanOrEqual(165);
+        expect(inside.length).toBeLessThanOrEqual(147); // the order is locked while these run
+      },
+    );
     /** The settings as the API builds them, caches empty: what the stubs of `beforeAll` hide (W-3683 cold start). */
     const coldSettings = () => {
       const db = w.prisma;

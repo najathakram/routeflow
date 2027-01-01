@@ -53,8 +53,9 @@ export async function editGuards(
   deps: CarrierArgs[0] & { prisma: { forTenant(): any } },
   order: CarrierArgs[1] & { id: string; status: string } & HeldForRouting,
   user: JwtPayload | undefined,
-  dto: { replaceAll?: boolean; paidCut?: PaidCutChoice },
+  dto: { replaceAll?: boolean; paidCut?: PaidCutChoice; items?: readonly unknown[] },
   isDiffPayload: boolean,
+  opts?: { askOnly?: unknown },
 ) {
   const carrier = await carrierGuard.carrierEditGuard(deps, order);
   // SA-1506 PR-1a (B4): the HELD lines decide the third input (a reopened order that holds a live delivered line)
@@ -67,7 +68,10 @@ export async function editGuards(
   const flag = await db.order.findUnique({ where: { id: order.id }, select: WALK_IN_FLAG });
   await assertWalkInSaleEditable(db, { id: order.id, customer: flag?.customer });
   assertNoReplaceAfterDelivery(postDeliveryEdit, user, dto, isDiffPayload);
-  const paidCut = await paidCutAnswerOf(deps.prisma, user, dto.paidCut); // W-3353: the right is read off the transaction
+  // W-3353: the right is read off the transaction, also for a save that may have to ask; a question for the total never asks
+  const mayAsk = postDeliveryEdit && dto.items?.length && !opts?.askOnly;
+  const choice = dto.paidCut ?? (mayAsk ? {} : undefined);
+  const paidCut = await paidCutAnswerOf(deps.prisma, user, choice);
   return { carrier, postDeliveryEdit, paidCut };
 }
 

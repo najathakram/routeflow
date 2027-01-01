@@ -581,9 +581,12 @@ async function readSaleEdit(
 function withoutTakeOff(e: unknown, items: Entry[], stored: StoredRow[], said: string[]) {
   const no = e instanceof HttpException ? (e.getResponse() as Record<string, string>) : null;
   const code = no?.code as string;
-  // Busy, or changed meanwhile: a second ask could pass and drop a take-off that was never refused.
+  // Busy, changed meanwhile, or a payment to ask about again (W-3353): a second ask could pass and drop a take-off that
+  // was never refused.
   const again =
-    TRANSIENT_CODES.has(code) || /^(ORDER_CHANGED_DURING_EDIT|CONCURRENT_UPDATE)$/.test(code);
+    !!no?.choices ||
+    TRANSIENT_CODES.has(code) ||
+    /^(ORDER_CHANGED_DURING_EDIT|CONCURRENT_UPDATE)$/.test(code);
   if (!no || again || (e as HttpException).getStatus() >= 500) throw e;
   const stays = stored.filter(
     (r) =>
@@ -824,6 +827,7 @@ export async function previewSaleEdit(
         reason: null,
         siblings: siblingTokens(live, inv.id),
         header,
+        paidCut: dto.paidCut, // W-3353
         dryRun: true,
         ...(mirror ? { mirror: { orderRevision: dto.expectedOrderRevisionNumber } } : {}),
       }),

@@ -14,7 +14,7 @@ import { lockEditedOrder } from "./replace-after-delivery";
 /** The edit as sent when it asks for notes and nothing else, else null. Taken before the save, which rewrites its entries. */
 export const notesOnly = (dto: UpdateOrderItemsDto) => {
   const items = (dto.items ?? []).map((i) => ({ ...i }));
-  const money = dto.shippingFee ?? dto.appliedCreditNotes ?? dto.paidCut;
+  const money = dto.shippingFee ?? dto.appliedCreditNotes;
   const other = money ?? dto.invoiceUpdate ?? dto.inlineReturn;
   const none = items.length === 0 && dto.orderNotes === undefined;
   return other == null && !dto.replaceAll && !none && items.every(isNote)
@@ -50,8 +50,10 @@ export async function saveNotesAlone(
   prisma: PrismaService,
   { orderId, sent, user, refusal, stop }: NotesEdit,
 ) {
-  const paid = refusal?.response?.code === API_ERROR_CODES.ORDER_EDIT_INVOICE_HAS_PAYMENTS;
-  if (!paid && !isMoneyRefusal(refusal) && !isOutOfStepRefusal(refusal)) throw refusal;
+  const { code, choices } = refusal?.response ?? {};
+  const paid = code === API_ERROR_CODES.ORDER_EDIT_INVOICE_HAS_PAYMENTS;
+  // W-3353: `choices`: the person is asked again
+  if (choices || (!paid && !isMoneyRefusal(refusal) && !isOutOfStepRefusal(refusal))) throw refusal;
   const tenantId = prisma.getTenantId();
   await prisma.tenantTransaction(async (tx) => {
     await lockEditedOrder(tx, orderId, tenantId);

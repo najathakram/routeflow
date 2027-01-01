@@ -657,7 +657,10 @@ async function judgeTail(
       : {}),
     overpayMessage: edit.hasCorrectEntry === true ? CORRECT_OVERPAY_MESSAGE : undefined,
     // W-1900: only a staff edit that restates in its own tx, by a signed-in user (the recorder needs one)
-    ...(staffEdit && edit.excessToCredit?.user.sub && (edit.hasCorrectEntry === true || sale)
+    // W-3353: or an order page price with the switch off, which asks first
+    ...(staffEdit &&
+    edit.excessToCredit?.user.sub &&
+    (edit.hasCorrectEntry === true || sale || (resync && edit.excessToCredit.asks))
       ? { excessToCredit: edit.excessToCredit }
       : {}),
   });

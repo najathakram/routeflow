@@ -1997,6 +1997,79 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
     90_000,
   );
 
+  // --- W-3353: a take-off beside the payment the person chose to change, whose figures changed meanwhile -------------------
+  const LOWER = { unitPrice: 4, overrideReason: "Agreed price" };
+  /** The choice for the first payment; `from` is what the page showed. */
+  async function toChange(s: Seeded, from: number, to: number) {
+    const [{ id }] = await prisma.invoicePayment.findMany({ where: { invoiceId: s.invoice.id } });
+    return { answer: "PAYMENT", paymentId: id, from, to };
+  }
+  const paidOn = async (s: Seeded) => {
+    const rows = await prisma.invoicePayment.findMany({ where: { invoiceId: s.invoice.id } });
+    const credits = await prisma.advancePayment.count({ where: { tenantId: s.tenantId } });
+    return [...rows.map((p) => Number(p.amount)), `credits ${credits}`];
+  };
+
+  it.each([
+    ["with a lower price", LOWER, 16],
+    ["alone", {}, 20],
+  ] as const)(
+    "W-3353: a take-off %s, the payment is 35.00 by now: asked again about the same save",
+    async (_what, plain, to) => {
+      const s = await seedLoose();
+      await money(s, 36);
+      const sent = { ...(await bodyOf(s, null, { plain })), paidCut: await toChange(s, 36, to) };
+      await prisma.invoicePayment.updateMany({
+        where: { invoiceId: s.invoice.id },
+        data: { amount: 35 },
+      });
+      const asked = await save(s, sent).catch((e: any) => e.response);
+      expect(asked.choices?.correctPayment).toMatchObject({ from: 35, to });
+      expect([(await takenOff(s)).totals, await paidOn(s)]).toEqual([
+        [36, 36, 0],
+        [35, "credits 0"],
+      ]);
+      const said = (await preview(s, sent)).saleEdit!.byAnswer.KEPT;
+      expect([said.wouldRefuse, said.notice]).toEqual(["ORDER_EDIT_WOULD_OVERPAY", undefined]);
+
+      const { invoiceId: _id, ...figures } = asked.choices.correctPayment;
+      const again = { ...sent, paidCut: { answer: "PAYMENT", ...figures } };
+      expect(((await save(s, again)) as any).notice).toBeUndefined();
+      const right = [{ ...gone(8), totals: [to, to, 0] }, [to, "credits 0"]];
+      expect([await takenOff(s), await paidOn(s)]).toEqual(right);
+      await save(s, again).catch(() => undefined); // the same press again, then from the page as it is now
+      await save(s, { ...(await bodyOf(s, null, { plain })), paidCut: again.paidCut });
+      expect([await takenOff(s), await paidOn(s)]).toEqual(right);
+    },
+    90_000,
+  );
+
+  it("W-3353: a take-off with a lower price, two payments of 18.00: credit 20.00 is offered, not 4.00", async () => {
+    const s = await seedLoose();
+    await money(s, 18);
+    await money(s, 18);
+    const paidCut = await toChange(s, 18, 16);
+    const sent = { ...(await bodyOf(s, null, { plain: LOWER })), paidCut };
+    const asked = await save(s, sent).catch((e: any) => e.response);
+    expect([asked.projectedTotal, asked.choices?.credit]).toEqual([16, 20]);
+    expect([(await takenOff(s)).totals, await paidOn(s)]).toEqual([
+      [36, 36, 0],
+      [18, 18, "credits 0"],
+    ]);
+  }, 90_000);
+
+  it("W-3353: a take-off with a choice, a colleague changed the other line: stale, nothing saved", async () => {
+    const s = await seedLoose();
+    await money(s, 36);
+    const sent = { ...(await bodyOf(s, null)), paidCut: await toChange(s, 36, 20) };
+    await edit(s, [{ id: s.plain!.id, action: "UPDATE", qty: 4, unitPrice: 6 }]);
+    await expect(save(s, sent)).rejects.toMatchObject({ response: { code: "INVOICE_STALE" } });
+    expect([(await takenOff(s)).totals, await paidOn(s)]).toEqual([
+      [40, 40, 0],
+      [36, "credits 0"],
+    ]);
+  }, 90_000);
+
   it("W-2956: the other line free, a note: the line stays and the note saves", async () => {
     const s = await seedLoose();
     const row = await prisma.invoiceItem.findFirstOrThrow({ where: { orderItemId: s.plain!.id } });

@@ -375,6 +375,14 @@ describeDb("W-2600: a paid invoice with no order can be lowered below what was p
 
     it("the payment goes down to the new total and no credit is made", async () => {
       const s = await paid("typo", [100]);
+      const shown: any = await preview(s, correct(s, await state(s)));
+      expect(shown).toMatchObject({
+        route: "in_place",
+        excess: 0,
+        totalAfter: 70,
+        statusAfter: "PAID",
+      });
+      expect([shown.creditCreated, shown.wouldRefuse]).toEqual([undefined, null]);
       const res: any = await save(s, correct(s, await state(s)));
       expect(await state(s)).toMatchObject({
         ...{ total: 70, status: "PAID", payments: [70], credit: [] },
@@ -391,16 +399,21 @@ describeDb("W-2600: a paid invoice with no order can be lowered below what was p
         ...{ ...BELOW, paid: 100, newTotal: 70, excess: 30 },
         choices: { credit: 30, correctPayment: shown },
       });
+      expect(await preview(s, correct(s, a, { from: 90 }))).toMatchObject({
+        wouldRefuse: "INVOICE_TOTAL_BELOW_PAID",
+        refusal: { reason: "INVOICE_TOTAL_BELOW_PAID" },
+      });
     });
 
-    it("two payments: only credit, and nothing over at all: reload", async () => {
+    it("two payments: only credit; nothing over at all: saved, the payment stays", async () => {
       const two = await paid("two", [50, 50]);
       await refusedNoMoney(two, correct(two, await state(two)), {
         ...BELOW,
         choices: { credit: 30, whyNot: expect.stringContaining("more than one payment") },
       });
       const less = await paid("less", [40]);
-      await refusedNoMoney(less, correct(less, await state(less)), { code: "INVOICE_STALE" });
+      await save(less, correct(less, await state(less)));
+      expect(await state(less)).toMatchObject({ total: 70, payments: [40], credit: [] });
     });
   });
 });

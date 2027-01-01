@@ -2090,7 +2090,7 @@ export class OrdersService implements OnApplicationBootstrap {
       mergesCart: opts?.isCreateMerge || (user?.role === UserRole.CUSTOMER && !opts?.buyerLineIds),
     });
     await dl.assertPre(); // B1234: before any side effect (SA-1506: the decider's CORRECT / LOCKED)
-    const guards = await editGuards(this, order, user, dto, isDiffPayload); // B1083 D2, B215, W-861, W-871
+    const guards = await editGuards(this, order, user, dto, isDiffPayload, opts); // B1083 D2, B215, W-861, W-871
     const { carrier, postDeliveryEdit } = guards;
     // Lane R: a banned product added by this edit warns / refuses BEFORE the invoice revert and any write; a draft is
     // judged at its promotion UNLESS it has a live (non-VOID) linked invoice: the reconcile after this edit copies the
@@ -3334,7 +3334,7 @@ export class OrdersService implements OnApplicationBootstrap {
         // OUT_FOR_DELIVERY orders too (R1 allows editing them) — a qty
         // increase there means more goods physically went out, symmetric with
         // create()'s decrement at order time.
-        const corrected = await dl.applyCorrections(tx, modes, heldItems, lineIdentity); // SA-1506: after the line writes, before the settle
+        const corrected = await dl.applyCorrections(tx, modes, heldItems, lineIdentity, opts); // SA-1506: after the line writes, before the settle
         let creditGate: (() => Promise<unknown>) | null = null; // re-run after an inline return (SA-221)
         if (order.status !== "DRAFT" && !opts?.askOnly) {
           const settleHeld = heldFloored; // SA-763r: input only; the same read as the per-line floor (SA-1149 F1)

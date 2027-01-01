@@ -45,10 +45,11 @@ async function runAdvanceReversed(tx: any, orderId: string): Promise<boolean> {
 export async function receiptPaymentIds(
   tx: any,
   payment: { id: string; paymentGroupId?: string | null },
+  only: object = {},
 ): Promise<string[]> {
   if (!payment.paymentGroupId) return [payment.id];
   const rows: Array<{ id: string }> = await tx.invoicePayment.findMany({
-    where: { paymentGroupId: payment.paymentGroupId },
+    where: { paymentGroupId: payment.paymentGroupId, ...only },
     select: { id: true },
   });
   return rows.map((r) => r.id);

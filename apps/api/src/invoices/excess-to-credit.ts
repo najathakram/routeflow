@@ -49,6 +49,8 @@ export interface ExcessMoves {
   draft?: boolean;
   /** W-3353: what the person chose for this excess; absent: credit, or the refusal, as before. */
   answer?: PaidCutAnswer;
+  /** W-3353: with nothing chosen, the save is refused and the person is asked (an order page price, switch off). */
+  asks?: boolean;
 }
 
 export const newExcessMoves = (user: RecorderUser): ExcessMoves => ({

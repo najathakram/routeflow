@@ -116,9 +116,9 @@ export async function settleLeftOverInTx(
   live: ReadonlyArray<{ id: string; status: string; total: unknown }>,
   c: Omit<Parameters<typeof settleRestatedMoneyInTx>[1], "rebuilt" | "sale">,
 ): Promise<void> {
-  const { pending } = c.excess;
+  const { pending, answer } = c.excess;
   if (!isOffice(c.user) || pending.length > 0) return; // a move left over from the judge refuses the save
-  await correctsPayment(tx, c.excess); // W-3353: no invoice changed, so the payment they chose to change isn't over
+  if (answer?.answer === "PAYMENT") return; // W-3353: never credit for a payment they say was typed wrong
   const rebuilt = live.filter((i) => i.status !== InvoiceStatus.DRAFT);
   for (const { id: invoiceId, total } of rebuilt) {
     const rows = await outsideRows(tx, invoiceId);

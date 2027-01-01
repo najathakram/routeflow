@@ -1,7 +1,10 @@
 import { CASH_METHOD_FILTER, roundMoney } from "@routeflow/pricing";
 import { tenantTimeZone } from "../common/tenant-time-zone";
-import { moveInvoiceExcessToCreditInTx, planExcessMoveInTx } from "./excess-to-credit";
-import { invoiceStale } from "./invoice-current";
+import {
+  moveInvoiceExcessToCreditInTx,
+  planExcessMoveInTx,
+  type PlannedExcessMove,
+} from "./excess-to-credit";
 import {
   EDITABLE_ISSUED_STATUSES,
   paymentCountsOf,
@@ -56,7 +59,7 @@ export async function planOrderlessCut(
   payments: readonly Payment[],
   newTotal: number,
   tenantId: string | null | undefined,
-): Promise<{ rowId: string; excess: number } | null> {
+): Promise<PlannedExcessMove | null> {
   const excess = excessOf(invoice, payments, newTotal);
   if (!(excess > 0) || !(await readCorrectIssued(db, tenantId))) return null;
   // a memo of an amount names the invoice (a memo made with products names none)
@@ -67,7 +70,9 @@ export async function planOrderlessCut(
     paid: roundMoney(Number(newTotal) + excess),
     projectedTotal: roundMoney(newTotal),
   });
-  return plan && "rowId" in plan ? { rowId: plan.rowId, excess } : null;
+  if (!plan || !("rowId" in plan)) return null;
+  const body = belowPaidBody(payments as Parameters<typeof belowPaidBody>[0], newTotal);
+  return { invoiceId: invoice.id, rowId: plan.rowId, excess, body };
 }
 
 /**
@@ -98,13 +103,11 @@ export async function moveOrderlessCutInTx(
 ): Promise<boolean> {
   const { invoice: before, payments } = locked;
   const total = roundMoney(Number(after.total));
-  const plan = await planOrderlessCut(tx, before, payments, total, edit.tenantId);
-  if (!plan) {
+  const move = await planOrderlessCut(tx, before, payments, total, edit.tenantId);
+  if (!move) {
     assertNotOverpaidByEdit(payments, total, before.total);
-    if (edit.paidCut?.answer === "PAYMENT") throw invoiceStale(); // W-3353: nothing is over any more
     return false;
   }
-  const move = { invoiceId: before.id, ...plan, body: belowPaidBody(payments, total) };
   const noCredit = await correctsPayment(tx, { answer: edit.paidCut, pending: [move] });
   const tenantId = edit.tenantId ?? null;
   const timeZone = await tenantTimeZone(

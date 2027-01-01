@@ -49,6 +49,7 @@ import { mayEditIssuedInvoice } from "./issued-edit-permission";
 import { assertNoCustomerChangeInEdit } from "./invoice-customer-move";
 import { statusFromPayments } from "./invoice-status";
 import { planOrderlessCut } from "./orderless-cut";
+import { correctsPayment, paidCutAnswerOf } from "./paid-cut-choice";
 import { sumConfirmed } from "./payment-predicates";
 import {
   guardItemsEditTaxState,
@@ -278,12 +279,25 @@ export async function previewInvoiceEdit(
   });
   const raw = correctionRoute({ orderId: null, filedPeriodKey, paid, newTotal: figures.total });
   // W-2600: the save keeps the part paid over the new total as customer credit, so nothing is left to memo.
-  const move =
+  const plan =
     raw.route === "credit_note" && !refused
       ? await planOrderlessCut(db, invoice, payments, figures.total, tenantId)
       : null;
+  // W-3353: a payment changed instead leaves no credit; figures that no longer hold are what the save would ask again
+  const answer = await paidCutAnswerOf(deps.prisma, actor as any, dto.paidCut);
+  const corrected = await correctsPayment(db, { answer, pending: plan ? [plan] : [] }).catch(
+    (e) => {
+      if (!(e instanceof ConflictException)) throw e;
+      return { reason: String((e.getResponse() as { code?: string }).code) };
+    },
+  );
+  const refusal = typeof corrected === "object" ? corrected : refused;
+  const move = refusal ? null : plan;
   const route = move
-    ? { ...raw, route: "in_place" as const, excess: 0, creditCreated: move.excess }
+    ? {
+        ...{ ...raw, route: "in_place" as const, excess: 0 },
+        ...(corrected ? {} : { creditCreated: move.excess }),
+      }
     : { ...raw, excess: uncreditedExcess({ payments, total: figures.total, ownNotes }) };
   const regulated = (r: any) => !!r?.trackedCategoryId;
   const moved = editLines.filter((l) => !l.untouched);
@@ -299,8 +313,8 @@ export async function previewInvoiceEdit(
     ...base,
     ...route,
     creditedBefore: roundMoney(ownNotes.reduce((s: number, n: any) => s + Number(n.amount), 0)),
-    wouldRefuse: refused?.reason ?? null,
-    refusal: refused,
+    wouldRefuse: refusal?.reason ?? null,
+    refusal,
     periodKey: filedPeriodKey,
     // W-2707: after a move the payments are lower by what became credit.
     statusAfter: statusFromPayments(
