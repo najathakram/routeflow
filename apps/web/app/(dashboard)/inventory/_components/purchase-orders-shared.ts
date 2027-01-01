@@ -58,8 +58,8 @@ export interface POItem {
   } | null;
   qtyOrdered: number | string;
   qtyReceived: number | string;
-  /** Detail read only (W-3632): an old order counted in boxes; the line takes no more than was ordered. */
-  costPerBox?: boolean;
+  /** Detail read only (W-3632): boxes or pieces, nobody said; the line takes no more than was ordered. */
+  unitUnknown?: boolean;
   /** Both arrive as null when the order says `costVisible: false`: show a dash first (`costHidden(po)`), never read them as 0. */
   unitCost: number | string | null;
   totalCost?: number | string | null;

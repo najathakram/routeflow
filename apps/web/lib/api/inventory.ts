@@ -455,8 +455,8 @@ export function usePurchaseOrderPdf() {
  *
  * More than the line's outstanding quantity (`qtyOrdered - qtyReceived`) is
  * booked only with `receivedBefore`; without it the API refuses rather than silently
- * clamping it down. An old order counted in boxes is refused either way: its
- * pieces would be booked at a box price.
+ * clamping it down. A line of a boxed product that stored no pack and names no
+ * unit is refused either way: it may count boxes, at a price per box.
  */
 export interface ReceivePurchaseOrderItemInput {
   id: string;

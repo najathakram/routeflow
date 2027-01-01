@@ -56,18 +56,15 @@ describe("receive-logic", () => {
     ]);
   });
 
-  it("W-3632: an old order counted in boxes, and a total too large to store, still hold Confirm", () => {
-    const old = line({ unitsPerBox: 24 });
-    expect(lineStatus(old, { arriving: 240, damaged: 0 }).hold).toMatch(/counted in boxes/);
-    const perBox = line({ unitsPerBox: 24, costPerBox: true });
-    expect(lineStatus(perBox, { arriving: 120, damaged: 0 }).hold).toMatch(/counted in boxes/);
-    expect(lineStatus(perBox, { arriving: 10, damaged: 0 }).hold).toBeNull();
+  it("W-3632: a line the server takes no more on, and a total too large to store, still hold Confirm", () => {
+    const l = line({ unitsPerBox: 24, unitUnknown: true });
+    const held = lineStatus(l, { arriving: 120, damaged: 0 });
+    expect([held.hold, held.more]).toEqual(["5 boxes is more than the 10 pcs ordered.", null]);
+    expect(lineStatus(l, { arriving: 10, damaged: 0 }).hold).toBeNull();
     // already above its order and nothing entered: it must not hold the other lines
-    expect(lineStatus({ ...perBox, qtyReceived: 12 }, { arriving: 0, damaged: 0 }).hold).toBeNull();
-    expect(lineStatus(old, { arriving: 12, damaged: 0 }).hold).toBeNull();
-    // the same figures on a line that stored its pack are pieces
-    const stored = line({ unitsPerBox: 24, packSize: 24 });
-    expect(lineStatus(stored, { arriving: 240, damaged: 0 }).hold).toBeNull();
+    expect(lineStatus({ ...l, qtyReceived: 12 }, { arriving: 0, damaged: 0 }).hold).toBeNull();
+    // any other line of a boxed product takes more
+    expect(lineStatus({ ...l, unitUnknown: false }, { arriving: 240, damaged: 0 }).hold).toBeNull();
     expect(lineStatus(line(), { arriving: 10_000_000, damaged: 0 }).hold).toMatch(/more than/);
   });
 

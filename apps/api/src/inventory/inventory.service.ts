@@ -56,17 +56,11 @@ import {
   lockFamilyRow,
   readFamilyPriceMode,
 } from "../products/family-price";
-import {
-  billLineUnit,
-  isOldBoxCount,
-  linePack,
-  lineCostFitsBox,
-  normalizeBoxesPieces,
-  roundMoney,
-} from "@routeflow/pricing";
+import { billLineUnit, linePack, normalizeBoxesPieces, roundMoney } from "@routeflow/pricing";
 import { pieceCostsForBulk, readTypedCost } from "./cost-unit";
 import { loadUnitLadders } from "../orders/unit-line-build";
 import { editedLinePack, assertWholeLotReceive } from "../vendor-bills/bill-line-identity";
+import { classifyBillLinePack } from "../vendor-bills/bill-line-pack";
 import { lockBillRows } from "../vendor-bills/bill-locks";
 import { fetchInvoicedSaleLines, roundQty } from "../common/invoiced-sales";
 import { poLineFromInput } from "./po-line-input";
@@ -1941,7 +1935,7 @@ export class InventoryService {
                 name: true,
                 unit: true,
                 unitsPerBox: true,
-                averageCost: true, // read for costPerBox below, never sent
+                units: { select: { factorToBase: true } }, // read for unitUnknown below, never sent
                 currentStock: true,
                 parentProductId: true,
                 variantName: true,
@@ -2065,11 +2059,11 @@ export class InventoryService {
     // A parent row from another tenant is never followed on a read (B1211's read-side twin).
     const items = po.items.map((i) => {
       if (!i.product) return i;
-      const { averageCost: _cost, ...product } = i.product;
+      const { units: _units, ...product } = i.product;
       return {
         ...i,
         // W-3632: this line can take what was ordered, not more (the receive page says why)
-        costPerBox: lineCostFitsBox(i, i.product),
+        unitUnknown: classifyBillLinePack(i.packSize, i.product, i.unitLabel) === "unknown",
         product: { ...product, parent: tenantSafeParentView(product.parent, tenantId) },
       };
     });
@@ -2170,7 +2164,10 @@ export class InventoryService {
       // so each movement can carry its receipt line.
       const planned: Array<{ item: any; prod: any; actualQty: number; damaged: number }> = [];
       for (const { entry: recv, line: item } of resolution.resolved) {
-        const prod = await tx.product.findUnique({ where: { id: item.productId } });
+        const prod = await tx.product.findUnique({
+          where: { id: item.productId },
+          include: { units: { select: { factorToBase: true } } },
+        });
         const livePack = Number(prod?.unitsPerBox ?? 0);
 
         // Boxed payloads convert to pieces up front; a bare receivedQty/
@@ -2196,7 +2193,7 @@ export class InventoryService {
         // receipt against it under-receives by unitsPerBox, writes a per-box
         // unitCost as if per piece, and flips the PO to RECEIVED — after which
         // the missing pieces can never be received. Fail loudly instead, also for an entry
-        // that may go above the order when the line looks like such an order (W-3632).
+        // that may go above the order, when nobody said whether the line counts boxes or pieces (W-3632).
         // Compare in Decimal — qtyOrdered/qtyReceived are Decimal(10,3) and
         // decimal-unit lines are real (both qty inputs step by 0.001), so a
         // float subtraction (1.2 − 0.4 = 0.7999999999999999) would reject the
@@ -2231,8 +2228,7 @@ export class InventoryService {
           (recv.receivedBefore == null ||
             !item.qtyReceived.eq(recv.receivedBefore) ||
             receivedInAll.gt(MAX_RECEIVED_QTY) ||
-            lineCostFitsBox(item, prod) ||
-            isOldBoxCount(item, livePack, receivedInAll.toNumber()))
+            classifyBillLinePack(item.packSize, prod, item.unitLabel) === "unknown")
         ) {
           throw new BadRequestException(
             `Cannot receive ${actualQty} of "${prod?.name ?? item.productId}" — only ${outstanding} ` +

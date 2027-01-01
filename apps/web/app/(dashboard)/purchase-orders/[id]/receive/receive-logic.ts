@@ -1,4 +1,4 @@
-import { isOldBoxCount, poLineValueOf } from "@routeflow/pricing";
+import { poLineValueOf } from "@routeflow/pricing";
 import { MAX_QTY } from "../../../inventory/_components/purchase-orders-edit";
 import {
   outstandingQty,
@@ -15,8 +15,8 @@ export interface ReceiveLine {
   totalCost?: number | string | null;
   packSize?: number | null;
   unitsPerBox: number;
-  /** The server's reading of an old order counted in boxes: its cost is a box's, so more than ordered is not booked. */
-  costPerBox?: boolean;
+  /** From the server: nobody said whether this line counts boxes or pieces, so it takes no more than was ordered. */
+  unitUnknown?: boolean;
 }
 
 /** What the clerk entered for a line, in pieces. */
@@ -42,9 +42,6 @@ export interface ReceiveLineStatus {
   more: string | null;
 }
 
-const OLD_BOX_ORDER =
-  "This order was counted in boxes, at a price per box. Receive these pieces on a new order.";
-
 export function lineStatus(l: ReceiveLine, e: ReceiveEntry): ReceiveLineStatus {
   const outstanding = outstandingOf(l);
   const accepted = Math.max(0, round3(e.arriving - e.damaged));
@@ -63,12 +60,9 @@ export function lineStatus(l: ReceiveLine, e: ReceiveEntry): ReceiveLineStatus {
   const hold =
     e.damaged > e.arriving
       ? `${sayQty(e.damaged, l.unitsPerBox)} damaged is more than the ${sayQty(e.arriving, l.unitsPerBox)} arriving.`
-      : above &&
-          (l.costPerBox || isOldBoxCount({ ...l, qtyOrdered: ordered }, l.unitsPerBox, inAll))
-        ? OLD_BOX_ORDER
-        : inAll > MAX_QTY
-          ? overReceiptMessage(e.arriving, l, l.unitsPerBox)
-          : null;
+      : (above && l.unitUnknown) || inAll > MAX_QTY
+        ? overReceiptMessage(e.arriving, l, l.unitsPerBox)
+        : null;
   const more =
     !hold && above ? `${sayQty(round3(inAll - ordered), l.unitsPerBox)} more than ordered` : null;
   return { outstanding, accepted, damagedValue, hold, more };

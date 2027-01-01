@@ -96,6 +96,7 @@ describeDb("W-3632: receive more than ordered, or on a draft (real Postgres)", (
       await prisma.purchaseOrderReceipt.deleteMany(where);
       await prisma.purchaseOrderItem.deleteMany({ where: { po: { tenantId } } });
       await prisma.purchaseOrder.deleteMany(where);
+      await prisma.productUnit.deleteMany(where);
       await prisma.product.deleteMany(where);
       await prisma.supplier.deleteMany(where);
       await prisma.user.deleteMany(where);
@@ -263,16 +264,6 @@ describeDb("W-3632: receive more than ordered, or on a draft (real Postgres)", (
     },
   );
 
-  it("an old order counted in boxes stays stopped: 10 boxes of 24, 240 pieces, at once or in two parts", async () => {
-    const po = await order({ product: { unitsPerBox: 24 } });
-    await expect(receive(po.id, 240, { over: true })).rejects.toThrow(/raised in boxes/);
-    expect((await stock(po.productId)).onHand).toBe(0);
-    await receive(po.id, 9);
-    await expect(receive(po.id, 231, { over: true })).rejects.toThrow(/raised in boxes/);
-    await receive(po.id, 3, { over: true });
-    expect((await stock(po.productId)).onHand).toBe(12);
-  });
-
   it("two people confirm the same delivery from pages opened before it: booked once", async () => {
     const po = await order();
     await receive(po.id, 12, { over: true, seen: 0 });
@@ -310,31 +301,90 @@ describeDb("W-3632: receive more than ordered, or on a draft (real Postgres)", (
     expect((await stock(po.productId)).onHand).toBe(22);
   });
 
-  it.each([120, 240, 264])(
-    "an old order in boxes (10 of 24 at 48.00, 2.00 a piece known), %s pieces: nothing booked at a box price",
-    async (qty) => {
-      const po = await order({
-        lines: [{ qty: 10, unitCost: 48 }],
-        product: { unitsPerBox: 24, currentStock: 100, averageCost: 2 },
+  describe("a product that comes in boxes, a line that names neither a pack nor a unit", () => {
+    const boxed = { unitsPerBox: 24 };
+    const perBox = [{ qty: 10, unitCost: 48 }];
+    const flag = async (id: string) => {
+      const { items } = await run(() => inventory.getPurchaseOrder(id));
+      expect(items[0].product).not.toHaveProperty("units");
+      return (items[0] as { unitUnknown?: boolean }).unitUnknown;
+    };
+    /** Nothing above the order, in master's words, before and after what was ordered came; the page is told. */
+    const staysAtOrder = async (
+      po: { id: string; productId: string },
+      counts = [120, 240, 264],
+    ) => {
+      const before = await stock(po.productId);
+      for (const qty of counts)
+        await expect(receive(po.id, qty, { over: true })).rejects.toThrow(
+          /only 10 outstanding on .* \(ordered 10, already received 0\)\. If the PO was raised in boxes/,
+        );
+      expect(await stock(po.productId)).toEqual(before);
+      expect(await flag(po.id)).toBe(true);
+      expect((await receive(po.id, 10)).status).toBe("RECEIVED");
+      await expect(receive(po.id, 110, { over: true })).rejects.toThrow(/only 0 outstanding/);
+      expect((await stock(po.productId)).onHand).toBe(before.onHand + 10);
+    };
+    /** The order raised from a supplier bill of today. */
+    const raised = async (item: object) => {
+      const { id: productId } = await prisma.product.create({
+        data: {
+          name: `Acme Boxed ${randomUUID().slice(0, 6)}`,
+          unit: "ea",
+          pricePerUnit: 10,
+          tenantId,
+          ...boxed,
+        },
       });
-      const read = (await run(() => inventory.getPurchaseOrder(po.id))).items[0];
-      await receive(po.id, qty, { over: true }).catch(() => undefined);
-      expect(await stock(po.productId)).toMatchObject({ onHand: 100, average: 2, rows: [] });
-      // the page is told, and never what the average cost is
-      expect(read).toMatchObject({ costPerBox: true });
-      expect(read.product).not.toHaveProperty("averageCost");
-    },
-  );
+      const saved = (await run(() =>
+        bills.create({
+          supplierId,
+          billDate: "2026-12-01",
+          createPurchaseOrder: true,
+          items: [{ productId, description: "Acme", ...item }],
+        } as never),
+      )) as unknown as { purchaseOrderId: string };
+      await run(() => inventory.sendPurchaseOrder(saved.purchaseOrderId));
+      return { id: saved.purchaseOrderId, productId };
+    };
 
-  it("an order saved in pieces of a product that comes in boxes takes more, also after a price rise", async () => {
-    for (const unitCost of [2, 5]) {
-      const po = await order({
-        lines: [{ qty: 10, unitCost }],
-        product: { unitsPerBox: 24, currentStock: 100, averageCost: 2 },
+    it.each([
+      ["no average cost", {}],
+      ["an average of 48.00", { currentStock: 100, averageCost: 48 }],
+      ["an average of 2.00", { currentStock: 100, averageCost: 2 }],
+    ])("10 at 48.00, box of 24, %s: never pieces at a box price", async (_n, cost) =>
+      staysAtOrder(await order({ lines: perBox, product: { ...boxed, ...cost } })),
+    );
+
+    it("an order raised today from a supplier bill without a case size", async () =>
+      staysAtOrder(await raised({ qty: 10, unitCost: 48 })));
+
+    it("the product got its box size after the order", async () => {
+      const po = await order({ lines: perBox });
+      await prisma.product.update({ where: { id: po.productId }, data: boxed });
+      await staysAtOrder(po);
+    });
+
+    it("the product's box is a selling unit, not the pack column", async () => {
+      const po = await order({ lines: perBox });
+      await prisma.productUnit.create({
+        data: { tenantId, productId: po.productId, label: "Case", factorToBase: 24 },
       });
-      await receive(po.id, 12, { over: true });
-      expect((await stock(po.productId)).onHand).toBe(112);
-    }
+      await staysAtOrder(po);
+    });
+
+    it("takes more: typed in boxes on the form, or raised from a bill line that names its unit", async () => {
+      const form = await order({
+        lines: [{ packSize: 24, caseCost: 48, cases: 10 }],
+        product: boxed,
+      });
+      const named = await raised({ qty: 240, unitCost: 2, unitLabel: "piece" });
+      for (const po of [form, named]) {
+        expect(await flag(po.id)).toBe(false);
+        await receive(po.id, 264, { over: true });
+        expect(await stock(po.productId)).toMatchObject({ onHand: 264, average: 2 });
+      }
+    });
   });
 
   it("a quantity the column cannot hold (a barcode in the field) is a 400, not a crash", async () => {

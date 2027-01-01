@@ -1,4 +1,4 @@
-import { linePack, normalizeBoxesPieces, roundMoney, roundUnitCost } from "./pricing";
+import { roundMoney, roundUnitCost } from "./pricing";
 
 /**
  * Purchase-order line money: ONE builder that the API (create/update) and the web/mobile forms all import.
@@ -228,33 +228,4 @@ export function poLineValueOf(line: POLineValueInput, qty: number): number {
 /** W-3632: the value of `qty` pieces when more arrived than were ordered: the stored total plus the extra pieces. */
 export function poLineValueAbove(line: POLineValueInput, qty: number): number {
   return roundMoney(line.totalCost + poLineValueOf(line, qty - line.qtyOrdered));
-}
-
-/**
- * W-3632: does the received total show an OLD order counted in boxes (10 boxes of 24 stored as 10, 240 pieces in)? Its
- * cost is per box, so booking pieces at it would be wrong. Such a line stored no pack and its product comes in boxes.
- */
-export function isOldBoxCount(
-  line: { packSize?: number | null; unitLabel?: string | null; qtyOrdered: number },
-  productPack: number,
-  receivedInAll: number,
-): boolean {
-  if (linePack(line, 0) > 1 || !(productPack > 1)) return false;
-  const pieces = normalizeBoxesPieces({ boxes: line.qtyOrdered, unitsPerBox: productPack }).qty;
-  return pieces === receivedInAll;
-}
-
-/**
- * W-3632: does a line's cost read as a BOX's, against what the product costs a piece on average? Then it is such an old
- * order whatever part of it arrives (120 pieces at 48.00 would be 5,760.00, not 240.00). "Fits better" is by ratio, so
- * a piece price has to grow by the square root of the pack (about 5 times for 24) before it reads as a box's.
- */
-export function lineCostFitsBox(
-  line: { packSize?: number | null; unitLabel?: string | null; unitCost: unknown },
-  product: { unitsPerBox?: number | null; averageCost?: unknown } | null,
-): boolean {
-  const pack = Number(product?.unitsPerBox ?? 0);
-  const average = Number(product?.averageCost ?? 0);
-  if (linePack(line, 0) > 1 || !(pack > 1) || !(average > 0)) return false;
-  return Number(line.unitCost) / average > Math.sqrt(pack);
 }

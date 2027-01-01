@@ -220,15 +220,19 @@ describe("ReceivePurchaseOrder", () => {
     });
   });
 
-  it("W-3632: an old order in boxes holds Confirm above the order and says what to do", () => {
-    po = { ...plainPo, items: [{ ...plainPo.items[0], costPerBox: true }] };
-    show();
+  it("W-3632: a line the server takes no more on holds Confirm above the order, and more is not offered", () => {
+    const item = { ...plainPo.items[0], unitUnknown: true };
+    po = { ...plainPo, items: [item] };
+    const { unmount } = show();
     expect(screen.getByRole("button", { name: "Confirm receipt" })).toBeEnabled();
     fireEvent.change(screen.getByLabelText("Arriving Widget"), { target: { value: "120" } });
     expect(screen.getByRole("button", { name: "Confirm receipt" })).toBeDisabled();
-    expect(screen.getByTestId("confirm-reason")).toHaveTextContent(
-      "This order was counted in boxes, at a price per box. Receive these pieces on a new order.",
-    );
+    expect(screen.getByTestId("confirm-reason")).toHaveTextContent(/is more than the 10 .*ordered/);
+    unmount();
+    po = { ...plainPo, status: "RECEIVED", items: [{ ...item, qtyReceived: "10" }] };
+    show();
+    expect(screen.getByText("This order is already fully received.")).toBeInTheDocument();
+    expect(screen.queryByText(/added on top/)).toBeNull();
   });
 
   it("scan: the first scan of an untouched prefilled line counts from 0, then adds 1", () => {

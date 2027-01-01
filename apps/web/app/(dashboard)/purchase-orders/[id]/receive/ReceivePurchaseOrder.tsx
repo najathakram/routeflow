@@ -89,7 +89,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
       unitCost: i.unitCost,
       totalCost: i.totalCost,
       packSize: i.packSize ?? null,
-      costPerBox: i.costPerBox,
+      unitUnknown: i.unitUnknown,
       unitsPerBox: linePack(
         i,
         Number(catalog.get(i.productId)?.unitsPerBox ?? i.product?.unitsPerBox ?? 0),
@@ -335,7 +335,9 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
         {po.status === "RECEIVED" && (
           <p role="status" className="mt-1 text-sm font-medium text-navy">
             This order is already fully received.{" "}
-            <span className="font-normal">Anything you confirm here is added on top.</span>
+            {lines.some((l) => !l.unitUnknown) && (
+              <span className="font-normal">Anything you confirm here is added on top.</span>
+            )}
           </p>
         )}
       </div>
