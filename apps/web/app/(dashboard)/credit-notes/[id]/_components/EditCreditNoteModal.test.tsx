@@ -93,8 +93,8 @@ describe("EditCreditNoteModal (#2648 / SA-535(c))", () => {
     open(note());
     const dialog = within(await screen.findByRole("dialog"));
 
-    await user.clear(dialog.getByLabelText("Reason"));
-    await user.type(dialog.getByLabelText("Reason"), "Wrong item");
+    await user.clear(dialog.getByLabelText("Reason (optional)"));
+    await user.type(dialog.getByLabelText("Reason (optional)"), "Wrong item");
     await user.click(dialog.getByRole("button", { name: "Save" }));
 
     expect(updateMutate).toHaveBeenCalledWith(
@@ -150,7 +150,7 @@ describe("EditCreditNoteModal (#2648 / SA-535(c))", () => {
     const user = userEvent.setup();
     open(note());
     const dialog = within(await screen.findByRole("dialog"));
-    const box = dialog.getByLabelText("Reason");
+    const box = dialog.getByLabelText("Reason (optional)");
     expect(box).toHaveAttribute("maxlength", "450");
 
     await user.clear(box);
@@ -299,8 +299,8 @@ describe("EditCreditNoteModal (#2648 / SA-535(c))", () => {
     const user = userEvent.setup();
     open(note());
     const dialog = within(await screen.findByRole("dialog"));
-    await user.clear(dialog.getByLabelText("Reason"));
-    await user.type(dialog.getByLabelText("Reason"), "Wrong item");
+    await user.clear(dialog.getByLabelText("Reason (optional)"));
+    await user.type(dialog.getByLabelText("Reason (optional)"), "Wrong item");
     await user.click(dialog.getByRole("button", { name: "Save" }));
 
     expect(

@@ -379,7 +379,7 @@ export function CreditAmountPane({
       {/* Reason */}
       <div>
         <label htmlFor="memo-reason" className="mb-1.5 block text-sm font-medium text-navy/80">
-          Why?
+          Why? <span className="text-navy/70">(optional)</span>
         </label>
         <textarea
           id="memo-reason"

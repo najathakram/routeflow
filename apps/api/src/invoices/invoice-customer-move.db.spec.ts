@@ -1848,7 +1848,7 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
       expect(await rowsOf(s, "invoice.reverted-to-draft")).toHaveLength(0);
     });
 
-    it("fix 3: the reason is re-checked on the LOCKED row: a DRAFT sent between the pre-read and the lock needs one, nothing written", async () => {
+    it("fix 3: a DRAFT sent between the pre-read and the lock moves with no reason and goes back to draft", async () => {
       const s = await draft("reason-locked");
       const b = await customerOf(s);
       let held!: () => void;
@@ -1859,12 +1859,11 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
         await tx.$executeRaw`SELECT id FROM "Invoice" WHERE id = ${s.inv.id} FOR UPDATE`;
         held();
         await gate;
-        // Raw, so updatedAt (the editor's token) stays as the pre-read saw it: the locked judgement reaches the reason check.
+        // Raw, so updatedAt (the editor's token) stays as the pre-read saw it: the move is judged again on the locked row.
         await tx.$executeRaw`UPDATE "Invoice" SET status = 'SENT'::"InvoiceStatus" WHERE id = ${s.inv.id}`;
       });
       await inTx;
       const tok = await token(s.inv.id);
-      // The pre-read sees a DRAFT (no reason needed); the locked row is SENT, so the one-step reason applies.
       const racing = run(s.tenantId, () =>
         mover.move(
           s.inv.id,
