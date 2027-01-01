@@ -5,6 +5,7 @@
  */
 import { randomUUID } from "crypto";
 import * as bcrypt from "bcrypt";
+import { sign } from "jsonwebtoken";
 import request from "supertest";
 import type { INestApplication } from "@nestjs/common";
 import { getQueueToken } from "@nestjs/bull";
@@ -24,7 +25,7 @@ const SENTENCE = {
   message: "You can't change prices. Ask your account admin.",
 };
 
-type Person = "admin" | "support" | "right" | "noRight" | "linesOnly";
+type Person = "admin" | "support" | "right" | "noRight" | "linesOnly" | "invoicesOnly";
 type Answer = { status: number; body: any };
 type Body = Record<string, unknown>;
 /** What one test works on: a product of its own (10 / 9, cost 4, twelve to a box), three levels, and a family of two. */
@@ -58,6 +59,8 @@ describeDb("W-3980: price changes follow the price right", () => {
   let tenantId: string;
   let customerId: string;
   let noRightId: string;
+  let buyerAccountId: string;
+  let buyerToken: string;
   let seq = 0;
 
   const as =
@@ -131,7 +134,12 @@ describeDb("W-3980: price changes follow the price right", () => {
       deniedPermissionGroups: ["PRICING"],
       grantedCapabilities: ["EDIT_LINE_PRICE"],
     });
-    for (const who of ["admin", "right", "noRight", "linesOnly"] as const) {
+    // "Invoices only", with the line price switch: a ready-made access, closed but for the routes it lists.
+    await user("invoicesonly", "OPERATOR", {
+      deniedCapabilities: ["ALL_EXCEPT_INVOICING"],
+      grantedCapabilities: ["EDIT_LINE_PRICE"],
+    });
+    for (const who of ["admin", "right", "noRight", "linesOnly", "invoicesOnly"] as const) {
       const username = `${who.toLowerCase()}-${RUN}`;
       const res = await request(app.getHttpServer())
         .post("/auth/login")
@@ -148,6 +156,13 @@ describeDb("W-3980: price changes follow the price right", () => {
         data: { tenantId, userId: buyer.id, businessName: "Acme Retail", contactName: "Pat" },
       })
     ).id;
+    const email = `portal-${RUN}@example.invalid`;
+    const account = { email, name: "Pat", passwordHash: password, emailVerified: true };
+    buyerAccountId = (await prisma.buyerAccount.create({ data: account })).id;
+    const link = { buyerAccountId, customerId, tenantId, status: "ACTIVE" };
+    await prisma.customerLink.create({ data: link });
+    const claims = { sub: buyerAccountId, email, type: "BUYER" };
+    buyerToken = sign(claims, process.env.JWT_SECRET!, { expiresIn: "1h" });
   }, 180_000);
 
   beforeEach(() => {
@@ -161,7 +176,9 @@ describeDb("W-3980: price changes follow the price right", () => {
       for (const model of ["customerUnitPrice", "customerPrice", "priceHistory", "tenantConfig"])
         // eslint-disable-next-line no-await-in-loop
         await prisma[model]?.deleteMany(of);
+      await prisma.customerLink.deleteMany(of);
       await deleteTestTenants(prisma, [tenantId]);
+      if (buyerAccountId) await prisma.buyerAccount.delete({ where: { id: buyerAccountId } });
     }
     await app?.close();
     process.env = env;
@@ -347,7 +364,7 @@ describeDb("W-3980: price changes follow the price right", () => {
     { door: "scanned line: a brand-new product", send: (_s, call) => call("post", "/import/resolution/brand-new", { name: `Scanned ${++seq}`, cost: 4 }), after: KEPT, same: true,
       check: async (_s, a) => {
         const row = await stored(a.body.id);
-        expect([Number(row.pricePerUnit) > 4, num(row.standardCost), row.detailsIncomplete, row.portalVisible]).toEqual([true, 4, true, true]);
+        expect([Number(row.pricePerUnit) > 4, num(row.standardCost), row.detailsIncomplete]).toEqual([true, 4, true]);
       } },
     { door: "link to a family", send: (s, call) => call("post", "/products/bulk-assign-parent", { parentProductId: s.family, assignments: [{ id: s.product, variantName: "Green" }] }), after: KEPT, same: true },
   ]; // prettier-ignore
@@ -574,5 +591,160 @@ describeDb("W-3980: price changes follow the price right", () => {
     }
     expect((await price("12.00")).body).toMatchObject(SENTENCE);
     expect((await figures(s.product))[0]).toBe(11);
+  });
+
+  describe("an invoice's price adjustment answers as the same price typed on the line", () => {
+    // Two at 11.00 each, where the customer's own price is 10.00.
+    const invoice = async (product: string | null) => {
+      const line = { description: "Widget", qty: 2, unitPrice: 11 };
+      const items = [product ? { ...line, productId: product } : line];
+      const made = ok(await as("admin")("post", "/invoices", { customerId, items }));
+      return { id: made.id as string, line: made.items[0].id as string };
+    };
+    const money = async (id: string) => {
+      const inv = ok(await as("admin")("get", `/invoices/${id}`));
+      return [inv.items[0].unitPrice, inv.total, inv.balanceDue].map(Number);
+    };
+    const PRICES_TYPED = [
+      ["as shown", 11, true],
+      ["up", 12, false],
+      ["down", 9, false],
+      ["to the customer's own price", 10, true],
+    ] as const;
+    const PEOPLE = ["admin", "support", "right", "linesOnly", "noRight"] as const;
+    const CASES = PEOPLE.flatMap((who) =>
+      (["product", "charge"] as const).flatMap((kind) =>
+        PRICES_TYPED.flatMap(([move, price, free]) =>
+          (["SINGLE", "ALL_CUSTOMER_SINCE"] as const).map((scope) => {
+            const right = who !== "noRight" && who !== "linesOnly";
+            const allowed = right || (kind === "product" ? free : move === "as shown");
+            return { who, kind, move, price, scope, allowed };
+          }),
+        ),
+      ),
+    );
+
+    it.each(CASES)("$who, a $kind, $move, $scope", async (c) => {
+      const { who, kind, price, scope, allowed } = c;
+      const product = kind === "product" ? (await seed()).product : null;
+      const [one, other, twin] = [
+        await invoice(product),
+        await invoice(product),
+        await invoice(product),
+      ];
+      const row = { id: twin.line, description: "Widget", qty: 2, unitPrice: price };
+      const items = [product ? { ...row, productId: product } : row];
+      const typed = await as(who)("patch", `/invoices/${twin.id}`, { items });
+      const sinceDate = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+      const adjusted = await as(who)("post", `/invoices/${one.id}/price-adjustment`, {
+        items: [{ itemId: one.line, newUnitPrice: price }],
+        ...{ scope, ...(scope === "SINGLE" ? {} : { sinceDate }) },
+      });
+      if (allowed) ok(typed);
+      else expect([typed.status, typed.body]).toEqual([403, expect.objectContaining(SENTENCE)]);
+      if (scope !== "SINGLE" && price === 11) {
+        expect([adjusted.status, adjusted.body.message]).toEqual([
+          400,
+          expect.stringMatching(/^No price was changed/),
+        ]);
+      } else if (allowed) ok(adjusted);
+      else expect([adjusted.status, adjusted.body]).toEqual([403, typed.body]);
+      const moved = [price, price * 2, price * 2];
+      const kept = [11, 22, 22];
+      expect(await money(one.id)).toEqual(allowed ? moved : kept);
+      // "since a date" follows the product onto the customer's other invoice; a charge has none to follow.
+      const follows = allowed && scope !== "SINGLE" && kind === "product";
+      expect(await money(other.id)).toEqual(follows ? moved : kept);
+    });
+
+    it("Invoices only with the line price switch: lines yes, the adjustment stays with its access", async () => {
+      const { product } = await seed();
+      const { id, line } = await invoice(product);
+      const row = { id: line, description: "Widget", productId: product, qty: 2, unitPrice: 12 };
+      ok(await as("invoicesOnly")("patch", `/invoices/${id}`, { items: [row] }));
+      const answer = await as("invoicesOnly")("post", `/invoices/${id}/price-adjustment`, {
+        items: [{ itemId: line, newUnitPrice: 13 }],
+        scope: "SINGLE",
+      });
+      expect(answer.status).toBe(403);
+      expect(answer.body.code).not.toBe(SENTENCE.code);
+      expect(await money(id)).toEqual([12, 24, 24]);
+    });
+
+    it("a level's line: its own price goes through, another one is refused", async () => {
+      const { EntitlementsService } = require("../billing/entitlements.service");
+      const plan = app.get(EntitlementsService, { strict: false });
+      const holds = { flags: ["flag.units_v1"], addons: [] };
+      const levels = jest.spyOn(plan, "resolve").mockResolvedValue(holds as never);
+      const s = await seed();
+      const line = { description: "Widget", productId: s.product, unitLabel: "Crate", qty: 1 };
+      const made = ok(
+        await as("admin")("post", "/invoices", { customerId, items: [{ ...line, unitPrice: 20 }] }),
+      );
+      const to = (newUnitPrice: number) =>
+        as("noRight")("post", `/invoices/${made.id}/price-adjustment`, {
+          ...{ items: [{ itemId: made.items[0].id, newUnitPrice }], scope: "SINGLE" },
+        });
+      expect((await to(19)).body).toMatchObject(SENTENCE);
+      ok(await to(18));
+      expect(await money(made.id)).toEqual([18, 18, 18]);
+      levels.mockRestore();
+    });
+  });
+
+  describe("a new product from a scanned line", () => {
+    const portal = async (id: string) => {
+      const res = await request(app.getHttpServer())
+        .get(`/buyer/products?ids=${id}`)
+        .set("X-Tenant-Slug", slug)
+        .set("Authorization", `Bearer ${buyerToken}`);
+      expect(res.status).toBe(200);
+      return res.body.data.some((p: { id: string }) => p.id === id);
+    };
+    const scan = async (who: Person) => {
+      const body = { name: `Scanned ${++seq}`, cost: 4 };
+      return ok(await as(who)("post", "/import/resolution/brand-new", body)).id as string;
+    };
+    const finish = async (who: Person, id: string, body: Body) =>
+      ok(await as(who)("patch", `/import/resolution/${id}/complete`, body));
+
+    it.each(["noRight", "linesOnly"] as const)(
+      "%s: priced from its cost, and on the portal once its setup is finished",
+      async (who) => {
+        const id = await scan(who);
+        expect(await marks(id)).toEqual([5.2, true, false]);
+        expect(await portal(id)).toBe(false);
+        await finish("admin", id, { pricePerUnit: 12 });
+        expect(await marks(id)).toEqual([12, false, true]);
+        expect(await portal(id)).toBe(true);
+      },
+    );
+    it("setup finished at the price it has puts it on the portal", async () => {
+      const id = await scan("noRight");
+      await finish("right", id, { unit: "Box" });
+      expect(await marks(id)).toEqual([5.2, false, true]);
+      expect(await portal(id)).toBe(true);
+    });
+    it.each(["admin", "support", "right"] as const)("%s: on the portal at once", async (who) => {
+      const id = await scan(who);
+      expect(await marks(id)).toEqual([5.2, true, true]);
+      expect(await portal(id)).toBe(true);
+    });
+    it("hidden by hand: finished setup leaves it hidden", async () => {
+      const id = await scan("right");
+      const url = `/products/${id}/portal-visibility`;
+      ok(await as("admin")("patch", url, { portalVisible: false }));
+      await finish("admin", id, { pricePerUnit: 12 });
+      expect(await marks(id)).toEqual([12, false, false]);
+      expect(await portal(id)).toBe(false);
+    });
+    it("a line matched to a product already there leaves that product as it is", async () => {
+      const { product } = await seed();
+      const was = await stored(product);
+      const body = { rawText: `Widget ${++seq}`, productId: product };
+      ok(await as("noRight")("post", "/import/resolution/match", body));
+      expect(await stored(product)).toEqual(was);
+      expect(await portal(product)).toBe(true);
+    });
   });
 });

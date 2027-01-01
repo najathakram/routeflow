@@ -170,6 +170,7 @@ import {
   priceAdjustmentTaxState,
 } from "./price-adjustment-ledger";
 import type { PriceAdjustmentInput } from "./dto/price-adjustment.dto";
+import { assertAdjustmentPrices } from "./price-adjustment-right";
 import { countOrdersInvoices, tenantPreferredRate } from "./stored-tax-state";
 import { buildInvoiceEmailPayload } from "./invoice-email-payload";
 import {
@@ -3990,7 +3991,7 @@ export class InvoicesService {
 
   // ─── Retroactive Price Adjustment ─────────────────────────────────────────
 
-  async applyPriceAdjustment(id: string, dto: PriceAdjustmentInput) {
+  async applyPriceAdjustment(id: string, dto: PriceAdjustmentInput, actor?: JwtPayload) {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
     const invoice = await this.prisma.forTenant().invoice.findUnique({
       where: { id },
@@ -4112,6 +4113,8 @@ export class InvoicesService {
 
     let sourceInScope = true;
     if (dto.scope === "SINGLE") {
+      const plan = { inv: invoice, localMap: priceMap };
+      await assertAdjustmentPrices(this, actor, invoice.customerId, [plan]);
       // SA-816: a NaN on the order's invoices (A included, its un-repriced lines persist) refuses BEFORE any write.
       // Read without the lock (before the price-adjust tx): the in-tx order sync stays the backstop.
       await preflightOrderSiblings(this.prisma.forTenant(), (invoice as any).orderId, null);
@@ -4161,6 +4164,8 @@ export class InvoicesService {
           `No invoices match from ${dto.sinceDate!.slice(0, 10)}. Nothing was changed.`,
         );
       }
+      const change = plans.filter((p) => !leaveOut.has(p.inv.id));
+      await assertAdjustmentPrices(this, actor, invoice.customerId, change);
       // B1031/B1058: judge every target (bad line, totals, overpayment) BEFORE writing any.
       const orderCounts = await countOrdersInvoices(
         this.prisma.forTenant(),

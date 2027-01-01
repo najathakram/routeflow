@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from "@nestjs/comm
 import type { PermissionPrincipal } from "../auth/permissions/operator-permissions.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { writePriceLines } from "../products/price-audit";
-import { assertMayPrice, firstPrice } from "../products/product-price-right";
+import { assertMayPrice, firstPrice, pricesHeld, unpriced } from "../products/product-price-right";
 import { ProductsService } from "../products/products.service";
 import { recordKeptPack } from "../products/pack-intro-apply";
 import { ProductAliasService } from "./product-alias.service";
@@ -77,7 +77,10 @@ export class VariantResolutionService {
    * sellable immediately at cost + default margin, flagged `detailsIncomplete`
    * until price/units are confirmed (surfaces under "Finish setup").
    */
-  async createBrandNew(dto: { name: string; sku?: string; cost?: number; unit?: string }) {
+  async createBrandNew(
+    dto: { name: string; sku?: string; cost?: number; unit?: string },
+    viewer?: PermissionPrincipal,
+  ) {
     requireTenantContext(this.prisma);
     const name = (dto.name ?? "").trim();
     if (!name) throw new BadRequestException("A product name is required.");
@@ -90,10 +93,11 @@ export class VariantResolutionService {
       pricePerUnit: roundMoney(listPrice).toFixed(2),
       standardCost: cost > 0 ? cost.toFixed(4) : undefined,
     });
+    const held = await pricesHeld(this.prisma, viewer);
     // create() doesn't own the import-only flag; set it in a follow-up write.
     return this.prisma.forTenant().product.update({
       where: { id: created.id },
-      data: { detailsIncomplete: true },
+      data: { detailsIncomplete: true, portalVisible: unpriced(held, null).portalVisible },
     });
   }
 
@@ -186,7 +190,9 @@ export class VariantResolutionService {
       if (dto.category !== undefined)
         assertSafeProductCategory(dto.category, product.category ?? null);
       await lockBarcodeCodes(tx, tenantId, [product.barcode]);
-      await firstPrice(tx, id, product, dto.pricePerUnit);
+      // Finishing the setup settles the price, also the one worked out from a scanned cost.
+      const price = dto.pricePerUnit ?? product.pricePerUnit;
+      await firstPrice(tx, id, { ...product, pricePerUnit: 0 }, price);
       const row = await tx.product.update({
         where: { id },
         data: {

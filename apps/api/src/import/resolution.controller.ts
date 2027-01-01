@@ -35,8 +35,8 @@ export class ResolutionController {
 
   @CostRead(redactProductRow)
   @Post("brand-new")
-  createBrandNew(@Body() dto: CreateBrandNewDto) {
-    return this.resolution.createBrandNew(dto);
+  createBrandNew(@Body() dto: CreateBrandNewDto, @CurrentUser() user: JwtPayload) {
+    return this.resolution.createBrandNew(dto, user);
   }
 
   @Post("match")

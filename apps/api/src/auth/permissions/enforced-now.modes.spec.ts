@@ -18,9 +18,10 @@ describe("ENFORCED_NOW phrases match the modes they run in (W-2228)", () => {
     for (const a of balances) expect(a).toMatch(/\blist\b/i);
   });
 
-  it("lists no PRICING phrase about cost or margin", () => {
+  it("lists one PRICING phrase about cost (W-3980) and none about margin", () => {
+    const changing = "Change a product's price or cost";
     const pricing = ENFORCED_NOW.filter((e) => e.group === "PRICING").flatMap((e) => e.actions);
-    expect(pricing.filter((a) => /cost|margin/i.test(a))).toEqual([]);
+    expect(pricing.filter((a) => a !== changing && /cost|margin/i.test(a))).toEqual([]);
   });
 
   it("names the counter in any phrase about voiding", () => {
