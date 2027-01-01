@@ -354,14 +354,15 @@ describe("order edit rebase (row 372 MF3)", () => {
       expect(rebasePendingDeletes(["a"], [mode(base[0], "REOPEN_FIRST")], base)).toEqual(["a"]);
     });
 
-    it.each(["ROUTE", "ON_RUN", "RETURN"])(
-      "W-3624: a typed count on a line locked since (%s) goes back, named; the rest saves",
+    const part = "PARTIALLY_DELIVERED";
+    it.each(["ROUTE", "ON_RUN", "RETURN", "ROLE", "UNIT"])(
+      "W-3624: part delivered, a typed count on a line locked since (%s) goes back, named; the rest saves",
       (reason) => {
         const edits = seedAll(base);
         edits[0] = { ...edits[0], qty: 9 };
         edits[1] = { ...edits[1], unitPrice: 12 };
         const fresh = [mode(base[0], reason), base[1]];
-        const r = rebaseEditItems(edits, base, fresh, deps);
+        const r = rebaseEditItems(edits, base, fresh, deps, part);
         expect(r.back).toEqual(["Item a"]);
         expect(buildItemUpdates(r.items, fresh)).toEqual([
           expect.objectContaining({ id: "b", unitPrice: 12 }),
@@ -369,18 +370,32 @@ describe("order edit rebase (row 372 MF3)", () => {
       },
     );
 
-    it("W-3624: what the server still takes stays: a count that waits for the reopen, a note", () => {
+    it.each([
+      ["staff, delivered by the office", "ROLE", "DELIVERED"],
+      ["a line sold by unit", "UNIT", "DELIVERED"],
+      ["staff, the order is out", "ROLE", "OUT_FOR_DELIVERY"],
+      ["an admin, the order is out", "STATUS", "OUT_FOR_DELIVERY"],
+      ["a count that waits for the reopen", "REOPEN_FIRST", "DELIVERED"],
+      ["reopened, a driver delivered it", "ROUTE", "CONFIRMED"],
+      ["reopened, partly invoiced", "SPLIT_BILL", "CONFIRMED"],
+    ])(
+      "W-3624: a typed count and price stay where the server takes them: %s",
+      (_n, reason, status) => {
+        const edits = seedAll(base);
+        edits[0] = { ...edits[0], qty: 9, unitPrice: 12 };
+        const r = rebaseEditItems(edits, base, [mode(base[0], reason), base[1]], deps, status);
+        expect(r.back).toEqual([]);
+        expect(r.items[0]).toMatchObject({ qty: 9, unitPrice: 12 });
+      },
+    );
+
+    it("W-3624: a note alone stays on a line locked since, and an untouched line isn't named", () => {
       const edits = seedAll(base);
-      const back = (edit: object, reason: string) => {
-        const row = { ...edits[0], ...edit };
-        const fresh = [mode(base[0], reason), base[1]];
-        const r = rebaseEditItems([row, edits[1]], base, fresh, deps);
-        return [r.back, r.items[0].qty, r.items[0].notes];
-      };
-      expect(back({ qty: 9 }, "REOPEN_FIRST").slice(0, 2)).toEqual([[], 9]);
-      expect(back({ qty: 9 }, "STATUS").slice(0, 2)).toEqual([[], 9]); // out for delivery
-      expect(back({ notes: "call first" }, "ROUTE")).toEqual([[], 5, "call first"]);
-      expect(back({}, "ROUTE")[0]).toEqual([]); // untouched: not named
+      const fresh = [mode(base[0], "ROUTE"), base[1]];
+      const noted = { ...edits[0], notes: "call first" };
+      const r = rebaseEditItems([noted, edits[1]], base, fresh, deps, part);
+      expect([r.back, r.items[0].notes]).toEqual([[], "call first"]);
+      expect(rebaseEditItems(edits, base, fresh, deps, part).back).toEqual([]);
     });
 
     it("W-3647: a line's own discount survives Reload, the reopen and being put back", () => {

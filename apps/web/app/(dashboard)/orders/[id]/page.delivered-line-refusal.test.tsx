@@ -460,6 +460,28 @@ describe("W-1762: a refused edit of a delivered line", () => {
       expect(itemsSent()[1].items).toEqual([expect.objectContaining({ id: "li-1", qty: 3 })]);
     });
 
+    it.each([
+      ["DELIVERED", "ROLE", "12", 0], // the office delivered it: the server takes the count from staff
+      ["PARTIALLY_DELIVERED", "ROUTE", "5", 1], // a driver delivered it: the line is shut
+    ])(
+      "%s since (%s): after Reload the count typed on Gum is %s",
+      async (to, reason, left, named) => {
+        const free = { lineEditMode: "EDIT", deliveredQty: 0, lockedReason: null };
+        await openEditor(now("OUT_FOR_DELIVERY", free));
+        type(1, "12");
+        const fresh = now(to, free);
+        Object.assign(fresh.lineItems[1], locked, { deliveredQty: 5, lockedReason: reason });
+        served = () => Promise.resolve({ data: fresh });
+        save();
+        const notice = await screen.findByTestId("order-stale-notice");
+        fireEvent.click(within(notice).getByRole("button", { name: "Reload" }));
+        await waitFor(() => expect(screen.queryByTestId("order-stale-notice")).toBeNull());
+        if (named) expect(screen.queryByDisplayValue("12")).toBeNull();
+        else expect(qty(1)).toHaveValue(Number(left));
+        expect(namedBack()).toBe(named);
+      },
+    );
+
     it("a line removed before and not answered again stays: the save never takes it off", async () => {
       await openEditor();
       type(0, "3");

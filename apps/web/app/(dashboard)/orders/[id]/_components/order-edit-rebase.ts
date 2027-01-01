@@ -36,8 +36,6 @@ const nowLocked = (base: Line | undefined, fresh: Line) =>
 /** An earlier removal doesn't stand: it is asked again, or the server refuses it and no reopen changes that. */
 const removalVoid = (base: Line | undefined, fresh: Line) =>
   nowDelivered(base, fresh) || (nowLocked(base, fresh) && fresh.lockedReason !== "REOPEN_FIRST");
-/** Locked reasons that still let a typed count or price save: after the reopen, or while the order is out. */
-const COUNT_SAVES = ["REOPEN_FIRST", "STATUS"];
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** The keys that give `qty` / `unitPrice` their meaning: never merged field by field across two writers. */
@@ -107,6 +105,7 @@ export function rebaseEditItems<E extends Edit, L extends Line>(
   base: L[],
   fresh: L[],
   deps: RebaseDeps<E, L>,
+  orderStatus?: string | null,
 ): { items: E[]; dropped: number; conflicts: number; back: string[] } {
   const live = new Map(fresh.filter(isLive).map((l) => [l.id, l]));
   const baseById = new Map(base.map((l) => [l.id, l]));
@@ -143,8 +142,8 @@ export function rebaseEditItems<E extends Edit, L extends Line>(
     if (nowDelivered(baseLine, freshLine)) undone.push("substituteProductId", "unitLabel");
     if (nowLocked(baseLine, freshLine)) {
       const typed = keysOf(e, was).filter((k) => k !== "notes" && !IGNORED_KEYS.has(k));
-      const saves = COUNT_SAVES.includes(freshLine.lockedReason ?? "");
-      undone.push(...(saves ? DENOMINATION_KEYS : typed));
+      // a count or a price is refused on a part delivered order only (`deliveredLockApplies`, apps/api)
+      undone.push(...(orderStatus === "PARTIALLY_DELIVERED" ? typed : DENOMINATION_KEYS));
     }
     if (undone.some((k) => differs(e, was, k))) {
       putBack(freshLine);
@@ -179,6 +178,7 @@ export function rebasePendingDeletes<L extends Line>(
 
 type Credit = { creditNoteId: string; amount?: number };
 export interface ReloadSnapshot<L> {
+  status?: string | null;
   lines?: L[];
   fee?: number;
   credits?: Credit[];
@@ -209,8 +209,8 @@ export function rebaseOnReload<E extends Edit, L extends Line>(
   base: ReloadSnapshot<L>,
 ): string | null {
   const [bl, fl] = [base.lines ?? [], fresh.lines ?? []];
-  const lines = rebaseEditItems(s.editItems, bl, fl, s.deps);
-  s.setEditItems((prev) => rebaseEditItems(prev, bl, fl, s.deps).items);
+  const lines = rebaseEditItems(s.editItems, bl, fl, s.deps, fresh.status);
+  s.setEditItems((prev) => rebaseEditItems(prev, bl, fl, s.deps, fresh.status).items);
   s.setPendingDeletes((ids) => rebasePendingDeletes(ids, fl, bl));
 
   const [bf, ff] = [base.fee ?? 0, fresh.fee ?? 0];
