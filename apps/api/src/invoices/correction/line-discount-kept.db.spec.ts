@@ -9,6 +9,7 @@ jest.mock("../../notifications/notifications.service", () => ({
   NotificationsService: jest.fn().mockImplementation(() => ({})),
 }));
 import { describeDb } from "../../common/testing/db-spec";
+import { notesOnly } from "../../orders/note-alone";
 import {
   A,
   B,
@@ -1128,20 +1129,100 @@ describeDb("W-3647: a line keeps its discount, with money on the invoice", () =>
       await w.pay(paid);
       return w;
     };
-    it.each([
-      ["a note", { notes: "hello" }, 220],
-      ["the price back", { unitPrice: 20 }, 235],
-    ])(
-      "225.00 paid of 235.00, price 18.50, then %s",
-      async (_n, change, total) => {
+    /** The order page's save: a note the invoice's payments refuse is saved alone. */
+    const door = async (w: World, body: any) => {
+      const { id } = await w.order();
+      const sent = { ackSentRevert: true, ...body };
+      const notes = notesOnly(sent);
+      const user = w.users.TENANT_ADMIN;
+      return w.run(() =>
+        all.h.orders.updateOrderItems(id, sent, user).catch((refusal: any) => {
+          if (!notes) throw refusal;
+          return all.h.orders.saveNotesAlone({ orderId: id, sent: notes, user, refusal });
+        }),
+      );
+    };
+    it(
+      "225.00 paid of 235.00, price 18.50, a note, then the price back",
+      async () => {
         const w = await deposit({}, 225);
+        const [{ id }] = (await w.order()).lineItems;
         await w.edit({ A: { unitPrice: 18.5 } });
         expect(await w.show()).toMatchObject({ total: 220, orderTotal: 220 });
-        await w.edit({ A: change });
-        expect(await w.show()).toMatchObject({ total, orderTotal: total });
+        await door(w, { items: [{ id, notes: "hello" }] });
+        expect(await w.show()).toMatchObject({ total: 220, orderTotal: 220 });
+        await w.edit({ A: { unitPrice: 20 } });
+        expect(await w.show()).toMatchObject({ total: 235, orderTotal: 235 });
       },
       T,
     );
+
+    describe("120.00 less 20.00, all 108.00 paid at 8%, and the tax is 10% now", () => {
+      const paidInFull = async () => {
+        const w = await deposit({ lines: [{ qty: 6, price: 20, less: 20 }], taxRate: "8" }, 108);
+        const data = { status: "PAID" as const, paidAt: new Date("2026-12-01T00:00:00Z") };
+        await w.p.invoice.updateMany({ where: { tenantId: w.tenantId }, data });
+        await all.taxNow(w.tenantId, "10");
+        return w;
+      };
+      const HAS_PAYMENTS = "ORDER_EDIT_INVOICE_HAS_PAYMENTS"; // as before W-3647
+      it.each<[string, (id: string) => object, string]>([
+        ["a line note", (id) => ({ items: [{ id, notes: "x" }] }), ""],
+        [
+          "a line note beside its count and price",
+          (id) => ({ items: [{ id, qty: 6, unitPrice: 20, notes: "x" }] }),
+          "",
+        ],
+        ["an order note", () => ({ items: [], orderNotes: "x" }), ""],
+        [
+          "a credit list as it was",
+          (id) => ({ items: [{ id, notes: "x" }], appliedCreditNotes: [] }),
+          HAS_PAYMENTS,
+        ],
+        ["the same count", (id) => ({ items: [{ id, qty: 6 }] }), HAS_PAYMENTS],
+        ["the same fee", () => ({ items: [], shippingFee: 0 }), HAS_PAYMENTS],
+      ])(
+        "%s leaves the invoice as it is, paid date too",
+        async (_name, body, refused) => {
+          const w = await paidInFull();
+          const was = await w.inv();
+          const save = door(w, body((await w.order()).lineItems[0].id));
+          if (refused) await expect(save).rejects.toMatchObject({ response: { code: refused } });
+          else await save;
+          expect(await w.inv()).toEqual(was);
+          expect(Number((await w.order()).total)).toBe(108);
+        },
+        T,
+      );
+      it.each([
+        ["marked delivered or shipped", { shortDraftIsPartial: true, finish: {} }],
+        ["a pickup", { shortDraftIsPartial: false }],
+      ])(
+        "%s leaves it too",
+        async (_name, how) => {
+          const w = await paidInFull();
+          const was = await w.inv();
+          const opts = { basis: "order", ...how };
+          const { id } = await w.order();
+          await w.run(() => all.h.invoicesService.reconcileOrderDraftInvoice(id, opts));
+          expect(await w.inv()).toEqual(was);
+        },
+        T,
+      );
+      it.each<[string, (id: string) => object, number]>([
+        ["a price of 21.00", (id) => ({ items: [{ id, qty: 6, unitPrice: 21 }] }), 116.6],
+        ["a count of 7", (id) => ({ items: [{ id, qty: 7 }] }), 132],
+        ["a fee of 5.00", () => ({ items: [], shippingFee: 5 }), 115],
+      ])(
+        "guard: %s takes it along at today's tax",
+        async (_name, body, total) => {
+          const w = await paidInFull();
+          await door(w, body((await w.order()).lineItems[0].id));
+          expect(await w.show()).toMatchObject({ total, orderTotal: total });
+        },
+        T,
+      );
+    });
     it(
       "guard: without a discount the second edit is still refused",
       async () => {
