@@ -3,12 +3,17 @@
 // W-1188: what an order shows about its date. With a chosen day that differs from the day it was entered (the tenant's
 // calendar, `orderDateDrift`), the header says it ONCE: "Dated Fri, Nov 6 · entered Mon, Nov 9, 4:12 PM". Otherwise the page
 // keeps its plain "Created …" line and "Order date" pill. Own file: the order page is at its size ceiling.
+import * as React from "react";
 import { Calendar } from "lucide-react";
-import { orderDateDrift } from "@routeflow/pricing";
+import { orderDateDrift, tenantDayOf } from "@routeflow/pricing";
+import { cn, TAP_TARGET } from "@routeflow/ui/web";
+import type { Order } from "@/lib/api/orders";
+import { calendarDateFromIso } from "@/lib/calendar-date";
 import { formatSaleDayTime } from "@/lib/counter-receipt";
 import { dayLabel } from "@/lib/natural-date";
 import { useTenantTimeZone } from "@/lib/tenant-timezone";
 import { formatDateOnly } from "../order-detail-helpers";
+import { OrderDatesModal } from "./OrderDatesModal";
 
 interface Props {
   createdAt: string;
@@ -57,18 +62,63 @@ export function OrderDateHeader(props: Props) {
   );
 }
 
-export function OrderDateRow(props: Props) {
-  const pair = useDatedPair(props);
-  if (!props.orderDate) return null;
+/** The Summary's two days, each with an Edit link for the office; one dialog changes both (W-3627). */
+export function OrderDateRows({ order, staff }: { order: Order; staff: boolean }) {
+  const zone = useTenantTimeZone();
+  const pair = useDatedPair(order);
+  const [open, setOpen] = React.useState(false);
+  const opener = React.useRef<HTMLButtonElement | null>(null);
+  // With no day of its own the order counts as sold the day it was entered; "" until the zone says which day that is.
+  const orderDay =
+    calendarDateFromIso(order.orderDate) ||
+    (zone ? tenantDayOf(new Date(order.createdAt), zone) : "");
+  const rows = [
+    {
+      label: "Order date",
+      value: pair
+        ? `${pair.chosen} · entered ${pair.entered}`
+        : orderDay && formatDateOnly(orderDay),
+      testId: pair ? "order-dated-row" : undefined,
+    },
+    {
+      label: "Delivery date",
+      value: order.requestedDeliveryDate && formatDateOnly(order.requestedDeliveryDate),
+    },
+  ];
   return (
-    <div
-      className="flex items-center justify-between gap-3"
-      data-testid={pair ? "order-dated-row" : undefined}
-    >
-      <dt className="text-navy/70">Order date</dt>
-      <dd className="font-medium text-navy">
-        {pair ? `${pair.chosen} · entered ${pair.entered}` : formatDateOnly(props.orderDate)}
-      </dd>
-    </div>
+    <>
+      {rows.map(({ label, value, testId }) => (
+        <div key={label} className="flex items-center justify-between gap-3" data-testid={testId}>
+          <dt className="text-navy/70">{label}</dt>
+          <dd className="flex items-center gap-2 text-right font-medium text-navy">
+            {value || "Not set"}
+            {staff && (
+              <button
+                type="button"
+                aria-label={`Edit ${label.toLowerCase()}`}
+                className={cn(
+                  TAP_TARGET,
+                  "-my-3 text-xs font-medium text-brand-700 hover:underline",
+                )}
+                onClick={(e) => {
+                  opener.current = e.currentTarget;
+                  setOpen(true);
+                }}
+              >
+                Edit
+              </button>
+            )}
+          </dd>
+        </div>
+      ))}
+      {open && (
+        <OrderDatesModal
+          order={order}
+          orderDay={orderDay}
+          onClose={() => setOpen(false)}
+          returnFocus={opener}
+        />
+      )}
+    </>
   );
 }
