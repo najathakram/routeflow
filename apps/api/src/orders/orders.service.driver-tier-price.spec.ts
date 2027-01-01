@@ -466,6 +466,7 @@ describe("OrdersService.updateOrderItems — driver lines resolve the customer's
             pieces: 0,
             unitsPerBox: 24,
             unitPrice: 120,
+            subtotal: 120,
           }),
         ],
         2,
@@ -539,6 +540,7 @@ describe("OrdersService.updateOrderItems — driver lines resolve the customer's
             pieces: 0,
             unitsPerBox: 24,
             unitPrice: 120,
+            subtotal: 120,
           }),
         ],
         2,
@@ -801,7 +803,7 @@ describe("OrdersService.updateOrderItems — driver lines resolve the customer's
       expect(invoicesService.revertLinkedInvoicesForOrderEdit).toHaveBeenCalledWith(
         "ord-1",
         undefined,
-        { preflightOnly: true },
+        { preflightOnly: true, paidDeposit: true },
       );
     });
   });

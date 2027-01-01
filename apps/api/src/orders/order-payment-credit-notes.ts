@@ -25,6 +25,7 @@ export const ORDER_INVOICES_SELECT = {
   invoiceNumber: true,
   status: true,
   total: true,
+  updatedAt: true, // W-3910: the token each invoice of the sale is moved by
   deliveryBatchId: true, // the invoice stage (pdfVariant) keys on it
   items: { select: { taxRate: true } },
   // Applied credit-note payments, so clients can show per-credit dollars

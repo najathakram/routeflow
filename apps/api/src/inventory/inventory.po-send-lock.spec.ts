@@ -12,7 +12,7 @@ import { wireStockHelper } from "./testing/stock-helper-mock";
  * write were two bare calls with no lock, so a send racing a receive or a second send decided on a stale status. The
  * supplier email calls this after a delivered send, so it is the one place the status moves to SENT.
  */
-async function setup(status: string | null) {
+async function setup(status: string | null, sentAt: Date | null = null) {
   const prisma = createMockPrisma();
   wireStockHelper(prisma);
   const order: string[] = [];
@@ -23,7 +23,7 @@ async function setup(status: string | null) {
   });
   prisma.purchaseOrder.findUnique.mockImplementation(async () => {
     order.push("read");
-    return status == null ? null : { status };
+    return status == null ? null : { status, sentAt };
   });
   prisma.purchaseOrder.update.mockImplementation(async (a: any) => {
     order.push("write");
@@ -57,7 +57,7 @@ describe("W-1477 S3a: sendPurchaseOrder decides under the PO row lock", () => {
   it.each(["SENT", "PARTIAL", "RECEIVED", "CLOSED"])(
     "a %s PO is refused after the locked read and nothing is written",
     async (status) => {
-      const { prisma, service, order } = await setup(status);
+      const { prisma, service, order } = await setup(status, new Date());
       const e = await service.sendPurchaseOrder("po-1").then(
         () => null,
         (err) => err,
@@ -66,6 +66,18 @@ describe("W-1477 S3a: sendPurchaseOrder decides under the PO row lock", () => {
       expect(e.message).toBe("Only DRAFT purchase orders can be sent");
       expect(order).toEqual(["lock", "read"]);
       expect(prisma.purchaseOrder.update).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["PARTIAL", "RECEIVED"])(
+    "W-3632: a draft received while its email was on the way (%s, never sent) is stamped and stays so",
+    async (status) => {
+      const { prisma, service } = await setup(status);
+      await service.sendPurchaseOrder("po-1");
+      expect(prisma.purchaseOrder.update).toHaveBeenCalledWith({
+        where: { id: "po-1" },
+        data: { status, sentAt: expect.any(Date) },
+      });
     },
   );
 

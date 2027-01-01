@@ -224,6 +224,7 @@ export async function mergeAllPendingForCustomerImpl(
                   unitsPerBox: append.data.unitsPerBox,
                   unitPrice: append.data.unitPrice,
                   subtotal: append.data.subtotal,
+                  lineDiscount: append.data.lineDiscount,
                   promoFreeUnits: append.data.promoFreeUnits,
                   priceType: append.data.priceType,
                   originalPrice: append.data.originalPrice,
@@ -474,6 +475,7 @@ export async function forceConsolidateCustomerImpl(
                   unitsPerBox: append.data.unitsPerBox,
                   unitPrice: append.data.unitPrice,
                   subtotal: append.data.subtotal,
+                  lineDiscount: append.data.lineDiscount,
                   promoFreeUnits: append.data.promoFreeUnits,
                   priceType: append.data.priceType,
                   originalPrice: append.data.originalPrice,
@@ -574,6 +576,7 @@ export async function forceConsolidateCustomerImpl(
             after,
             held,
             owed: true,
+            paidDeposit: true, // W-3647: the merge adds goods
           });
         });
 

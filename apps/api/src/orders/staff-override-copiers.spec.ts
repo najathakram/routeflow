@@ -99,11 +99,13 @@ describe("merge loser copier (merge-unlisted-lines collectUnlistedLoserItems)", 
               name: "Custom",
               qty: 2,
               unitPrice: 4,
+              subtotal: 8,
               priceType: PriceType.DISCOUNTED,
               originalPrice: 6,
               overrideReason: "promo",
               overriddenBy: "u-1",
               notes: null,
+              invoiceItems: [],
             },
           ],
         },
@@ -127,6 +129,7 @@ describe("replaceAll existing-line map (replace-all-line-build buildExistingLine
           id: "oi-1",
           productId: "p-1",
           status: "PENDING",
+          invoiceItems: [],
           unitPrice: "4.0000",
           priceType: PriceType.DISCOUNTED,
           originalPrice: "6.0000",
@@ -145,6 +148,7 @@ describe("replaceAll existing-line map (replace-all-line-build buildExistingLine
       overriddenBy: "u-1",
       // B297 row 340: the line's own category facts ride along for a fold's re-creation of it
       category: expect.objectContaining({ productId: "p-1" }),
+      stored: expect.objectContaining({ id: "oi-1" }), // W-3647: the line its discount is read from
     });
   });
 });
