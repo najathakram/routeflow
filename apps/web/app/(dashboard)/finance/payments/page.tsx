@@ -5,6 +5,7 @@ import { roundMoney } from "@routeflow/pricing";
 import { useRouter } from "next/navigation";
 import { Paperclip, ArrowUp, ArrowDown, ChevronRight } from "lucide-react";
 import { CustomerSearchPicker } from "../../orders/_components/CustomerSearchPicker";
+import { OrdersMoreMenu } from "../../orders/_components/OrdersMoreMenu";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import { RecordCard, RecordCardList } from "@/components/RecordCard";
 import { MovedToCredit } from "@/components/MovedToCredit";
@@ -1160,35 +1161,34 @@ export default function FinancePaymentsPage() {
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
-                      <div className="relative group inline-block">
-                        <button className="rounded-lg border border-surface-border px-2 py-1 text-xs text-navy/70 hover:bg-surface-raised">
-                          ⋮
-                        </button>
-                        <div className="absolute right-0 top-7 z-10 hidden group-focus-within:block bg-white border border-surface-border rounded-lg shadow-dropdown min-w-[140px] py-1 text-left">
+                      <OrdersMoreMenu
+                        trigger={
                           <button
-                            onClick={() => router.push(`/finance/payments/${p.id}`)}
-                            className="block w-full px-3 py-1.5 text-left text-sm hover:bg-surface-raised"
+                            type="button"
+                            aria-label={`More actions for ${p.receiptGroup?.number ?? p.paymentNumber ?? "payment"}`}
+                            className="rounded-lg border border-surface-border px-2 py-1 text-xs text-navy/70 hover:bg-surface-raised"
                           >
-                            View receipt
+                            ⋮
                           </button>
-                          <Link
-                            href={`/invoices/${p.invoice.id}`}
-                            className="block px-3 py-1.5 text-sm hover:bg-surface-raised"
-                          >
-                            View invoice
-                          </Link>
-                          {p.status !== "VOID" && !p.receiptGroup && (
-                            <button
-                              onClick={() =>
-                                setVoidConfirm({ invoiceId: p.invoice.id, paymentId: p.id })
-                              }
-                              className="block w-full px-3 py-1.5 text-left text-sm text-danger hover:bg-danger-bg"
-                            >
-                              Void
-                            </button>
-                          )}
-                        </div>
-                      </div>
+                        }
+                        items={[
+                          {
+                            label: "View receipt",
+                            onSelect: () => router.push(`/finance/payments/${p.id}`),
+                          },
+                          { label: "View invoice", href: `/invoices/${p.invoice.id}` },
+                          ...(p.status !== "VOID" && !p.receiptGroup
+                            ? [
+                                {
+                                  label: "Void",
+                                  danger: true,
+                                  onSelect: () =>
+                                    setVoidConfirm({ invoiceId: p.invoice.id, paymentId: p.id }),
+                                },
+                              ]
+                            : []),
+                        ]}
+                      />
                     </td>
                   </tr>
                 ))}

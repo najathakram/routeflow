@@ -447,6 +447,7 @@ describeDb("W-3621: prices after the customer changes, real Postgres", () => {
     const { extra } = await s.lastMove(id);
     expect(extra).toEqual({
       lines: expect.any(String),
+      sale: expect.any(String), // W-3910: an order's invoice also records which invoices moved with it
       ...(extra.undoOf && { undoOf: expect.any(String) }),
     });
   }, 60_000);

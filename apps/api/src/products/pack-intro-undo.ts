@@ -26,17 +26,34 @@ export interface PackIntroRow {
   id: string;
   at: Date;
   reading: unknown;
-  /** W-2159: what the cost was entered for; missing when only the one question was answered. */
-  costAnswer?: unknown;
   to: unknown;
+  productId?: string | null;
+  /** W-3902: what the cost was entered for, when asked; and whether that save marks the cost line it writes. */
+  costAnswer?: unknown;
+  marksCost?: unknown;
 }
 
 /**
  * Every pack-introduction answer of a product, oldest first, every reading. The one read of the audit row: callers that
- * need only the Boxes answers go through `boxIntrosOf`. One query on `(entityType, entityId)`.
+ * need only the Boxes answers go through `boxIntrosOf`. One query on `(entityType, entityId)`, for one id or a where.
  */
-export async function packIntrosOf(tx: IntroTx, productId: string): Promise<PackIntroRow[]> {
-  return (await packIntrosByProduct(tx, [productId])).get(productId) ?? [];
+export async function packIntrosOf(
+  tx: IntroTx,
+  product: string | Prisma.AuditLogWhereInput,
+): Promise<PackIntroRow[]> {
+  const rows = (await tx.auditLog.findMany({
+    where: {
+      ...(typeof product === "string" ? { entityId: product } : product),
+      entityType: "Product",
+      action: AUDIT_ACTIONS.PRODUCT_PACK_INTRODUCED,
+    },
+    orderBy: { createdAt: "asc" },
+    select: { id: true, entityId: true, createdAt: true, meta: true },
+  })) as { id: string; entityId: string; createdAt: Date; meta: Partial<PackIntroRow> | null }[];
+  return rows.map(({ id, entityId, createdAt, meta }) => {
+    const { reading, to, costAnswer, marksCost } = meta ?? {};
+    return { id, productId: entityId, at: createdAt, reading, to, costAnswer, marksCost };
+  });
 }
 
 /** `packIntrosOf` for many products, in batches, by product id. A product without an answer has no entry. */
@@ -46,24 +63,8 @@ export async function packIntrosByProduct(
 ): Promise<Map<string, PackIntroRow[]>> {
   const byProduct = new Map<string, PackIntroRow[]>();
   for (const ids of chunks(productIds)) {
-    const rows = (await tx.auditLog.findMany({
-      where: {
-        entityType: "Product",
-        entityId: { in: ids },
-        action: AUDIT_ACTIONS.PRODUCT_PACK_INTRODUCED,
-      },
-      orderBy: { createdAt: "asc" },
-      select: { id: true, entityId: true, createdAt: true, meta: true },
-    })) as {
-      id: string;
-      entityId: string;
-      createdAt: Date;
-      meta: { reading?: unknown; costAnswer?: unknown; to?: unknown } | null;
-    }[];
-    for (const r of rows) {
-      const { reading, costAnswer, to } = r.meta ?? {};
-      const row = { id: r.id, at: r.createdAt, reading, costAnswer, to };
-      byProduct.set(r.entityId, [...(byProduct.get(r.entityId) ?? []), row]);
+    for (const row of await packIntrosOf(tx, { entityId: { in: ids } })) {
+      byProduct.set(row.productId!, [...(byProduct.get(row.productId!) ?? []), row]);
     }
   }
   return byProduct;

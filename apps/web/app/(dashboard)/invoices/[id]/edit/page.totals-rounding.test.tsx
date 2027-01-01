@@ -149,7 +149,15 @@ describe("invoice edit footer: category tax (W-3746)", () => {
 describe("invoice edit — a line discount above its line", () => {
   const overDiscounted = () =>
     draft([
-      { id: "li-5", description: "Gum", qty: 1, unitPrice: 5, taxRate: 0, discount: 50 },
+      {
+        id: "li-5",
+        description: "Gum",
+        qty: 1,
+        unitPrice: 5,
+        taxRate: 0,
+        discount: 50,
+        subtotal: -45,
+      },
       { id: "li-6", description: "Mints", qty: 1, unitPrice: 100, taxRate: 0, discount: 0 },
     ]);
 

@@ -270,6 +270,8 @@ export interface ApiProduct {
   standardCost?: string | number;
   /** Sent only when the cost is withheld: is a standard cost stored? */
   hasStandardCost?: boolean;
+  /** Sent only when the cost is withheld (W-3902): is one saved? Absent from an older API. */
+  hasCost?: boolean;
   /**
    * W-1964: said by the server on the single-product read (`GET /products/:id`): the product holds stock (a deficit
    * counts). The web prints it and never works it out from `currentStock`. Absent on list reads.
