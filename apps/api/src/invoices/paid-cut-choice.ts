@@ -1,6 +1,6 @@
 import { ConflictException } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
-import { BLOCKING_PAYMENT, roundMoney } from "@routeflow/pricing";
+import { BLOCKING_PAYMENT, roundMoney, sumSignedMoney } from "@routeflow/pricing";
 import type { PaidCutChoice, PaidCutChoices } from "@routeflow/types";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
@@ -75,7 +75,12 @@ export async function paidCutChoices(
  */
 export async function correctsPayment(
   tx: any,
-  { answer, pending, asks }: Pick<ExcessMoves, "answer" | "pending" | "asks">,
+  {
+    answer,
+    pending,
+    asks,
+    moved,
+  }: Pick<ExcessMoves, "answer" | "pending" | "asks"> & Partial<Pick<ExcessMoves, "moved">>,
 ): Promise<boolean> {
   const first = asks && !answer?.answer;
   if (pending.length === 0 || (answer?.answer !== "PAYMENT" && !first)) return false;
@@ -83,5 +88,7 @@ export async function correctsPayment(
   const now = choices.correctPayment;
   const same = (key: "paymentId" | "from" | "to") => now?.[key] === answer?.[key];
   if (!first && same("paymentId") && same("from") && same("to")) return true;
+  const back = sumSignedMoney([...(moved?.values() ?? [])].map((m) => m.creditReturned ?? 0));
+  if (back) choices.creditReturned = back;
   throw new ConflictException({ ...pending[0].body, choices });
 }

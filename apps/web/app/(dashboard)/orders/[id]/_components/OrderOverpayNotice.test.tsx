@@ -299,6 +299,22 @@ describe("W-3353: a lower price on a paid invoice asks credit, or fix the paymen
     expect(lastSent().paidCut).toStrictEqual({ answer: "CREDIT" });
   });
 
+  it("applied credit that goes back whatever is chosen is said before the choices", () => {
+    const whyNot = "This payment was made online.";
+    ask([refused({ credit: 30, creditReturned: 50, whyNot })]);
+    expect(screen.getByRole("radiogroup")).toHaveAccessibleDescription(
+      `$50.00 of applied credit goes back to the customer either way. ${whyNot}`,
+    );
+  });
+
+  it("a refusal without choices: the plain message, and no question", () => {
+    render(<Harness error={{ response: { status: 409, data: figures } }} />);
+    fireEvent.click(screen.getByText("go"));
+    expect(screen.getByRole("alert")).toHaveTextContent("$20.00 overpaid on the invoice");
+    expect(screen.queryByRole("radiogroup")).toBeNull();
+    expect(screen.queryByRole("button", { name: SAVE })).toBeNull();
+  });
+
   it("new figures: asks again with them, the old answer cleared, focus back on the question", () => {
     const newer = refused(
       { credit: 10, correctPayment: { ...correctPayment, from: 90 } },

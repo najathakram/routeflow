@@ -72,6 +72,8 @@ export interface PaidCutChoices {
   credit: number;
   correctPayment?: { invoiceId: string; paymentId: string; from: number; to: number };
   whyNot?: string;
+  /** Applied credit this save gives back whatever is chosen; absent when none. */
+  creditReturned?: number;
 }
 
 /** The part of an order-edit response the screens read for this; absent or null on an edit that kept its invoice in step. */

@@ -30,12 +30,18 @@ export const PaidCutQuestion = forwardRef<
       role="radiogroup"
       tabIndex={-1}
       aria-labelledby={`${id}q`}
-      aria-describedby={choices.whyNot ? `${id}why` : undefined}
+      aria-describedby={choices.whyNot || choices.creditReturned ? `${id}back ${id}why` : undefined}
       className="flex min-w-0 flex-col rounded-md text-sm text-navy focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
     >
       <p id={`${id}q`} className="font-medium">
         The customer paid {formatMoney(paid)}. The new total is {formatMoney(total)}.
       </p>
+      {choices.creditReturned ? (
+        <p id={`${id}back`}>
+          {formatMoney(choices.creditReturned)} of applied credit goes back to the customer either
+          way.
+        </p>
+      ) : null}
       {options.map(([answer, label]) => (
         <label key={answer} className="flex min-h-[44px] items-center gap-3">
           <input

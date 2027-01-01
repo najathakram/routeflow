@@ -1112,6 +1112,16 @@ describe("W-3353: the review asks credit, or fix the payment", () => {
     choices: { credit: paid - 80, correctPayment: { ...correctPayment, from } },
   });
 
+  it("applied credit that goes back is said once, before and after a refusal", () => {
+    const p = { ...orderless(), creditReturned: 50 };
+    const { rerender } = renderWithProviders(review(p));
+    const said = () => screen.getAllByText(/of applied credit goes back/).map((e) => e.textContent);
+    expect(said()).toEqual([expect.stringMatching(/^\$50\.00 of/)]);
+    const again = asked(90);
+    rerender(review(p, { asked: { ...again, choices: { ...again.choices, creditReturned: 40 } } }));
+    expect(said()).toEqual([expect.stringMatching(/^\$40\.00 of/)]);
+  });
+
   it("refused with new figures: asks again with them, nothing chosen, focus on the question", async () => {
     const p = orderless();
     const { rerender } = renderWithProviders(review(p));
