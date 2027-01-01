@@ -13,7 +13,8 @@ const view = (total: number) => ({
 });
 const run = async (reason?: string | null) => {
   const create = jest.fn().mockResolvedValue({});
-  await auditIssuedInvoiceEdit({ auditLog: { create } } as any, {
+  const invoice = { findFirst: jest.fn().mockResolvedValue(null) };
+  await auditIssuedInvoiceEdit({ auditLog: { create }, invoice } as any, {
     invoiceId: "inv-1",
     actor: "u1",
     fromStatus: "SENT",

@@ -613,7 +613,7 @@ export function useUpdateOrderStatus(options?: LocalErrorToastOption) {
       apiClient.patch(`/orders/${id}/status`, { status, reason, ...ack }).then((r) => r.data),
     onSuccess: (_, { id }) => {
       qc.invalidateQueries({ queryKey: ["orders"] });
-      qc.invalidateQueries({ queryKey: ["orders", id] });
+      return qc.invalidateQueries({ queryKey: ["orders", id] }); // W-3624: done once the open order is read again
     },
     // W-2934: the status DID save when only the invoice is missing: show it.
     onError: (err) => {
@@ -706,18 +706,20 @@ export function patchOrderItems<T = Order>(
 }
 
 /** W-3683: what the save of this edit would store. Nothing is kept, so the save itself still asks about a sent invoice. */
-export const askOrderEditTotal = (edit: OrderItemsSave) =>
+export const askOrderEditTotal = (edit: OrderItemsSave & { previewReturn?: true }) =>
   patchOrderItems<OrderEditTotal>(
     { ...edit, ackSentRevert: true, expectedRevisionNumber: undefined },
     true,
   );
 
-export function useUpdateOrderItems(options?: LocalErrorToastOption) {
+export function useUpdateOrderItems(
+  options?: LocalErrorToastOption & { lineDeliveredToast?: boolean },
+) {
   const qc = useQueryClient();
   return useMutation<Order, Error, OrderItemsSave>({
     meta: {
-      // B1234: a delivered line's 409 LINE_ALREADY_DELIVERED is toasted here (mutation-error-toast).
-      lineDeliveredToast: true,
+      // B1234: a delivered line's 409 LINE_ALREADY_DELIVERED is toasted here (mutation-error-toast), unless the page says it.
+      lineDeliveredToast: options?.lineDeliveredToast ?? true,
       ...(options?.localErrorToast ? { localErrorToast: options.localErrorToast } : {}),
     },
     mutationFn: (save) => patchOrderItems(save),

@@ -3,7 +3,12 @@
  * qty (it silently reverted them). The edit is judged against the lines captured at edit-open; Reload rebases.
  * Uses the page's own buildItemUpdates / buildEditItemFromLine, so the pin is on the real diff, not a copy.
  */
-import { buildEditItemFromLine, buildItemUpdates, type EditItemState } from "./order-line-edit";
+import {
+  buildEditItemFromLine,
+  buildItemUpdates,
+  editLineSubtotal,
+  type EditItemState,
+} from "./order-line-edit";
 import { rebaseEditItems, rebaseOnReload, rebasePendingDeletes } from "./order-edit-rebase";
 import type { OrderItem } from "@/lib/api/orders";
 
@@ -273,6 +278,214 @@ describe("order edit rebase (row 372 MF3)", () => {
       expect(buildItemUpdates(r.items, delivered)).toEqual([]);
     });
 
+    it("W-3624: a typed box split stays, with the delivered note of the fresh line", () => {
+      const edits = seedAll(base);
+      edits[0] = { ...edits[0], qty: 30, unitsPerBox: 12, boxSplit: true };
+      const r = rebaseEditItems(edits, base, delivered, deps);
+      expect(r.conflicts).toBe(0);
+      expect(r.items[0]).toMatchObject({ qty: 30, boxSplit: true });
+      expect(r.items[0]).toMatchObject({ correctable: true, deliveredNote: 5 });
+    });
+
+    it.each([
+      ["a substitute", { substituteProductId: "p-sub" }],
+      ["another unit", { unitLabel: "Case" }],
+    ])(
+      "W-3624: %s picked before is undone and named, a delivered line can't take it",
+      (_n, pick) => {
+        const edits = seedAll(base);
+        edits[0] = { ...edits[0], ...pick };
+        const r = rebaseEditItems(edits, base, delivered, deps);
+        expect(r.back).toEqual(["Item a"]);
+        expect(buildItemUpdates(r.items, delivered)).toEqual([]);
+      },
+    );
+
+    const mode = (l: OrderItem, reason: string) =>
+      ({ ...l, deliveredQty: 3, lineEditMode: "LOCKED", lockedReason: reason }) as OrderItem;
+
+    it.each([
+      ["a substitute", { substituteProductId: "p-sub" }],
+      ["another unit", { unitLabel: "Case" }],
+      ["a box split", { qty: 30, unitsPerBox: 12, boxSplit: true }],
+    ])(
+      "W-3624: %s on a line that is locked now is undone and named, the rest stays",
+      (_n, pick) => {
+        const edits = seedAll(base);
+        edits[0] = { ...edits[0], ...pick };
+        edits[1] = { ...edits[1], unitPrice: 12 };
+        const locked = delivered.map((l) => mode(l, "REOPEN_FIRST"));
+        const r = rebaseEditItems(edits, base, locked, deps);
+        expect(r.back).toEqual(["Item a"]);
+        expect(buildItemUpdates(r.items, locked)).toEqual([
+          expect.objectContaining({ id: "b", unitPrice: 12 }),
+        ]);
+      },
+    );
+
+    it.each([
+      ["a substitute", { substituteProductId: "p-sub" }],
+      ["another unit", { unitLabel: "Case" }],
+      ["a box split", { qty: 30, unitsPerBox: 12, boxSplit: true }],
+    ])(
+      "W-3624: %s on a line locked at open, locked for another reason now, is undone",
+      (_n, pick) => {
+        const opened = [mode(base[0], "STATUS"), base[1]]; // part delivered, out again
+        const edits = seedAll(opened);
+        edits[0] = { ...edits[0], ...pick };
+        edits[1] = { ...edits[1], unitPrice: 12 };
+        const fresh = [mode(base[0], "ROUTE"), base[1]]; // the driver part-delivers again
+        const r = rebaseEditItems(edits, opened, fresh, deps);
+        expect(r.back).toEqual(["Item a"]);
+        expect(buildItemUpdates(r.items, fresh)).toEqual([
+          expect.objectContaining({ id: "b", unitPrice: 12 }),
+        ]);
+        expect(rebaseEditItems(edits, opened, opened, deps).back).toEqual([]); // nothing moved: the swap stays
+      },
+    );
+
+    it("W-3624: a removal or 'Not available' on a line a driver delivered since is undone and named", () => {
+      const fresh = [mode(base[0], "ROUTE"), base[1]];
+      const struck = [{ ...seedAll(base)[0], cancelled: true }, seedAll(base)[1]];
+      expect(rebaseEditItems([struck[1]], base, fresh, deps).back).toEqual(["Item a"]);
+      expect(rebasePendingDeletes(["a", "b"], fresh, base)).toEqual(["b"]);
+      expect(rebaseEditItems(struck, base, fresh, deps).back).toEqual(["Item a"]);
+      // delivered in the office: the removal waits for the reopen, which asks
+      expect(rebasePendingDeletes(["a"], [mode(base[0], "REOPEN_FIRST")], base)).toEqual(["a"]);
+    });
+
+    const part = "PARTIALLY_DELIVERED";
+    const named = "Put back as it was, already delivered: Item a";
+    type Order = { status: string; lines: OrderItem[] };
+    /** Reload through its one door, which also carries the order's status. */
+    const reload = (edits: EditItemState[], from: Order, to: Order, removed: string[] = []) => {
+      let [items, pending] = [edits, removed];
+      const said = rebaseOnReload(
+        {
+          editItems: edits,
+          editShippingFee: 0,
+          editCredits: [],
+          creditsTouched: false,
+          deps,
+          setEditItems: (f) => void (items = f(items)),
+          setPendingDeletes: (f) => void (pending = f(pending)),
+          setEditShippingFee: () => undefined,
+          setEditCredits: () => undefined,
+          setCreditsTouched: () => undefined,
+        },
+        to,
+        from,
+      );
+      return { said, items, pending };
+    };
+
+    it.each([
+      ["staff count, the order was out", "ROLE", "OUT_FOR_DELIVERY", { qty: 9 }],
+      [
+        "staff swap, the order was confirmed",
+        "ROLE",
+        "CONFIRMED",
+        { substituteProductId: "p-sub" },
+      ],
+      ["admin count on a line sold by unit", "UNIT", "OUT_FOR_DELIVERY", { qty: 9 }],
+      ["staff 'Not available'", "ROLE", "OUT_FOR_DELIVERY", { cancelled: true }],
+    ])(
+      "W-3624: same lock reason, part delivered since: %s goes back, named",
+      (_n, reason, was, pick) => {
+        const lines = [mode(base[0], reason), base[1]];
+        const edits = seedAll(lines);
+        const typed = [
+          { ...edits[0], ...pick },
+          { ...edits[1], unitPrice: 12 },
+        ];
+        const r = reload(typed, { status: was, lines }, { status: part, lines });
+        expect(r.said).toBe(named);
+        expect(buildItemUpdates(r.items, lines)).toEqual([
+          expect.objectContaining({ id: "b", unitPrice: 12 }),
+        ]);
+      },
+    );
+
+    it("W-3624: same lock reason, part delivered since: a removal goes back, named", () => {
+      const lines = [mode(base[0], "ROLE"), base[1]];
+      const out = { status: "OUT_FOR_DELIVERY", lines };
+      const r = reload([seedAll(lines)[1]], out, { status: part, lines }, ["a"]);
+      expect([r.said, r.pending]).toEqual([named, []]);
+      expect(r.items.map((i) => i.id)).toEqual(["b", "a"]);
+    });
+
+    it("W-3624: part delivered at open and now, same lock reason: typing stays", () => {
+      const lines = [mode(base[0], "ROLE"), base[1]];
+      const edits = seedAll(lines);
+      edits[0] = { ...edits[0], qty: 9 };
+      const r = reload(edits, { status: part, lines }, { status: part, lines });
+      expect([r.said, r.items[0].qty]).toEqual([null, 9]);
+    });
+
+    it.each(["ROUTE", "ON_RUN", "RETURN", "ROLE", "UNIT"])(
+      "W-3624: part delivered, a typed count on a line locked since (%s) goes back, named; the rest saves",
+      (reason) => {
+        const edits = seedAll(base);
+        edits[0] = { ...edits[0], qty: 9 };
+        edits[1] = { ...edits[1], unitPrice: 12 };
+        const fresh = [mode(base[0], reason), base[1]];
+        const r = reload(
+          edits,
+          { status: "CONFIRMED", lines: base },
+          { status: part, lines: fresh },
+        );
+        expect(r.said).toBe(named);
+        expect(buildItemUpdates(r.items, fresh)).toEqual([
+          expect.objectContaining({ id: "b", unitPrice: 12 }),
+        ]);
+      },
+    );
+
+    it.each([
+      ["staff, delivered by the office", "ROLE", "DELIVERED"],
+      ["a line sold by unit", "UNIT", "DELIVERED"],
+      ["staff, the order is out", "ROLE", "OUT_FOR_DELIVERY"],
+      ["an admin, the order is out", "STATUS", "OUT_FOR_DELIVERY"],
+      ["a count that waits for the reopen", "REOPEN_FIRST", "DELIVERED"],
+      ["reopened, a driver delivered it", "ROUTE", "CONFIRMED"],
+      ["reopened, partly invoiced", "SPLIT_BILL", "CONFIRMED"],
+    ])(
+      "W-3624: a typed count and price stay where the server takes them: %s",
+      (_n, reason, status) => {
+        const edits = seedAll(base);
+        edits[0] = { ...edits[0], qty: 9, unitPrice: 12 };
+        const lines = [mode(base[0], reason), base[1]];
+        const r = reload(edits, { status: "CONFIRMED", lines: base }, { status, lines });
+        expect(r.said).toBeNull();
+        expect(r.items[0]).toMatchObject({ qty: 9, unitPrice: 12 });
+      },
+    );
+
+    it("W-3624: a note alone stays on a line locked since, and an untouched line isn't named", () => {
+      const edits = seedAll(base);
+      const fresh = [mode(base[0], "ROUTE"), base[1]];
+      const noted = { ...edits[0], notes: "call first" };
+      const [from, to] = [
+        { status: "CONFIRMED", lines: base },
+        { status: part, lines: fresh },
+      ];
+      const r = reload([noted, edits[1]], from, to);
+      expect([r.said, r.items[0].notes]).toEqual([null, "call first"]);
+      expect(reload(edits, from, to).said).toBeNull();
+    });
+
+    it("W-3647: a line's own discount survives Reload, the reopen and being put back", () => {
+      const off = (ls: OrderItem[]) => ls.map((l) => ({ ...l, lineDiscount: "4.00" }));
+      const typed = { ...seedAll(off(base))[0], qty: 6 };
+      const struck = { ...seedAll(off(base))[1], cancelled: true };
+      const repriced = off([line("a", 5, { unitPrice: 12 }), line("b", 3)]);
+      const amounts = (fresh: OrderItem[], edits = [typed, struck]) =>
+        rebaseEditItems(edits, off(base), fresh, deps).items.map(editLineSubtotal);
+      expect(amounts(repriced)).toEqual([68, 26]); // Reload: 6 x 12 - 4
+      expect(amounts(off(delivered))).toEqual([56, 26]); // the reopen; b put back: 3 x 10 - 4
+      expect(amounts(off(delivered), [typed])).toEqual([56, 26]); // b removed, put back
+    });
+
     it("a removal queued on a line that was delivered already stands", () => {
       const r = rebaseEditItems(seedAll([delivered[1]]), delivered, delivered, deps);
       expect(rebasePendingDeletes(["a"], delivered, delivered)).toEqual(["a"]);
@@ -294,7 +507,7 @@ describe("rebaseOnReload: fee and credits follow the same rule as a line field (
       touched: state.touched,
       pending: state.pending ?? [],
     };
-    const n = rebaseOnReload(
+    const said = rebaseOnReload(
       {
         editItems: [] as EditItemState[],
         editShippingFee: state.fee,
@@ -318,7 +531,7 @@ describe("rebaseOnReload: fee and credits follow the same rule as a line field (
       { lines: [], fee: fresh.fee, credits: fresh.credits },
       { lines: [], fee: base.fee, credits: base.credits },
     );
-    return { n, ...out };
+    return { n: said ? 1 : 0, ...out };
   }
 
   it("the user did not touch the fee: another writer's fee is taken and nothing is counted", () => {

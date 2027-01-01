@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { InvoiceRevisionFigures } from "@routeflow/types";
+import type { InvoiceRevisionEntry, InvoiceRevisionFigures } from "@routeflow/types";
 import { useInvoiceRevisions } from "@/lib/api/invoice-issued-edit";
 import { EarlierInvoiceVersion, type InvoiceVersion } from "./EarlierInvoiceVersion";
 
@@ -31,6 +31,7 @@ export function InvoiceRevisionHistory({ invoiceId, count }: { invoiceId: string
     name: string,
     figures: InvoiceRevisionFigures | null | undefined,
     saved: string,
+    billedTo: InvoiceRevisionEntry["billedTo"],
   ) =>
     // rows of 2026-11-27 to 12-02 hold lines but no total
     typeof figures?.total === "number" ? (
@@ -38,7 +39,7 @@ export function InvoiceRevisionHistory({ invoiceId, count }: { invoiceId: string
         type="button"
         className="min-h-[44px] px-2 font-medium text-brand-600 hover:underline"
         aria-label={`Open ${name.toLowerCase()}`}
-        onClick={(e) => setVersion({ figures, saved, opener: e.currentTarget })}
+        onClick={(e) => setVersion({ figures, saved, billedTo, opener: e.currentTarget })}
       >
         Open
       </button>
@@ -59,6 +60,7 @@ export function InvoiceRevisionHistory({ invoiceId, count }: { invoiceId: string
                 "First version",
                 entries[0].before,
                 `First version, before the change of ${new Date(entries[0].at).toLocaleString()}`,
+                entries[0].billedTo,
               )}
             </li>
           )}
@@ -70,6 +72,7 @@ export function InvoiceRevisionHistory({ invoiceId, count }: { invoiceId: string
                   `Revision ${e.number}`,
                   e.after,
                   `${entries[i + 1] ? `Revision ${e.number}` : "Last saved version"}, as saved on ${new Date(e.at).toLocaleString()}`,
+                  e.billedTo,
                 )}
               </div>
               <div className="text-navy/70">

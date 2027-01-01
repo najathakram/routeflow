@@ -137,7 +137,7 @@ import { ComponentSubLines } from "@/components/ComponentSubLines";
 import { InvoiceDisplayRows, displayQtyText } from "@/components/InvoiceDisplayRows";
 import { CHECK_TRANSITIONS, PAYMENT_NO_LONGER_FITS_COPY, withRecordAnyway } from "@routeflow/types";
 import type { PaymentVoidClientReason, VoidInvoiceResult } from "@routeflow/types";
-import { unvoidedNote, type UnvoidInvoiceResult } from "@routeflow/types";
+import { API_ERROR_CODES, unvoidedNote, type UnvoidInvoiceResult } from "@routeflow/types";
 import { InvoiceTotalsSummary, StaffAccountRows } from "./InvoiceTotalsSummary";
 import { InvoiceLineAmount } from "./InvoiceLineAmount";
 import { InvoiceLinePrice } from "./InvoiceLinePrice";
@@ -191,7 +191,7 @@ import {
   writtenOffGrowAsk,
   writtenOffLockedCopy,
 } from "@/lib/written-off-locked";
-import { codedToastCopy, genericToastCopy } from "@/lib/generic-toast-copy";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { useDuplicatePaymentWarning } from "@/lib/duplicate-payment-ref";
 import { unvoidToastFields } from "@/lib/unvoid-refusal-copy";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
@@ -925,7 +925,10 @@ export default function InvoiceDetailPage() {
         onError: (e: any) =>
           toast({
             title: "Failed to send reminder",
-            description: e?.response?.data?.message || e.message,
+            description: genericToastCopy(
+              e,
+              "The reminder wasn't sent. Refresh to see where this invoice stands.",
+            ),
             variant: "error",
           }),
       },
@@ -986,7 +989,10 @@ export default function InvoiceDetailPage() {
         onError: (err: any) => {
           toast({
             title: "Failed to write off invoice",
-            description: err?.response?.data?.message ?? "Please try again.",
+            description: genericToastCopy(
+              err,
+              "This invoice can't be written off as it stands now. Refresh to see its status.",
+            ),
             variant: "error",
           });
         },
@@ -1041,9 +1047,10 @@ export default function InvoiceDetailPage() {
             description:
               paymentKeyRefusalCopy(err) ??
               dayClosedCopy(err) ??
-              codedToastCopy(err) ??
-              err?.response?.data?.message ??
-              "Please try again.",
+              genericToastCopy(
+                err,
+                "The payment wasn't recorded. Refresh to see what is still open on this invoice.",
+              ),
             variant: "error",
           });
         },
@@ -1176,8 +1183,7 @@ export default function InvoiceDetailPage() {
             description:
               dayClosedCopy(err) ??
               writtenOffLockedCopy(err) ??
-              err?.response?.data?.message ??
-              "Please try again.",
+              genericToastCopy(err, "The check wasn't updated. Refresh to see where it stands."),
             variant: "error",
           });
         },
@@ -1206,7 +1212,13 @@ export default function InvoiceDetailPage() {
         onError: (err: any) => {
           toast({
             title: "Failed to remove credit",
-            description: err?.response?.data?.message ?? "Please try again.",
+            description:
+              err?.response?.data?.code === API_ERROR_CODES.CREDIT_NOTE_SOURCE_GONE
+                ? `Credit memo ${cnInfo.creditNoteNumber} came from a deleted invoice. Void that credit memo first, then try again.`
+                : genericToastCopy(
+                    err,
+                    "The credit wasn't removed. Refresh to see what is applied now.",
+                  ),
             variant: "error",
           });
         },
@@ -1595,7 +1607,11 @@ export default function InvoiceDetailPage() {
                         label: "Edit invoice",
                         onSelect: () => undefined,
                         disabled: true,
-                        hint: invoiceEditHint(invoice.editBlocked.reason, status),
+                        hint: invoiceEditHint(
+                          invoice.editBlocked.reason,
+                          status,
+                          invoice.order?.status,
+                        ),
                       },
                     ]
                   : []),
@@ -2510,7 +2526,10 @@ export default function InvoiceDetailPage() {
                     settleRevert(false);
                     toast({
                       title: "Failed to revert the invoice to draft",
-                      description: e?.response?.data?.message ?? "Please try again.",
+                      description: genericToastCopy(
+                        e,
+                        "Only a sent invoice with no payments can go back to draft. Refresh to see where it stands.",
+                      ),
                       variant: "error",
                     });
                   },
@@ -2554,8 +2573,6 @@ export default function InvoiceDetailPage() {
                 }
                 setIsUnvoidOpen(false); // one message on screen: the refusal, not a dialog behind it
                 toast({
-                  title: "Failed to unvoid the invoice",
-                  description: e?.response?.data?.message ?? "Please try again.",
                   ...unvoidToastFields(e, invoice.orderId, (href) => router.push(href)),
                   variant: "error",
                 });

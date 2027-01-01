@@ -1,7 +1,7 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { MutationCache, QueryClient } from "@tanstack/react-query";
-import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import { handleMutationError } from "@/lib/mutation-error-toast";
 import { apiClient } from "@/lib/api-client";
 import { readCreditBack, rememberSavedCredit } from "@/lib/credit-back";
@@ -139,6 +139,19 @@ it("a lost save that landed shows only Saved", async () => {
   await user.click(screen.getByRole("button", { name: /save changes/i }));
   await waitFor(() => expect(toast.mock.calls.map((c) => c[0].title)).toContain("Saved"));
   expect(toast.mock.calls.map((c) => c[0].title)).toEqual(["Saved"]);
+});
+
+it("W-3150: a lost save of the discount and the shipping that landed shows only Saved", async () => {
+  (apiClient.patch as jest.Mock).mockRejectedValue(new Error("Network Error"));
+  mockRead = invoice({ updatedAt: "2026-12-02T00:00:00.000Z", discount: 4, shippingFee: 5 });
+  open("2");
+  fireEvent.change(screen.getByLabelText(/invoice discount/i), { target: { value: "4" } });
+  fireEvent.change(screen.getByLabelText(/shipping fee/i), { target: { value: "5" } });
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: /save changes/i }));
+  await user.click(screen.getByRole("button", { name: /save changes/i }));
+  await waitFor(() => expect(toast.mock.calls.map((c) => c[0].title)).toContain("Saved"));
+  expect(toast.mock.calls).toHaveLength(1);
 });
 
 it("a lost save that landed forgets an earlier give-back figure", async () => {

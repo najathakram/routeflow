@@ -1,0 +1,15 @@
+/** W-3715: a credit memo's 409 names the memo the first try saved, so the form can link to it. */
+import { creditNoteReplay } from "./credit-note-replay";
+
+it("the same key with other figures: 409 with the saved memo's id", async () => {
+  const idempotency = {
+    hashFor: () => "h",
+    acquireLock: async () => undefined,
+    check: async () => ({ fingerprint: "other", creditNoteId: "cn-1" }),
+  } as any;
+  const replay = creditNoteReplay(idempotency, "t1", "k1", "creditNoteCreate", {}, "used");
+  await expect(replay.before({ tenantTransaction: (fn) => fn({}) })).rejects.toMatchObject({
+    status: 409,
+    response: { code: "IDEMPOTENCY_KEY_CONFLICT", savedCreditNoteId: "cn-1", message: "used" },
+  });
+});

@@ -1,4 +1,4 @@
-import { ConflictException } from "@nestjs/common";
+import { ConflictException, HttpException } from "@nestjs/common";
 import { InvoiceStatus, OrderStatus, UserRole, type OrderItem } from "@prisma/client";
 import { roundMoney, sumSignedMoney } from "@routeflow/pricing";
 import type { CorrectionBasis } from "@routeflow/types";
@@ -22,7 +22,11 @@ import {
   settleRestatedMoneyInTx,
   type RestatedMoneyDeps,
 } from "../invoices/restated-money";
-import { projectedHeldForCut, projectedPassHolds } from "./delivered-line-projection";
+import {
+  linesUnderCredit,
+  projectedHeldForCut,
+  projectedPassHolds,
+} from "./delivered-line-projection";
 import {
   deliveredLineModes,
   evidenceOfModes,
@@ -77,6 +81,7 @@ import {
   noteSale,
   type PreparedInlineReturn,
 } from "./order-inline-return";
+import { dropCreditWatch } from "./credit-watch-response";
 import { onlyPricesMoved, pricesMoved } from "./edit-return-price";
 import {
   POST_DELIVERY_EDIT_STATUSES,
@@ -117,7 +122,13 @@ import { asIfBilled, noteOwed } from "./invoice-owed";
 import { shouldSkipInPlaceResync, type HeldCounts } from "./merge-idempotency";
 import { heldWithCounts } from "./old-delivered-count";
 import { correctedDeliveredFor, heldDeliveredFor } from "./corrected-delivered";
-import { endCorrection, voidDraftInTx, type CorrectionInput } from "./correction-void-draft";
+import {
+  endCorrection,
+  voidDraftInTx,
+  type CorrectionEditOpts,
+  type CorrectionInput,
+} from "./correction-void-draft";
+import { keepLineDiscount } from "./line-discounts";
 import { OFFICE_MARKED_NOTE } from "./office-evidence-completion";
 import { handSplitDrafts } from "../invoices/split-draft-reconcile";
 import { unbilledDiscount } from "../invoices/order-discount-share";
@@ -180,6 +191,8 @@ export interface DeliveredLineEditInput {
   correction?: CorrectionInput;
   /** W-2846: a new cart folded into this open order (staff's or the customer's), not a person's edit of its lines. */
   mergesCart?: boolean;
+  /** W-3803: a return is typed beside this edit, which only asks for its total. */
+  beside?: boolean;
 }
 
 export interface DeliveredLineEdit {
@@ -272,6 +285,10 @@ export interface DeliveredLineEdit {
    * branch issues per-line queries inside the transaction (same shape as create()'s in-tx per-line work).
    */
   txOptions(): { timeout: number };
+  /** W-3803: asked with an attempt's refusal: true = run it again, now without a price that only the rule beside a return let in. */
+  again: (refusal: unknown) => boolean;
+  /** W-3803: this attempt holds a price only the rule beside a return let in, so a preview asks all the save asks. */
+  letsIn(): boolean;
   /** Send the invoice-updated emits `restateInvoices` queued; call once, after the edit transaction has committed. */
   flushAfterCommit(): void;
 }
@@ -305,6 +322,13 @@ export function inCorrectionLockClass(
     p.preHolds;
   return master || [...(preModes?.values() ?? [])].some((d) => d.mode === "CORRECT");
 }
+
+/** What the fourth argument of `updateOrderItems` says to this module (no transaction is ever passed). */
+export const ofOpts = (opts?: CorrectionEditOpts) => ({
+  sale: opts?.sale,
+  correction: opts?.correction,
+  beside: opts?.askOnly?.besideReturn,
+});
 
 export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit {
   const tenantId = i.prisma.getTenantId();
@@ -369,7 +393,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       // price sent alone (`reduce` keeps it), and another unit too, which a correction never changes.
       const marked = (l: (typeof held)[number]) =>
         i.isDiffPayload &&
-        i.dto.inlineReturn == null &&
+        !beside &&
         (i.dto.items ?? []).some(
           (e) =>
             (e.id ?? e.orderItemId) === l.id &&
@@ -387,7 +411,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       if (!l || modes.get(l.id)?.mode !== "CORRECT") continue;
       const marked = e.correctDelivered || e.billOnly || (e.deliveredTo ?? e.customerHas) != null;
       if (
-        i.dto.inlineReturn != null ||
+        beside ||
         (renamesUnit(e, l) && !i.sale) ||
         (!marked && entryTouchesLine({ ...e, unitPrice: undefined }, l))
       )
@@ -419,6 +443,11 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   let restatedRows: any[] = []; // W-1763: the rebuilt rows of the attempt that restated
   let excess = newExcessMoves({}); // W-1900: the judge collects, `restateInvoices` runs or refuses (one per attempt)
   let heldBefore: DeliveredModeInput["held"] = []; // W-3747: the lines under the Order lock, before the line writes
+  const beside = i.dto.inlineReturn != null || !!i.beside; // W-3803: a return in the same save
+  let underCredit = new Set<string | null>(); // W-3803: read under the Order lock, for a save with a return
+  let sentAgain = false; // W-3803: the same return once more: it is saved already, with the prices that could go along
+  let letIn: Array<{ id: string; moves: number }> = []; // W-3803: this attempt's prices that only a return beside them let in
+  const leftOut = new Set<string>(); // W-3803: the lines whose price a refused attempt leaves out of the next one
   let partsBefore: PartLines | null = null; // W-2646: read under the Order lock, before the line writes
   let restatedByEdit: string | undefined; // B1659 C1b: the combined write restated the DRAFT in the edit tx (set by the judge, per attempt)
   let fullyBilledBefore = false; // W-2667: set by the judge, per attempt
@@ -437,7 +466,8 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   let saleBefore: Map<string, number> | undefined; // IF-1S PR 3: the sale's SALE rows before this attempt's settle
   const after = new AfterCommit();
   const staff = i.user?.role === UserRole.OPERATOR || i.user?.role === UserRole.TENANT_ADMIN;
-  const named = i.dto.items ?? []; // W-1726 PR1b: the one line a runner's cut names (null when the edit names more)
+  const sent = i.dto.items;
+  let named = sent ?? []; // W-1726 PR1b: the one line a runner's cut names (null when the edit names more)
   const cutLine = named.length === 1 ? (named[0].id ?? named[0].orderItemId ?? null) : null;
   const assertWith = (held: DeliveredModeInput["held"], status: string, modes: DeliveredModes) =>
     assertDeliveredLinesUntouched(
@@ -482,6 +512,27 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     txOptions: () => ({
       timeout: inLockClass ? EDIT_TX_BUDGET_MS.correction : EDIT_TX_BUDGET_MS.other,
     }),
+    /**
+     * W-3803: a refused attempt that held a price only the new rule let in runs again without it, as before that rule:
+     * the return is saved and the price stays. First without the one price that is in the way (the line the refusal
+     * names, else the one that moves the order most the refused way), then without any of them.
+     */
+    again: (e) => {
+      const status = e instanceof HttpException ? e.getStatus() : 500;
+      // no right to type a price: the page sends the save again itself
+      if (letIn.length === 0 || status >= 500 || status === 403) return false;
+      const said = (e as HttpException).getResponse() as Record<string, unknown>;
+      if (said.retryable) return false; // someone else is writing: nothing wrong with the price
+      const way = String(said.code).startsWith("CREDIT_LIMIT_") ? 1 : -1;
+      const most = letIn
+        .filter((l) => l.moves * way > 0)
+        .sort((a, b) => (b.moves - a.moves) * way)[0];
+      const one = letIn.find((l) => l.id === said.orderItemId) ?? most;
+      for (const l of leftOut.size === 0 && one ? [one] : letIn) leftOut.add(l.id);
+      dropCreditWatch();
+      return true;
+    },
+    letsIn: () => letIn.length > 0,
     async restateInvoices(tx, corrected, resyncFollows, ret, credit) {
       /** Beside a return, a new price: the sale as it was typed is noted before its invoice is rewritten. */
       const noteSaleBefore = async (): Promise<boolean> => {
@@ -691,6 +742,10 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       after.flush();
     },
     async lockFirst(tx, inlineRet, customerId, creditLock) {
+      // W-3803: every attempt, one after a lock conflict too, starts from what was sent: `reduce` and a split line rewrite it
+      named = (sent ?? []).map((e) => ({ ...e }));
+      i.dto.items = sent && named;
+      letIn = []; // the attempt can be refused before `reduce`: then it let nothing in
       if (inLockClass) {
         await lockReturnCustomersOf(tx, [i.order.id]);
         returnsLockTaken = true;
@@ -750,6 +805,11 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       assertWith(seen, lockedStatus, modes);
       hasCorrectEntry = correctEntryOf(i.dto.items, seen, modes);
       if (hasCorrectEntry) await assertCorrectionMonthOpen(tx, i);
+      const follows = ledByFacts(modes) || !shouldSkipInPlaceResync(held); // else no invoice takes the price
+      underCredit = beside && follows ? await linesUnderCredit(tx, i.order.id) : new Set();
+      const { returnKey } = (i.dto.inlineReturn ?? {}) as { returnKey?: string };
+      const same = { returnKey, orderId: i.order.id };
+      sentAgain = !!returnKey && !!(await tx.return.findFirst({ where: same }));
       return modes;
     },
     totalBefore: async (tx, orderTotal, newTotal) =>
@@ -759,18 +819,36 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       // W-3175: for a line it loaded as correctable the page sends a new price or unit with no quantity. The line's own
       // quantity goes along, whatever the line is by now (a return, another box size), or the change would be dropped
       const inPlace = !!factsOfModes(modes)?.inPlaceLineIds;
-      // W-3803: so does a new price beside a return, on any delivered line
+      // W-3803: so does a new price beside a return, on any delivered line, unless a refused attempt left it out. Not a
+      // lower one on a line an earlier credit covers: where no refusal says so (6 of 10 billed, 3 of them returned) the
+      // order would take the price and the invoice wouldn't
+      const lowersCredited = (e: DeliveredLockEntry, l: (typeof held)[number]) =>
+        Number(e.unitPrice ?? l.unitPrice) < Number(l.unitPrice) &&
+        (underCredit.has(l.id) || (!!l.productId && underCredit.has(l.productId)));
       const priced = (e: DeliveredLockEntry, l: (typeof held)[number]) =>
-        isDeliveredLine(l) && !renamesUnit(e, l) && entryTouchesLine(e, l);
-      const kept =
-        !inPlace && i.dto.inlineReturn == null
-          ? items
-          : items?.map((e) => {
-              const line = held.find((l) => l.id === (e.id ?? e.orderItemId));
-              return line && line.status !== "CANCELLED" && (inPlace || priced(e, line))
-                ? withHeldQtyWhenPriceOnly(e, line)
-                : e;
-            });
+        isDeliveredLine(l) &&
+        !renamesUnit(e, l) &&
+        entryTouchesLine(e, l) &&
+        !sentAgain &&
+        !leftOut.has(l.id) &&
+        !lowersCredited(e, l);
+      const withQty = <T extends DeliveredLockEntry>(e: T): T => {
+        const line = held.find((l) => l.id === (e.id ?? e.orderItemId)) as CorrectionHeldLine;
+        if (!line || line.status === "CANCELLED" || !(inPlace || priced(e, line))) return e;
+        const taken = withHeldQtyWhenPriceOnly(e, line);
+        // a CORRECT line's price was taken, or refused, before this rule too
+        if (taken !== e && !inPlace && modes.get(line.id)?.mode !== "CORRECT") {
+          const at = (price: unknown) =>
+            keepLineDiscount(line as any, {
+              ...line,
+              unitPrice: Number(price),
+              qty: Number(line.qty),
+            }).subtotal;
+          letIn.push({ id: line.id, moves: at(e.unitPrice) - at(line.unitPrice) });
+        }
+        return taken;
+      };
+      const kept = !inPlace && !beside ? items : items?.map(withQty);
       return reduceDeliveredLineEntries(
         { status: lockedStatus },
         held,
@@ -790,7 +868,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       return {
         excessToCredit: excess,
         unbilled,
-        preview: ask || i.dto.previewReturn,
+        preview: (ask || i.dto.previewReturn) && letIn.length === 0,
         routedByHeldLines: routedByHeldLines(status, carrier, held),
         hasCorrectEntry,
         // B1593 (R4): a sale correction restates its invoice in this tx, delivered or not; W-2592: a mirror is judged as the

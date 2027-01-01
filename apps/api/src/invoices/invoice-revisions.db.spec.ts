@@ -20,6 +20,8 @@ jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 import { Test } from "@nestjs/testing";
 import { randomUUID } from "crypto";
 import { InvoicesService } from "./invoices.service";
+import { auditRestatement } from "./invoice-audit";
+import { saveInvoiceAddresses } from "./invoice-addresses";
 import { InvoicePdfService } from "./invoice-pdf.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
@@ -107,7 +109,15 @@ describeDb("IF-2b: the invoice revision record (real Postgres)", () => {
       const where = { where: { tenantId } };
       for (const m of ["regulatedSalesLedger", "invoicePayment", "invoiceItem", "invoice"])
         await (prisma as any)[m].deleteMany(where).catch(swallow);
-      for (const m of ["orderItem", "order", "product", "customer", "auditLog", "user"])
+      for (const m of [
+        "orderItem",
+        "order",
+        "product",
+        "customerAddress",
+        "customer",
+        "auditLog",
+        "user",
+      ])
         await (prisma as any)[m].deleteMany(where).catch(swallow);
       await prisma.tenant.delete({ where: { id: tenantId } }).catch(swallow);
     }
@@ -374,4 +384,98 @@ describeDb("IF-2b: the invoice revision record (real Postgres)", () => {
       status: 404,
     });
   }, 120_000);
+
+  describe("W-3914: a version keeps the customer's name and the addresses of its day", () => {
+    const OFFICE = {
+      line1: "5 Office Ave",
+      line2: null,
+      city: "Austin",
+      state: "TX",
+      zip: "78702",
+    };
+    const DOCK = { line1: "9 Dock Rd", line2: "Gate 2", city: "Waco", state: "TX", zip: "76701" };
+    const HOME = { line1: "1 Main St", line2: null, city: "Austin", state: "TX", zip: "78701" };
+    const LATER = { line1: "77 New Rd", line2: null, city: "Dallas", state: "TX", zip: "75201" };
+    const customerOf = async (s: S) =>
+      (await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoiceId } })).customerId;
+    const setDefault = async (s: S, address: typeof HOME) => {
+      const customerId = await customerOf(s);
+      await prisma.customerAddress.deleteMany({ where: { customerId } });
+      await prisma.customerAddress.create({
+        data: { ...address, tenantId: s.tenantId, customerId, isDefault: true },
+      });
+    };
+    const rename = async (s: S, businessName: string) =>
+      prisma.customer.update({ where: { id: await customerOf(s) }, data: { businessName } });
+    const billedTo = async (s: S) =>
+      (await as(s, () => invoices.revisions(s.invoiceId))).map((e) => e.billedTo);
+
+    it("issued edit, its own two addresses, both changed later: each version shows its own day's", async () => {
+      const s = await seed("addr-own", false);
+      await prisma.invoice.update({
+        where: { id: s.invoiceId },
+        data: { billTo: OFFICE, shipTo: DOCK },
+      });
+      await save(s, 12);
+      await as(s, () =>
+        saveInvoiceAddresses(
+          prisma,
+          s.invoiceId,
+          { billTo: LATER, shipTo: null } as never,
+          s.actor(),
+        ),
+      );
+      const first = { name: "Acme Deli", billTo: OFFICE, shipTo: DOCK };
+      expect(await billedTo(s)).toEqual([first]); // an address save alone writes no version
+      await save(s, 13);
+      expect(await billedTo(s)).toEqual([
+        first,
+        { name: "Acme Deli", billTo: expect.objectContaining(LATER), shipTo: null },
+      ]);
+    }, 120_000);
+
+    it("order edit, the customer's default address, then a new address and name: the version keeps the old ones", async () => {
+      const s = await seed("addr-default", true);
+      await setDefault(s, HOME);
+      await prisma.orderItem.update({
+        where: { id: s.orderItemId! },
+        data: { qty: 12, subtotal: 120, invoicedQty: 12 },
+      });
+      await prisma.order.update({ where: { id: s.orderId! }, data: { subtotal: 120, total: 120 } });
+      await as(s, () =>
+        invoices.resyncOrderInvoicesForEdit(s.orderId!, 0, undefined, undefined, s.adminId),
+      );
+      await setDefault(s, LATER);
+      await rename(s, "Acme Market");
+      expect(await billedTo(s)).toEqual([{ name: "Acme Deli", billTo: HOME, shipTo: null }]);
+    }, 120_000);
+
+    it("terms edit, a customer without any address: the save works and the version says none", async () => {
+      const s = await seed("addr-none", false);
+      await save(s, 10, { paymentTermsLabel: "Net 15" });
+      expect(await billedTo(s)).toEqual([{ name: "Acme Deli", billTo: null, shipTo: null }]);
+    }, 120_000);
+
+    it("another business's invoice: nothing of its customer is read", async () => {
+      const a = await seed("addr-a", false);
+      await setDefault(a, HOME);
+      const b = await seed("addr-b", false);
+      const view = { id: a.invoiceId, status: "SENT", lines: [], total: 1 } as any;
+      await as(b, () =>
+        prisma.tenantTransaction((tx) =>
+          auditRestatement(tx, {
+            orderId: null,
+            actor: null,
+            before: view,
+            after: view,
+            linesChanged: 0,
+            paid: 0,
+          }),
+        ),
+      );
+      const [row] = await revisedRows(a);
+      expect(row.tenantId).toBe(b.tenantId);
+      expect((row.meta as any).billedTo).toEqual({ name: null, billTo: null, shipTo: null });
+    }, 120_000);
+  });
 });

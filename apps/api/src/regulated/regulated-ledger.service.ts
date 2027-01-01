@@ -1604,11 +1604,17 @@ export class RegulatedLedgerService {
     invoiceId: string;
     lines: PriceCorrectionLine[];
     db: any;
+    /** W-3907: hand-made credit memos keep their own amount (the undo of a return). */
+    besideMemos?: boolean;
   }): Promise<number> {
-    const { invoiceId, lines, db } = params;
+    const { invoiceId, lines, db, besideMemos } = params;
     if (lines.length === 0) return 0;
     const all: any[] = await db.regulatedSalesLedger.findMany({
-      where: { invoiceId, invoiceItemId: { in: lines.map((l) => l.invoiceItemId) } },
+      where: {
+        invoiceId,
+        invoiceItemId: { in: lines.map((l) => l.invoiceItemId) },
+        ...(besideMemos && { creditNoteId: null }),
+      },
     });
     const byItem = new Map<string, any[]>();
     for (const r of all) byItem.set(r.invoiceItemId, [...(byItem.get(r.invoiceItemId) ?? []), r]);
@@ -1624,7 +1630,59 @@ export class RegulatedLedgerService {
         .filter((r) => r.entryType === "SALE" && r.correctsEntryId == null && Number(r.qty) > 0)
         .sort((a, b) => +new Date(b.createdAt ?? 0) - +new Date(a.createdAt ?? 0))[0];
       if (!base) continue;
-      const heldQty = held.reduce((n, r) => n + Number(r.qty), 0);
+      // Part of a case is held to 3 decimals: the undo counts each return in whole pieces of a pack the line was sold in.
+      const packOf = (s: any) => {
+        const own = held.filter((r) => r.id === s.id || r.correctsEntryId === s.id);
+        return Math.round(own.reduce((n, r) => n + Number(r.unitBasisQty), 0) / Number(s.qty));
+      };
+      const sales = held.filter(
+        (s) => s.entryType === "SALE" && s.correctsEntryId == null && Number(s.qty) > 0,
+      );
+      const packs = [...sales.map(packOf), Math.round(line.unitsPerBox ?? 1)].filter((n) => n > 0);
+      const exact = (q: number) =>
+        packs.map((p) => Math.round(q * p) / p).find((k) => Math.abs(k - q) < 0.00051) ?? q;
+      // The row's own piece count comes first: the return that takes the last goods also holds the others' roundings.
+      const part = (r: { qty: unknown; unitBasisQty: unknown; returnId: string }, all?: number) => {
+        const q = Number(r.qty);
+        // A row without pieces goes by its quantity: an old one holds its part of a case there.
+        const pieces = Math.abs(Number(r.unitBasisQty)) >= 1 ? Number(r.unitBasisQty) : NaN;
+        const off = (k: number) => Math.abs(k - q);
+        const near = (k: number) => off(k) <= 0.0005 * held.length + 1e-9;
+        // First the pack of the sale that stood when this return's goods came back: 1/96 and 1/100 are both held as 0.010.
+        const own = held.filter((x) => x.returnId === r.returnId);
+        const came = Math.min(...own.map((x) => +new Date(x.createdAt)));
+        const sold = sales
+          .filter((x) => +new Date(x.createdAt) <= came)
+          .sort((x, y) => +new Date(y.createdAt) - +new Date(x.createdAt))[0];
+        const pack = sold ? packOf(sold) : 0;
+        if (pack > 1 && near(pieces / pack)) return pieces / pack;
+        const [k = Infinity] = packs
+          .filter((p) => p > 1)
+          .map((p) => pieces / p)
+          .sort((x, y) => off(x) - off(y));
+        return near(k) ? k : (all ?? exact(q));
+      };
+      // The undo goes oldest first: the return that empties the line took all that was left, and its undo gives back the same.
+      const walk = besideMemos
+        ? [...held].sort(
+            (x, y) => +new Date(x.createdAt) - +new Date(y.createdAt) || (x.id < y.id ? -1 : 1),
+          )
+        : held;
+      const took = new Map<string, { q: number; k: number }>();
+      let stored = 0;
+      let heldQty = 0;
+      for (const r of walk) {
+        const q = Number(r.qty);
+        stored += q;
+        let k = q;
+        if (besideMemos && r.returnId) {
+          const undone = took.get(r.correctsEntryId);
+          if (undone && undone.q === -q) k = -undone.k;
+          else k = part(r, q < 0 && Math.abs(stored) < 0.0005 ? -heldQty : undefined);
+          took.set(r.id, { q, k });
+        }
+        heldQty += k;
+      }
       if (!(heldQty > 0.0005)) continue; // nothing left in the ledger for this line
       const heldNet = held.reduce((n, r) => n + Number(r.netSales), 0);
       const heldTax = held.reduce((n, r) => n + Number(r.categoryTax), 0);

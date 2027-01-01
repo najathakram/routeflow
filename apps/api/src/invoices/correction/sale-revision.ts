@@ -16,6 +16,7 @@ import {
 } from "../invoice-edit-policy";
 import { auditTermsChanged } from "../invoice-terms-edit";
 import { assertInvoiceCurrent, invoiceEditRefusal } from "../locked-invoice-edit";
+import type { TypedFigures } from "./typed-figures";
 
 /**
  * IF-1S PR 3: what a sale correction sent through PATCH /invoices/:id carries into the order edit. Never a transaction:
@@ -32,6 +33,8 @@ export interface SaleRevisionInput {
   siblings?: ReadonlyArray<{ invoiceId: string; expectedUpdatedAt: string }>;
   /** W-2580: the invoice's own details saved with the lines (sale-header-edit.ts); null or absent: none changed. */
   header?: SaleHeader | null;
+  /** W-3150: the discount and shipping typed on that invoice (typed-figures.ts); absent: neither changed. */
+  typed?: TypedFigures;
   /**
    * IF-1S.4 PR 4a: the "What changes" preview. The engine runs the whole edit and the restatement, then throws
    * `SaleEditDryRun` (the transaction rolls back); only `previewSaleEdit` sets it.
@@ -106,6 +109,7 @@ export class SaleEditDryRun extends Error {
  * transaction, under the billing lock (Order, then the order's invoices id-sorted, FOR UPDATE).
  */
 export interface SaleRevision {
+  typed?: TypedFigures;
   /** Before the invoice is written: the editor's token must still be the invoice's, else 409 INVOICE_STALE. */
   assertCurrent(db: any): Promise<void>;
   /**
@@ -185,6 +189,7 @@ export function saleRevisionOf(
   tenantId?: string | null,
 ): SaleRevision {
   return {
+    typed: input.typed,
     async assertCurrent(db) {
       const tokens = [
         { invoiceId: input.invoiceId, expectedUpdatedAt: input.expectedUpdatedAt },

@@ -350,6 +350,14 @@ describe("runEditTx (SA-340, SA-767 r-note 3)", () => {
     expect(run).toHaveBeenCalledTimes(3);
   });
 
+  it("W-3803: an edit that asks for another attempt each time stops after the third, with its refusal", async () => {
+    const refusal = Object.assign(new Error("refused"), { status: 409 });
+    const run = jest.fn().mockRejectedValue(refusal);
+    const again = jest.fn(() => run.mock.calls.length < 10); // a limit of the test's own
+    await expect(runEditTx(prismaOf(run), body, { timeout: 15_000, again })).rejects.toBe(refusal);
+    expect(run).toHaveBeenCalledTimes(3);
+  });
+
   it("#2590: a returnKey P2002 on the edit is a 409 INLINE_RETURN_KEY_TAKEN, never retried, not a raw 500", async () => {
     const p2002 = Object.assign(new Error("unique"), {
       code: "P2002",

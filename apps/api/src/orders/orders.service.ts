@@ -127,7 +127,7 @@ import {
   entryTouchesLine,
   ORDER_HAS_NO_LIVE_DELIVERED_LINE,
 } from "./delivered-line-lock";
-import { confirmedEditReverts, deliveredLineEdit } from "./delivered-line-correction";
+import { confirmedEditReverts, deliveredLineEdit, ofOpts } from "./delivered-line-correction";
 import { lockEditedOrder, editGuards, assertStatusUnchanged } from "./replace-after-delivery";
 import { assertPartKeepsALine, readPartLines } from "../invoices/assert-part-keeps-a-line";
 import { unbilledDiscount } from "../invoices/order-discount-share";
@@ -306,6 +306,7 @@ import {
 } from "./order-status-invoicing";
 import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import * as ld from "./line-discounts";
+import { editedFigures, plansTyped } from "../invoices/correction/typed-figures";
 import {
   assertNoSourceGoneRestore,
   assertNoUnspentSourcedCredits,
@@ -2086,8 +2087,7 @@ export class OrdersService implements OnApplicationBootstrap {
       user,
       isDiffPayload,
       prisma: this.prisma,
-      sale: opts?.sale, // IF-1S PR 3: the invoice translator's token and reason (no transaction is ever passed)
-      correction: opts?.correction, // W-1726 PR1b
+      ...ofOpts(opts), // the invoice translator's `sale`, the runner's `correction`, an ask's typed return
       mergesCart: opts?.isCreateMerge || (user?.role === UserRole.CUSTOMER && !opts?.buyerLineIds),
     });
     await dl.assertPre(); // B1234: before any side effect (SA-1506: the decider's CORRECT / LOCKED)
@@ -2220,7 +2220,7 @@ export class OrdersService implements OnApplicationBootstrap {
         await dl.lockFirst(tx, inlineRet, order.customerId, async () =>
           opts?.askOnly ? false : lockCreditInTx(tx, "order.edit", creditMode, order),
         ); // advisory FIRST (SA-1506 M5: + the returns lock for the lock class; W-1963 C3: then customer-credit)
-        const priorOrderTotal = await lockEditedOrder(tx, orderId, this.prisma.getTenantId()); // Order row (+ invoices: walk-in); SA-944 recheck; SA-956 total
+        const stored = await lockEditedOrder(tx, orderId, this.prisma.getTenantId()); // Order row (+ invoices: walk-in); SA-944 recheck; SA-956 total
         await assertStatusUnchanged(tx, orderId, order.status); // W-2627: promoted or cancelled meanwhile
         await assertCreditKeyCurrent(tx, orderId, order.customerId); // C3: a customer move since the read is a retryable conflict
         await assertRevisionCurrent(tx, orderId, dto.expectedRevisionNumber); // row 372: stale -> 409, nothing written
@@ -3278,23 +3278,19 @@ export class OrdersService implements OnApplicationBootstrap {
           await settleSplitFreeUnits(tx, orderId, [...heldById.values()], settlePromos);
         await this.syncCompositions(tx, orderId);
         // Recalculate order totals from all non-cancelled items
-        const activeItems = await ld.refit(tx, orderId, order, heldItems);
+        const figures = editedFigures(dto, user, opts?.sale, stored);
+        const priced = { ...order, ...stored, ...figures }; // W-3150: with the discount and shipping this edit leaves
+        const activeItems = await ld.refit(tx, orderId, priced, heldItems, stored);
         const subtotal = roundMoney(activeItems.reduce((s, li) => s + Number(li.subtotal), 0));
         // RF-4: re-derive + persist each regulated line's category tax from the
         // edited set and fold Σ into the total (kept out of the `tax` column, which
         // stays regular tax only). `total` is reused by the credit guard + revision.
         const isTaxExempt = await customerIsTaxExempt(tx, order.customerId);
         await this.recomputeLineCategoryTaxes(tx, activeItems, isTaxExempt);
-        // Staff may set/change the fee on edit; everyone else keeps the stored fee.
-        // Reading the STORED fee here is what stops an ordinary item edit from
-        // silently zeroing shipping (the fee-wipe regression).
-        const isStaffFeeEdit =
-          (user?.role === UserRole.OPERATOR || user?.role === UserRole.TENANT_ADMIN) &&
-          dto.shippingFee != null;
-        const shippingFee = isStaffFeeEdit
-          ? roundMoney(Math.max(0, dto.shippingFee!))
-          : roundMoney(Number((order as any).shippingFee ?? 0));
-        const totals = editedOrderTotals(activeItems, order, {
+        // Staff may change the fee (editedFigures); everyone else keeps the STORED one, so an ordinary item edit
+        // never zeroes shipping (the fee-wipe regression).
+        const shippingFee = roundMoney(Number(priced.shippingFee ?? 0));
+        const totals = editedOrderTotals(activeItems, priced, {
           taxRate,
           isTaxExempt,
           shipping: shippingFee,
@@ -3336,7 +3332,7 @@ export class OrdersService implements OnApplicationBootstrap {
         // create()'s decrement at order time.
         const corrected = await dl.applyCorrections(tx, modes, heldItems, lineIdentity, opts); // SA-1506: after the line writes, before the settle
         let creditGate: (() => Promise<unknown>) | null = null; // re-run after an inline return (SA-221)
-        if (order.status !== "DRAFT" && !opts?.askOnly) {
+        if (order.status !== "DRAFT" && (!opts?.askOnly || dl.letsIn())) {
           const settleHeld = heldFloored; // SA-763r: input only; the same read as the per-line floor (SA-1149 F1)
           await this.settleStockForEdit(tx, order, settleHeld, activeItems, user, undefined, {
             allowOversell,
@@ -3357,9 +3353,9 @@ export class OrdersService implements OnApplicationBootstrap {
                 // rounded, less the order's discount (W-762).
                 projectedTotal: total,
                 written: !!opts?.sale, // W-3802
-                storedTotal: () => dl.totalBefore(tx, priorOrderTotal, total),
+                storedTotal: () => dl.totalBefore(tx, stored.total, total),
                 refusalTotal: () =>
-                  unitEdit.totalWithoutKeptPieces(tx, activeItems, [...heldById.values()], order, {
+                  unitEdit.totalWithoutKeptPieces(tx, activeItems, [...heldById.values()], priced, {
                     taxRate,
                     isTaxExempt,
                     shipping: shippingFee,
@@ -3369,9 +3365,10 @@ export class OrdersService implements OnApplicationBootstrap {
                 invoicesSurviveEdit:
                   postDeliveryEdit && shouldSkipInPlaceResync(order.lineItems ?? []),
                 principal: user,
+                preview: !!(inlineRet?.preview || opts?.askOnly),
               },
             );
-          if (!inlineRet?.preview && !opts?.sale) await creditGate();
+          if ((!inlineRet?.preview || dl.letsIn()) && !opts?.sale) await creditGate();
         }
 
         await restrictionPlan?.stamp(tx, orderId); // row 510: stamps after every line write
@@ -3393,7 +3390,7 @@ export class OrdersService implements OnApplicationBootstrap {
             subtotal,
             tax,
             total,
-            ...(isStaffFeeEdit ? { shippingFee } : {}),
+            ...figures,
             hasRegulated: activeItems.some((li) => li.trackedCategoryId != null), // from the edited line set
             requestedDeliveryDate: opts?.requestedDeliveryDate, // W-3578: undefined leaves it
             ...(shouldRevert ? { status: "PENDING" } : {}),
@@ -3408,7 +3405,10 @@ export class OrdersService implements OnApplicationBootstrap {
         await assertNoSourceGoneRestore(tx, shrinking);
         // SA-763r P-3 (M4/M5): no edit creates an overpayment; judged at this tx's TAIL on the HELD lines, a refusal rolls all back
         skipInPlaceResync = await judgeEditTail(
-          { invoices: this.invoicesService, tenantId: this.prisma.getTenantId() },
+          {
+            invoices: plansTyped(this.invoicesService, opts?.sale),
+            tenantId: this.prisma.getTenantId(),
+          },
           tx,
           orderId,
           {
@@ -3416,7 +3416,7 @@ export class OrdersService implements OnApplicationBootstrap {
             postDeliveryEdit,
             paidCut: guards.paidCut, // W-3353
             role: user?.role,
-            priorOrderTotal,
+            priorOrderTotal: stored.total,
             invoiceUpdate: invoiceUpdateOf(dto, this.fromOrder, user), // B1659 C1b
             ...dl.judgeFlags(heldItems, order.status, carrier, !!opts?.askOnly),
           },
@@ -3448,7 +3448,7 @@ export class OrdersService implements OnApplicationBootstrap {
         );
         return { subtotal, tax, total, shouldRevert, shippingFee };
       },
-      opts?.askOnly ?? dl.txOptions(), // SA-1544 (as): 20 s for the correction lock class, 15 s otherwise
+      { ...dl.txOptions(), again: dl.again, ...opts?.askOnly }, // SA-1544 (as): 20 s for the correction lock class, 15 s otherwise
       this,
     );
     dl.flushAfterCommit(); // SA-1536 (ab): the in-tx invoice rebuild's emits

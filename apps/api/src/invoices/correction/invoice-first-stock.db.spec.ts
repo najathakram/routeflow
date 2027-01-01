@@ -1263,6 +1263,8 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
           total: 40,
         }),
         stock: [{ productId: s.pA.id, pieces: 2 }],
+        // W-3914: whom and where it was billed to that day
+        billedTo: { name: expect.any(String), billTo: null, shipTo: null },
       }),
     );
   }, 90_000);
@@ -1530,8 +1532,7 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
   }, 90_000);
 
   it.each([
-    ["discount", { discount: 5 }],
-    ["shipping", { shippingFee: 5 }],
+    ["deposit", { depositPercent: 50 }],
     ["tracking number", { shippingTrackingNumber: "1Z-ACME" }],
   ])(
     "guard: a changed %s is still a 400, alone and with a line, notes included",
@@ -1918,18 +1919,13 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
   it.each([
     [
       "one detail",
-      { discount: 5 },
-      "The discount can't change on a sent sale. Put it back, then save your other changes.",
+      { depositPercent: 50 },
+      "The deposit can't change on a sent sale. Put it back, then save your other changes.",
     ],
     [
-      "two",
-      { discount: 5, shippingFee: 5 },
-      "The discount and shipping can't change on a sent sale. Put them back, then save your other changes.",
-    ],
-    [
-      "three",
+      "one beside a discount and a shipping",
       { discount: 5, shippingFee: 5, depositPercent: 50 },
-      "The discount, shipping, and deposit can't change on a sent sale. Put them back, then save your other changes.",
+      "The deposit can't change on a sent sale. Put it back, then save your other changes.",
     ],
     [
       "the tracking",
@@ -1938,8 +1934,8 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     ],
     [
       "the tracking and a detail",
-      { shippingTrackingNumber: "1Z-ACME", discount: 5 },
-      "The discount can't change on a sent sale. Tracking is changed in the Shipment card on the order. Put them back, then save your other changes.",
+      { shippingTrackingNumber: "1Z-ACME", depositPercent: 50 },
+      "The deposit can't change on a sent sale. Tracking is changed in the Shipment card on the order. Put them back, then save your other changes.",
     ],
   ])("the words for %s that can't change here", async (_what, change, message) => {
     const s = await seed({ shipped: false });

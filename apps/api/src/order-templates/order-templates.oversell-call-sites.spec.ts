@@ -121,10 +121,13 @@ describe("OrderTemplatesService oversell call sites", () => {
 
   const staff = { sub: "u-op", role: "OPERATOR", tenantId: "test-tenant" } as unknown as JwtPayload;
   const buyer = { sub: "u-c", role: "CUSTOMER", tenantId: "test-tenant" } as unknown as JwtPayload;
-  const beforeTx = () =>
+  const beforeTx = () => {
+    const tx = (prisma.tenantTransaction as jest.Mock).mock;
     expect(resolve.mock.invocationCallOrder[0]).toBeLessThan(
-      (prisma.tenantTransaction as jest.Mock).mock.invocationCallOrder[0],
+      // the order's own transaction, not the run's snapshot read (W-3898)
+      tx.invocationCallOrder[tx.calls.findIndex(([, options]) => !options?.isolationLevel)],
     );
+  };
 
   it("staff manual run: source staff_entry, one resolve before the transaction, true reaches the stock helper, no read", async () => {
     await build("off");

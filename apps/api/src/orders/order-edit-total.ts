@@ -63,6 +63,9 @@ const answer = async (tx: any, orderId: string): Promise<never> => {
   throw new EditDryRun(totalOf(order));
 };
 
+const staff = (user: JwtPayload) =>
+  user.role === UserRole.OPERATOR || user.role === UserRole.TENANT_ADMIN;
+
 /** The invoice step that follows a commit, on the edit's own transaction. `after` is never flushed: nothing is sent. */
 async function followInvoices(
   tx: any,
@@ -83,13 +86,12 @@ async function followInvoices(
     followPartialPrices: (id, _tx, drop, unbilled, only) =>
       invoices.followPartialPrices(id, tx, drop, unbilled, only),
   };
-  const staff = user.role === UserRole.OPERATOR || user.role === UserRole.TENANT_ADMIN;
   await syncInvoicesAfterEdit(
     onTx as InvoicesService,
     orderId,
     routing,
     user.sub ?? null,
-    staff,
+    staff(user),
     { db: tx, logger: { error: () => undefined }, tenantId: user.tenantId }, // nothing was saved: no "was saved but" log
   );
 }
@@ -131,6 +133,8 @@ export async function askEditTotal(
   user: JwtPayload,
   notes?: ReturnType<typeof notesOnly>,
 ): Promise<OrderEditTotal> {
+  // W-3803: the page names a typed return with `previewReturn` alone: its goods change no total, but a price beside it counts
+  const besideReturn = staff(user) && dto.previewReturn === true && !dto.inlineReturn;
   delete dto.inlineReturn;
   delete dto.previewReturn;
   if (dto.invoiceUpdate?.dryRun) delete dto.invoiceUpdate;
@@ -139,6 +143,7 @@ export async function askEditTotal(
   else dto.ackSentRevert = true;
   const askOnly: EditAsk = {
     timeout: 5_000,
+    ...(besideReturn && { besideReturn }),
     stop: async (tx, routing) => {
       await followInvoices(tx, orders.invoicesService, orderId, routing, user);
       return answer(tx, orderId);

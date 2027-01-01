@@ -1962,7 +1962,7 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
         await prisma.order.update({ where: { id: s.order.id }, data: { routeRunId: run.id } });
         await money(s, 36);
       },
-      "A driver delivered this item.",
+      "A driver delivered this item, so this line can't be changed yet.",
     ],
   };
   it.each(
