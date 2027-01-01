@@ -21,6 +21,7 @@ import { linesOffered } from "./correction/mirror-door";
 import { BILL_TO_ADDRESS_ORDER, invoiceAddresses } from "./invoice-bill-to";
 import { deriveInvoiceDetailFields } from "./invoice-detail-read";
 import { creditedLineIdsOf, invoiceStaffDetailFields } from "./invoice-edit-policy";
+import { returnMemosOf } from "./price-return-credit";
 import { readInvoiceLayout } from "./invoice-layout";
 import { invoiceLinesInOrder } from "./invoice-line-position";
 import { dropForeignParents, LINE_NAME_PRODUCT_SELECT, withFamilyNames } from "./invoice-line-name";
@@ -141,6 +142,7 @@ export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?
     db,
     payments.map((p) => p.paymentGroupId),
   );
+  const creditedLineIds = user?.role === UserRole.CUSTOMER ? [] : await creditedLineIdsOf(db, inv);
   return invoiceDetailFor(user, {
     ...inv,
     ...invoiceAddresses(inv), // W-3703
@@ -170,7 +172,8 @@ export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?
       ? {}
       : {
           ...(await invoiceStaffDetailFields(deps.prisma, deps.featureConfig, user, inv)), // + SA-1508 editAction / editBlocked
-          creditedLineIds: await creditedLineIdsOf(db, inv),
+          creditedLineIds,
+          returnMemos: creditedLineIds.length ? await returnMemosOf(db, inv) : undefined, // W-3907
           // a buyer's read comes without a user
           movedPrices:
             user && user.role !== UserRole.DRIVER

@@ -1,7 +1,7 @@
 import { HttpException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { packFromOwnSplit, refundableInvoiceOf, roundMoney } from "@routeflow/pricing";
-import type { PriceAdjustmentKeptMemo, PriceAdjustmentMemo } from "@routeflow/types";
+import type { PriceAdjustmentKeptMemo, PriceAdjustmentMemo, ReturnMemos } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { type AfterCommit, withAfterCommit } from "../common/after-commit";
 import { TX_CONFLICT_MAX_ATTEMPTS, retryOnTxConflict } from "../common/tx-retry";
@@ -21,7 +21,14 @@ import { projectedTotals } from "./price-adjustment-ledger";
  * step worked out. Any other memo stays, the price is saved, and the answer names it.
  */
 type Swap = { ret: any; rows: any[]; changed: any[]; amount: number };
-export type ReturnCreditPlan = { swaps: Swap[]; kept: PriceAdjustmentKeptMemo[] };
+export type ReturnCreditPlan = {
+  swaps: Swap[];
+  kept: PriceAdjustmentKeptMemo[];
+  /** The memos that change whenever the goods' price does. */
+  follow: string[];
+};
+/** As the return's own save (`INLINE_CAPTURE_TX_TIMEOUT_MS`): the order may be held by another save. */
+const TX_TIMEOUT_MS = 15_000;
 
 const total = (rows: any[], field: string): number =>
   rows.reduce((t, r) => roundMoney(t + Number(r[field] ?? 0)), 0);
@@ -133,7 +140,7 @@ function staysWhole({ memo, items, ...ret }: any): PriceAdjustmentKeptMemo["reas
 
 /** Before any write: a slice follows its line when the old price gives back exactly the stored amounts. */
 export function planReturnCredits(before: any, after: any, credits: any[], isTaxExempt: boolean) {
-  const plan: ReturnCreditPlan = { swaps: [], kept: [] };
+  const plan: ReturnCreditPlan = { swaps: [], kept: [], follow: [] };
   const byRow = (a: any, b: any) =>
     Number(a.createdAt) - Number(b.createdAt) || (a.id < b.id ? -1 : 1);
   const [was, now] = [before, after].map((d) => ({ ...d, items: [...d.items].sort(byRow) }));
@@ -148,6 +155,7 @@ export function planReturnCredits(before: any, after: any, credits: any[], isTax
       const next = follows ? fresh : i;
       tookWas.push(i);
       tookNow.push(next);
+      if (follows && ret.memo) plan.follow.push(ret.memo.id);
       return [next, old ?? i, fresh];
     });
     const [rows, atOld, atNew] = [0, 1, 2].map((n) => slices.map((s: any) => s[n]));
@@ -162,6 +170,29 @@ export function planReturnCredits(before: any, after: any, credits: any[], isTax
     }
   }
   return plan;
+}
+
+/** For the price panel, before a save: this invoice's live memos that follow a new price, and those that stay. */
+export async function returnMemosOf(db: any, inv: any): Promise<ReturnMemos> {
+  const own = { where: { id: inv.customerId }, select: { isTaxExempt: true } };
+  const isTaxExempt = !!(await db.customer.findFirst(own))?.isTaxExempt;
+  const credits = await returnCreditsOf(db, inv);
+  const { follow } = planReturnCredits(inv, inv, credits, isTaxExempt);
+  const standard: any[] = inv.orderId
+    ? await db.return.findMany({
+        where: { orderId: inv.orderId, kind: "STANDARD", status: { notIn: DEAD_RETURN_STATUSES } },
+        select: { creditNoteId: true },
+      })
+    : [];
+  const ids = [...credits, ...standard].flatMap((r) => r.creditNoteId ?? []);
+  const memos: any[] = await db.creditNote.findMany({
+    where: { status: { not: "VOID" }, OR: [{ invoiceId: inv.id }, { id: { in: ids } }] },
+    select: { id: true, creditNoteNumber: true },
+    orderBy: { creditNoteNumber: "asc" },
+  });
+  const named = (follows: boolean) =>
+    memos.filter((m) => follow.includes(m.id) === follows).map((m) => m.creditNoteNumber);
+  return { follow: named(true), stay: named(false) };
 }
 
 /** What the new total is judged against: the payments without those of the memos about to be replaced. */
@@ -252,7 +283,7 @@ export class ReturnCreditSwaps {
   private readonly deps: { prisma: PrismaService; creditNotes: CreditNotesService; gateway: any };
   private tries = 0;
   private credits: any[] = [];
-  private changes: ReturnCreditPlan = { swaps: [], kept: [] };
+  private changes: ReturnCreditPlan = { swaps: [], kept: [], follow: [] };
 
   constructor(service: unknown) {
     this.deps = service as typeof this.deps;
@@ -260,7 +291,9 @@ export class ReturnCreditSwaps {
 
   async run(body: (tx: any, after: AfterCommit) => Promise<void>): Promise<void> {
     this.tries = 0;
-    await retryOnTxConflict("price adjustment", () => withAfterCommit(this.deps.prisma, body));
+    await retryOnTxConflict("price adjustment", () =>
+      withAfterCommit(this.deps.prisma, body, { timeout: TX_TIMEOUT_MS }),
+    );
   }
 
   async lock(tx: any, inv: any): Promise<void> {

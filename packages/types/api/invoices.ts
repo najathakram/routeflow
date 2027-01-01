@@ -69,6 +69,12 @@ export interface PriceAdjustmentMemo {
   to: number;
 }
 
+/** W-3907: before a price change, the numbers of the memos that follow the price and of those that keep their amount. */
+export interface ReturnMemos {
+  follow: string[];
+  stay: string[];
+}
+
 /** W-3907: a memo that kept its amount, what the goods are worth at the new price, and why it stayed. */
 export interface PriceAdjustmentKeptMemo {
   number: string;
@@ -161,6 +167,8 @@ export interface InvoiceEditFields {
   addressesEditable?: boolean;
   /** W-3138: the lines something was credited or returned on (staff only): never offered a family price. */
   creditedLineIds?: string[];
+  /** W-3907: staff only, and only when something was credited on a line. */
+  returnMemos?: ReturnMemos;
   /** W-3621: after a customer change, each line's price before and this customer's own (staff only). */
   movedPrices?: MovedPrice[];
   /** IF-1S.5 PR 5b: the server's test for the "Void sale" menu item (an open invoice-led sale invoice; staff only). Never derived here. */

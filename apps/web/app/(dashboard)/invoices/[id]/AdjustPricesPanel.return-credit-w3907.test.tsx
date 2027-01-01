@@ -17,12 +17,12 @@ jest.mock("@/lib/api-client", () => ({
 
 const BEFORE = "Goods came back on this invoice. The credit memo changes with the price.";
 
-function open(creditedLineIds?: string[]) {
+function open(returnMemos?: { follow: string[]; stay: string[] }) {
   const invoice: any = {
     id: "inv-1",
     customer: { businessName: "Acme Foods" },
     items: [{ id: "l1", description: "Tea", qty: 10, unitPrice: 50 }],
-    creditedLineIds,
+    returnMemos,
   };
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -34,7 +34,7 @@ function open(creditedLineIds?: string[]) {
 /** Saves 45.00 and gives the message's text. */
 async function said(answer: object): Promise<string> {
   post.mockResolvedValueOnce({ data: { id: "inv-1", ...answer } });
-  open(["l1"]);
+  open({ follow: ["CN-12"], stay: [] });
   fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "45" } });
   fireEvent.click(screen.getByRole("button", { name: "Apply price changes" }));
   await waitFor(() => expect(toast).toHaveBeenCalled());
@@ -43,13 +43,16 @@ async function said(answer: object): Promise<string> {
 
 beforeEach(() => jest.clearAllMocks());
 
-it.each([
-  [["l1"], true],
-  [[], false],
-  [undefined, false],
-])("the panel, credit on lines %p: says so %p", (lines, shown) => {
-  open(lines);
-  expect(!!screen.queryByText(BEFORE)).toBe(shown);
+it.each<[string, { follow: string[]; stay: string[] } | undefined, string[]]>([
+  ["a memo that will be replaced", { follow: ["CN-12"], stay: [] }, [BEFORE]],
+  ["a memo that stays", { follow: [], stay: ["CN-13"] }, ["CN-13 keeps its amount."]],
+  ["two that stay", { follow: [], stay: ["CN-13", "CN-14"] }, ["CN-13, CN-14 keep their amounts."]],
+  ["one of each", { follow: ["CN-12"], stay: ["CN-13"] }, [BEFORE, "CN-13 keeps its amount."]],
+  ["no return", undefined, []],
+])("before saving, %s", (_name, memos, texts) => {
+  open(memos);
+  const shown = screen.queryByTestId("adjust-memos")?.textContent ?? "";
+  expect(shown).toBe(texts.join(" "));
 });
 
 const SAVED = "Invoice prices have been adjusted.";

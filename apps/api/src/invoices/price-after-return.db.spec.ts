@@ -1080,6 +1080,43 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     await Promise.all(going);
   }
 
+  it.each<[string, Step[], number, number]>([
+    ["a return", [back(2)], 90, 410],
+    ["no return", [], 0, 500],
+  ])("45.00 with the order held for 6 seconds, %s: saved", async (_name, list, memo, owes) => {
+    const { w } = await run({}, list);
+    let going: Promise<unknown> | undefined;
+    await h.prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT id FROM "Order" WHERE id = ${w.orderId} FOR UPDATE`;
+        going = w.adjust(45);
+        going.catch(() => undefined);
+        await new Promise((done) => setTimeout(done, 6000));
+      },
+      { timeout: 20_000 },
+    );
+    await going;
+    expect(await w.figures()).toMatchObject({ memo, owes, open: 0 });
+  });
+
+  it("45.00 while the first return is being saved, its 100.00 already worked out: it follows", async () => {
+    const w = await sold();
+    let going: Promise<unknown> | undefined;
+    const mint = creditNotes.mintStandaloneInTx.bind(creditNotes);
+    const spy = jest
+      .spyOn(creditNotes, "mintStandaloneInTx")
+      .mockImplementationOnce(async (...args) => {
+        going = w.adjust(45);
+        going.catch(() => undefined);
+        await new Promise((done) => setTimeout(done, 1500));
+        return mint(...args);
+      });
+    await w.back(2);
+    await going;
+    spy.mockRestore();
+    expect(await w.figures()).toMatchObject({ memo: 90, owes: 410, open: 0 });
+  });
+
   it.each([0, 1])("45.00 while one more Tea comes back (%d): no refusal", async (turn) => {
     const { w } = await run({}, [back(2)]);
     await (turn ? together(w, adjust(45), back(1)) : together(w, back(1), adjust(45)));
@@ -1228,20 +1265,82 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     expect(await w.memos()).toEqual(["void 107", "live 97"]);
   });
 
+  const byHand =
+    (onLine?: boolean): Step =>
+    async (w) => {
+      const line = await h.prisma.invoiceItem.findFirstOrThrow({
+        where: { invoiceId: w.invoices[0], productId: w.products[0] },
+      });
+      await w.inTenant(() =>
+        creditNotes.create({
+          customerId: w.customerId,
+          invoiceId: w.invoices[0],
+          amount: 30,
+          reason: "goodwill",
+          ...(onLine && { items: [{ invoiceItemId: line.id, amount: 30 }] }),
+        } as any),
+      );
+    };
+
   it("a memo made by hand stays", async () => {
-    const { w } = await run({}, [
-      (w) =>
-        w.inTenant(() =>
-          creditNotes.create({
-            customerId: w.customerId,
-            invoiceId: w.invoices[0],
-            amount: 30,
-            reason: "goodwill",
-          } as any),
-        ),
-      adjust(45),
-    ]);
+    const { w } = await run({}, [byHand(), adjust(45)]);
     expect(await w.memos()).toEqual(["live 30"]);
+  });
+
+  /** A return of 2 Tea from the Returns page, credited. */
+  const standard: Step = async (w) => {
+    const memo = await h.prisma.creditNote.create({
+      data: {
+        tenantId: w.tenantId,
+        customerId: w.customerId,
+        creditNoteNumber: "CN-STANDARD",
+        amount: 100,
+      },
+    });
+    await h.prisma.return.create({
+      data: {
+        tenantId: w.tenantId,
+        orderId: w.orderId,
+        customerId: w.customerId,
+        status: "REFUNDED",
+        reason: "DAMAGED",
+        refundMethod: "CREDIT_NOTE",
+        creditNoteId: memo.id,
+        items: { create: { tenantId: w.tenantId, productId: w.products[0], qty: 2 } },
+      },
+    });
+  };
+
+  /** What the price panel says before a save, and that the save then does it. */
+  // prettier-ignore
+  const PANEL: Array<[string, Step[], string[], string[]]> = [
+    ["a return", [back(2)], ["live 100"], []],
+    ["a return, its price set by hand", [typed(40)], [], ["live 80"]],
+    ["a return, its memo half used elsewhere", [back(2), (w) => w.moveMemo(50)], [], ["live 100"]],
+    ["a memo made by hand for a line", [byHand(true)], [], ["live 30"]],
+    ["a return from the Returns page", [standard], [], ["live 100"]],
+    ["a return, and a memo made by hand for its line", [back(2), byHand(true)], ["live 100"], ["live 30"]],
+    ["nothing came back", [], [], []],
+  ];
+
+  it.each(PANEL)("the panel names, after %s", async (_name, list, follow, stay) => {
+    const { w } = await run({}, list);
+    const read: any = await w.inTenant(() => h.invoicesService.findOne(w.invoices[0], w.admin));
+    const notes = () => h.prisma.creditNote.findMany({ where: { tenantId: w.tenantId } });
+    const named = async (numbers: string[] = []) =>
+      (await notes())
+        .filter((n) => numbers.includes(n.creditNoteNumber))
+        .map((n) => `${n.status === "VOID" ? "void" : "live"} ${cents(n.amount)}`);
+    const { returnMemos } = read;
+    expect([await named(returnMemos?.follow), await named(returnMemos?.stay)]).toEqual([
+      follow,
+      stay,
+    ]);
+    await w.adjust(45);
+    expect([await named(returnMemos?.follow), await named(returnMemos?.stay)]).toEqual([
+      follow.map((m) => m.replace("live", "void")),
+      stay,
+    ]);
   });
 
   /** What master refuses, and why. Nothing is written. */

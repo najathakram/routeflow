@@ -145,6 +145,13 @@ export function AdjustPricesPanel({
     root?.querySelector<HTMLInputElement>('input[type="number"]')?.focus({ preventScroll: true });
   }, []);
 
+  const { follow = [], stay = [] } = invoice.returnMemos ?? {};
+  const beforeSaving = [
+    follow.length > 0 && "Goods came back on this invoice. The credit memo changes with the price.",
+    stay.length > 0 &&
+      `${stay.join(", ")} ${stay.length > 1 ? "keep their amounts" : "keeps its amount"}.`,
+  ].filter(Boolean);
+
   const items = invoice.items ?? [];
   // W-2012: "edited" is the box differing from what it held when the panel opened, never a comparison with a refetched price.
   const [opened] = React.useState<Record<string, string>>(() =>
@@ -290,9 +297,9 @@ export function AdjustPricesPanel({
         Override unit prices on this invoice. Totals will be recalculated and an audit note
         appended.
       </p>
-      {!!invoice.creditedLineIds?.length && (
-        <p className="mb-4 text-sm text-navy">
-          Goods came back on this invoice. The credit memo changes with the price.
+      {beforeSaving.length > 0 && (
+        <p data-testid="adjust-memos" className="mb-4 text-sm text-navy">
+          {beforeSaving.join(" ")}
         </p>
       )}
 
