@@ -172,7 +172,7 @@
 - `apps/web/app/(dashboard)/inventory/_components/inventory-tabs.ts`: `type InventoryTab`, `PURCHASE_ORDERS_HREF`, `INVENTORY_TABS`, `resolveInventoryTab(params)`, `inventoryTabHref(value)`
 - `apps/web/app/(dashboard)/inventory/_components/modal-panel.ts`: `MODAL_PANEL`, `MODAL_FORM`, `MODAL_BODY`, `MODAL_FOOTER`
 - `apps/web/app/(dashboard)/inventory/_components/po-scan-lines.ts`: `interface CatalogMeta`, `catalogMetaById(rows)`, `interface POProductRow`, `rowsCarryCatalogMeta(rows)`, `rowMetaById(rows)`, `interface POSelectProduct`, `poSelectOptions(products, meta)`, `addEntryUnit(lines, product, unitsPerBox, level?, makeLine)`, `poScanCue(r)`
-- `apps/web/app/(dashboard)/inventory/_components/purchase-orders-edit.ts`: `MIN_QTY`, `MAX_QTY`, `MAX_COST`, `interface EditLine`, `emptyEditLine()`, `toEditLine(item, livePack)`, `validateEditLines(lines, unitsPerBoxFor)`, `buildUpdateItems(lines, unitsPerBoxFor)`, `lineNotesOf(po, lines)`, `linesChanged(po, items)`, `interface BulkResult`, `bulkSetQuantity(lines, picked, qty, unitsPerBoxFor)`, `costInRange(n)`, `bulkSetCost(lines, picked, cost)`, `bulkChangeCost(lines, picked, percent)`, `bulkRemove(lines, picked)`, `isReceived(po)`, `isEditable(po)`, `explainEditError(err)`
+- `apps/web/app/(dashboard)/inventory/_components/purchase-orders-edit.ts`: `MIN_QTY`, `MAX_QTY`, `MAX_COST`, `interface EditLine`, `lineFloor(l)`, `emptyEditLine()`, `toEditLine(item, livePack)`, `validateEditLines(lines, unitsPerBoxFor)`, `buildUpdateItems(lines, unitsPerBoxFor)`, `lineNotesOf(po, lines)`, `linesChanged(po, items)`, `interface BulkResult`, `bulkSetQuantity(lines, picked, qty, unitsPerBoxFor)`, `costInRange(n)`, `bulkSetCost(lines, picked, cost)`, `bulkChangeCost(lines, picked, percent)`, `bulkRemove(lines, picked)`, `isReceived(po)`, `isEditable(po)`, `explainEditError(err)`
 - `apps/web/app/(dashboard)/inventory/_components/purchase-orders-shared.ts`: `interface Supplier`, `type POStatus`, `interface POItem`, `interface PurchaseOrder`, `interface POLineItem`, `emptyPOLine()`, `interface POLineResolved`, `resolvePOLineAmounts(line, unitsPerBox)`, `{linePack}`, `resolveStoredPOLineAmounts(item, livePack)`, `resolvePOLine(line, unitsPerBox)`, `toCreateItem(line, unitsPerBox)`, `onHandOf(v)`, `onHandLabel(raw, livePack)`, `poLineName(item, catalogName?)`, `costlessLineIndexes(lines, packFor)`, `costlessLineMessage(index)`, `outstandingQty(item)`, `sayQty(n, unitsPerBox)`, `overReceiptMessage(qty, item, unitsPerBox)`
 - `apps/web/app/(dashboard)/inventory/_components/stock-kpis.ts`: `stockKpis(rows)`, `visibleStockRows(rows, showInactive)`
 - `apps/web/app/(dashboard)/inventory/_components/use-inventory-tab.ts`: `useInventoryTab()`
@@ -219,6 +219,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/_components/PendingMirrorNote.tsx`: `PendingMirrorNote({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/RecordPaymentModal.tsx`: `RecordPaymentModal({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/RevisedSendPrompt.tsx`: `RevisedSendPrompt({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/_components/TakeBackWriteOffModal.tsx`: `takeBackItems(status, disabled, open)`, `reopenedView(invoice, tenantDay)`, `TakeBackWriteOffModal({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/UpdateFromOrderAction.tsx`: `UpdateFromOrderAction(props)`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/UpdateFromOrderSheet.tsx`: `interface UpdateFromOrderSheetProps`, `UpdateFromOrderSheet(props)`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/VoidReasonModals.tsx`: `voidedToast(invoiceNumber, saleStays)`, `VoidConfirmModal({…})`, `UnvoidConfirmModal({…})`
@@ -247,6 +248,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/line-levy.ts`: `lineLevy(it, priced, stored, category?)`, `useLineLevy(items, rows)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/mirror-edit.ts`: `mirrorLines(i)`, `savedDraftLines(i)`, `mirrorState(i)`, `headerOnlyBody(dto)`, `type MirrorStop`, `OWN_INVOICE_WORDS`, `mirrorStopOfAnswer(p)`, `mirrorStopOfError(err)`, `isBare400(err)`, `mirrorRefusalWords(err, mirror)`, `isEditStale(err)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/nothing-surprising.ts`: `movedCredit(a)`, `nothingSurprising(preview, shownTotal, exemptButTaxed)`, `interface SoldLine`, `interface Sold`, `soldAs(lines, match)`, `soldQty(pieces, {…})`, `stockCount(rows, lines)`, `stockWords(rows, lines)`
+- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/totals-line.ts`: `overDiscounted(it)`, `toTotalsLine(it)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/undo-save.ts`: `useCloseUndo()`, `undoOffer({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/useAnsweredPreview.ts`: `type ReviewBody`, `piecesBack(c)`, `useAnsweredPreview(body, preview, cuts)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/useMovedPrices.tsx`: `type MovedLine`, `useMovedPrices(o)`
@@ -308,7 +310,7 @@
 - `apps/web/app/(dashboard)/invoices/new/use-scan-lines.ts`: `useScanLines(o)`, `lineHeld(it)`, `failedPick(failed, it)`, `draftLines(items, waiting)`, `scanAgainWith(o)`
 - `apps/web/app/(dashboard)/invoices/new/use-scan-slip.tsx`: `useScanSlip(items)`
 - `apps/web/app/(dashboard)/invoices/new/use-sell-again.ts`: `useSellAgain(d)`
-- `apps/web/app/(dashboard)/invoices/old-drafts-line.tsx`: `OldDraftsLine({…})`
+- `apps/web/app/(dashboard)/invoices/old-drafts-line.tsx`: `OldDraftsLine({…})`, `OldDraftsCount({…})`
 - `apps/web/app/(dashboard)/invoices/page.tsx`: `InvoicesPage()`
 - `apps/web/app/(dashboard)/invoices/payments/page.tsx`: `InvoicePaymentsRedirect()`
 - `apps/web/app/(dashboard)/invoices/recurring/[id]/edit/page.tsx`: `EditRecurringInvoicePage()`
@@ -431,7 +433,7 @@
 - `apps/web/app/(dashboard)/orders/_components/OrderFulfilmentRow.tsx`: `fulfillPathErrorCopy(err)`, `OrderFulfilmentRow({…})`
 - `apps/web/app/(dashboard)/orders/_components/OrderInlineReturnsSection.tsx`: `interface OrderInlineReturnsDraft`, `interface OrderInlineReturnsSectionHandle`, `interface OrderInlineReturnsSectionProps`, `OrderInlineReturnsSection`
 - `apps/web/app/(dashboard)/orders/_components/OrderSuggestionsBar.tsx`: `OrderSuggestionsBar({…})`
-- `apps/web/app/(dashboard)/orders/_components/OrdersMoreMenu.tsx`: `interface OrdersMoreMenuItem`, `OrdersMoreMenu({…})`
+- `apps/web/app/(dashboard)/orders/_components/OrdersMoreMenu.tsx`: `interface OrdersMoreMenuItem`, `interface OrdersMoreMenuLink`, `OrdersMoreMenu({…})`
 - `apps/web/app/(dashboard)/orders/_components/ParkedSales.tsx`: `interface ParkedSalesProps`, `ParkedSales({…})`
 - `apps/web/app/(dashboard)/orders/_components/ParkedSalesDialog.tsx`: `interface UndoNote`, `ParkedSalesDialog({…})`
 - `apps/web/app/(dashboard)/orders/_components/QuickKeysEditModal.tsx`: `QUICK_KEYS_SAVE_FAILED_COPY`, `QUICK_KEYS_LOAD_FAILED_COPY`, `QuickKeysEditModal({…})`
@@ -531,6 +533,7 @@
 - `apps/web/app/(dashboard)/products/[id]/ReactivateConflictDialog.tsx`: `type NewCodes`, `ReactivateConflictDialog({…})`
 - `apps/web/app/(dashboard)/products/[id]/SalesHistoryCard.tsx`: `SalesHistoryCard({…})`
 - `apps/web/app/(dashboard)/products/[id]/SalesPeriodRow.tsx`: `SalesPeriodRow({…})`
+- `apps/web/app/(dashboard)/products/[id]/UnitCost.tsx`: `useShowsUnitCost(product)`, `UnitCost({…})`
 - `apps/web/app/(dashboard)/products/[id]/costing-switch-copy.ts`: `COSTING_SWITCH_SENTENCE`, `NEEDS_STANDARD_COST_HINT`, `effectiveCostingMethod(stored)`, `hasStandardCost(standardCost)`
 - `apps/web/app/(dashboard)/products/[id]/page.tsx`: `ProductDetailPage()`
 - `apps/web/app/(dashboard)/products/[id]/tier-order.ts`: `tiersBreakOrder(retail, tiers, idx, skipAuto, rules?)`, `tierWarns(idx, draft, product, priceNumber, skipAuto, rules?)`
@@ -658,7 +661,3 @@
 - `apps/web/app/(dashboard)/settings/_components/InvoiceCopyCard.tsx`: `InvoiceCopyCard()`
 - `apps/web/app/(dashboard)/settings/_components/InvoiceLayoutCard.tsx`: `InvoiceLayoutCard({…})`
 - `apps/web/app/(dashboard)/settings/_components/InvoiceLayoutPreview.tsx`: `interface InvoiceLayoutFlags`, `InvoiceLayoutPreview({…})`
-- `apps/web/app/(dashboard)/settings/_components/InvoiceNumberingCard.tsx`: `STALE_SEQUENCE_COPY`, `InvoiceNumberingCard()`
-- `apps/web/app/(dashboard)/settings/_components/InvoiceStartModeCard.tsx`: `InvoiceStartModeCard()`
-- `apps/web/app/(dashboard)/settings/_components/InvoicingPolicyCards.tsx`: `InvoicingPolicyCards({…})`
-- `apps/web/app/(dashboard)/settings/_components/ListDefaultPageSizeCard.tsx`: `ListDefaultPageSizeCard()`

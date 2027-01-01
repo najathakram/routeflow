@@ -43,6 +43,7 @@ async function read(role: string) {
     return: { findMany: async () => [{ items: [{ productId: "p2", qty: 1 }] }] },
     productPackChange: { findMany: none },
     auditLog: { findMany: none, findFirst: async () => null },
+    orderRevision: { findFirst: async () => null },
   };
   const service = Object.assign(Object.create(OrdersService.prototype), {
     prisma: { forTenant: () => db, getTenantId: () => "t-1" },

@@ -12,7 +12,6 @@
  */
 import {
   categoryTaxSnapshotOf,
-  computeLineSubtotal,
   getTierPrice,
   normalizeBoxesPieces,
   withinStaffOverrideTolerance,
@@ -22,12 +21,14 @@ import {
 import { PriceType } from "@prisma/client";
 import { isSpecialPrice, type CustomerLayerPrice } from "@routeflow/pricing";
 import { rescaleBogoFreeUnits, resolveBuyerLinePrice } from "./buyer-merge-pricing";
+import { keepLineDiscount, type HeldOrderLine } from "./line-discounts";
 import { assertPriceEditAllowed, decideTierOverride, reasonOnHeldPrice } from "./staff-override";
 import type { UpdateOrderItemsDto } from "./dto/update-order-items.dto";
 import { decideReplaceAllLinePrice } from "./staff-line-price";
 import { carriedCategory, type CarriedCategorySource } from "./carry-line-category";
 
 interface ExistingLineForReplaceAll {
+  stored?: HeldOrderLine; // W-3647: its discount stays with it
   unitPrice: number;
   priceType: PriceType;
   originalPrice: number | null;
@@ -80,7 +81,8 @@ export function buildExistingLineMaps(
       originalPrice: unknown;
       overrideReason?: string | null;
       overriddenBy?: string | null;
-    } & CarriedCategorySource
+    } & CarriedCategorySource &
+      HeldOrderLine
   >,
   preEditLinesByProduct: Map<string, number>,
   incomingLinesByProduct: Map<string, number>,
@@ -93,6 +95,7 @@ export function buildExistingLineMaps(
   for (const li of lineItems ?? []) {
     if (!li.id || li.status === "CANCELLED") continue;
     const entry: ExistingLineForReplaceAll = {
+      stored: li,
       ...(li.createdAt ? { createdAt: li.createdAt } : {}),
       ...(Number((li as any).promoFreeUnits ?? 0) > 0 ? { bogo: buildBogoCounterpart(li) } : {}),
       unitPrice: Number(li.unitPrice),
@@ -347,7 +350,7 @@ export function buildReplaceAllLineData(
               freeUnits: 0,
             };
   const unitPrice = priced.unitPrice;
-  const subtotal = computeLineSubtotal({
+  const money = keepLineDiscount(replaceAllExisting?.stored, {
     unitPrice,
     qty,
     boxes,
@@ -364,7 +367,7 @@ export function buildReplaceAllLineData(
     unitsPerBox:
       boxes != null && Number(product.unitsPerBox ?? 0) > 1 ? Number(product.unitsPerBox) : null,
     unitPrice,
-    subtotal,
+    ...money,
     status: "PENDING",
     notes: item.notes,
     priceType: priced.priceType,

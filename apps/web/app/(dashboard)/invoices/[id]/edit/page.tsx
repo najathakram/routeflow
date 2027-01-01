@@ -82,7 +82,9 @@ import { EDIT_LINE_GRID, EDIT_LINE_GRID_SHORT } from "../../new/row-grid";
 import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
 import { SoldUnitQty } from "./SoldUnitQty";
 import { LockedPackInput } from "./LockedPackInput";
+import { DiscountUsed } from "@/components/DiscountUsed";
 import { editTotalsLines } from "./_components/edit-totals-lines";
+import { overDiscounted, toTotalsLine } from "./_components/totals-line";
 import { EditedTotals } from "@/components/ProductTotals";
 import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
 
@@ -90,7 +92,6 @@ import { EditSaveBar } from "./_components/EditSaveBar";
 import {
   editBody,
   servedOnly,
-  lineFreeUnits,
   lineSplit,
   offersReason,
   carryReason,
@@ -114,7 +115,6 @@ import { useRecordLeaveGuard } from "@/components/record-kit/record-leave-guard"
 import {
   isSpecialTier,
   computeInvoiceLineTotal,
-  type InvoiceTotalsLine,
   normalizeBoxesPieces,
   packFromOwnSplit,
   customerLinePrice,
@@ -124,7 +124,6 @@ import {
   unitWords,
   roundMoney,
   storedUnitSplit,
-  unitLineCount,
   TAX_PERCENT_DECIMALS,
   taxFractionToPercent,
   taxPercentToFraction,
@@ -405,36 +404,6 @@ function ProductSearchInput({
   );
 }
 
-/** W-3832: a unit line nobody changed keeps its row's quantity and amount, whatever its split says: `sentPieces` on the server. */
-function unchangedLine({ storedLine: row, ...it }: LineItemState) {
-  if (row?.subtotal == null || it.unitLabel !== row.unitLabel?.trim()) return null;
-  // the count the form opened with: with no size stored, the row's own
-  const count = row.unitsPerBox == null ? Number(row.boxes ?? row.qty) : (unitLineCount(row) ?? 0);
-  if (Number(it.qty) !== count || it.discount !== Number(row.discount ?? 0)) return null;
-  if (roundMoney(Number(it.unitPrice)) !== roundMoney(Number(row.unitPrice))) return null;
-  const unitsPerBox = Number(row.unitsPerBox) || null;
-  const line = { qty: Number(row.qty), boxes: row.boxes, pieces: row.pieces, unitsPerBox };
-  const priced = computeInvoiceLineTotal({ ...line, unitPrice: it.unitPrice });
-  return { ...line, freeUnits: 0, discount: roundMoney(priced - Number(row.subtotal)) };
-}
-
-/** The pricing-helper view of a line: boxed split, BUY_N_GET_M free units, discount, tax rate. */
-function toTotalsLine(it: LineItemState): InvoiceTotalsLine {
-  // W-2801: 3 Cases + 8 pcs is priced on its 44 pieces while its count stays, as the server stores it.
-  const kept = storedUnitSplit(it, it.storedLine);
-  return {
-    unitPrice: Number(it.unitPrice),
-    ...(kept ?? { qty: Number(it.qty), ...lineSplit(it) }),
-    unitsPerBox: kept ? Number(it.storedLine?.unitsPerBox) : (it.unitsPerBox ?? null),
-    // BUY_N_GET_M: free whole units come off before pricing, exactly like the server.
-    freeUnits: lineFreeUnits(it),
-    discount: Number(it.discount),
-    taxRate: Number(it.taxRate),
-    isNsf: isNsfLine(it), // SA-1141 R1: a fee line is not goods
-    ...unchangedLine(it),
-  };
-}
-
 /** Post-discount line total, boxed-aware, rounded — same basis the server stores. */
 function lineTotal(it: LineItemState): number {
   return computeInvoiceLineTotal(toTotalsLine(it));
@@ -458,7 +427,11 @@ function createEmptyItem(): LineItemState {
 }
 
 /** One stored row as the form edits it. */
-function hydrateLine(stored: NonNullable<Invoice["items"]>[number], sale: boolean): LineItemState {
+function hydrateLine(
+  stored: NonNullable<Invoice["items"]>[number],
+  sale: boolean,
+  keeps = sale,
+): LineItemState {
   // W-2583: a sent sale's unit line reads as a plain count of its unit (2 Cases = 2, never its pieces).
   const unitLabel = sale && isUnitLine(stored) ? stored.unitLabel!.trim() : undefined;
   const it = unitLabel
@@ -478,6 +451,8 @@ function hydrateLine(stored: NonNullable<Invoice["items"]>[number], sale: boolea
     it.unitsPerBox ?? packFromOwnSplit({ qty: it.qty, boxes: it.boxes, pieces: it.pieces }) ?? 0,
   );
   const locked = isBoxSplit && !(upb > 1);
+  const keepsDiscount = keeps && !!it.orderItemId; // W-3647
+  const discount = Number(it.lineDiscount ?? it.discount ?? 0);
   return {
     key: it.id,
     id: it.id,
@@ -498,7 +473,10 @@ function hydrateLine(stored: NonNullable<Invoice["items"]>[number], sale: boolea
     storedReason: it.overrideReason ?? undefined,
     // #2656: the NSF fee line is never taxed — a legacy stored rate loads (and saves) as 0.
     taxRate: isNsfLine(it) ? 0 : Number(it.taxRate ?? 0),
-    discount: Number(it.discount ?? 0),
+    discount,
+    keepsDiscount,
+    fullDiscount: it.orderItemId ? discount : undefined,
+    savedBelow: Number(it.subtotal) < 0 ? discount : undefined,
     unitsPerBox: isBoxSplit && upb > 1 ? upb : undefined,
     storedPack: upb > 1 ? upb : undefined,
     notes: it.notes ?? undefined,
@@ -512,7 +490,7 @@ function hydrateLine(stored: NonNullable<Invoice["items"]>[number], sale: boolea
 }
 
 /** The stored invoice as the form first shows it. */
-const hydrateForm = (invoice: Invoice, sale: boolean) => ({
+const hydrateForm = (invoice: Invoice, sale: boolean, keeps = sale) => ({
   header: {
     issueDate: invoice.issueDate
       ? invoice.issueDate.slice(0, 10)
@@ -526,7 +504,7 @@ const hydrateForm = (invoice: Invoice, sale: boolean) => ({
     referenceNumber: invoice.referenceNumber ?? "",
     subject: invoice.subject ?? "",
   },
-  lines: (invoice.items ?? []).map((it) => hydrateLine(it, sale)),
+  lines: (invoice.items ?? []).map((it) => hydrateLine(it, sale, keeps)),
 });
 
 const serverState = (invoice: Invoice): RebaseServer<LineItemState> => ({
@@ -847,7 +825,7 @@ export default function EditInvoicePage() {
       openedUpdatedAt.current = invoice.updatedAt;
       opened.current = serverState(invoice);
       setSeeded(mirrorState(invoice));
-      const form = hydrateForm(invoice, orderLines || unitLinesOpen(invoice));
+      const form = hydrateForm(invoice, orderLines || unitLinesOpen(invoice), orderLines);
       applyForm(form.lines.length > 0 ? form : { ...form, lines: [createEmptyItem()] });
       setInitialized(true);
     }
@@ -1009,7 +987,7 @@ export default function EditInvoicePage() {
       }
       // The server refuses a negative line; refuse it here, before the footer shows a total the
       // saved invoice can never have.
-      if (lineTotal(it) < 0) {
+      if (overDiscounted(it)) {
         errs.items = "Line discount cannot exceed the line total.";
         break;
       }
@@ -1912,8 +1890,10 @@ export default function EditInvoicePage() {
                             ...(swapped
                               ? { id: undefined, locked: undefined, attestedPack: undefined }
                               : {}),
-                            // W-3531: the old line's discount was the admin's; a new line of his has none
-                            ...(swapped && short ? { discount: 0 } : {}),
+                            // W-3531, W-3647: the discount goes with the old product
+                            ...(swapped && (short || item.keepsDiscount)
+                              ? { discount: 0, keepsDiscount: false }
+                              : {}),
                             // H3b: a picked product is offered at the tier price; a new sale, a new reason
                             ...(swapped
                               ? {
@@ -1977,11 +1957,11 @@ export default function EditInvoicePage() {
                               />
                             ),
                         )}
-                      {short &&
+                      {(short || orderLines) &&
                         !item.id &&
-                        Number(invoice.items?.find((l) => l.id === item.key)?.discount) > 0 && (
-                          <ReadOnlyWhy>{STAFF_ACCESS_COPY.discountGone}</ReadOnlyWhy>
-                        )}
+                        invoice.items?.some(
+                          (l) => l.id === item.key && hydrateLine(l, orderLines).discount > 0,
+                        ) && <ReadOnlyWhy>{STAFF_ACCESS_COPY.discountGone}</ReadOnlyWhy>}
                       {orderLines && !item.id && item.productId && (
                         <NewLineUnit
                           key={item.productId}
@@ -2113,7 +2093,7 @@ export default function EditInvoicePage() {
                           )}
                           <FreeLineNote item={item} waiting={!!item.startOnDefaultUnit} />
                           {/* Price history and cost are per piece or box, so they would mislead on a unit price. */}
-                          {!item.unitLabel && !limited && (
+                          {!item.unitLabel && (
                             <EditPriceAids
                               aids={aids}
                               item={item}
@@ -2144,6 +2124,11 @@ export default function EditInvoicePage() {
                               value={item.discount}
                               onChange={(v) => updateItem(item.key, { discount: v ?? 0 })}
                               className="h-9 rounded border border-surface-border bg-white px-2 md:px-1.5 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
+                            />
+                            <DiscountUsed
+                              discount={item.discount === item.fullDiscount ? item.discount : 0}
+                              worth={lineTotal({ ...item, discount: 0 })}
+                              over={overDiscounted(item)}
                             />
                           </MobileField>
                         )}

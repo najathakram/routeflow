@@ -23,6 +23,16 @@ describe("findPoMatchViolations — the bill-vs-PO hard gate (units/PO step 7)",
     expect(findPoMatchViolations([po("p1", 24, 2.5)], [bill("p1", 10, 2)])).toEqual([]);
   });
 
+  it("W-3632: a line allows the larger of ordered and received, in pieces and in money", () => {
+    const got = (qtyReceived: number) => ({ ...po("p1", 10, 2), totalCost: 20, qtyReceived });
+    const at = (received: number, qty: number, cost = 2) =>
+      reasons(findPoMatchViolations([got(received)], [bill("p1", qty, cost)]));
+    expect([at(12, 12), at(4, 10), at(12, 10)]).toEqual([[], [], []]);
+    expect(at(12, 13)).toEqual(["QTY_EXCEEDS_PO", "TOTAL_EXCEEDS_PO"]);
+    expect(at(10, 12)).toEqual(["QTY_EXCEEDS_PO", "TOTAL_EXCEEDS_PO"]);
+    expect(at(12, 12, 2.01)).toEqual(["PRICE_EXCEEDS_PO", "TOTAL_EXCEEDS_PO"]);
+  });
+
   it("blocks more pieces than ordered — the quantity AND the whole-bill money", () => {
     const v = findPoMatchViolations([po("p1", 24, 2.5)], [bill("p1", 25, 2.5)]);
     expect(reasons(v)).toEqual(["QTY_EXCEEDS_PO", "TOTAL_EXCEEDS_PO"]);

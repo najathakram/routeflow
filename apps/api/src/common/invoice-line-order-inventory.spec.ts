@@ -40,6 +40,10 @@ const NOT_SHOWN: Record<string, string> = {
   "invoices/invoice-display-unit.ts": "maps the array it receives, in order",
   "invoices/invoice-edit-policy.ts":
     "reads line ids and unit labels to judge an edit; shows no list",
+  "invoices/invoice-payments.ts":
+    "W-3647: reads line discounts to judge a payment against the total; shows no list",
+  "invoices/order-edit-revert-set.ts":
+    "W-3647: reads line discounts to tell why an invoice is paid; shows no list",
   "invoices/invoice-line-relink.ts":
     "reads line links, prices and quantities to pair exact lines and write links only (B1659 PR-B); shows no list",
   "invoices/invoice-order-match.ts":

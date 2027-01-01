@@ -188,7 +188,7 @@ describe("InvoicesService — B652 unit-line partial billing", () => {
       expect(Number(line.subtotal)).toBe(520); // 960 x 52/96
       expect(prisma.orderItem.updateMany).toHaveBeenCalledWith({
         where: expect.objectContaining({ id: "oi-1", status: { not: "CANCELLED" } }),
-        data: { invoicedQty: { increment: 52 } },
+        data: { invoicedQty: { increment: 52 }, lineDiscount: null },
       });
     });
 
@@ -346,7 +346,7 @@ describe("InvoicesService — B652 unit-line partial billing", () => {
       expect(line).toMatchObject({ boxes: 4, pieces: 2, qty: 50, unitLabel: "Case" });
       expect(prisma.orderItem.update).toHaveBeenCalledWith({
         where: { id: "oi-1" },
-        data: { invoicedQty: 50 },
+        data: { invoicedQty: 50, lineDiscount: null },
       });
     });
   });

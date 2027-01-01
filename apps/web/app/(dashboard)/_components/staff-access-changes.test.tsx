@@ -254,7 +254,7 @@ describe("an open tab learns of a change", () => {
     answers([LIMITED, priced], () => refusal(403, "PRICE_EDIT_NOT_PERMITTED"));
     open("/customers");
     expect(await screen.findByText("prices open")).toBeInTheDocument();
-    expect(screen.getAllByText(STAFF_ACCESS_COPY.changed)).not.toHaveLength(0);
+    expect(await screen.findAllByText(STAFF_ACCESS_COPY.changed)).not.toHaveLength(0);
     await settle(300);
     expect(get.mock.calls.filter(([u]) => u === `/invoices/${ID}`)).toHaveLength(1);
   });
@@ -276,7 +276,7 @@ describe("an open tab learns of a change", () => {
     answers([LIMITED, EVERYTHING]);
     open();
     expect(await screen.findByText("the page")).toBeInTheDocument();
-    expect(screen.getAllByText(STAFF_ACCESS_COPY.changed)).not.toHaveLength(0);
+    expect(await screen.findAllByText(STAFF_ACCESS_COPY.changed)).not.toHaveLength(0);
   });
 
   it("still limited: the closed page asks once, not again and again", async () => {

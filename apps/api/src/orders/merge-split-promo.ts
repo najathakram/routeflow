@@ -1,5 +1,6 @@
 import { PriceType } from "@prisma/client";
 import type { PromotionRule } from "@routeflow/pricing";
+import { lessDiscount, orderLineDiscount } from "./line-discounts";
 import { reallocateFreeUnits, type FreeUnitLine } from "./product-free-units";
 import type { MergeLine, MergeLineWrite } from "./merge-line-writes";
 
@@ -97,21 +98,17 @@ export function allocateSplitFreeUnits(
   if (changes.size === 0) return writes;
   const byKey = new Map(finals.map((f) => [f.key, f]));
   const out = writes.map((w, i) => {
-    if (w.kind === "create") {
-      const c = changes.get(`create:${i}`);
-      if (!c) return w;
-      changes.delete(`create:${i}`);
-      return {
-        ...w,
-        data: { ...w.data, promoFreeUnits: c.free > 0 ? c.free : null, subtotal: c.subtotal },
-      } as MergeLineWrite;
-    }
-    const c = changes.get(w.lineId);
+    const key = w.kind === "create" ? `create:${i}` : w.lineId;
+    const c = changes.get(key);
     if (!c) return w;
-    changes.delete(w.lineId);
+    changes.delete(key);
     return {
       ...w,
-      data: { ...w.data, promoFreeUnits: c.free > 0 ? c.free : null, subtotal: c.subtotal },
+      data: {
+        ...w.data,
+        promoFreeUnits: c.free > 0 ? c.free : null,
+        ...lessDiscount(c.subtotal, w.data.lineDiscount),
+      },
     } as MergeLineWrite;
   });
   // An untouched winner line the merge never wrote: its free units still moved, so it needs its own update.
@@ -127,7 +124,7 @@ export function allocateSplitFreeUnits(
         boxes: f.boxes,
         pieces: f.pieces,
         unitsPerBox: li.unitsPerBox ?? null,
-        subtotal: c.subtotal,
+        ...lessDiscount(c.subtotal, orderLineDiscount(li)),
         promoFreeUnits: c.free > 0 ? c.free : null,
       },
     });

@@ -51,7 +51,7 @@ export const invoice = only(
     items: only(
       `categoryTaxRate categoryPriceIncludesTax
       id productId description lineCode qty boxes pieces unitsPerBox unitLabel baseLabel packLabel unitPrice originalPrice
-      priceType discount taxRate subtotal promoFreeUnits notes position productCategoryLabel categoryTaxAmount
+      priceType discount lineDiscount taxRate subtotal promoFreeUnits notes position productCategoryLabel categoryTaxAmount
       categoryTaxType trackedCategoryId displayUnit perBaseUnit orderItemId systemKind`,
       {
         product: only(PRODUCT),
@@ -73,6 +73,15 @@ export const createdCustomer = only("", { customer });
 export const customerPrice = only("id productId pricingTier orderUnitRef invoiceUnitRef", {
   product: only(`${PRODUCT} pricePerUnit priceTier2 priceTier3 priceTier4 priceTier5`),
 });
+const soldAt = only("date unitPrice unitLabel unitsPerBox salePack");
+/** W-3924: per product the newest sale in each unit and pack; no older price, no low or high. */
+export const priceSummary: Answer = (row) =>
+  Object.fromEntries(
+    Object.entries(row as Record<string, { last3: Row[] }>).map(([id, { last3 }]) => {
+      const same = (a: Row) => (b: Row) => a.unitLabel === b.unitLabel && a.salePack === b.salePack;
+      return [id, { last3: last3.filter((r) => last3.find(same(r)) === r).map(soldAt) }];
+    }),
+  );
 export const sentEmail = only("success sentTo alreadyEmailed copiedTo warning");
 export const settings =
   only(`businessName phone street city state zip taxRate logoUrl receiptFooter hideOriginalPrice

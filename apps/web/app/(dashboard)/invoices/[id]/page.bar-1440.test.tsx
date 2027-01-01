@@ -147,6 +147,29 @@ describe("the bar at 1440", () => {
     expect(onBar("Final")).toBe(true); // the Draft / Final preview switch
   });
 
+  it.each([
+    [10, true],
+    [0, false],
+  ])(
+    "190.00 paid on 185.00 with %s off its line: Adjust prices is there: %s (W-3647)",
+    (discount, there) => {
+      mockStatus = "PAID";
+      mockBalance = "0.00";
+      const item = {
+        id: "l1",
+        description: "Cola",
+        qty: 10,
+        unitPrice: 19.5,
+        subtotal: 185,
+        discount,
+      };
+      const payment = { id: "p1", amount: "190.00", status: "PAID", method: "ZELLE" };
+      mockExtra = { ...mockExtra, total: "185.00", items: [item], payments: [payment] };
+      renderWithProviders(<InvoiceDetailPage />);
+      expect(onBar("Adjust prices")).toBe(there);
+    },
+  );
+
   it("a late invoice keeps Send reminder on the bar", () => {
     mockStatus = "OVERDUE";
     mockExtra = { dueDate: "2026-01-01T00:00:00.000Z", isOverdue: true };

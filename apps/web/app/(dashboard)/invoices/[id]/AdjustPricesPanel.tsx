@@ -247,6 +247,7 @@ export function AdjustPricesPanel({
     };
     adjust.mutate(dto, {
       onSuccess: (updated) => {
+        const { notice } = (updated ?? {}) as { notice?: string }; // W-3647: the paid ones left as they are
         toast({
           title: "Prices updated",
           description: [
@@ -260,7 +261,10 @@ export function AdjustPricesPanel({
                     ? "Prices updated on the other invoices."
                     : "Prices updated across matching invoices.",
             ...memoLines(updated),
-          ].join(" "),
+            notice,
+          ]
+            .filter(Boolean)
+            .join(" "),
           variant: "success",
         });
         onClose();

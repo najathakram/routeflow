@@ -15,8 +15,10 @@ export interface ChangeInvoiceCustomerRequest {
   warningHash?: string;
   /** W-1913: a PAID invoice moves only when an admin answers who paid; only NEW_CUSTOMER moves it. No default. */
   paidBy?: InvoiceCustomerMovePaidBy;
-  /** W-1913 PR-B: the `customerMoveId` of the move being undone; an exact Undo of the latest move skips the reason. */
+  /** W-1913 PR-B: the `customerMoveId` of the move being undone, when it is the latest one. */
   undoOf?: string;
+  /** W-3910: the order's other live invoices as the person saw them; they move too. Another set or state now: 409. */
+  siblings?: Array<{ invoiceId: string; expectedUpdatedAt: string }>;
 }
 
 export const INVOICE_CUSTOMER_MOVE_PAID_BY_VALUES = [
@@ -282,8 +284,10 @@ export interface InvoiceCustomerMoveRefusalBody {
   nextStep: InvoiceCustomerMoveNextStep | null;
   /** ORDER_LINKED: the first rule of the order that refused. */
   detail?: InvoiceCustomerMoveOrderDetail;
-  /** ORDER_LINKED / OTHER_INVOICE: the order's other live invoice. */
+  /** ORDER_LINKED / OTHER_INVOICE: the order's other live invoice. With `otherStatus`: the one that refused (W-3910). */
   otherInvoice?: { id: string; invoiceNumber: string };
+  /** W-3910: the state of `otherInvoice`, an invoice of the same sale that can't move, so nothing moved. */
+  otherStatus?: string;
   /** Cash, check or card money is recorded (or still to clear): a void is not the next step. */
   externalPayment?: boolean;
   /** NOT_DRAFT of a sent invoice: the recorded payment has not cleared yet. */
@@ -357,7 +361,7 @@ const ORDER_DETAIL_COPY: Record<
   OTHER_INVOICE: {
     fact: (o) => `${cap(o)} has another live invoice, so this one can't change customer.`,
     fix: "ORDER",
-    ask: "Void the extra invoice first, then try again.",
+    ask: "They move together: reload this page, then try again.",
   },
   ROUTE: {
     fact: (o) => `${cap(o)} went out on a route, so its customer can't change here.`,
@@ -436,6 +440,7 @@ export interface InvoiceCustomerMoveCopyInput {
   paymentUncleared?: boolean;
   /** The refusal body's `otherInvoice` (ORDER_LINKED / OTHER_INVOICE). */
   otherInvoice?: { id: string; invoiceNumber: string };
+  otherStatus?: string;
   /** The refusal body's `creditOnly` and `orderStatus`. */
   creditOnly?: boolean;
   orderStatus?: string;
@@ -490,6 +495,19 @@ export function invoiceCustomerMoveCopy(a: InvoiceCustomerMoveCopyInput):
   | undefined {
   const reason = a.reason as InvoiceCustomerMoveRefusal;
   if (!Object.prototype.hasOwnProperty.call(INVOICE_CUSTOMER_MOVE_COPY, reason)) return undefined;
+  if (a.otherInvoice && a.otherStatus) {
+    const own = invoiceCustomerMoveCopy({
+      ...a,
+      status: a.otherStatus,
+      otherStatus: undefined,
+      from: undefined,
+    });
+    return {
+      message: `${invoiceCustomerMoveOtherStays(a.otherInvoice.invoiceNumber)} ${own!.message}`,
+      nextStep: "OPEN_INVOICE",
+      openInvoice: a.otherInvoice,
+    };
+  }
   const isVoid = a.status === "VOID";
   const fromOrder = a.from === "order";
   let copy: { message: string; nextStep: InvoiceCustomerMoveNextStep | null } =
@@ -608,9 +626,8 @@ export const INVOICE_CUSTOMER_MOVE_ONE_STEP_NOTICE =
   "This invoice goes back to draft under the new customer. Review it, then issue it again.";
 /** For staff who are not admins, after the sent sentence (apple-ux P11). Dialog copy only. */
 export const INVOICE_CUSTOMER_MOVE_ADMIN_HINT = "An admin can move it in one step.";
-/** The reason field of the one-step move: required (apple-ux P10). */
+/** The example in the optional reason field of a move (apple-ux P10). */
 export const INVOICE_CUSTOMER_MOVE_REASON_EXAMPLE = "For example: billed to the wrong account";
-export const INVOICE_CUSTOMER_MOVE_REASON_HINT = "Add a reason to continue.";
 
 /** W-1913: Who paid (asked with no default); only NEW_CUSTOMER moves a PAID invoice. */
 export const invoiceCustomerMoveWhoPaidQuestion = (amount: string): string => `Who paid ${amount}?`;
@@ -636,20 +653,32 @@ export const INVOICE_CUSTOMER_MOVE_NOT_SURE_HINT =
 export const invoiceCustomerMoveCheckNotice = (newName: string): string =>
   `If this check bounces later, the fee and the balance will be on ${newName}.`;
 
+/** W-3910: an Undo met money taken after the move. */
+export const invoiceCustomerMoveUndoRecorded = (invoice: string): string =>
+  `Something was recorded on ${invoice} after the move, so it can't move back on its own. Use Change and say who paid.`;
+
+/** W-3910: the sale moves as one. What the dialog lists before the press, and says after it. */
+export const invoiceCustomerMoveOtherStays = (invoiceNumber: string): string =>
+  `${invoiceNumber} can't move yet, so nothing moved.`;
+export const invoiceCustomerMoveTogetherTitle = (newName: string): string =>
+  `These move together to ${newName}`;
+export const INVOICE_CUSTOMER_MOVE_PAYMENTS_STAY = "Payments stay on these invoices.";
+export const invoiceCustomerMoveRestGoes = (newName: string): string =>
+  `What is still to be delivered goes to ${newName}.`;
+export const invoiceCustomerMoveBackToDraft = (invoiceNumber: string, newName: string): string =>
+  `${invoiceNumber} goes back to draft. Send it again to ${newName}.`;
+export const invoiceCustomerMoveVoidStays = (invoiceNumber: string): string =>
+  `${invoiceNumber} is void and stays where it is.`;
+export const invoiceCustomerMoveTogetherMoved = (invoices: number, newName: string): string =>
+  `Moved ${invoices} invoices and the order to ${newName}.`;
+/** After an Undo: the sale's other invoices that were issued are drafts now. */
+export const invoiceCustomerMoveUndoDrafts = (numbers: string[], oldName: string): string =>
+  numbers.length === 1
+    ? `${numbers[0]} is a draft again. Send it if ${oldName} should have it.`
+    : `${numbers.join(", ").replace(/, ([^,]*)$/, " and $1")} are drafts again. Send them if ${oldName} should have them.`;
+
 /** W-1949: a list row of an invoice moved in from another customer (staff reads only). `null`/absent = never moved in. */
 export interface InvoiceMovedFrom {
   customerId: string;
   businessName: string;
 }
-
-/**
- * W-1913 PR-B: the ONE rule for "this move needs a typed reason" (the dialog shows "Reason (required)" and keeps Move
- * disabled while it is blank): a sent one-step move, a paid move, or a route order's move; never an exact Undo, which
- * the server records as "Undo of move <id>". The API's `moveNeedsReason` is the same rule over its facts (parity-pinned).
- */
-export const invoiceCustomerMoveNeedsReason = (i: {
-  oneStep: boolean;
-  paid: boolean;
-  routed: boolean;
-  undo: boolean;
-}): boolean => !i.undo && (i.oneStep || i.paid || i.routed);

@@ -21,6 +21,7 @@ const operator = {
 
 const line = (id: string, parent: { name: string; tenantId: string }) => ({
   id,
+  qty: 1,
   product: { id: `p-${id}`, name: "Mint", parentProductId: "fam", parent },
 });
 
@@ -39,7 +40,11 @@ describe("OrdersService.findOne product parent", () => {
     });
     const service = Object.assign(Object.create(OrdersService.prototype), {
       prisma: {
-        forTenant: () => ({ order: { findUnique }, invoice: { findMany: async () => [] } }),
+        forTenant: () => ({
+          order: { findUnique },
+          invoice: { findMany: async () => [] },
+          orderRevision: { findFirst: async () => null },
+        }),
       },
     }) as OrdersService;
     const result: any = await service.findOne("o-1", operator);
@@ -62,7 +67,11 @@ describe("OrdersService.findOne product parent", () => {
     const getTenantId = jest.fn().mockReturnValue("t-1");
     const service = Object.assign(Object.create(OrdersService.prototype), {
       prisma: {
-        forTenant: () => ({ order: { findUnique }, invoice: { findMany: async () => [] } }),
+        forTenant: () => ({
+          order: { findUnique },
+          invoice: { findMany: async () => [] },
+          orderRevision: { findFirst: async () => null },
+        }),
         getTenantId,
       },
     }) as OrdersService;
@@ -82,7 +91,11 @@ describe("OrdersService.findOne product parent", () => {
     });
     const service = Object.assign(Object.create(OrdersService.prototype), {
       prisma: {
-        forTenant: () => ({ order: { findUnique }, invoice: { findMany: async () => [] } }),
+        forTenant: () => ({
+          order: { findUnique },
+          invoice: { findMany: async () => [] },
+          orderRevision: { findFirst: async () => null },
+        }),
         getTenantId: () => null,
       },
     }) as OrdersService;

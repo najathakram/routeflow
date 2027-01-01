@@ -16,6 +16,9 @@ import FinancePaymentsPage from "./page";
  */
 const mockToast = jest.fn(); // the page-local toast (useToast)
 const mockGlobalToast = jest.fn(); // the app-wide MutationCache handler
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
   useToast: () => ({ toast: mockToast }),
@@ -85,7 +88,8 @@ const render = () =>
     queryClient: queryClientWithGlobalErrorToast(mockGlobalToast),
   });
 const openVoidConfirm = async () => {
-  fireEvent.click(screen.getByRole("button", { name: "Void" }));
+  fireEvent.keyDown(screen.getByRole("button", { name: /^More actions for/ }), { key: "Enter" });
+  fireEvent.click(screen.getByRole("menuitem", { name: "Void" }));
   fireEvent.click(await screen.findByRole("button", { name: "Void payment" }));
 };
 const SENTENCE =

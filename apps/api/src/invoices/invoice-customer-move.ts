@@ -8,6 +8,7 @@ import {
   Optional,
 } from "@nestjs/common";
 import { InvoiceStatus, Prisma, UserRole } from "@prisma/client";
+import { randomUUID } from "crypto";
 import { roundMoney } from "@routeflow/pricing";
 import type {
   InvoiceCustomerMoveRefusal,
@@ -16,7 +17,7 @@ import type {
   InvoiceCustomerMoveRefusalBody,
   InvoiceCustomerMovePaidBy,
 } from "@routeflow/types";
-import { assertReasonGiven, writeAuditEvent } from "../audit/audit-event";
+import { writeAuditEvent } from "../audit/audit-event";
 import { auditActorOf } from "../audit/request-actor";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { AuthorizationGuardService } from "../authorizations/authorization-guard.service";
@@ -53,9 +54,11 @@ import type { ChangeInvoiceCustomerDto } from "./dto/change-invoice-customer.dto
 import { editedItemsTotals } from "./invoice-edit-figures";
 import * as iGate from "./invoice-restriction-gate";
 import { confirmInvoiceLed } from "../orders/delivered-line-facts";
+import { DELIVERED_STATUSES } from "../orders/order-pd-quantities";
 import { returnToDraftInTx } from "./invoice-draft-return";
 import { externalPaidOn, lockInvoiceRow, REVERTABLE_STATUSES } from "./invoice-send-guard";
 import { isNsfLine, type NsfLineFacts } from "./nsf-line";
+import { changedMeanwhile, movedSaleOf, readMoveSet, type MoveSet } from "./customer-move-set";
 import { lastCustomerMove } from "./invoice-moved-from";
 import { movedLines } from "./moved-prices";
 import {
@@ -66,6 +69,8 @@ import {
   type RunPlace,
 } from "./customer-move-run";
 import { stampMsrpSnapshots } from "./msrp-snapshots";
+import { withOrderBillingLock } from "./order-billing-lock";
+import { differsBeyond, orderAllocationToleranceCents } from "./stored-tax-state";
 
 /**
  * W-1850 F4: PATCH /invoices/:id (and its edit-preview) accept the create body's `customerId` and never write it, so a
@@ -274,7 +279,7 @@ export interface MoveOrderFacts {
   source: string | null;
   sourceRecorded: boolean | null;
   taxRateSource: string | null;
-  /** Non-VOID invoices of the order other than this one. */
+  /** Live invoices of the order that would stay behind (W-3910: those of the set move too). */
   otherLiveInvoices: number;
   /** The first of them, named in the sentence a void invoice gets. */
   otherInvoice?: { id: string; invoiceNumber: string } | null;
@@ -293,7 +298,7 @@ export interface MoveOrderFacts {
   stop?: { status: string; runId: string; others: number; liveOthers: number } | null;
 }
 
-/** W-1913 PR-B S1: an order whose stop has begun and isn't finished, or that was delivered in part. */
+/** W-1913 PR-B S1: an order whose stop has begun and isn't finished. */
 export const MOVE_ON_THE_ROAD_MESSAGE =
   "This order is still on the road. Move it after it's delivered.";
 /** W-3620: the driver is at the order's stop. Pinned equal to the shared `INVOICE_CUSTOMER_MOVE_AT_STOP_MESSAGE`. */
@@ -305,6 +310,12 @@ export const MOVE_AT_STOP_MESSAGE = "The driver is at this stop now. Try again w
  */
 const goodsToGo = (o: MoveOrderFacts | null): boolean =>
   o != null && o.status !== "DRAFT" && !TERMINAL_ORDER_STATUSES.some((t) => t === o.status);
+
+/** The order keeps its run and stop: off the run, the cash taken at its door would leave the driver's count (W-3910). */
+const keepsStop = (o: MoveOrderFacts): boolean =>
+  o.status === "DELIVERED" ||
+  (o.status === "PARTIALLY_DELIVERED" &&
+    (o.routeRunStopId ? o.stop?.status === "COMPLETED" : o.routeRunId != null));
 
 /**
  * The admission set for a New-sale (office, single-invoice) order, delivered or not (W-3620): the invoice moves with its order only when
@@ -318,14 +329,11 @@ export function orderRefusalDetail(
   targetExempt: boolean,
 ): InvoiceCustomerMoveOrderDetail | null {
   const routed = o.routeRunId != null || o.routeRunStopId != null;
-  // W-3620: an undelivered order moves too, unless its stop has begun or part of it was delivered.
-  if (
-    o.status === "PARTIALLY_DELIVERED" ||
-    (o.status !== "DELIVERED" && o.routeRunStopId != null && !NOT_STARTED.has(o.stop?.status ?? ""))
-  )
+  // W-3620: an undelivered order moves too, unless its stop has begun.
+  if (!keepsStop(o) && o.routeRunStopId != null && !NOT_STARTED.has(o.stop?.status ?? ""))
     return "ORDER_STATUS";
   if (o.otherLiveInvoices !== 0) return "OTHER_INVOICE";
-  if (routed && o.status === "DELIVERED") {
+  if (routed && keepsStop(o)) {
     // W-1913 PR-B: a delivered order on a finished stop moves with its stop; no stop facts = ROUTE.
     if (!o.stop || o.routeRunStopId == null) return "ROUTE";
     if (o.stop.status !== "COMPLETED") return "ORDER_STATUS";
@@ -350,6 +358,10 @@ export function orderRefusalDetail(
 
 export const orderAdmits = (o: MoveOrderFacts, targetExempt: boolean): boolean =>
   orderRefusalDetail(o, targetExempt) === null;
+
+/** W-3910: pinned equal to the shared `invoiceCustomerMoveOtherStays` by the order-admission spec. */
+export const moveOtherStaysMessage = (number: string): string =>
+  `${number} can't move yet, so nothing moved.`;
 
 /** What the refusal rule reads: plain facts, gathered by `readMoveFacts` and re-gathered under the row lock. */
 export interface CustomerMoveFacts {
@@ -389,7 +401,7 @@ export interface CustomerMoveFacts {
   paidMoney?: PaidMoneyFacts;
   /** W-1913: the audit row of the move this one undoes; an Undo writes it, never an answer. */
   undoOf?: string | null;
-  /** W-1913 PR-B: the request named the last move (`dto.undoOf`) and this move exactly reverses it; the one exemption from a reason. */
+  /** W-1913 PR-B: the request named the last move (`dto.undoOf`) and this move exactly reverses it; stored as an Undo. */
   undoExempt?: string | null;
   /** PENDING / SETTLING pay requests of the OLD customer by customerId, or naming this invoice. */
   openPayRequests: number;
@@ -482,14 +494,6 @@ export const oneStepAdmits = (f: CustomerMoveFacts): boolean =>
   !f.anyPaymentRows &&
   !f.nsfFeeLine;
 
-/**
- * W-1913 PR-B: the ONE rule for "this move needs a typed reason": a sent one-step move, a paid move, or a route order's
- * move (its stop audit row carries it), except an exact Undo (`undoExempt`: the request names the last move), which
- * records "Undo of move <id>" instead. Mirrors `invoiceCustomerMoveNeedsReason` in @routeflow/types (parity-pinned).
- */
-export const moveNeedsReason = (f: CustomerMoveFacts): boolean =>
-  !f.undoExempt && (oneStepAdmits(f) || paidAdmits(f) || !!f.order?.routeRunStopId);
-
 /** The automatic reason of an exact Undo, plain words: History shows it as is. The link to the undone move is `meta.extra.undoOf`. */
 export const UNDO_REASON = "Undo of the earlier move";
 
@@ -523,7 +527,7 @@ export function customerMoveRefusal(f: CustomerMoveFacts): InvoiceCustomerMoveRe
   if (f.creditMemoLinks > 0) return "CREDIT_MEMO_LINKED";
   if (f.openPayRequests > 0) return "OPEN_PAY_REQUEST";
   if (
-    f.invoiceGroupId ||
+    (f.invoiceGroupId && !f.orderId) || // W-3910: with an order the whole group is in the set
     f.feeForPaymentId ||
     f.legacyDocumentId ||
     f.recurringInvoiceId ||
@@ -546,6 +550,7 @@ export function refusalError(
   reason: InvoiceCustomerMoveRefusal,
   status: string,
   f: CustomerMoveFacts,
+  other?: { id: string; invoiceNumber: string }, // W-3910: another invoice of the sale can't move, so none does
 ): never {
   const targetName = f.target.name;
   // A void invoice whose order has a live invoice points to that invoice first, whatever state the order is in.
@@ -607,8 +612,8 @@ export function refusalError(
   const body: InvoiceCustomerMoveRefusalBody = {
     code: API_ERROR_CODES.INVOICE_CUSTOMER_MOVE_REFUSED,
     reason,
-    message,
-    nextStep: step,
+    message: other ? `${moveOtherStaysMessage(other.invoiceNumber)} ${message}` : message,
+    nextStep: other ? "OPEN_INVOICE" : step,
     ...(external ? { externalPayment: true } : {}),
     ...(external && f.externalPending && reason === "NOT_DRAFT" ? { paymentUncleared: true } : {}),
     ...(external && f.walkInSale && reason === "NOT_DRAFT" && status === InvoiceStatus.PAID
@@ -626,6 +631,7 @@ export function refusalError(
     ...(reason === "ORDER_LINKED" && detail === "OTHER_INVOICE" && f.order?.otherInvoice
       ? { otherInvoice: f.order.otherInvoice }
       : {}),
+    ...(other && { otherInvoice: other, otherStatus: status }),
   };
   throw reason === "TARGET_INVALID" ? new BadRequestException(body) : new ConflictException(body);
 }
@@ -636,6 +642,7 @@ function totalsWouldChange(
   rows: any[],
   source: { isTaxExempt: boolean; currency: string },
   target: { isTaxExempt: boolean; currency: string },
+  invoices: number, // W-3910: of its sale; the order's tax is shared out over them, so one may be a cent off its own lines
 ): boolean {
   if (source.currency !== target.currency) return true;
   if (!!source.isTaxExempt !== !!target.isTaxExempt) return true;
@@ -646,12 +653,14 @@ function totalsWouldChange(
   const catTax = (line: { categoryTaxAmount?: unknown }) => line.categoryTaxAmount; // a read, not a write
   const same = (a: unknown, b: unknown) =>
     roundMoney(Number(a ?? 0)) === roundMoney(Number(b ?? 0));
+  const cents = inv.orderId ? orderAllocationToleranceCents(invoices) : 0;
+  const shared = (a: unknown, b: unknown) => !differsBeyond(a ?? 0, b ?? 0, cents);
   return !(
     same(t.subtotal, inv.subtotal) &&
-    same(t.tax, inv.taxAmount) &&
+    shared(t.tax, inv.taxAmount) &&
     same(t.discount, inv.discount) &&
     same(t.shipping, inv.shippingFee) &&
-    same(t.total, inv.total) &&
+    shared(t.total, inv.total) &&
     rows.every((r, i) => same(catTax(clones[i]), catTax(r)))
   );
 }
@@ -694,6 +703,8 @@ async function hasFiledPeriod(db: any, tenantId: string, invoiceId: string): Pro
 async function readOrderFacts(
   db: any,
   inv: { id: string; orderId: string | null; deliveryBatchId: string | null },
+  targetId: string,
+  set: MoveSet,
 ): Promise<MoveOrderFacts | null> {
   if (!inv.orderId) return null;
   const orderId = inv.orderId;
@@ -714,6 +725,14 @@ async function readOrderFacts(
     },
   });
   if (!o) return null;
+  // W-3910: one already with the new customer isn't left behind; when the order doesn't move, neither is one with its own.
+  const settled = set.order ? [targetId] : [targetId, o.customerId];
+  const staying = {
+    orderId,
+    id: { notIn: set.ids },
+    status: { not: InvoiceStatus.VOID },
+    ...(set.whole && { customerId: { notIn: settled } }),
+  };
   const n = (v: number | null | undefined) => Number(v ?? 0);
   const stop = o.routeRunStopId
     ? await db.routeRunStop.findUnique({
@@ -736,11 +755,9 @@ async function readOrderFacts(
           ...(await othersOnStop(db, o.routeRunStopId, orderId)),
         }
       : null,
-    otherLiveInvoices: n(
-      await db.invoice.count({ where: { orderId, id: { not: inv.id }, status: { not: "VOID" } } }),
-    ),
+    otherLiveInvoices: n(await db.invoice.count({ where: staying })),
     otherInvoice: await db.invoice.findFirst({
-      where: { orderId, id: { not: inv.id }, status: { not: "VOID" } },
+      where: staying,
       select: { id: true, invoiceNumber: true },
       orderBy: { createdAt: "asc" },
     }),
@@ -760,7 +777,7 @@ async function readOrderFacts(
             routeRunStopId: batch.routeRunStopId ?? null,
             otherInvoices: n(
               await db.invoice.count({
-                where: { deliveryBatchId: inv.deliveryBatchId, id: { not: inv.id } },
+                where: { deliveryBatchId: inv.deliveryBatchId, id: { notIn: set.ids } },
               }),
             ),
           }
@@ -803,7 +820,12 @@ async function exactUndoOf(
 }
 
 /** W-1913 P3/P4: plain facts of the payment rows, any status; card money is never read from `recordedVia` (no writer). */
-async function readPaidMoney(db: any, tenantId: string, inv: any): Promise<PaidMoneyFacts> {
+async function readPaidMoney(
+  db: any,
+  tenantId: string,
+  inv: any,
+  set: MoveSet,
+): Promise<PaidMoneyFacts> {
   const rows = await db.invoicePayment.findMany({ where: { invoiceId: inv.id } });
   const groups = [...new Set(rows.map((r: any) => r.paymentGroupId).filter(Boolean))] as string[];
   const order = inv.orderId
@@ -826,7 +848,10 @@ async function readPaidMoney(db: any, tenantId: string, inv: any): Promise<PaidM
     }),
     groupTouchesOther:
       groups.length > 0 &&
-      (await any("invoicePayment", { paymentGroupId: { in: groups }, invoiceId: { not: inv.id } })),
+      (await any("invoicePayment", {
+        paymentGroupId: { in: groups },
+        invoiceId: { notIn: set.ids },
+      })),
     excessKept: await any("advancePayment", {
       OR: [
         { sourcePaymentId: { in: rows.map((r: any) => r.id) } },
@@ -847,6 +872,7 @@ async function readMoveFacts(
   id: string,
   dto: Pick<ChangeInvoiceCustomerDto, "customerId" | "expectedUpdatedAt" | "paidBy" | "undoOf">,
   actorIsAdmin: boolean,
+  set: MoveSet,
 ) {
   const inv = await db.invoice.findUnique({
     where: { id },
@@ -888,7 +914,7 @@ async function readMoveFacts(
     ? await db.invoicePayment.count({
         where: {
           paymentGroupId: { in: [...new Set(groupIds)] },
-          invoiceId: { not: id },
+          invoiceId: { notIn: set.ids },
           invoice: { customerId: { not: target.id } },
         },
       })
@@ -919,7 +945,7 @@ async function readMoveFacts(
     actorIsAdmin,
     paidBy,
     undoOf,
-    paidMoney: paidBy ? await readPaidMoney(db, tenantId, inv) : undefined,
+    paidMoney: paidBy ? await readPaidMoney(db, tenantId, inv, set) : undefined,
     anyPaymentRows,
     nsfFeeLine: (inv.items as NsfLineFacts[]).some((i) => isNsfLine(i)), // the shared rule, prefix leg included
     expectedUpdatedAt: dto.expectedUpdatedAt,
@@ -964,7 +990,7 @@ async function readMoveFacts(
         },
       }),
     ),
-    order: await readOrderFacts(db, inv),
+    order: await readOrderFacts(db, inv, target.id, set),
     target: {
       targetExempt: !!target.isTaxExempt,
       sameCustomer: target.id === inv.customerId,
@@ -972,7 +998,8 @@ async function readMoveFacts(
       supplierOnly: !!target.supplierOnly,
       walkIn: target.isWalkIn === true,
       inactive:
-        target.user?.status !== "ACTIVE" && !(await isUndoTarget(db, tenantId, id, target.id)),
+        target.user?.status !== "ACTIVE" &&
+        !(await isUndoTarget(db, tenantId, set.ids[0], target.id)),
       name: target.businessName as string,
     },
     totalsWouldChange: false,
@@ -993,10 +1020,50 @@ async function readMoveFacts(
       inv.items,
       { isTaxExempt: !!source?.isTaxExempt, currency: source?.currency ?? "USD" },
       { isTaxExempt: !!target.isTaxExempt, currency: target.currency ?? "USD" },
+      set.ids.length,
     );
     facts.filedPeriod = await hasFiledPeriod(db, tenantId, id);
   }
   return { inv, facts, targetId: target.id as string };
+}
+type MoveFacts = Awaited<ReturnType<typeof readMoveFacts>>;
+type MovingSale = { set: MoveSet; all: MoveFacts[] };
+
+/** W-3910: every invoice of the set with its own facts; on an Undo each takes back its own row of that press. */
+async function readMovingSale(
+  db: any,
+  tenantId: string,
+  id: string,
+  dto: ChangeInvoiceCustomerDto,
+  actorIsAdmin: boolean,
+): Promise<MovingSale> {
+  const set = await readMoveSet(db, tenantId, id, dto);
+  const all = [await readMoveFacts(db, tenantId, id, dto, actorIsAdmin, set)];
+  const sale = dto.undoOf ? movedSaleOf(await lastCustomerMove(db, tenantId, id))?.id : null;
+  for (const other of set.ids.slice(1)) {
+    const last = sale ? await lastCustomerMove(db, tenantId, other) : null;
+    const undoOf = sale && movedSaleOf(last)?.id === sale ? last.id : undefined;
+    const row = await db.invoice.findUnique({ where: { id: other }, select: { updatedAt: true } });
+    // `readMoveSet` compared the tokens of the list, so the row's own one is right here.
+    const own = { ...dto, expectedUpdatedAt: row.updatedAt.toISOString(), undoOf };
+    all.push(await readMoveFacts(db, tenantId, other, own, actorIsAdmin, set));
+  }
+  return { set, all };
+}
+
+/** All or nothing: the first invoice that can't move refuses for the sale, by its number when it isn't the pressed one. */
+function judgeMovingSale({ all }: MovingSale): void {
+  for (const { inv, facts } of all) {
+    const refused = customerMoveRefusal(facts);
+    const { id, invoiceNumber } = inv;
+    if (refused)
+      refusalError(
+        refused,
+        inv.status,
+        facts,
+        inv === all[0].inv ? undefined : { id, invoiceNumber },
+      );
+  }
 }
 
 /**
@@ -1032,22 +1099,25 @@ export class InvoiceCustomerMove {
     await assertChangeCustomerOn(this.featureConfig, tenantId, user, !!dto.undoOf);
     // Fast refusal on the pre-read; the authoritative one is judged on the LOCKED row below.
     const admin = isAdminInTenant(user, this.prisma.getTenantId());
-    const pre = await readMoveFacts(this.prisma.forTenant(), tenantId, id, dto, admin);
+    const sale = await readMovingSale(this.prisma.forTenant(), tenantId, id, dto, admin);
+    const pre = sale.all[0];
     // A named Undo that does not exactly reverse the last move is a plain move: the switch judges it again.
     if (dto.undoOf)
       await assertChangeCustomerOn(this.featureConfig, tenantId, user, !!pre.facts.undoExempt);
     // W-1913 PR-B (owner W-1909 ruling): a route order moves for admins only.
     if (pre.facts.order?.routeRunStopId && !admin && user.role !== UserRole.SUPER_ADMIN)
       throw new ForbiddenException("Only an admin can move an order that is on a route.");
-    const refused = customerMoveRefusal(pre.facts);
-    if (refused) refusalError(refused, pre.inv.status, pre.facts);
-    // W-1913 S4: a route order's move marks its stop, and that audit row needs the reason, so it is asked for first.
-    if (moveNeedsReason(pre.facts)) assertReasonGiven(dto.reason); // before any write
-    if (goodsToGo(pre.facts.order) && !pre.facts.undoExempt)
-      await this.askLicence(pre.inv.orderId, pre.targetId);
+    judgeMovingSale(sale);
+    const toGo = goodsToGo(pre.facts.order);
+    if (toGo && !pre.facts.undoExempt) await this.askLicence(pre.inv.orderId, pre.targetId);
+    // W-3910: every line of the sale, and while goods are still to go the order's own: some may be on no invoice yet.
+    const lines = [
+      ...sale.all.flatMap((m) => m.inv.items),
+      ...(toGo ? await this.liveOrderLines(pre.inv.orderId) : []),
+    ];
     // The new customer's selling restrictions: the same gate a duplicate runs (its own 409 and acknowledgement).
     const restriction = await this.sellingRestrictions.assertLinesSellable({
-      ...iGate.copy(tenantId, pre.targetId, pre.inv.items, user, dto, {
+      ...iGate.copy(tenantId, pre.targetId, lines, user, dto, {
         // The order says how its goods will change hands, and how a VOID invoice is unvoided (unvoidParams). Once they are
         // delivered the move asks only what it always asked: the customer's own default.
         fulfilmentKind:
@@ -1068,7 +1138,7 @@ export class InvoiceCustomerMove {
       tenantId,
     );
     const write = (tx: any) =>
-      this.writeMove(tx, tenantId, id, dto, user, pre, restriction, creditCheck);
+      this.writeMove(tx, tenantId, id, dto, user, sale, restriction, creditCheck);
     // W-1913 PR-B: the response carries the id of the move it just wrote (`customerMoveId`), which Undo names as `undoOf`.
     const withMoveId = async ({
       runId,
@@ -1109,14 +1179,23 @@ export class InvoiceCustomerMove {
 
   /** The licence question of a new order (409 REGULATED_AUTH_REQUIRED: add it, or take responsibility), for this order. */
   private async askLicence(orderId: string, customerId: string) {
-    const items = await this.prisma.forTenant().orderItem.findMany({
-      where: { orderId, status: { not: "CANCELLED" } },
-      select: { trackedCategoryId: true, product: { select: { trackedCategoryId: true } } },
-    });
+    const items = await this.liveOrderLines(orderId);
     const lines = items.map((i) => ({
       trackedCategoryId: i.trackedCategoryId ?? i.product?.trackedCategoryId ?? null,
     }));
     await this.authGuard.assertAuthorizedOrThrow({ customerId, lines, orderId });
+  }
+
+  private liveOrderLines(orderId: string) {
+    return this.prisma.forTenant().orderItem.findMany({
+      where: { orderId, status: { not: "CANCELLED" } },
+      select: {
+        id: true,
+        productId: true,
+        trackedCategoryId: true,
+        product: { select: { trackedCategoryId: true } },
+      },
+    });
   }
 
   private async writeMove(
@@ -1125,7 +1204,7 @@ export class InvoiceCustomerMove {
     id: string,
     dto: ChangeInvoiceCustomerDto,
     user: JwtPayload,
-    pre: Awaited<ReturnType<typeof readMoveFacts>>,
+    { set, all: [pre] }: MovingSale,
     restriction: iGate.Decision | undefined,
     creditCheck?: ResolvedCreditMode,
   ) {
@@ -1140,40 +1219,37 @@ export class InvoiceCustomerMove {
       // W-3620: orders, then stops (SA-706f), before the invoice, so a driver who starts or closes a stop is waited for.
       if (was && runId) await lockMoveRun(tx, pre.inv.orderId, was.routeRunStopId, runId);
       // The row lock comes first among the row locks (the Order, then the Invoice, when the invoice has an order).
+      // W-3910: all of the sale's invoices in one statement, as the payment writers lock them.
+      if (pre.inv.orderId) await withOrderBillingLock(tx, tenantId, pre.inv.orderId);
       const locked = await lockInvoiceRow(tx, id, pre.inv.orderId ?? null);
       if (!locked) throw new NotFoundException("Invoice not found");
-      const now = await readMoveFacts(tx, tenantId, id, dto, pre.facts.actorIsAdmin);
+      const sale = await readMovingSale(tx, tenantId, id, dto, pre.facts.actorIsAdmin);
+      const now = sale.all[0];
+      const late = now.facts.order?.status;
       // A move or a relink that landed between the pre-read and the locks: the pre-read judged another invoice.
       if (
+        sale.set.ids.join() !== set.ids.join() ||
         now.inv.orderId !== pre.inv.orderId ||
         now.inv.customerId !== pre.inv.customerId ||
         (now.facts.order?.customerId ?? null) !== (pre.facts.order?.customerId ?? null) ||
         (goodsToGo(now.facts.order) && !goodsToGo(pre.facts.order)) || // became a sale meanwhile: the licence wasn't asked
         (now.facts.order?.routeRunId ?? null) !== (was?.routeRunId ?? null) ||
         (now.facts.order?.routeRunStopId ?? null) !== (was?.routeRunStopId ?? null) ||
-        (was?.stop && was.status !== "DELIVERED" && now.facts.order?.status === "DELIVERED") // the driver finished first
+        (was?.stop && late !== was.status && DELIVERED_STATUSES.some((d) => d === late)) // the driver finished first
       )
-        throw new ConflictException({
-          code: API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY,
-          message: "This invoice changed while it was being moved. Reload it and try again.",
-        });
-      const lockedRefusal = customerMoveRefusal(now.facts);
-      if (lockedRefusal) refusalError(lockedRefusal, now.inv.status, now.facts);
+        throw changedMeanwhile();
+      judgeMovingSale(sale);
       // W-1963 C2: the new customer's exposure BEFORE any write below (nothing is read when the mode does not act).
       const creditBefore = await creditBeforeMove("order.rehome", tx, creditCheck, now.targetId);
-      // W-1909 PR-3: a sent invoice admitted above is un-issued first, under the same row lock, so the writes below see a
+      // W-1909 PR-3: each sent invoice admitted above is un-issued first, under the same row lock, so the writes below see a
       // DRAFT. One transaction: any later refusal or failure leaves it SENT. Its sync is the single one below.
-      if (oneStepAdmits(now.facts)) {
-        if (moveNeedsReason(now.facts)) assertReasonGiven(dto.reason);
-        await returnToDraftInTx(tx, id, auditActorOf(user));
-      }
-      // W-1913: a PAID invoice moves in place; no payment, advance or ledger row is written.
-      const paidMove = paidAdmits(now.facts);
-      if (paidMove && moveNeedsReason(now.facts)) assertReasonGiven(dto.reason);
+      for (const { inv, facts } of sale.all)
+        if (oneStepAdmits(facts)) await returnToDraftInTx(tx, inv.id, auditActorOf(user));
       const fromCustomerId: string = now.inv.customerId;
-      if (now.inv.orderId) {
+      const orderId: string | null = set.order ? now.inv.orderId : null;
+      if (orderId) {
         await tx.order.update({
-          where: { id: now.inv.orderId },
+          where: { id: orderId },
           data: {
             customerId: now.targetId,
             // W-3620: else the new customer's next order is added to this one, and Undo can't part them.
@@ -1182,69 +1258,90 @@ export class InvoiceCustomerMove {
         });
       }
       const undelivered = !!now.inv.orderId && now.facts.order?.status !== "DELIVERED";
+      const stays = !!now.facts.order && keepsStop(now.facts.order);
       const ride =
-        undelivered && runId
-          ? await moveOnRun(
-              tx,
-              { id: now.inv.orderId, ...now.facts.order! },
-              now.targetId,
-              runId,
-              back,
-            )
+        orderId && !stays && runId
+          ? await moveOnRun(tx, { id: orderId, ...now.facts.order! }, now.targetId, runId, back)
           : null;
-      if (!undelivered) await this.moveStop(tx, tenantId, now, dto, user, fromCustomerId);
-      // W-3703: the old customer's address block is not the new one's (W-1909 G); an exact Undo brings back what the
-      // undone move, the last one, wrote down.
-      const undoOf = now.facts.undoOf ?? now.facts.undoExempt;
-      const { billTo, shipTo } =
-        undoOf && undone?.addresses ? JSON.parse(undone.addresses) : { billTo: null, shipTo: null };
-      const moved = await tx.invoice.update({
-        where: {
-          id,
-          status: { in: [InvoiceStatus.DRAFT, InvoiceStatus.VOID, InvoiceStatus.PAID] },
-        },
-        data: {
-          customerId: now.targetId,
-          pdfUrl: null,
-          viewedAt: null,
-          billTo: billTo ?? Prisma.DbNull,
-          shipTo: shipTo ?? Prisma.DbNull,
-        },
-        include: { customer: { select: { id: true, businessName: true } } },
-      });
-      if (now.inv.orderId && now.inv.deliveryBatchId) {
-        await tx.deliveryBatch.update({
-          where: { id: now.inv.deliveryBatchId },
+      if (orderId && stays) await this.moveStop(tx, tenantId, now, dto, user, fromCustomerId);
+      const extra = {
+        ...(now.inv.orderId && {
+          sale: JSON.stringify({ id: randomUUID(), invoices: set.ids, order: set.order }),
+        }),
+        ...(ride?.left && { run: JSON.stringify(ride.left) }),
+      };
+      const moved: any[] = [];
+      for (const { inv, facts } of sale.all) {
+        // W-3703: the old customer's address block is not the new one's (W-1909 G); an exact Undo brings back what the
+        // undone move, the last one, wrote down.
+        const undoOf = facts.undoOf ?? facts.undoExempt;
+        const written = undoOf && (await lastCustomerMove(tx, tenantId, inv.id))?.meta?.extra;
+        const { billTo, shipTo } = JSON.parse(written?.addresses ?? "{}");
+        moved.push(
+          await tx.invoice.update({
+            where: {
+              id: inv.id,
+              status: { in: [InvoiceStatus.DRAFT, InvoiceStatus.VOID, InvoiceStatus.PAID] },
+            },
+            data: {
+              customerId: now.targetId,
+              pdfUrl: null,
+              viewedAt: null,
+              billTo: billTo ?? Prisma.DbNull,
+              shipTo: shipTo ?? Prisma.DbNull,
+            },
+            include: { customer: { select: { id: true, businessName: true } } },
+          }),
+        );
+        if (inv.orderId && inv.deliveryBatchId) {
+          await tx.deliveryBatch.update({
+            where: { id: inv.deliveryBatchId },
+            data: { customerId: now.targetId },
+          });
+        }
+        // W-1909 D3: a VOID invoice's lines hold stamps judged for the OLD customer, and unvoid counts held stamps as coverage
+        // (sticky). Cleared here, so only the mover's own acknowledgement below survives and unvoid judges the rest live.
+        if (inv.status === InvoiceStatus.VOID || undelivered) {
+          await tx.invoiceItem.updateMany({
+            where: { invoiceId: inv.id },
+            data: { ...CLEARED_OVERRIDE_STAMP },
+          });
+        }
+        await restriction?.stamp(tx, inv.id); // row 510: the staff override of a restricted line, as a duplicate stamps its copy
+        await this.restampMsrp(tx, now.targetId, inv.items);
+        // An unclaimed accrual row keeps the customer it was stamped with (the sync only re-targets its money), so the
+        // stamp follows the invoice; a claimed or adjusted one refused the move above (COMMISSION_CLAIMED).
+        await tx.commissionAccrual.updateMany({
+          where: { invoiceId: inv.id },
           data: { customerId: now.targetId },
         });
-      }
-      // W-1909 D3: a VOID invoice's lines hold stamps judged for the OLD customer, and unvoid counts held stamps as coverage
-      // (sticky). Cleared here, so only the mover's own acknowledgement below survives and unvoid judges the rest live.
-      if (now.inv.status === InvoiceStatus.VOID || undelivered) {
-        await tx.invoiceItem.updateMany({
-          where: { invoiceId: id },
-          data: { ...CLEARED_OVERRIDE_STAMP },
+        await this.commissionEngine.syncInvoiceCommissionSafe(inv.id, tx); // AFTER the write: the sync reads the new customer
+        await writeAuditEvent(tx, {
+          tenantId,
+          action: "invoice.customer-changed",
+          entity: { type: "invoice", id: inv.id },
+          actor: auditActorOf(user),
+          before: { customerId: fromCustomerId },
+          after: { customerId: now.targetId },
+          reason: moveReason(now.facts, dto.reason),
+          extra: {
+            lines: movedLines(inv.items),
+            ...((inv.billTo || inv.shipTo) && {
+              addresses: JSON.stringify({ billTo: inv.billTo, shipTo: inv.shipTo }),
+            }),
+            ...extra,
+            // W-1913: a PAID invoice moves in place; no payment, advance or ledger row is written.
+            ...(undoOf ? { undoOf } : paidAdmits(facts) && { paidBy: facts.paidBy }),
+          },
+          refs: [
+            { type: "Invoice", id: inv.id, label: inv.invoiceNumber },
+            { type: "Customer", id: fromCustomerId },
+            { type: "Customer", id: now.targetId },
+          ],
         });
       }
-      // W-1963 C2 (a correction: the move always lands): recorded only when it really added exposure and the customer is over.
-      if (creditCheck)
-        await judgeCreditMove(
-          "order.rehome",
-          { db: tx, check: creditCheck, logger: this.logger, tenantId, record: true },
-          creditBefore,
-          {
-            customerId: now.targetId,
-            ref: now.targetId,
-            entity: now.inv.orderId
-              ? { type: "Order", id: now.inv.orderId }
-              : { type: "Invoice", id },
-            principal: user,
-          },
-        );
-      await restriction?.stamp(tx, id); // row 510: the staff override of a restricted line, as a duplicate stamps its copy
       // W-3620: delivery bills from the order's lines, so they carry what was said for the new customer, not for the old one.
-      if (undelivered) {
-        const orderId: string = now.inv.orderId;
+      if (orderId && undelivered) {
         // CLEARED_OVERRIDE_STAMP, column by column: the order-line pins read the names.
         await tx.orderItem.updateMany({
           where: { orderId },
@@ -1264,41 +1361,22 @@ export class InvoiceCustomerMove {
           impersonatedBy: user.impersonatedBy ?? null,
         });
       }
-      await this.restampMsrp(tx, now.targetId, now.inv.items);
-      // An unclaimed accrual row keeps the customer it was stamped with (the sync only re-targets its money), so the
-      // stamp follows the invoice; a claimed or adjusted one refused the move above (COMMISSION_CLAIMED).
-      await tx.commissionAccrual.updateMany({
-        where: { invoiceId: id },
-        data: { customerId: now.targetId },
-      });
-      await this.commissionEngine.syncInvoiceCommissionSafe(id, tx); // AFTER the write: the sync reads the new customer
-      await writeAuditEvent(tx, {
-        tenantId,
-        action: "invoice.customer-changed",
-        entity: { type: "invoice", id },
-        actor: auditActorOf(user),
-        before: { customerId: fromCustomerId },
-        after: { customerId: now.targetId },
-        reason: moveReason(now.facts, dto.reason),
-        extra: {
-          lines: movedLines(now.inv.items),
-          ...((now.inv.billTo || now.inv.shipTo) && {
-            addresses: JSON.stringify({ billTo: now.inv.billTo, shipTo: now.inv.shipTo }),
-          }),
-          ...(ride?.left && { run: JSON.stringify(ride.left) }),
-          ...(paidMove
-            ? now.facts.undoOf
-              ? { undoOf: now.facts.undoOf }
-              : { paidBy: now.facts.paidBy }
-            : now.facts.undoExempt && { undoOf: now.facts.undoExempt }),
-        },
-        refs: [
-          { type: "Invoice", id, label: now.inv.invoiceNumber },
-          { type: "Customer", id: fromCustomerId },
-          { type: "Customer", id: now.targetId },
-        ],
-      });
-      return { ...moved, needsStop: ride?.needsStop ?? false, runId: ride ? runId : undefined };
+      // W-1963 C2 (a correction: the move always lands): recorded only when it really added exposure and the customer is over.
+      if (creditCheck)
+        await judgeCreditMove(
+          "order.rehome",
+          { db: tx, check: creditCheck, logger: this.logger, tenantId, record: true },
+          creditBefore,
+          {
+            customerId: now.targetId,
+            ref: now.targetId,
+            entity: now.inv.orderId
+              ? { type: "Order", id: now.inv.orderId }
+              : { type: "Invoice", id },
+            principal: user,
+          },
+        );
+      return { ...moved[0], needsStop: ride?.needsStop ?? false, runId: ride ? runId : undefined };
     }
   }
 
@@ -1316,7 +1394,6 @@ export class InvoiceCustomerMove {
   ) {
     const stopId = now.facts.order?.routeRunStopId ?? null;
     if (!now.inv.orderId || !stopId) return;
-    if (moveNeedsReason(now.facts)) assertReasonGiven(dto.reason);
     await tx.routeRunStop.update({ where: { id: stopId }, data: { customerId: now.targetId } });
     await writeAuditEvent(tx, {
       tenantId,

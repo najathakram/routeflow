@@ -9,6 +9,9 @@ import FinancePaymentsPage from "./page";
  * so the screen prints the server's total and never sums the rows. Rows with no group read as before.
  */
 const mockPush = jest.fn();
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: mockPush, replace: jest.fn() }),
   usePathname: () => "/finance/payments",
@@ -136,12 +139,13 @@ describe("Payments list: one row per check", () => {
     expect(within(check).getByText("PAY-0001")).toBeInTheDocument();
   });
 
-  it("leaves a payment with no group exactly as it was", () => {
+  it("leaves a payment with no group exactly as it was", async () => {
     const { container } = renderWithProviders(<FinancePaymentsPage />);
     const cash = bodyRows(container)[1];
     expect(within(cash).getByText("$75.50")).toBeInTheDocument();
     expect(within(cash).getByText("PAY-0003")).toBeInTheDocument();
-    expect(within(cash).getByRole("button", { name: "Void" })).toBeInTheDocument();
+    await userEvent.click(within(cash).getByRole("button", { name: /^More actions for/ }));
+    expect(screen.getByRole("menuitem", { name: "Void" })).toBeInTheDocument();
   });
 
   it("opens the receipt from the check's row", async () => {
@@ -170,9 +174,13 @@ describe("Payments list: one row per check", () => {
     expect(bodyRows(container)).toHaveLength(2);
   });
 
-  it("does not offer a one-row Void on the $4,000 row (void is per row, on the receipt)", () => {
+  it("does not offer a one-row Void on the $4,000 row (void is per row, on the receipt)", async () => {
     const { container } = renderWithProviders(<FinancePaymentsPage />);
-    expect(within(bodyRows(container)[0]).queryByRole("button", { name: "Void" })).toBeNull();
+    await userEvent.click(
+      within(bodyRows(container)[0]).getByRole("button", { name: /^More actions for/ }),
+    );
+    expect(screen.getByRole("menuitem", { name: "View receipt" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Void" })).toBeNull();
   });
 
   it("shows one phone card for the check, with the total", () => {
@@ -201,10 +209,11 @@ describe("Payments list: one row per check", () => {
     expect(within(rows[1]).getByText("$1,000.00")).toBeInTheDocument();
   });
 
-  it("aligns every item of the row menu to the left (the link inherited the cell's right alignment)", () => {
+  it("aligns every item of the row menu to the left (the menu is outside the right-aligned cell)", async () => {
     const { container } = renderWithProviders(<FinancePaymentsPage />);
-    const menu = within(bodyRows(container)[1]).getByText("View invoice")
-      .parentElement as HTMLElement;
-    expect(menu.className).toContain("text-left");
+    await userEvent.click(
+      within(bodyRows(container)[1]).getByRole("button", { name: /^More actions for/ }),
+    );
+    expect(screen.getByRole("menuitem", { name: "View invoice" }).closest("td")).toBeNull();
   });
 });
