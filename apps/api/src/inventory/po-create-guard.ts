@@ -77,6 +77,7 @@ export async function createPurchaseOrderGuarded<T>(opts: {
               if (hit.fingerprint !== fingerprint) {
                 throw new ConflictException({
                   code: IDEMPOTENCY_KEY_CONFLICT,
+                  savedPurchaseOrderId: hit.poId,
                   message: "That Idempotency-Key was used for a different purchase order.",
                 });
               }
@@ -100,7 +101,7 @@ export async function createPurchaseOrderGuarded<T>(opts: {
           return { poId: po.id, created: po };
         },
       );
-      return out.created ?? (await opts.load(out.poId));
+      return out.created ?? { ...(await opts.load(out.poId)), replayed: true };
     } catch (err) {
       if (attempt >= TX_CONFLICT_MAX_ATTEMPTS - 1 || !uniqueViolationOn(err, "poNumber")) throw err;
       // a concurrent create took the number
