@@ -31,6 +31,7 @@
 - `apps/web/app/(dashboard)/settings/_components/UndoLastNavChange.tsx`: `NAV_CHANGED_COPY`, `NAV_BUSY_COPY`, `navWriteErrorLine(err, fallback)`, `UndoLastNavChange({…})`
 - `apps/web/app/(dashboard)/settings/_components/UserRowActions.tsx`: `UserRowActions({…})`
 - `apps/web/app/(dashboard)/settings/_components/invoice-template-draft.ts`: `type TemplateValues`, `savedValues(sections, invoice, settings)`, `switchChecked(c, stored)`, `switchStored(c, checked)`, `editedFields(saved, edits)`, `interface PatchBodies`, `toPatchBodies(sections, saved, edits)`
+- `apps/web/app/(dashboard)/settings/_components/session-labels.tsx`: `DeviceIconInline({…})`, `formatRelativeTime(iso)`, `parseBrowserFromUA(ua)`
 - `apps/web/app/(dashboard)/settings/_components/settings-groups.ts`: `type GroupMeta`, `GROUP_META`, `GROUP_TITLES`, `ROW_ICONS`, `entryCrumb(e)`, `CHIPS`
 - `apps/web/app/(dashboard)/settings/_components/settings-index.ts`: `type IndexEntry`, `buildIndex(o)`, `normalize(s)`, `searchIndex(q, entries)`, `GROUP_ROWS`, `listGroup(entries, key, o)`, `rowHref(e)`, `searchSettings(q, entries)`, `splitHighlight(label, q)`, `activeEntryIds(entries, loc)`
 - `apps/web/app/(dashboard)/settings/_components/settings-query-memory.ts`: `isSettingsHub(pathname)`, `recallSettingsQuery()`, `recallReturnedQuery()`, `rememberSettingsQuery(q)`
