@@ -389,6 +389,22 @@ describe("time limit and one quiet retry", () => {
     expect(sentQty()).toEqual([11, 11]);
   });
 
+  it("a server busy twice never holds Save: it goes once, with the same lines, and nothing asks again", async () => {
+    qty("11");
+    await pass(350);
+    await refuse(503)();
+    await pass(2_100);
+    await refuse(503, 1)();
+    expect(screen.queryByText(/busy being updated/i)).toBeNull();
+    expect(save()).toBeEnabled();
+    fireEvent.click(save());
+    await pass(100);
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(patch.mock.calls[0][1].items[0]).toMatchObject({ id: "li-1", qty: 11 });
+    await pass(5_000);
+    expect(sentQty()).toEqual([11, 11]);
+  });
+
   it("a newer edit takes the retry's place, and has a retry of its own", async () => {
     qty("11");
     await pass(350);

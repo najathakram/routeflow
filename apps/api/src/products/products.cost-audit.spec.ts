@@ -111,10 +111,10 @@ describe("ProductsService.update: a standardCost change writes one product.cost-
         : null,
     );
     prisma.product.count.mockResolvedValue(0);
-    prisma.product.update.mockImplementation(async (args: { data: Record<string, unknown> }) => ({
-      ...PRODUCT,
-      ...args.data,
-    }));
+    let stored: Record<string, unknown> = PRODUCT; // a new box size is an UPDATE of its own, after the rest of the save
+    prisma.product.update.mockImplementation(
+      async (args: { data: Record<string, unknown> }) => (stored = { ...stored, ...args.data }),
+    );
     prisma.recipe.findFirst.mockResolvedValue(null);
     prisma.recipe.findMany.mockResolvedValue([]);
   });
