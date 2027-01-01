@@ -26,7 +26,6 @@ import { PrismaService } from "../prisma/prisma.service";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { changeOrderDates, type OrderDatesDto } from "./order-dates-edit";
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
 
 const RUN = randomUUID().slice(0, 8);
