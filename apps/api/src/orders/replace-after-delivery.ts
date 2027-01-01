@@ -53,7 +53,7 @@ export async function editGuards(
   deps: CarrierArgs[0] & { prisma: { forTenant(): any } },
   order: CarrierArgs[1] & { id: string; status: string } & HeldForRouting,
   user: JwtPayload | undefined,
-  dto: { replaceAll?: boolean; paidCut?: PaidCutChoice; items?: readonly unknown[] },
+  dto: { replaceAll?: boolean; paidCut?: PaidCutChoice },
   isDiffPayload: boolean,
   opts?: { askOnly?: unknown },
 ) {
@@ -69,7 +69,7 @@ export async function editGuards(
   await assertWalkInSaleEditable(db, { id: order.id, customer: flag?.customer });
   assertNoReplaceAfterDelivery(postDeliveryEdit, user, dto, isDiffPayload);
   // W-3353: the right is read off the transaction, also for a save that may have to ask; a question for the total never asks
-  const mayAsk = postDeliveryEdit && dto.items?.length && !opts?.askOnly;
+  const mayAsk = postDeliveryEdit && !opts?.askOnly;
   const choice = dto.paidCut ?? (mayAsk ? {} : undefined);
   const paidCut = await paidCutAnswerOf(deps.prisma, user, choice);
   return { carrier, postDeliveryEdit, paidCut };

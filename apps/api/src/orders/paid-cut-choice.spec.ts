@@ -10,6 +10,7 @@ import { ConflictException } from "@nestjs/common";
 import type { UserRole } from "@prisma/client";
 import { plainToInstance } from "class-transformer";
 import { validateSync } from "class-validator";
+import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
 import { InvoiceSaleEditor } from "../invoices/correction/invoice-line-to-order-edit";
 import { UpdateInvoiceDto } from "../invoices/dto/update-invoice.dto";
 import { INVOICE_EDIT_MOVES_STOCK_KEY } from "../invoices/invoice-led";
@@ -609,6 +610,42 @@ describe("W-3353: answers that stay as they are", () => {
     monthFiled.mockResolvedValueOnce(undefined).mockRejectedValueOnce(filed); // open before the save, filed inside it
     const { said, body } = await save(w, "order page", 8, CREDIT);
     expect([said, body.periodKey]).toEqual(["409 FILED_PERIOD_LOCKED", "2026-10"]);
+  });
+
+  it.each([
+    ["before delivery", false, 0],
+    ["after delivery", true, 1],
+  ])(
+    "%s (%s), nothing sent: the Finance right is read %i times",
+    async (_name, delivered, times) => {
+      const w = await world({ led: false, delivered });
+      const right = jest.spyOn(OperatorPermissionsService.prototype, "hasAny");
+      await save(w, "order page", 12);
+      const finance = right.mock.calls.filter(([, groups]) => groups.includes("FINANCE"));
+      right.mockRestore();
+      expect(finance).toHaveLength(times);
+    },
+  );
+
+  /** Where the plain save goes through and no money is left to ask about, an answer that came along changes nothing. */
+  it.each<[string, WorldOptions, number]>([
+    ["part deposit, before delivery, down", { delivered: false, deposit: true }, 8],
+    ["part deposit, before delivery, up", { delivered: false, deposit: true }, 12],
+    ["part paid, delivered, down", {}, 8],
+    ["part paid, delivered, up", {}, 12],
+  ])("%s: the same with an answer and without", async (_name, more, price) => {
+    for (const led of [true, false])
+      for (const pick of ["none", "CREDIT", "PAYMENT"]) {
+        const w = await world({ ...PAID, led, payments: [{ amount: 50 }], ...more });
+        const choice = pick === "PAYMENT" ? await correct(w, 30) : { answer: pick };
+        const { said } = await save(w, "order page", price, pick === "none" ? undefined : choice);
+        const total = price * 10;
+        expect([pick, said, await money(w)]).toEqual([
+          ...[pick, "saved"],
+          `order ${total}.00 | PARTIAL ${total}.00 paid 50.00 owes ${total - 50}.00 | payments 50.00 | credit none`,
+        ]);
+        expect(await edits(w)).toEqual([]);
+      }
   });
 
   it("an answer counts from the office only", async () => {
