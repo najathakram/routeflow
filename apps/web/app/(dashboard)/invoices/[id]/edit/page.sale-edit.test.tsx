@@ -152,11 +152,16 @@ describe("W-2583 sent sale edit", () => {
 
   it("the sale's fixed fields are read-only, each with a reason", () => {
     renderWithProviders(<EditInvoicePage />);
-    for (const name of [/invoice discount/i, /shipping fee/i, "Disc. $", "Tax %"])
-      expect(screen.getByLabelText(name)).toBeDisabled();
-    expect(screen.getByText(/discount is fixed once/i)).toBeInTheDocument();
-    expect(screen.getByText(/shipping is fixed once/i)).toBeInTheDocument();
+    for (const name of ["Disc. $", "Tax %"]) expect(screen.getByLabelText(name)).toBeDisabled();
+    expect(screen.queryByText(/is fixed once/i)).toBeNull();
     expect(screen.getByText(/wording, line discount and tax stay/i)).toBeInTheDocument();
+  });
+
+  it("W-3150: the discount and the shipping are open, and go to the check as typed", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    fireEvent.change(screen.getByLabelText(/invoice discount/i), { target: { value: "10" } });
+    fireEvent.change(screen.getByLabelText(/shipping fee/i), { target: { value: "7.5" } });
+    expect(await review()).toMatchObject({ discount: 10, shippingFee: 7.5 });
   });
 
   it("W-3148: the invoice date is open, and a due date counted by the term follows it", async () => {

@@ -63,6 +63,21 @@ describe("HistoryRow: price lines", () => {
     expect(screen.getByText("3 products")).toBeInTheDocument();
   });
 
+  it("prices kept per piece: the box size is a count, not money and not a field name (W-3898)", () => {
+    render(
+      <HistoryRow
+        entry={entry({
+          action: "product.prices-per-piece",
+          legacy: true,
+          before: { packSize: 1 },
+          after: { packSize: 24 },
+        })}
+      />,
+    );
+    expect(screen.getByText("Box size: 1 → 24")).toBeInTheDocument();
+    expect(screen.queryByText(/packSize|\$/)).not.toBeInTheDocument();
+  });
+
   it("a price table row: one customer by name, or how many customer prices moved", () => {
     render(
       <>

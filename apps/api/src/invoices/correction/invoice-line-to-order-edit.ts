@@ -37,6 +37,7 @@ import { loadUnitChanges, type UnitChanges } from "./line-unit-change";
 import { billsWholeOrder, liveInvoicesOfSale, saleHasSiblings } from "./sale-invoice-links";
 import { underSaleLock } from "./saved-draft-lock";
 import { isEditableSaleGroup, siblingTokens } from "./sibling-group";
+import { typedFiguresOf, type TypedFigures } from "./typed-figures";
 import {
   SaleEditDryRun,
   type SaleEditDryRunFigures,
@@ -437,6 +438,9 @@ interface SaleLineReads {
   lines: SaleLine[];
   stored: StoredRow[];
   units: UnitChanges;
+  /** W-3150: the discount and shipping this save changes; `asIs`: every line is as stored, so they are all it changes. */
+  typed?: TypedFigures;
+  asIs: boolean;
 }
 
 /** W-2580: the invoice's own details this save changes (null: none), and the line edit (null: every line is as stored). */
@@ -502,7 +506,9 @@ async function readSaleEdit(
   // W-2583: a save since the screen opened re-creates the lines it changes, so on an old token a gone id is stale.
   if (preview && dto.items?.some((it) => it.id && !stored.some((r) => r.id === it.id)))
     assertInvoiceCurrent(inv, dto.expectedUpdatedAt);
-  if (!dto.items || sameLines(stored, dto.items)) return { header, lineEdit: null, mirror };
+  const asIs = !dto.items || sameLines(stored, dto.items);
+  if (asIs && !typedFiguresOf(inv, dto, [])) return { header, lineEdit: null, mirror };
+  const items = dto.items ?? [];
   const live = await liveInvoicesOfSale(db, orderId);
   if (!isEditableSaleGroup(live)) throw saleHasSiblings(orderId); // IF-1S PR 8: only one sibling group is one sale
   // The restatement bills the whole sale: an invoice that bills only part of it cannot be its editor (the mirror door asked).
@@ -513,9 +519,9 @@ async function readSaleEdit(
       orderNumber: inv.order?.orderNumber ?? null,
     });
 
-  const addsCharge = dto.items.some((it) => !it.id && !it.productId);
+  const addsCharge = items.some((it) => !it.id && !it.productId);
   if (addsCharge && (mirror || live.length > 1)) {
-    const sentIds = new Set(dto.items.map((it) => it.id));
+    const sentIds = new Set(items.map((it) => it.id));
     const removed = new Set(
       stored.flatMap((r) => (r.orderItemId && !sentIds.has(r.id) ? [r.orderItemId] : [])),
     );
@@ -523,7 +529,7 @@ async function readSaleEdit(
   }
 
   // every product row of a mirror is linked (`billsWholeOrder`): a loose row is a fee, which only the invoice holds
-  const sent = (r: StoredRow) => dto.items!.find((it) => it.id === r.id);
+  const sent = (r: StoredRow) => items.find((it) => it.id === r.id);
   const fee = stored.find((r) => !r.orderItemId && !(sent(r) && sameLine(sent(r)!, r)));
   if (mirror && fee) {
     const [does, back] = sent(fee) ? ["change", "back as it was"] : ["come off", "back"];
@@ -562,9 +568,9 @@ async function readSaleEdit(
       notes: true,
     },
   });
-  const { status } = await db.order.findUniqueOrThrow({
-    where: { id: orderId }, // discount-source: exempt (status only)
-    select: { status: true },
+  const { status, ...was } = await db.order.findUniqueOrThrow({
+    where: { id: orderId }, // discount-source: exempt (status, and the figures only to see if they move before the lock)
+    select: { status: true, discountAmount: true, shippingFee: true },
   });
   const lines: SaleLine[] = await heldWithCounts(
     db,
@@ -573,8 +579,9 @@ async function readSaleEdit(
     async () => true,
   );
   // W-3151: the unit of a stored line changes on a sent sale only; a draft's mirror answers as it did
-  const units = mirror ? new Map<string, never>() : await loadUnitChanges(db, stored, dto.items);
-  return { header, lineEdit: { orderId, live, lines, stored, units }, mirror };
+  const units = mirror ? new Map<string, never>() : await loadUnitChanges(db, stored, items);
+  const typed = typedFiguresOf(inv, dto, live, was);
+  return { header, lineEdit: { orderId, live, lines, stored, units, typed, asIs }, mirror };
 }
 
 /** W-2956: a refused loose-pieces take-off is left out, as it always used to be; `said` tells the person why. */
@@ -658,9 +665,9 @@ export async function translateInvoiceEdit(
     }
     return deps.invoices.findOne(inv.id, actor); // nothing changed: nothing written, the invoice as it is
   }
-  const { orderId, live, lines, stored, units } = lineEdit;
-  const items = toOrderEdit(stored, lines, dto.items!, shippedAnswersOf(dto), units);
-  if (items.length === 0) return null; // only a fee line was left out: today's answer
+  const { orderId, live, lines, stored, units, typed, asIs } = lineEdit;
+  const items = toOrderEdit(stored, lines, dto.items ?? [], shippedAnswersOf(dto), units);
+  if (items.length === 0 && !asIs) return null; // only a fee line was left out: today's answer
   const said: string[] = [];
   const edited = (await editOrderOfSale(deps, orderId, items, actor, stored, said, {
     invoiceId: inv.id,
@@ -668,6 +675,7 @@ export async function translateInvoiceEdit(
     reason: dto.revisionReason?.trim() || null,
     siblings: siblingTokens(live, inv.id), // IF-1S PR 8: every sibling is restated and token-checked
     header, // W-2580: the invoice's own details, written by the same restatement
+    typed,
     ...(mirror ? { mirror: { orderRevision: dto.expectedOrderRevisionNumber } } : {}),
   })) as OrderEditInvoiceOutOfStep | undefined;
   const invoice = await deps.invoices.findOne(inv.id, actor);
@@ -809,11 +817,11 @@ export async function previewSaleEdit(
           };
     return { shippedCuts: [], byAnswer: { KEPT: only, CAME_BACK: only } };
   }
-  const { orderId, live, lines, stored, units } = lineEdit;
-  const shippedCuts = shippedCutsOf(stored, lines, dto.items!, units);
+  const { orderId, live, lines, stored, units, typed, asIs } = lineEdit;
+  const shippedCuts = shippedCutsOf(stored, lines, dto.items ?? [], units);
   const run = async (answers: ReadonlyMap<string, ShippedLineAnswer>) => {
-    const items = toOrderEdit(stored, lines, dto.items!, answers, units);
-    if (items.length === 0) return null;
+    const items = toOrderEdit(stored, lines, dto.items ?? [], answers, units);
+    if (items.length === 0 && !asIs) return null;
     const said: string[] = [];
     const answer = await dryRunOf(() =>
       editOrderOfSale(deps, orderId, items, actor, stored, said, {
@@ -822,6 +830,7 @@ export async function previewSaleEdit(
         reason: null,
         siblings: siblingTokens(live, inv.id),
         header,
+        typed,
         dryRun: true,
         ...(mirror ? { mirror: { orderRevision: dto.expectedOrderRevisionNumber } } : {}),
       }),

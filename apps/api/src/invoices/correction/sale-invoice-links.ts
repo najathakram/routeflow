@@ -14,6 +14,9 @@ export interface SaleInvoiceLink {
   deliveryBatchId: string | null;
   /** IF-1S PR 8: a sibling's token, as this read saw it (checked again in the edit transaction). */
   updatedAt: Date;
+  /** W-3150: what this invoice gives of the sale's discount, and its shipping. */
+  discount?: unknown;
+  shippingFee?: unknown;
 }
 
 /**
@@ -38,6 +41,8 @@ export function liveInvoicesOfSale(
       status: true,
       deliveryBatchId: true,
       updatedAt: true,
+      discount: true,
+      shippingFee: true,
     },
     orderBy: { id: "asc" },
   });
