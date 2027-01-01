@@ -749,7 +749,7 @@ describe("a line with a discount", () => {
     });
   });
 
-  it("a sent sale saves only the price; each Undo gives it back, the discount is never sent", async () => {
+  it("a sent sale saves only the price; each Undo gives it back, the discount goes as it was", async () => {
     orderKeeps("10");
     const body = async () => {
       await sent(user);
@@ -758,7 +758,7 @@ describe("a line with a discount", () => {
     const user = await openRead([line("Lime"), line("Mango"), line("Peach", 13, ten)], sale);
     await type(user, 0, "12");
     const before = await body();
-    expect(before[2].discount).toBeUndefined();
+    expect(before[2].discount).toBe(10); // W-3164
     await tap(user, "Make the other 2 $12.00");
     expect(await body()).toEqual(before.map((i) => ({ ...i, unitPrice: 12 })));
     clock += 700;

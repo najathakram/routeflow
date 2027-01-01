@@ -349,42 +349,7 @@ describeDb("W-3150: discount and shipping on a sale's invoice, real Postgres", (
     T,
   );
 
-  /** Each line on an invoice of its own, by its category, all of the same sale; their ids. */
-  const split = async (w: World, rate = 0) => {
-    const {
-      items,
-      payments: _p,
-      id: _id,
-      createdAt: _c,
-      updatedAt: _u,
-      ...head
-    } = (await w.inv()) as any;
-    (void _p, _c, _u);
-    const group = { invoiceGroupId: randomUUID() };
-    const ids: string[] = [_id];
-    for (const row of [...items].sort((x: any, y: any) => w.nameOf(x).localeCompare(w.nameOf(y)))) {
-      const [subtotal, taxAmount] = [n(row.subtotal), roundMoney(n(row.subtotal) * rate)];
-      const figures = { ...group, subtotal, taxAmount, total: roundMoney(subtotal + taxAmount) };
-      const name = w.nameOf(row);
-      if (name === "A") {
-        await w.p.invoice.update({ where: { id: _id }, data: figures });
-        continue;
-      }
-      const data = { ...head, ...figures, invoiceNumber: `${head.invoiceNumber}-${name}` };
-      const { id } = await w.p.invoice.create({ data });
-      const own = { tenantId: w.tenantId, name, invoiceTreatment: "SEPARATE_INVOICE" };
-      const { id: trackedCategoryId } = await w.p.trackedCategory.create({ data: own as any });
-      const tracked = { data: { trackedCategoryId } };
-      await w.p.product.update({ where: { id: row.productId }, ...tracked });
-      await w.p.orderItem.update({ where: { id: row.orderItemId }, ...tracked });
-      await w.p.invoiceItem.update({
-        where: { id: row.id },
-        data: { invoiceId: id, trackedCategoryId },
-      });
-      ids.push(id);
-    }
-    return ids;
-  };
+  const split = (w: World, rate = 0) => w.split(rate);
   const saveOn = async (w: World, id: string, header: object) => {
     const s = await w.p.invoice.findUniqueOrThrow({ where: { id } });
     const dto = { expectedUpdatedAt: s.updatedAt.toISOString(), ...header };
