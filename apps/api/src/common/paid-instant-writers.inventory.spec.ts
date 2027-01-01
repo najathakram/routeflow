@@ -46,6 +46,7 @@ const WRITERS = [
   "invoices/invoice-payments.ts", // hygiene C1b: moved to invoice-payments.ts (the payment write bodies left invoices.service.ts)
   "invoices/standalone-payment-writer.ts",
   "vendor-bills/vendor-bills.service.ts",
+  "vendor-bills/supplier-payment-correction.ts",
   "bookkeeping/bookkeeping.service.ts",
   "customers/advance-payment-data.ts", // moved out of customers.service.ts for the size ratchet
   "sales-agents/commission-statements.service.ts",
