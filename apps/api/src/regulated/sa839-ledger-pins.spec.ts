@@ -209,6 +209,10 @@ const WRAPPER_CALLERS: Record<string, Record<string, LockRow>> = {
     },
   },
   cancelStandaloneInTx: {
+    "invoices/price-return-credit.ts#swapReturnCreditsInTx": {
+      locks: [], // caller-held
+      why: "W-3907: applyPriceAdjustment runs lockReturnCredits (Return, lockLedgerDocumentRows, CreditNote) first; a return's memo has no ledger rows of its own",
+    },
     "returns/inline-returns.service.ts#cancel": {
       locks: ['FROM "Return"', "lockLedgerDocumentRows("],
       why: "the inline cancel's lock set includes the note's ledger rows",

@@ -19,6 +19,7 @@ import { roundMoney } from "@routeflow/pricing";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { EncryptionService } from "../common/encryption.service";
 import { IdempotencyService } from "../common/idempotency.service";
+import { LOCK_UNAVAILABLE_BODY, LockConflictFilter } from "../common/lock-conflict.filter";
 import { describeDb } from "../common/testing/db-spec";
 import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { NumberingService } from "../import/numbering.service";
@@ -1075,6 +1076,66 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     await (turn ? together(w, adjust(45), undo) : together(w, undo, adjust(45)));
     expect(await w.figures()).toMatchObject({ memo: 0, open: 0 });
     expect((await w.books()).ledgerNet).toBe(450);
+  });
+
+  /**
+   * A real deadlock, `times` in a row: the order is held until `step` holds the return and waits for the order, then the
+   * return is asked for. This side waits far longer before it looks for a deadlock, so Postgres always ends `step`.
+   */
+  async function deadlocked(w: W, step: Step, times: number): Promise<unknown> {
+    let going: Promise<unknown> | undefined;
+    for (let n = 0; n < times; n++)
+      await h.prisma.$transaction(
+        async (tx) => {
+          await tx.$executeRaw`SET LOCAL deadlock_timeout = '20s'`;
+          await tx.$executeRaw`SELECT id FROM "Order" WHERE id = ${w.orderId} FOR UPDATE`;
+          going ??= step(w).then(
+            () => null,
+            (e) => e,
+          );
+          for (let waits = 0; waits === 0; await new Promise((done) => setTimeout(done, 20)))
+            [{ waits }] = await tx.$queryRaw<Array<{ waits: number }>>`
+              SELECT count(*)::int AS waits FROM pg_stat_activity
+              WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+          await tx.$executeRaw`SELECT id FROM "Return" WHERE "tenantId" = ${w.tenantId} FOR UPDATE`;
+        },
+        { timeout: 20_000 },
+      );
+    return going;
+  }
+
+  /** What the person's browser gets for this error, through the app's own filter. */
+  function answerTo(error: unknown) {
+    const res: any = { header: () => res };
+    res.status = jest.fn(() => res);
+    res.json = jest.fn();
+    const next = { catch: () => res.status(500) };
+    const host = {
+      getType: () => "http",
+      switchToHttp: () => ({ getRequest: () => ({}), getResponse: () => res }),
+    };
+    new LockConflictFilter(next).catch(error, host as any);
+    return [res.status.mock.calls[0][0], res.json.mock.calls[0]?.[0]];
+  }
+
+  it("45.00, ended once by a deadlock: tried again and saved", async () => {
+    const { w } = await run(BOOKS, [back(2)]);
+    expect(await deadlocked(w, adjust(45), 1)).toBeNull();
+    expect(await w.memos()).toEqual(["void 108.25", "live 97.43"]);
+    expect((await w.books()).ledgerNet).toBe(360);
+  });
+
+  it.each<[string, Step, number]>([
+    ["45.00, ended three times by a deadlock", adjust(45), 3],
+    ["the undo, ended by a deadlock", undo, 1],
+  ])("%s: try again, and nothing is saved", async (_name, step, times) => {
+    const { w, got } = await run(BOOKS, [back(2)]);
+    const [books, memos] = [await w.books(), await w.memos()];
+    const error = await deadlocked(w, step, times);
+    expect(answerTo(error)).toEqual([503, LOCK_UNAVAILABLE_BODY]);
+    expect(await w.figures()).toEqual(got);
+    expect([await w.books(), await w.memos()]).toEqual([books, memos]);
+    await step(w); // pressed again
   });
 
   it("the answer names the memos", async () => {

@@ -30,7 +30,7 @@ const CALLERS: Record<string, string[]> = {
     "credit-notes/credit-note-reissue.service.ts::CreditNoteReissueService.reissue",
   ],
   mintStandaloneInTx: [
-    "returns/inline-returns.service.ts::InlineReturnsService.issueCreditInTx",
+    "returns/inline-return-credit.util.ts::mintReturnCreditInTx",
     "returns/cash-left.ts::billCashLeftInTx", // W-3361: the paid-out part of an undone return's memo
   ],
 };

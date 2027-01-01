@@ -56,6 +56,7 @@ const NOT_SHOWN: Record<string, string> = {
   "invoices/order-backsync-aggregate.ts": "sums",
   "invoices/partial-price-follow.ts": "reprices by line id",
   "invoices/price-adjustment-ledger.ts": "ledger lines by id",
+  "invoices/price-return-credit.ts": "returned slices by line id",
   "invoices/resync-plan.ts":
     "reads line links and quantities to vouch for a hand-added fee line a restate keeps (B1659 PR-K); shows no list",
   "invoices/split-draft-reconcile.ts":
