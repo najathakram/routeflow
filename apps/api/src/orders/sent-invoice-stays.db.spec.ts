@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- a DB spec over the real services */
 /**
- * W-3887: a save that moves no goods and no amount leaves a sent invoice sent. The real sale: a business that bills when a
+ * W-3887: a save that changes only notes leaves a sent invoice sent. The real sale: a business that bills when a
  * carrier order ships marks it shipped, sends the invoice, then unmarks the shipment. The order is Confirmed again with
  * its invoice sent. Every row: that sale, one invoice state, one or two saves through the order route.
  */
@@ -74,7 +74,7 @@ const moved = (total: number, asked = true, note = "-") => ({
 });
 
 const ROWS: Row[] = [
-  // nothing moved: the sent invoice stays as it is, nobody is asked
+  // only notes: the sent invoice stays as it is, nobody is asked
   ["sent, a line note, admin", "sent", "TENANT_ADMIN", [lineNote], quiet(kept())],
   ["sent, a line note, operator", "sent", "OPERATOR", [lineNote], quiet(kept())],
   [
@@ -100,7 +100,21 @@ const ROWS: Row[] = [
     [lineNote, orderNote],
     quiet(kept()),
   ],
-  ["sent, the count as it is", "sent", "OPERATOR", [count(4)], quiet(kept("-"))],
+  [
+    "sent, a line note, confirmed for an earlier edit",
+    "sent",
+    "OPERATOR",
+    [(lines, spare) => ({ ...lineNote(lines, spare), ackSentRevert: true })],
+    quiet(kept()),
+  ],
+  [
+    "sent, a line note after the tax rate changed",
+    "sent",
+    "OPERATOR",
+    [lineNote],
+    quiet(kept()),
+    { taxLater: true },
+  ],
   [
     "sent and opened, a line note",
     "viewed",
@@ -109,18 +123,18 @@ const ROWS: Row[] = [
     quiet(["VIEWED 200 sent: ring the bell"]),
   ],
   [
-    "two sent, a line note",
+    "two sent that bill one line, its note: on the order only",
     "two sent",
     "OPERATOR",
     [lineNote],
-    quiet(["SENT 50 sent: ring the bell", "SENT 150 sent: ring the bell"]),
+    quiet(["SENT 50 sent: -", "SENT 150 sent: -"]),
   ],
   [
-    "one sent and one draft, a line note",
+    "one sent and one draft that bill one line, its note: on the order only",
     "sent + draft",
     "OPERATOR",
     [lineNote],
-    quiet(["SENT 50 sent: ring the bell", "DRAFT 150 unsent: ring the bell"]),
+    quiet(["SENT 50 sent: -", "DRAFT 150 unsent: -"]),
   ],
   // as before this change
   ["draft, a line note", "draft", "OPERATOR", [lineNote], quiet(drafted(200, "ring the bell"))],
@@ -131,6 +145,20 @@ const ROWS: Row[] = [
   ["sent, count 4 to 5", "sent", "OPERATOR", [count(5)], moved(250)],
   ["sent, count 4 to 5 and back", "sent", "OPERATOR", [count(5), count(4)], moved(200)],
   ["sent, a new price", "sent", "TENANT_ADMIN", [price], moved(180)],
+  [
+    "sent, a note beside a new price",
+    "sent",
+    "TENANT_ADMIN",
+    [items(() => ({ notes: "ring the bell", unitPrice: 45, overrideReason: "agreed" }))],
+    moved(180, true, "ring the bell"),
+  ],
+  [
+    "sent, the count as it is",
+    "sent",
+    "OPERATOR",
+    [count(4)],
+    { asked: true, invoices: drafted(200), order: "CONFIRMED 200" },
+  ],
   [
     "sent, a note, then a new count",
     "sent",
@@ -152,14 +180,6 @@ const ROWS: Row[] = [
     [() => ({ items: [], shippingFee: 7 })],
     { asked: true, invoices: drafted(207), order: "CONFIRMED 207" },
   ],
-  [
-    "sent, a line note after the tax rate changed",
-    "sent",
-    "OPERATOR",
-    [lineNote],
-    { asked: true, invoices: drafted(220, "ring the bell"), order: "CONFIRMED 220" },
-    { taxLater: true },
-  ],
   ["sent, the customer's own count 4 to 5", "sent", "CUSTOMER", [buyerCount(5)], moved(250, false)],
   // the customer's save re-creates the lines, so the invoice still follows as a draft
   [
@@ -173,7 +193,7 @@ const ROWS: Row[] = [
 
 const run = randomUUID().slice(0, 8);
 
-describeDb("W-3887: the invoice's state moves only when its goods or amounts moved", () => {
+describeDb("W-3887: a save of notes alone leaves the invoices as they are", () => {
   let h: Awaited<ReturnType<typeof buildInvoiceLedHarness>>;
   let prisma: any;
   let orders: any;
@@ -307,6 +327,7 @@ describeDb("W-3887: the invoice's state moves only when its goods or amounts mov
       for (const i of after)
         got.push(`${i.status} ${Number(i.total)} ${sentAs(i)}: ${(await itemsOf(i.id)).join(",")}`);
       const o = await prisma.order.findUniqueOrThrow({ where: { id: s.orderId } });
+      if (saves.includes(lineNote)) expect((await s.lines())[0].notes).toBe("ring the bell");
       expect({ asked, invoices: got, order: `${o.status} ${Number(o.total)}` }).toEqual(want);
       expect(mail).not.toHaveBeenCalled();
     },

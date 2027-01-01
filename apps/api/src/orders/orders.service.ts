@@ -222,7 +222,7 @@ import { recomputeLineCategoryTaxes } from "./recompute-line-category-taxes";
 import { loadLiveTrioByProduct } from "./fold-target";
 import { carriedLineFor } from "./carry-line-category";
 import { assertLockedEditLines, assertRevisionCurrent, heldLineOf } from "./locked-edit-guards";
-import { saveNotesAlone, type NotesEdit } from "./note-alone";
+import { changesOnlyNotes, saveNotesAlone, type NotesEdit } from "./note-alone";
 import { denominationGate, guardBuyerEditLineIds, pairEditLines } from "./buyer-edit-lines";
 import * as keep from "./buyer-replace-keep"; // row 497 / 496
 import type { SplitPromoGroup } from "./split-promo-group";
@@ -1989,6 +1989,7 @@ export class OrdersService implements OnApplicationBootstrap {
       },
     });
     if (!order) throw new NotFoundException("Order not found");
+    const ackOf = changesOnlyNotes(dto, order.lineItems) ? {} : dto; // W-3887: read before its entries are rewritten
     // SA-1034: the price-edit capability, read once here, before the edit transaction opens; each line decision below
     // still happens inside the lock against the held lines.
     const priceEditAllowed = await priceEditAllowedFor(
@@ -2281,7 +2282,7 @@ export class OrdersService implements OnApplicationBootstrap {
         // delivered-line lock, unit checks): refuse first, write after. Lock order Order -> Invoice, NOWAIT on the
         // invoice rows (409 INVOICE_BUSY, retryable); the paid-mirror refusal is re-counted under that lock, because
         // the pre-tx preflight is advisory. Any later refusal in this tx rolls the revert back with the edit.
-        const revertOpts = { lockRows: true, requireAck: sentRevertNeedsAck(user, dto, opts) };
+        const revertOpts = { lockRows: true, requireAck: sentRevertNeedsAck(user, ackOf, opts) };
         const carrierLocked = await carrierGuard.carrierRevertUnderLock(
           tx,
           orderId,
