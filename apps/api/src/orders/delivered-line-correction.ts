@@ -513,7 +513,6 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         .sort((a, b) => (b.moves - a.moves) * way)[0];
       const one = letIn.find((l) => l.id === said.orderItemId) ?? most;
       for (const l of leftOut.size === 0 && one ? [one] : letIn) leftOut.add(l.id);
-      letIn = []; // the next attempt can be refused before `reduce`: then it lets nothing in
       dropCreditWatch();
       return true;
     },
@@ -725,7 +724,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     },
     async lockFirst(tx, inlineRet, customerId, creditLock) {
       i.dto.items = sent; // W-3803: every attempt, one after a lock conflict too, starts from what was sent: `reduce` rewrites it
-      letIn = [];
+      letIn = []; // the attempt can be refused before `reduce`: then it let nothing in
       if (inLockClass) {
         await lockReturnCustomersOf(tx, [i.order.id]);
         returnsLockTaken = true;

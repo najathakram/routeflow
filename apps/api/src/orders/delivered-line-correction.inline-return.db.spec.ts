@@ -10,6 +10,7 @@ jest.mock("../notifications/notifications.service", () => ({
   NotificationsService: jest.fn().mockImplementation(() => ({})),
 }));
 
+import { AsyncLocalStorage } from "async_hooks";
 import { randomUUID } from "crypto";
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
@@ -1728,12 +1729,17 @@ describeDb(
         );
         /**
          * The save, or the page's total, of a row's prices beside its return, its transactions watched. `between` runs once
-         * the first one was refused; `conflictAt` ends in a lock conflict instead of its own answer. Never more than 9.
+         * the first one was refused; `conflictAt` ends in a lock conflict instead of its own answer. `keys`: two of these saves at the same moment, each with its key. Never more than 9 each.
          */
         const watched = async (
           name: string,
           ask: boolean,
-          more: { between?: (f: F) => Promise<unknown>; conflictAt?: number; stale?: boolean },
+          more: {
+            between?: (f: F) => Promise<unknown>;
+            conflictAt?: number;
+            stale?: boolean;
+            keys?: string[];
+          },
         ) => {
           const r = new Map(ROWS_3803).get(name)!;
           if (r.limit) orders.resolveCreditMode = async () => ({ mode: "block" });
@@ -1746,13 +1752,12 @@ describeDb(
             { id: f.lineX, unitPrice: r.typed },
             ...(r.y ? [{ id: lineY, unitPrice: r.y.typed }] : []),
           ];
-          const inlineReturn = { items: back, returnKey: `again-${f.orderId}` };
           const real = prisma.tenantTransaction.bind(prisma) as any;
-          let ran = 0;
+          const counter = new AsyncLocalStorage<{ ran: number }>();
           let refused = false;
           (prisma as any).tenantTransaction = async (fn: any, opts: any) => {
             if (![5_000, 15_000, 20_000].includes(opts?.timeout)) return real(fn, opts);
-            const nth = ++ran;
+            const nth = ++counter.getStore()!.ran;
             if (nth > 9) throw new Error("it never stops");
             const conflict = Object.assign(new Error("lock timeout"), { code: "55P03" });
             const run = async (tx: any) => {
@@ -1770,24 +1775,22 @@ describeDb(
             });
           };
           try {
-            const said = await codeOf(
-              ask
-                ? tenantCtx.run(tenantId, () =>
-                    askEditTotal(
-                      orders,
-                      f.orderId,
-                      {
-                        items,
-                        expectedRevisionNumber,
-                        replaceAll: false,
-                        previewReturn: true,
-                      } as any,
-                      admin() as any,
-                    ),
-                  )
-                : save(f, { items, inlineReturn, expectedRevisionNumber }),
-            );
-            return { said, ran, r, after: await state3803(f) };
+            const send = (key: string) => {
+              const own = { ran: 0 };
+              const body = () => ({ items: items.map((e) => ({ ...e })), expectedRevisionNumber });
+              const inlineReturn = { items: back, returnKey: `again-${key}-${f.orderId}` };
+              const total = () =>
+                tenantCtx.run(tenantId, () => {
+                  const asked = { ...body(), replaceAll: false, previewReturn: true };
+                  return askEditTotal(orders, f.orderId, asked as any, admin() as any);
+                });
+              return counter.run(own, async () => {
+                const said = await codeOf(ask ? total() : save(f, { ...body(), inlineReturn }));
+                return { said, ran: own.ran };
+              });
+            };
+            const sent = await Promise.all((more.keys ?? ["one"]).map(send));
+            return { ...sent[0], sent, r, after: await state3803(f) };
           } finally {
             delete (prisma as any).tenantTransaction;
             delete orders.resolveCreditMode;
@@ -1843,6 +1846,23 @@ describeDb(
                 money: r.right,
               });
               expect([after.price, after.priceY]).toEqual([50, 10]);
+            });
+          },
+          120_000,
+        );
+        it.each([
+          ["with one key", ["one", "one"]],
+          ["from two tabs", ["one", "two"]],
+        ])(
+          "the same save twice at the same moment, %s: one saves, the other answers",
+          async (_n, keys) => {
+            await invoiceLed(true, async () => {
+              const { sent, r, after } = await watched(CHECK, false, { stale: true, keys });
+              const told = ["ORDER_REVISION_STALE", "saved"];
+              expect(sent.map((one) => one.said).sort()).toEqual(told);
+              expect(Math.max(...sent.map((one) => one.ran))).toBeLessThanOrEqual(3);
+              expect(after.money).toEqual(r.right);
+              expect(after.price).toBe(50);
             });
           },
           120_000,
