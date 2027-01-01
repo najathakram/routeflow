@@ -23,6 +23,7 @@ const NO_TIME: Record<string, string> = {
   "invoices/nsf-fee-invoice.ts": "1: a new bank fee line",
   "invoices/order-backsync-lines.ts":
     "2: one built with movedPriceLabel just above, and a count put back, no price",
+  "invoices/paid-back-goods.ts": "1: the invoice a row stands on, no price",
   "invoices/partial-invoice-cas.ts": "1: the billed count and a discount, no price",
   "invoices/partial-price-follow.ts": "1: its itemUpdates name the time",
   "invoices/update-from-order.ts":
