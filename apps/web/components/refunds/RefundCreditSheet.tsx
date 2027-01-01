@@ -140,8 +140,8 @@ export function RefundCreditSheet({
         ...ids,
         amount: value,
         tender: tender as SelectablePaymentMethod,
-        ...(reference.trim() ? { reference: reference.trim() } : {}),
-        ...(note.trim() ? { note: note.trim() } : {}),
+        reference: reference.trim() || undefined,
+        note: note.trim() || undefined,
       },
       {
         onSuccess: onClose,
