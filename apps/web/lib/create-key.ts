@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { createAttemptKeyHolder } from "@routeflow/types/sale-attempt";
 import { apiClient } from "./api-client";
+import { formatMoney } from "./format";
 import { CODED_COPY } from "./generic-toast-copy";
 
 /**
@@ -12,18 +13,28 @@ export const newCreateKeys = () => createAttemptKeyHolder();
 export type CreateKeys = ReturnType<typeof newCreateKeys>;
 
 /** W-3005: one holder per paid bill / supplier / received bill for the session, so Cancel -> reopen keeps an unknown key. */
-const targetHolders = new Map<string, CreateKeys>();
+const targetHolders = new Map<string, { keys: CreateKeys; at: number }>();
 export const targetKeys = (target: string): CreateKeys => {
-  const keys = targetHolders.get(target) ?? newCreateKeys();
-  targetHolders.set(target, keys);
-  return keys;
+  const held = targetHolders.get(target) ?? { keys: newCreateKeys(), at: 0 };
+  if (!held.keys.peek()) held.at = Date.now(); // no key is held, so the next one is made now
+  targetHolders.set(target, held);
+  return held.keys;
 };
 
-/** Payment and receipt key answers that prove the first try landed: only a new key can record another. */
+/** W-3715: the server forgets a key after a day, so an older one no longer stops a second save. */
+export function keyIsOld(target: string): boolean {
+  const held = targetHolders.get(target);
+  return !!held?.keys.peek() && Date.now() - held.at > 24 * 60 * 60 * 1000;
+}
+export const forgetKey = (target: string) => void targetHolders.delete(target);
+
+/** Key answers that prove the first try landed: only a new key can record another. */
 const KEY_SPENT = new Set<string | undefined>([
   API_ERROR_CODES.SUPPLIER_PAYMENT_KEY_CONFLICT,
   API_ERROR_CODES.SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED,
   API_ERROR_CODES.VENDOR_BILL_RECEIVE_KEY_CONFLICT,
+  API_ERROR_CODES.CREATE_KEY_CONFLICT,
+  API_ERROR_CODES.INVOICE_CREATE_KEY_CONFLICT,
 ]);
 export const isSpentKey = (err: unknown) =>
   KEY_SPENT.has((err as { response?: { data?: { code?: string } } })?.response?.data?.code);
@@ -56,6 +67,8 @@ const ROW_GONE = new Set<string | undefined>([
   API_ERROR_CODES.VENDOR_BILL_REPLAY_TARGET_REMOVED,
   API_ERROR_CODES.EXPENSE_REPLAY_TARGET_REMOVED,
   API_ERROR_CODES.VENDOR_BILL_RECEIVE_REPLAY_TARGET_REMOVED,
+  API_ERROR_CODES.CREATE_REPLAY_TARGET_REMOVED,
+  API_ERROR_CODES.INVOICE_REPLAY_TARGET_REMOVED,
 ]);
 
 const SAVED_EXPENSE = { href: "/vendor-bills?tab=other", text: "See your expenses" };
@@ -78,6 +91,33 @@ export const savedTry = (err: unknown): SavedTry | null => {
 
 /** For `meta.localErrorToast`: the page says this one itself. */
 export const isSavedTry = (err: unknown) => savedTry(err) !== null;
+
+/** W-3715: the answer was lost; the key makes another press safe. */
+export const pressAgainCopy = (button: string) =>
+  `We couldn't confirm whether this was saved. Press ${button} again: it can't be saved twice.`;
+
+/**
+ * W-3715: the form was changed while the first answer was lost. What was saved, what wasn't, and the saved paper.
+ * `amountOf` reads that paper: the page can't know which of its tries landed. Null: another refusal.
+ */
+export async function changedTry(
+  err: unknown,
+  now: number,
+  link: (id: string) => NonNullable<SavedTry["link"]>,
+  amountOf: (id: string) => Promise<number>,
+): Promise<SavedTry | null> {
+  if (!isSpentKey(err)) return null;
+  const { savedInvoiceId, savedPayoutId } = (err as { response: { data: Record<string, string> } })
+    .response.data;
+  const id = savedInvoiceId ?? savedPayoutId;
+  const was = await amountOf(id).catch(() => NaN);
+  const text = Number.isNaN(was)
+    ? "The first try was saved. Your changes aren't in it."
+    : `The first try was saved: ${formatMoney(was)}. ${
+        was === now ? "Your changes aren't" : `Your change to ${formatMoney(now)} isn't`
+      } in it.`;
+  return { text, link: link(id) };
+}
 
 export async function postWithKey<T>(
   url: string,

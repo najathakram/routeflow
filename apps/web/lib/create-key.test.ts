@@ -49,3 +49,32 @@ it("PIN: a resend that is refused, then another count, saves", async () => {
   await expect(postWithKey("/x", { qty: 5 }, keys)).resolves.toEqual({ ok: 1 });
   expect(mockPost).toHaveBeenCalledTimes(3);
 });
+
+it.each(["CREATE_KEY_CONFLICT", "INVOICE_CREATE_KEY_CONFLICT"])(
+  "W-3715: a lost answer, then %s: the next press saves under a new key",
+  async (code) => {
+    const conflict = { response: { status: 409, data: { code } } };
+    mockPost
+      .mockRejectedValueOnce(new Error("Network Error"))
+      .mockRejectedValueOnce(conflict)
+      .mockResolvedValue({ data: { ok: 1 } });
+    const keys = newCreateKeys();
+    await expect(postWithKey("/x", { amount: 40 }, keys)).rejects.toThrow("Network Error");
+    await expect(postWithKey("/x", { amount: 45 }, keys)).rejects.toBe(conflict);
+    await postWithKey("/x", { amount: 45 }, keys);
+    const [first, second, third] = sentKeys();
+    expect(second).toBe(first);
+    expect(third).not.toBe(first);
+  },
+);
+
+it.each(["CREATE_REPLAY_TARGET_REMOVED", "INVOICE_REPLAY_TARGET_REMOVED"])(
+  "W-3715: %s: what the first try saved is gone, so it is sent once more",
+  async (code) => {
+    mockPost
+      .mockRejectedValueOnce({ response: { status: 410, data: { code } } })
+      .mockResolvedValue({ data: { ok: 1 } });
+    await expect(postWithKey("/x", {}, newCreateKeys())).resolves.toEqual({ ok: 1 });
+    expect(mockPost).toHaveBeenCalledTimes(2);
+  },
+);

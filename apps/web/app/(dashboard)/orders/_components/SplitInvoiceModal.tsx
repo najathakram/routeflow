@@ -4,12 +4,16 @@ import * as React from "react";
 import { plural, roundMoney, unitWords } from "@routeflow/pricing";
 import { Modal, Button, useToast } from "@routeflow/ui/web";
 import { previewSplitLineTotal, type SplitInvoiceLine } from "@/lib/split-invoice-line";
-import { useCreatePartialInvoiceFromOrder } from "@/lib/api/invoices";
+import { apiClient } from "@/lib/api-client";
+import { splitKey, useCreatePartialInvoiceFromOrder } from "@/lib/api/invoices";
+import { changedTry, pressAgainCopy, targetKeys, type SavedTry } from "@/lib/create-key";
+import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { formatMoney } from "@/lib/format";
 import { useKeepTyped } from "@/lib/hooks/useKeepTyped";
 import { KEPT_DRAFT_TOAST, keptDraftInvoiceId } from "@/lib/kept-draft-invoice";
 import { WriteButton } from "@/lib/read-only-gate";
+import { SavedTryNotice } from "@/components/SavedTryNotice";
 import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
 
 interface SplitInvoiceModalProps {
@@ -49,12 +53,22 @@ export function SplitInvoiceModal({
   const termsId = React.useId();
   const dueDateId = React.useId();
   const [send, setSend] = React.useState(false);
+  // W-3715: what was sent, until its outcome is known or the person changes the form. The order is read again meanwhile
+  // and has less left, so the same press must not turn into another, smaller split.
+  const [sent, setSent] = React.useState<{
+    dto: Parameters<typeof createPartial.mutate>[0];
+    total: number;
+  } | null>(null);
+  const resend = targetKeys(splitKey(orderId)).peek() ? sent : null;
+  const [firstTry, setFirstTry] = React.useState<SavedTry | null>(null);
 
   React.useEffect(() => {
     if (!isOpen) return;
     setTerms("");
     setTypedDueDate("");
     setSend(false);
+    setSent(null);
+    setFirstTry(null);
   }, [isOpen]);
 
   const billable = items.filter((it) => it.open > 0.001);
@@ -63,6 +77,7 @@ export function SplitInvoiceModal({
   );
 
   const onTermsChange = (newTerms: string) => {
+    setSent(null);
     setTerms(newTerms);
     setTypedDueDate("");
   };
@@ -72,12 +87,13 @@ export function SplitInvoiceModal({
     const chosen = billable
       .map((it) => ({ orderItemId: it.id, qty: qtyOf(it) }))
       .filter((row) => row.qty > 0);
-    if (chosen.length === 0) {
+    if (chosen.length === 0 && !resend) {
       toast({ title: "Pick at least one item to invoice", variant: "error" });
       return;
     }
-    createPartial.mutate(
-      {
+    const now = resend ?? {
+      total: selectedTotal,
+      dto: {
         orderId,
         items: chosen,
         // The Net-N pick is the structured label, NOT the long-form T&C text
@@ -88,36 +104,52 @@ export function SplitInvoiceModal({
         ...(typedDueDate ? { dueDate: typedDueDate } : terms ? { paymentTermsLabel: terms } : {}),
         send,
       },
-      {
-        onSuccess: (invoice) => {
-          toast({
-            title: `Invoice ${invoice.invoiceNumber} created`,
-            description: send ? "Invoice issued. No email was sent." : "Saved as draft.",
-            variant: "success",
-          });
-          onCreated?.(invoice.id);
-          onClose();
-        },
-        onError: (err: any) => {
-          // Row 466: the split invoice was created and only the send failed. Open it, don't retry.
-          const keptId = keptDraftInvoiceId(err);
-          if (keptId) {
-            toast({ ...KEPT_DRAFT_TOAST, variant: "warning" });
-            onCreated?.(keptId);
-            onClose();
-            return;
-          }
-          toast({
-            title: "Could not create invoice",
-            description: genericToastCopy(
-              err,
-              "The invoice couldn't be created. Check the selected lines, then try again.",
-            ),
-            variant: "error",
-          });
-        },
+    };
+    setSent(now);
+    setFirstTry(null);
+    createPartial.mutate(now.dto, {
+      onSuccess: (invoice) => {
+        const is = invoice.status === "DRAFT" ? "a draft" : invoice.status ? "issued" : "saved";
+        toast({
+          title: `Invoice ${invoice.invoiceNumber} ${invoice.replayed ? "was already saved" : "created"}`,
+          description: invoice.replayed
+            ? `It's ${is}${invoice.changedSince ? " and has changed since" : ""}.`
+            : now.dto.send
+              ? "Invoice issued. No email was sent."
+              : "Saved as draft.",
+          variant: "success",
+        });
+        onCreated?.(invoice.id);
+        onClose();
       },
-    );
+      onError: async (err: any) => {
+        // Row 466: the split invoice was created and only the send failed. Open it, don't retry.
+        const keptId = keptDraftInvoiceId(err);
+        if (keptId) {
+          toast({ ...KEPT_DRAFT_TOAST, variant: "warning" });
+          onCreated?.(keptId);
+          onClose();
+          return;
+        }
+        const first = await changedTry(
+          err,
+          now.total,
+          (id) => ({ href: `/invoices/${id}`, text: "Open the saved invoice" }),
+          async (id) => Number((await apiClient.get(`/invoices/${id}`)).data.subtotal),
+        );
+        if (first) return setFirstTry(first);
+        toast({
+          title: "Could not create invoice",
+          description: outcomeUnknown(err)
+            ? pressAgainCopy("Create invoice")
+            : genericToastCopy(
+                err,
+                "The invoice couldn't be created. Check the selected lines, then try again.",
+              ),
+          variant: "error",
+        });
+      },
+    });
   };
 
   return (
@@ -135,7 +167,7 @@ export function SplitInvoiceModal({
           <WriteButton
             type="button"
             loading={createPartial.isPending}
-            disabled={billable.length === 0 || termsInvalid}
+            disabled={(billable.length === 0 && !resend) || termsInvalid}
             onClick={submit}
           >
             Create invoice
@@ -144,6 +176,12 @@ export function SplitInvoiceModal({
       }
     >
       <div className="space-y-4">
+        {firstTry && <SavedTryNotice saved={firstTry} />}
+        {resend && !createPartial.isPending && (
+          <p role="status" className="text-sm text-amber-800">
+            {`Create invoice sends your first try again as it was: ${formatMoney(resend.total)}. It can't be saved twice.`}
+          </p>
+        )}
         {billable.length === 0 ? (
           <p className="text-sm text-navy/70">
             All items on this order have already been invoiced.
@@ -183,6 +221,7 @@ export function SplitInvoiceModal({
                           aria-describedby={over ? leftId : undefined}
                           onChange={(e) => {
                             const v = Number(e.target.value);
+                            setSent(null);
                             changeQty({ [it.id]: Number.isNaN(v) ? 0 : Math.max(0, v) });
                           }}
                           className="w-24 rounded border border-surface-border px-2 py-1 text-right text-base focus:outline-none sm:text-sm focus:ring-1 focus:ring-brand-500"
@@ -233,6 +272,7 @@ export function SplitInvoiceModal({
               value={typedDueDate}
               onChange={(e) => {
                 // A typed due date replaces the terms: it posts no label ("Set by due date").
+                setSent(null);
                 setTerms("");
                 setTypedDueDate(e.target.value);
               }}
@@ -245,7 +285,10 @@ export function SplitInvoiceModal({
           <input
             type="checkbox"
             checked={send}
-            onChange={(e) => setSend(e.target.checked)}
+            onChange={(e) => {
+              setSent(null);
+              setSend(e.target.checked);
+            }}
             className="h-4 w-4 accent-brand-500"
           />
           Issue it now (no email)

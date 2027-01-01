@@ -4,7 +4,16 @@ import * as React from "react";
 import { Modal, Button, Select, Input, Textarea, useToast } from "@routeflow/ui/web";
 import { MoneyInput } from "@/components/MoneyInput";
 import { SELECTABLE_PAYMENT_METHODS, paymentMethodLabel } from "@/lib/payment-methods";
-import { useRecordCommissionPayout, type CommissionStatementDetail } from "@/lib/api/sales-agents";
+import { useQueryClient } from "@tanstack/react-query";
+import { SavedTryNotice } from "@/components/SavedTryNotice";
+import { apiClient } from "@/lib/api-client";
+import {
+  payoutKey,
+  useRecordCommissionPayout,
+  type CommissionStatementDetail,
+} from "@/lib/api/sales-agents";
+import { changedTry, forgetKey, keyIsOld, pressAgainCopy, type SavedTry } from "@/lib/create-key";
+import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { fmt } from "@/lib/formatting";
 import { tenantTodayIso, useResyncOnZone, useTenantTimeZone } from "@/lib/tenant-timezone";
 
@@ -34,6 +43,30 @@ export function RecordPayoutModal({
   const zone = useTenantTimeZone(); // SA-943: the business's today, not the UTC day
   const [paidAt, setPaidAt] = React.useState(() => tenantTodayIso(zone));
   useResyncOnZone(zone, tenantTodayIso, paidAt, setPaidAt);
+  const [firstTry, setFirstTry] = React.useState<SavedTry | null>(null);
+
+  // W-3715: a payout whose answer was lost over a day ago: its key no longer holds, so read what is paid and show it.
+  const qc = useQueryClient();
+  const readStatement = React.useCallback(
+    (): Promise<CommissionStatementDetail> =>
+      apiClient.get(`/commission-statements/${statement.id}`).then((r) => r.data),
+    [statement.id],
+  );
+  React.useEffect(() => {
+    if (!open) return;
+    const check = async () => {
+      if (!keyIsOld(payoutKey(statement.id))) return;
+      const now = await readStatement().catch(() => null); // not read: the next check tries again
+      if (!now) return;
+      forgetKey(payoutKey(statement.id));
+      qc.setQueryData(["commission-statements", statement.id], now);
+      const paid = `${fmt(now.paidAmount)} of ${fmt(now.totalAmount)} is paid`;
+      setFirstTry({ text: `An earlier payout wasn't confirmed. ${paid} on this statement.` });
+    };
+    void check();
+    const timer = setInterval(check, 60_000);
+    return () => clearInterval(timer);
+  }, [open, statement.id, readStatement, qc]);
 
   React.useEffect(() => {
     if (open) {
@@ -42,6 +75,7 @@ export function RecordPayoutModal({
       setReference("");
       setNotes("");
       setPaidAt(tenantTodayIso(zone));
+      setFirstTry(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -53,6 +87,7 @@ export function RecordPayoutModal({
 
   const handleSubmit = () => {
     if (amount == null || amount <= 0) return;
+    setFirstTry(null);
     recordPayout.mutate(
       {
         id: statement.id,
@@ -63,9 +98,26 @@ export function RecordPayoutModal({
         paidAt: paidAt || undefined,
       },
       {
-        onSuccess: () => {
-          toast({ title: "Payout recorded", variant: "success" });
+        onSuccess: (payout) => {
+          const title = payout.replayed ? "Payout was already recorded" : "Payout recorded";
+          toast({ title, variant: "success" });
           onClose();
+        },
+        onError: async (err) => {
+          if (outcomeUnknown(err)) {
+            const description = pressAgainCopy("Record payout");
+            toast({ title: "Payout not confirmed", description, variant: "error" });
+            return;
+          }
+          setFirstTry(
+            await changedTry(
+              err,
+              amount,
+              () => ({ href: `/finance/commissions/${statement.id}`, text: "Open the statement" }),
+              async (id) =>
+                Number((await readStatement()).payouts.find((p) => p.id === id)?.amount),
+            ),
+          );
         },
         // Over-cap 400 carries the exact remaining in its message — the global
         // toast suffices; the statement flips to PAID at the cap server-side
@@ -96,6 +148,7 @@ export function RecordPayoutModal({
       }
     >
       <div className="space-y-4">
+        {firstTry && <SavedTryNotice saved={firstTry} />}
         <div className="flex flex-col gap-1">
           <label className="text-sm font-medium text-navy" htmlFor="payout-amount">
             Amount

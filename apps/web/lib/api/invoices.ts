@@ -44,6 +44,8 @@ import {
   withAttemptKey,
 } from "@routeflow/types/sale-attempt";
 import { apiClient } from "../api-client";
+import { isSpentKey, postWithKey, targetKeys } from "../create-key";
+import { outcomeUnknown } from "../credit-note-error-copy";
 import { isRecordPaymentLocalRefusal } from "@/lib/duplicate-payment-ref";
 import { isDayClosedRefusal } from "../day-closed-copy";
 import { isVoidReasonRequired } from "../void-reason-required";
@@ -627,14 +629,11 @@ export function useCreateInvoice(submitKey?: SubmitKey) {
  */
 export function useDuplicateInvoice() {
   const qc = useQueryClient();
-  return useMutation<Invoice, Error, IdWithAck>({
+  return useMutation<Invoice & { replayed?: boolean }, Error, IdWithAck>({
+    meta: { localErrorToast: outcomeUnknown }, // the action says this one itself
     mutationFn: (v) => {
       const { id, ack } = splitIdAck(v); // row 510: a duplicate is re-judged, so it can carry an ack
-      return (
-        ack
-          ? apiClient.post(`/invoices/${id}/duplicate`, ack)
-          : apiClient.post(`/invoices/${id}/duplicate`)
-      ).then((r) => r.data);
+      return postWithKey(`/invoices/${id}/duplicate`, ack, targetKeys(`duplicate:${id}`));
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["invoices"] }),
   });
@@ -1521,12 +1520,30 @@ export function useCreateInvoiceFromOrder(options?: LocalErrorToastOption) {
  * (and how many of each) to bill on this invoice + a due date. Each call increments
  * OrderItem.invoicedQty server-side so the order can't be over-invoiced.
  */
+export const splitKey = (orderId: string) => `split:${orderId}`;
 export function useCreatePartialInvoiceFromOrder(options?: LocalErrorToastOption) {
   const qc = useQueryClient();
-  return useMutation<Invoice, Error, CreatePartialInvoiceDto>({
+  return useMutation<
+    Omit<Invoice, "status"> & {
+      status?: Invoice["status"];
+      replayed?: boolean;
+      changedSince?: boolean;
+    },
+    Error,
+    CreatePartialInvoiceDto
+  >({
     meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
-    mutationFn: ({ orderId, ...dto }) =>
-      apiClient.post(`/invoices/from-order/${orderId}/partial`, dto).then((r) => r.data),
+    mutationFn: async ({ orderId, ...dto }) => {
+      const saved = await postWithKey<Invoice & { replayed?: boolean }>(
+        `/invoices/from-order/${orderId}/partial`,
+        dto,
+        targetKeys(splitKey(orderId)),
+      );
+      if (!saved.replayed) return saved;
+      // W-3715: a repeat's own status can be old. It is saved either way, so a failed read only leaves the status out.
+      const now = await apiClient.get(`/invoices/${saved.id}`).catch(() => null);
+      return { ...saved, status: now?.data.status };
+    },
     onSuccess: (_, { orderId }) => {
       qc.invalidateQueries({ queryKey: ["invoices"] });
       qc.invalidateQueries({ queryKey: ["orders"] });
@@ -1534,7 +1551,7 @@ export function useCreatePartialInvoiceFromOrder(options?: LocalErrorToastOption
     },
     // Row 466: a send that failed after the partial invoice committed still created it.
     onError: (err, { orderId }) => {
-      if (keptDraftInvoiceId(err)) {
+      if (keptDraftInvoiceId(err) || isSpentKey(err)) {
         qc.invalidateQueries({ queryKey: ["invoices"] });
         qc.invalidateQueries({ queryKey: ["orders", orderId] });
       }

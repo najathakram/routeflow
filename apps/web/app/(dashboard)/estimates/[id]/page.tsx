@@ -27,6 +27,8 @@ import {
   useVoidEstimate,
   useRevertEstimateToDraft,
 } from "@/lib/api/estimates";
+import { pressAgainCopy } from "@/lib/create-key";
+import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { CreateEstimateModal } from "../EstimateFormModal";
 import { SendEstimateDialog } from "./_components/SendEstimateDialog";
@@ -289,9 +291,11 @@ export default function EstimateDetailPage() {
         const serverMessage = (
           err as { response?: { data?: { message?: string | string[] } } } | undefined
         )?.response?.data?.message;
-        const description = Array.isArray(serverMessage)
-          ? serverMessage.join(", ")
-          : (serverMessage ?? "Please try again.");
+        const description = outcomeUnknown(err)
+          ? pressAgainCopy("Convert to invoice")
+          : Array.isArray(serverMessage)
+            ? serverMessage.join(", ")
+            : (serverMessage ?? "Please try again.");
         toast({
           title: "Failed to convert estimate",
           description,

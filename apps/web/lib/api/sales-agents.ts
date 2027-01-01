@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@routeflow/ui/web";
 import { apiClient } from "../api-client";
+import { isSpentKey, postWithKey, targetKeys } from "../create-key";
+import { outcomeUnknown } from "../credit-note-error-copy";
 import { ownedErrorToast } from "../read-only-refusal";
 
 // ─── Sales agents & commissions (PR-D) ─────────────────────────────────────
@@ -455,10 +457,11 @@ export function useVoidStatement() {
   });
 }
 
+export const payoutKey = (statementId: string) => `payout:${statementId}`;
 export function useRecordCommissionPayout() {
   const qc = useQueryClient();
   return useMutation<
-    CommissionPayout,
+    CommissionPayout & { replayed?: boolean },
     Error,
     {
       id: string;
@@ -469,8 +472,13 @@ export function useRecordCommissionPayout() {
       paidAt?: string;
     }
   >({
+    // The window says these two itself.
+    meta: { localErrorToast: (err: unknown) => outcomeUnknown(err) || isSpentKey(err) },
     mutationFn: ({ id, ...data }) =>
-      apiClient.post(`/commission-statements/${id}/payouts`, data).then((r) => r.data),
+      postWithKey(`/commission-statements/${id}/payouts`, data, targetKeys(payoutKey(id))),
+    // W-3715: a changed form met a payout that was saved: the statement has moved.
+    onError: (err, { id }) =>
+      void (isSpentKey(err) && qc.invalidateQueries({ queryKey: ["commission-statements", id] })),
     onSuccess: (_d, vars) => {
       qc.invalidateQueries({ queryKey: ["commission-statements", vars.id] });
       qc.invalidateQueries({ queryKey: ["commission-statements"] });
