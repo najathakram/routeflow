@@ -1018,22 +1018,87 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
   /** One return from two invoices, line discount 120 on the first: cash paid on the first, the steps, then the memo, what Acme owes, credit left, and the credit on each invoice. */
   // prettier-ignore
   const TWO_BILLS: Array<[string, number, Step[], number[], number[]]> = [
-    ["the first at 35.00, then 50.00", 160, [back(6), first(35), first(50)], [260, 10, 0], [60, 200]],
+    ["the first at 35.00, then 50.00", 160, [back(6), first(35), first(50)], [260, 10, 0], [70, 190]],
     ["the first at 35.00, then 45.00: the second keeps its part", 170, [back(6), first(35), first(45)], [250, 0, 20], [30, 200]],
     ["the first paid in full, then 55.00", 230, [back(6), first(55)], [270, 0, 40], [30, 200]],
     ["staff took the memo off the first, then 35.00 and 50.00", 170, [back(6), takeOff, first(35), first(50)], [260, 60, 60], [0, 200]],
     ["staff took the memo off the second, then the first at 35.00 and 50.00", 160, [back(6), offSecond, first(35), first(50)], [260, 200, 190], [70, 0]],
     ["staff took the memo off both, then the first at 35.00 and 50.00", 160, [back(6), takeOff, offSecond, first(35), first(50)], [260, 270, 260], [0, 0]],
-    ["staff took the memo off the first, then the second at 35.00 and 50.00", 160, [back(3), takeOff, second(35), second(50)], [150, 120, 0], [0, 150]],
+    ["staff took the memo off the first, then the second at 35.00 and 50.00", 160, [back(3), takeOff, second(35), second(50)], [150, 190, 70], [0, 80]],
     ["staff put the memo on the second only, then 45.00 and 50.00", 0, [back(6), toSecond, first(45), first(50)], [260, 230, 60], [0, 200]],
     ["every invoice since, 35.00 and then 50.00", 100, [back(2), all(35), all(50)], [100, 230, 0], [40, 60]],
     // At 35.00 the memo pays the second in full, so the next change leaves it as it is.
-    ["every invoice since, 35.00 and then 50.00, the second paid", 160, [back(6), all(35), all(50)], [200, 10, 0], [60, 140]],
+    ["every invoice since, 35.00 and then 50.00, the second paid", 160, [back(6), all(35), all(50)], [200, 10, 0], [70, 130]],
   ];
 
   it.each(TWO_BILLS)("two invoices: %s", async (_n, paid, list, want, parts) => {
     const { w, got } = await run({ ...SPLIT, ...ON_FILE, paid }, list);
     expect([[got.memo, got.owes, got.open], await creditOn(w)]).toEqual([want, parts]);
+  });
+
+  /** Staff choose the amounts: off everywhere, then these, invoice by invoice. */
+  const splitBy =
+    (...parts: number[]): Step =>
+    async (w) => {
+      const { id } = await w.memo();
+      const by = { via: "STAFF" as const, userId: w.admin.sub };
+      for (const [i, on] of (await creditOn(w)).entries())
+        if (on > 0)
+          await w.inTenant(() => creditNotes.unapplyFromInvoice(id, w.invoices[i], w.admin.sub));
+      for (const [i, part] of parts.entries())
+        if (part > 0)
+          await w.inTenant(() => creditNotes.applyToInvoice(id, w.invoices[i], by, part));
+    };
+  /** Ticked on the order for a part of the memo. */
+  const ticked =
+    (amount: number): Step =>
+    async (w) => {
+      await takeOff(w);
+      const picks = [{ creditNoteId: (await w.memo()).id, amount }];
+      await w.inTenant(() =>
+        h.prisma.tenantTransaction(async (tx: any) => {
+          await creditNotes.syncOrderCreditSelections(tx, w.orderId, w.customerId, picks);
+          await creditNotes.settleOrderCreditsInTx(
+            tx,
+            w.orderId,
+            { via: "SYSTEM", userId: null },
+            w.tenantId,
+          );
+        }),
+      );
+    };
+
+  /** The steps, the credit on each invoice, and the credit left. At 20.00 and 0.00 the memo is worth less than the part. */
+  // prettier-ignore
+  const CHOSEN: Array<[string, Sale, Step[], number[], number]> = [
+    ["60 and 40, then 45.00", SPLIT, [back(2), splitBy(60, 40), adjust(45)], [60, 30], 0],
+    ["60 and 40, then 55.00", SPLIT, [back(2), splitBy(60, 40), adjust(55)], [60, 50], 0],
+    ["60 and 40, then 45.00 and 50.00", SPLIT, [back(2), splitBy(60, 40), adjust(45), adjust(50)], [60, 40], 0],
+    ["60 and 40, then 25.00 and 50.00", SPLIT, [back(2), splitBy(60, 40), adjust(25), adjust(50)], [60, 40], 0],
+    ["60 of 100, then 45.00", SPLIT, [back(2), splitBy(60), adjust(45)], [60, 0], 30],
+    ["60 of 100, then 25.00 and 50.00", SPLIT, [back(2), splitBy(60), adjust(25), adjust(50)], [60, 0], 40],
+    ["60 and 40, 45.00, off the first, then 50.00", SPLIT, [back(2), splitBy(60, 40), adjust(45), takeOff, adjust(50)], [0, 30], 70],
+    ["60 of 100 ticked, then 45.00", {}, [back(2), ticked(60), adjust(45)], [60], 30],
+    ["60 of 100 ticked, then 20.00 and 50.00", {}, [back(2), ticked(60), adjust(20), adjust(50)], [60], 40],
+    ["60 of 100 ticked, then 0.00 and 50.00", {}, [back(2), ticked(60), adjust(0), adjust(50)], [60], 40],
+    ["off the invoice, then 0.00 and 50.00", {}, [back(2), takeOff, adjust(0), adjust(50)], [0], 100],
+  ];
+  // 5.00 open on the first: the second's rise must not pay it in full, its own new price would be refused.
+  // prettier-ignore
+  const NEARLY_PAID: Array<[string, Step[], number[], number]> = [
+    ["every invoice since, 55.00", [all(55)], [100, 10], 0],
+    ["every invoice since, 55.00 and 50.00", [all(55), all(50)], [100, 0], 0],
+    ["the second at 55.00", [second(55)], [100, 10], 0],
+    ["the second at 55.00, then the first", [second(55), first(55)], [100, 10], 0],
+    ["the second at 55.00, then the first at 49.20", [second(55), first(49.2)], [100, 10], 0],
+  ];
+  it.each(NEARLY_PAID)("the first nearly paid: %s", async (_n, list, parts, open) => {
+    const { w, got } = await run({ ...SPLIT, paid: 245 }, [back(2), ...list]);
+    expect([await creditOn(w), got.open]).toEqual([parts, open]);
+  });
+  it.each(CHOSEN)("staff chose the credit: %s", async (_n, sale, list, parts, open) => {
+    const { w, got } = await run(sale, list);
+    expect([await creditOn(w), got.open]).toEqual([parts, open]);
   });
 
   it("the same, every invoice since", async () => {

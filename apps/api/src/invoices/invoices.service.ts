@@ -4102,7 +4102,7 @@ export class InvoicesService {
           },
           creditCheck: creditOn,
         });
-        await credits.commit(tx, after, live);
+        await credits.commit(tx, after);
       });
       onCommitted?.();
       // Sales agents & commissions: still OUTSIDE the transaction above on purpose (B662 wrapped only

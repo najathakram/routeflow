@@ -197,6 +197,7 @@ export const AUDIT_EVENT_REGISTRY = {
   ]),
   ...area("REFUNDS", "Return", FINANCE, [
     ["return.refund-recorded", "optional", "Refund recorded"],
+    ["return.credit-placed", "none", "Return credit changed with the price"], // W-3907
   ]),
   ...area("COST", "Product", CATALOG, [["product.cost-changed", "none", "Cost changed"]]),
   // W-2963 (products/price-audit.ts). A `-part` row is in the product's History, never in Activity.
