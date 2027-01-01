@@ -151,8 +151,8 @@ export class VariantResolutionService {
     dto: { pricePerUnit?: number; unit?: string; unitsPerBox?: number; category?: string },
     viewer?: PermissionPrincipal,
   ) {
-    await assertMayPrice(this.prisma, viewer);
     const tenantId = requireTenantContext(this.prisma);
+    await assertMayPrice(this.prisma, viewer);
     return this.prisma.tenantTransaction(async (tx: any) => {
       // units_v1: confirming a pack word / size must not invalidate the product's levels. Same guarded
       // path as ProductsService.update: tenant units lock (shared) + this product's lock FIRST, then the
@@ -195,8 +195,8 @@ export class VariantResolutionService {
           ...(dto.unit !== undefined && { unit: dto.unit }),
           ...(dto.unitsPerBox !== undefined && { unitsPerBox: dto.unitsPerBox }),
           ...(dto.category !== undefined && { category: dto.category }),
-          ...firstPrice(product, dto),
           detailsIncomplete: false,
+          portalVisible: firstPrice(product, dto).portalVisible,
         },
       });
       await recordKeptPack(tx, {

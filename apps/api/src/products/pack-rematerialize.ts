@@ -83,7 +83,8 @@ export async function rematerializePack(
       priceTier5: data.priceTier5,
       packAuto: data.packAuto,
       priceRevision: { increment: 1 },
-      ...firstPrice(product, data),
+      detailsIncomplete: firstPrice(product, data).detailsIncomplete,
+      portalVisible: firstPrice(product, data).portalVisible,
     },
   });
   // Mode off: the family save propagates nothing ("Off = nothing runs"), so neither does a unit edit; the FAMILY's own

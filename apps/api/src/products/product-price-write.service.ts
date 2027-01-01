@@ -618,7 +618,8 @@ export class ProductPriceWriteService {
         priceTier5: roundMoney(pack.priceTier5),
         packAuto: pack.packAuto,
         priceRevision: { increment: 1 },
-        ...firstPrice(m.product, pack),
+        detailsIncomplete: firstPrice(m.product, pack).detailsIncomplete,
+        portalVisible: firstPrice(m.product, pack).portalVisible,
       },
     });
 
