@@ -530,7 +530,7 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
   const SPLIT = { qty: 24, unitPrice: 2, boxes: 2, pieces: 0, unitsPerBox: 12 };
   it.each([
     ["Boxes, old 12.00 a box", 12, ["box"], { qty: 2 }, 24, 24],
-    ["Boxes, cost for a piece", 2, ["box", "piece"], { qty: 10 }, 120, 240],
+    ["Boxes, cost for a piece", 2, ["box", "piece"], { qty: 10, unitPrice: 30 }, 120, 240],
     ["Pieces, cost for a box", 12, ["piece", "box"], { qty: 24 }, 24, 24],
   ] as const)(
     "W-1999: %s: a line from before the answer, and 2 boxes sold the day after it",
