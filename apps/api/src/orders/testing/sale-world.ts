@@ -245,7 +245,9 @@ export function saleWorlds(
     };
     return { p, tenantId, order, line, product, invoice, customer, as, facts, rows, pay };
   }
-  return { world, orders, invoicesService, tenants, logged };
+  /** The business changes its tax rate. */
+  const setTaxRate = (tenantId: string, rate: number) => void taxRates.set(tenantId, rate);
+  return { world, orders, invoicesService, setTaxRate, tenants, logged };
 }
 
 /** What a save answered: "saved", or the refusal as a page reads it. */

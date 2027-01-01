@@ -93,19 +93,53 @@ describe("revertLinkedInvoicesToDraft refusal (SA-1144)", () => {
     }
   });
 
+  const HELD = { id: "l1", productId: "p1", qty: 10, unitPrice: 10, status: "PENDING" };
+  const ORDER = { shippingFee: 5, lineItems: [HELD, { ...HELD, id: "l2", status: "CANCELLED" }] };
+  const takes = (user: object | undefined, dto: object, opts?: object) =>
+    !!editRevertRules(user, dto, opts, ORDER).paidDeposit;
+
   it("only the office's own save takes a paid deposit along (W-3671)", () => {
     const office = { role: "OPERATOR" };
-    const takes = (...a: Parameters<typeof editRevertRules>) => !!editRevertRules(...a).paidDeposit;
-    expect(takes(office, {})).toBe(true);
-    expect(takes({ role: "TENANT_ADMIN" }, {}, { askOnly: {} })).toBe(true); // its total, asked
+    const up = { items: [{ id: "l1", qty: 11 }] };
+    expect(takes(office, up)).toBe(true);
+    expect(takes({ role: "TENANT_ADMIN" }, up, { askOnly: {} })).toBe(true); // its total, asked
     for (const role of ["CUSTOMER", "DRIVER", "SUPER_ADMIN"])
-      expect(takes({ role }, {})).toBe(false);
-    expect(takes(undefined, {})).toBe(false);
-    expect(takes(office, {}, { isCreateMerge: true })).toBe(false);
-    expect(takes(office, {}, { correction: {} } as never)).toBe(false);
-    expect(takes(office, { inlineReturn: { lines: [] } })).toBe(false);
-    expect(takes(office, { invoiceUpdate: { invoiceId: "i1" } })).toBe(false);
+      expect(takes({ role }, up)).toBe(false);
+    expect(takes(undefined, up)).toBe(false);
+    expect(takes(office, up, { isCreateMerge: true })).toBe(false);
+    expect(takes(office, up, { correction: {} })).toBe(false);
+    expect(takes(office, { ...up, inlineReturn: { lines: [] } })).toBe(false);
+    expect(takes(office, { ...up, invoiceUpdate: { invoiceId: "i1" } })).toBe(false);
   });
+
+  it.each<[string, object, boolean]>([
+    ["a quantity", { items: [{ id: "l1", qty: 11 }] }, true],
+    ["a price", { items: [{ id: "l1", unitPrice: 11 }] }, true],
+    ["a price by the other id field", { items: [{ orderItemId: "l1", unitPrice: 11 }] }, true],
+    ["a line taken off", { items: [{ id: "l1", action: "CANCEL" }] }, true],
+    ["a new line", { items: [{ productId: "p2", qty: 1 }] }, true],
+    ["a full list without the line", { items: [], replaceAll: true }, true],
+    ["a new fee", { shippingFee: 6 }, true],
+    ["a fee taken off", { shippingFee: 0 }, true],
+    ["applied credit", { appliedCreditNotes: [{ creditNoteId: "c1", amount: 1 }] }, true],
+    ["nothing", {}, false],
+    ["a note", { items: [{ id: "l1", notes: "x" }] }, false],
+    ["an order note", { items: [], orderNotes: "x" }, false],
+    ["the line as it is", { items: [{ id: "l1", qty: 10, unitPrice: 10, notes: "x" }] }, false],
+    ["the full list as it is", { items: [{ id: "l1", qty: 10 }], replaceAll: true }, false],
+    [
+      "the line as it is, by the other id field",
+      { items: [{ orderItemId: "l1", qty: 10 }] },
+      false,
+    ],
+    ["the fee as it is", { shippingFee: 5 }, false],
+    ["an empty credit list", { appliedCreditNotes: [] }, false],
+  ])(
+    "a paid deposit follows a save that changes the order's money: %s (W-3671)",
+    (_n, dto, yes) => {
+      expect(takes({ role: "OPERATOR" }, dto)).toBe(yes);
+    },
+  );
 
   it("Decision 1: under lockRows the invoices are locked BEFORE the blocking set is read", async () => {
     const d = db([{ status: "PAID" }]);
