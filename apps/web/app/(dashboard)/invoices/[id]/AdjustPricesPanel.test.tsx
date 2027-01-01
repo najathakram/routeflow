@@ -162,7 +162,7 @@ describe("AdjustPricesPanel failure display (B1058)", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("409 PARTIAL after a post-commit sync failure: that invoice is named as updated, with its order to check", async () => {
+  it("409 PARTIAL after a post-commit sync failure: that invoice is named as updated, with its commissions to check", async () => {
     reject(409, {
       code: "PRICE_ADJUSTMENT_PARTIAL",
       message: RAW,
@@ -176,7 +176,7 @@ describe("AdjustPricesPanel failure display (B1058)", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("2 invoices were updated");
     expect(alert).toHaveTextContent("INV-2 was updated, but its follow-up sync did not finish");
-    expect(alert).toHaveTextContent("order totals and commissions may be out of date");
+    expect(alert).toHaveTextContent("so its commissions may be out of date");
     expect(alert).toHaveTextContent("1 invoice was not attempted");
     expect(document.body).not.toHaveTextContent(RAW);
     expect(toast).toHaveBeenCalledTimes(1);

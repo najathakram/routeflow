@@ -1,4 +1,9 @@
-import { BadRequestException, ConflictException, Logger } from "@nestjs/common";
+import {
+  BadRequestException,
+  ConflictException,
+  Logger,
+  ServiceUnavailableException,
+} from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
 import {
   computeLineSubtotal,
@@ -883,10 +888,11 @@ export function bulkChangedPrices(
  *     all-or-nothing);
  *   - 1..N-1 committed: a 409 `PRICE_ADJUSTMENT_PARTIAL` whose body lists `applied` (invoice ids),
  *     `refused` ({invoiceId, invoiceNumber, code, message}; the code is echoed only when it is a KNOWN
- *     refusal code, else PRICE_ADJUSTMENT_REFUSED) and `skipped` (ids never attempted), with fixed copy;
+ *     refusal code, else PRICE_ADJUSTMENT_REFUSED) and `skipped` (ids never attempted), with fixed copy. A busy
+ *     503 (the invoice or its order, after the retries) counts as a refusal here;
  *   - B1058: invoice N COMMITTED and a post-commit sync then threw (the follow-up sync: commissions): the same 409
  *     with `applied` INCLUDING N and `syncFailed` ({invoiceId, invoiceNumber}) in place of `refused`. Never a
- *     bare error: the invoice is priced, so the operator must be told which order to look at. The raw error
+ *     bare error: the invoice is priced, so the operator must be told which one to look at. The raw error
  *     goes to the log, not the body. (Chosen over swallowing the throw; the run is
  *     idempotent. The linked order's totals are in the save itself: if they fail, this invoice rolls back too.)
  * A fault that is not a refusal and not post-commit (the database failing inside the tx) propagates unchanged,
@@ -919,15 +925,22 @@ export async function applyBulkPriceAdjustment<T extends BulkTarget>(
         throw new ConflictException({
           ...base,
           canRepeat: repeatable,
-          message: `${applied.length} of ${plans.length} invoices were updated; invoice ${invoiceLabel(inv)} was updated, but its follow-up sync (order totals and commissions) did not finish. ${repeatable ? "Review it, then run the change again." : "Check its order; running the change again will not repeat the sync."}`,
+          message: `${applied.length} of ${plans.length} invoices were updated; invoice ${invoiceLabel(inv)} was updated, but its follow-up sync (commissions) did not finish. ${repeatable ? "Review it, then run the change again." : "Check its commissions; running the change again will not repeat the sync."}`,
           syncFailed: { invoiceId: inv.id, invoiceNumber },
         });
       }
-      if (!isBulkRefusal(e)) {
+      // A busy 503 says "Nothing was saved": true for this invoice, not for the run once another one is saved.
+      const why =
+        applied.length > 0 && e instanceof ServiceUnavailableException
+          ? new ConflictException(
+              "Another change was in progress, so this invoice was not updated.",
+            )
+          : e;
+      if (!isBulkRefusal(why)) {
         if (applied.length > 0) logPartial("fault", applied, inv.id, e);
         throw e;
       }
-      const refusal = refusalNamingInvoice(inv, e);
+      const refusal = refusalNamingInvoice(inv, why);
       if (applied.length === 0) throw refusal;
       logPartial("refused", applied, inv.id, e);
       throw new ConflictException({
@@ -936,7 +949,7 @@ export async function applyBulkPriceAdjustment<T extends BulkTarget>(
         refused: {
           invoiceId: inv.id,
           invoiceNumber,
-          code: reportedCode(e),
+          code: reportedCode(why),
           message: refusal.message,
         },
       });

@@ -37,7 +37,7 @@ export interface InvoiceKpiSummary {
 //        offender across the batch, SINGLE scope and a bulk first-invoice race carry exactly one entry.
 //   409 PRICE_ADJUSTMENT_PARTIAL — a race stopped the run after >= 1 invoice committed. `applied` are
 //        invoice ids; exactly one of `refused` (that invoice was refused in its transaction) or `syncFailed`
-//        (that invoice committed, then its follow-up sync of order totals and commissions threw; it is also
+//        (that invoice committed, then its follow-up sync of commissions threw; it is also
 //        in `applied`) is present;
 //        `skipped` were never attempted. Re-running the same request finishes them.
 

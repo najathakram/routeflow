@@ -158,4 +158,71 @@ describeDb("the invoice and its order agree after Adjust prices, real Postgres",
     },
     T,
   );
+
+  it(
+    "all invoices, and the second one's order can't be written: the answer says which one was saved, and the next press finishes",
+    async () => {
+      const w = await at("SENT");
+      const source = await w.inv();
+      const a = source.items.find((r: any) => w.nameOf(r) === "A");
+      const { id: other } = await w.p.invoice.create({
+        data: {
+          invoiceNumber: `INV-${source.tenantId.slice(0, 8)}`,
+          tenantId: source.tenantId,
+          customerId: source.customerId,
+          status: "SENT",
+          subtotal: 100,
+          total: 100,
+          items: {
+            create: [
+              {
+                tenantId: source.tenantId,
+                productId: a.productId,
+                description: "A",
+                qty: 2,
+                unitPrice: 50,
+                subtotal: 100,
+              },
+            ],
+          },
+        },
+      });
+      /** Both totals, the order's, and how often each invoice was adjusted. */
+      const now = async () => {
+        const rows = await w.p.invoice.findMany({
+          where: { tenantId: source.tenantId },
+          orderBy: { createdAt: "asc" },
+        });
+        const times = (i: any) => (i.internalNotes ?? "").split("Price adjusted").length - 1;
+        return [
+          ...rows.map((i: any) => `${Number(i.total)}, ${times(i)}x`),
+          `order ${Number((await w.order()).total)}`,
+        ];
+      };
+
+      const service: any = all.h.invoicesService;
+      const write = service.recomputeOrderFromInvoices.bind(service);
+      const busy = jest
+        .spyOn(service, "recomputeOrderFromInvoices")
+        .mockImplementation(async (...args: any[]) => {
+          await write(...args);
+          throw Object.assign(new Error("Transaction already closed"), { code: "P2028" });
+        });
+      const err: any = await w.adjust(45, { bulk: true }).catch((e: any) => e);
+      busy.mockRestore();
+      expect(await now()).toEqual(["550, 0x", "90, 1x", "order 550"]);
+      expect(err.getResponse()).toMatchObject({
+        code: "PRICE_ADJUSTMENT_PARTIAL",
+        applied: [other],
+        refused: { invoiceId: source.id, invoiceNumber: source.invoiceNumber },
+        skipped: [],
+        canRepeat: true,
+      });
+      expect(JSON.stringify(err.getResponse())).not.toContain("Nothing was saved");
+
+      await w.adjust(45, { bulk: true });
+      expect(await now()).toEqual(["500, 1x", "90, 1x", "order 500"]);
+    },
+    T,
+  );
 });
