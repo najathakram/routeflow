@@ -56,6 +56,24 @@ export const EXCESS_HOLD_SENTENCES: Record<ExcessHold, string> = {
     "This invoice is paid by a check that has not cleared. Mark the check cleared, then make this change.",
 };
 
+/**
+ * W-3353: the answer to "The customer paid 100.00. The new total is 80.00.": CREDIT keeps the rest as credit, PAYMENT says
+ * the payment was typed wrong. PAYMENT sends back the payment and both figures shown; if one no longer holds, nothing is saved.
+ */
+export interface PaidCutChoice {
+  answer: "CREDIT" | "PAYMENT";
+  paymentId?: string;
+  from?: number;
+  to?: number;
+}
+
+/** W-3353: what the person can choose: the credit, and the payment's correction or why its amount stays. */
+export interface PaidCutChoices {
+  credit: number;
+  correctPayment?: { invoiceId: string; paymentId: string; from: number; to: number };
+  whyNot?: string;
+}
+
 /** The part of an order-edit response the screens read for this; absent or null on an edit that kept its invoice in step. */
 export interface OrderEditInvoiceOutOfStep {
   invoiceOutOfStep?: InvoiceOutOfStep | null;
