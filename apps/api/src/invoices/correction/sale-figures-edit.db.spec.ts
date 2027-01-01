@@ -711,6 +711,38 @@ describeDb("W-3150: discount and shipping on a sale's invoice, real Postgres", (
     T,
   );
 
+  it(
+    "discount typed, an undelivered order's one draft 10.00 off and 5.00 shipping, the order 13.00 and 8.00: the draft takes the order's shipping, and the check says so",
+    async () => {
+      const w = await at("UNDELIVERED");
+      const [{ id }, order] = [await w.inv(), await w.order()];
+      const had = { discount: 10, shippingFee: 5, total: 95 };
+      await w.p.invoice.update({ where: { id }, data: had });
+      const own = { discountAmount: 13, shippingFee: 8, total: 95 };
+      await w.p.order.update({ where: { id: order.id }, data: own });
+      const now = await saves(w, {}, { discount: 4 });
+      expect([now.invoices, now.order]).toEqual([["104 / 4 / 8 / 0"], "104 / 4 / 8 / 0"]);
+    },
+    T,
+  );
+
+  it.each(["SENT", "UNDELIVERED"] as State[])(
+    "a line with 5.00 off of its own and 10.00 off typed on the invoice (%s): both stand, on the invoice and the order",
+    async (state) => {
+      const w = await at(state, { lines: [{ qty: 10, price: 6, less: 5 }, LINES[1]] });
+      const now = await saves(w, {}, { discount: 10 });
+      expect([now.invoices, now.order]).toEqual([["85 / 10 / 0 / 0"], "85 / 10 / 0 / 0"]);
+      const billed = (await w.inv()).items.map((i: any) => [n(i.subtotal), n(i.lineDiscount)]);
+      expect(billed.sort((a: number[], b: number[]) => a[0] - b[0])).toEqual([
+        [40, 0],
+        [55, 5],
+      ]);
+      const sold = (await w.order()).lineItems.map((l: any) => n(l.subtotal));
+      expect(sold.sort((a: number, b: number) => a - b)).toEqual([40, 55]);
+    },
+    T,
+  );
+
   const deposit = async (o: Opt, paid: number) => {
     const w = await at("UNDELIVERED", o);
     const data = { status: "SENT" as const, depositPercent: 50, sentAt: new Date() };
