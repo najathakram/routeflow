@@ -9,6 +9,7 @@ import { InvoiceStatus, MigrationSource } from "@prisma/client";
 import { openingMarker } from "../legacy-import/post/opening-marker";
 import {
   EXCLUDE_OPENING_INVOICES,
+  EXCLUDE_OPENING_INVOICES_ONLY,
   fetchAccrualNetSales,
   fetchAccrualNetSalesByCustomer,
   fetchAccrualNetSalesByCustomerRows,
@@ -87,7 +88,8 @@ const db: any = {
 
 describe("IF-3c opening-balance invoices are not sales", () => {
   it("the predicate is the marker column and reads a real marker as opening", () => {
-    expect(EXCLUDE_OPENING_INVOICES).toEqual({ legacyDocumentId: null });
+    expect(EXCLUDE_OPENING_INVOICES_ONLY).toEqual({ legacyDocumentId: null });
+    expect(EXCLUDE_OPENING_INVOICES).toMatchObject(EXCLUDE_OPENING_INVOICES_ONLY);
     expect(isOpeningInvoice({ legacyDocumentId: MARKER })).toBe(true);
     expect(isOpeningInvoice({ legacyDocumentId: null })).toBe(false);
     expect(isOpeningInvoice({})).toBe(false);

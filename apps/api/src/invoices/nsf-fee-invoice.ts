@@ -1,21 +1,23 @@
 import { randomUUID } from "crypto";
 import { ConflictException } from "@nestjs/common";
-import { InvoiceStatus } from "@prisma/client";
+import { InvoiceStatus, type Invoice } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { AfterCommit } from "../common/after-commit";
 import { startOfCalendarDay } from "../common/calendar-date";
+import { isPaidBackCharge } from "../common/invoiced-sales";
 import { stampDiscountMode } from "../common/discount-tax-mode"; // discount-source: exempt (builds a NEW document: no source to load, its own createdAt)
 import { sumInvoiceTotalsStrict } from "../common/money-invariants.util";
 import { CHECK_TRANSITIONS } from "../common/check-transitions";
 import { NSF_FEE_VISIBLE_KEY } from "../common/staff-only-fields";
+import { tenantTimeZone } from "../common/tenant-time-zone";
 import type { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { NSF_FEE_DESCRIPTION_PREFIX } from "../sales-agents/commission-math";
 import { planCheckBounce } from "./check-bounce";
 import { counterPay, type CounterPaymentScope, type TillUser } from "./counter-payment-guard";
-import { newInvoiceText } from "./default-terms";
+import { newInvoiceText, resolveDefaultTermsFor } from "./default-terms";
 import { BILLABLE_CUSTOMER_SELECT, isBillableCustomer } from "./invoice-customer-move";
 import { stampInvoicePositions } from "./invoice-line-position";
 import type { InvoicesService } from "./invoices.service";
@@ -38,9 +40,12 @@ import { writtenOffLocked } from "./written-off-rule";
  *   which raises an open total with no sweep either.
  */
 
-/** R1: the one placement predicate. A bank fee bills on its own invoice only when the bounced invoice was written off. */
-export function feeBillsSeparately(invoiceStatus: string | null | undefined): boolean {
-  return invoiceStatus === InvoiceStatus.WRITTEN_OFF;
+/**
+ * R1: the one placement predicate. A bank fee bills on its own invoice when the bounced invoice was written off, or bills
+ * paid-out credit (W-3415: the fee is a sale, and a line there would be left out of sales).
+ */
+export function feeBillsSeparately(inv: Pick<Invoice, "status" | "feeForPaymentId">): boolean {
+  return inv.status === "WRITTEN_OFF" || isPaidBackCharge(inv);
 }
 
 /**
@@ -103,8 +108,8 @@ export interface NsfFeePlanDeps {
 
 /**
  * R3: plan a fee invoice off the transaction (it runs before `runCheckStatusTx`, outside `retryOnTxConflict`). Null unless
- * EVERY condition holds on an unlocked read: a BOUNCED request with a fee above 0 and the staff's acknowledgement, a WRITTEN_OFF
- * invoice, a live CHECK payment, a billable customer and a sound write-off ledger. Only then does it run the refusals the
+ * EVERY condition holds on an unlocked read: a BOUNCED request with a fee above 0, an invoice whose fee bills separately, a live
+ * CHECK payment and, for a WRITTEN_OFF one, the acknowledgement, a billable customer and a sound ledger. Only then does it run the refusals the
  * transaction could still raise on a click staff would simply retry (the check's transition, the till's closed window, the
  * kept credit's plan: the same functions, so no copy), read the header defaults and, LAST, reserve the number. So a refusal
  * burns none; only a true race after this point does. A null plan decides nothing: the transaction decides, under the lock.
@@ -126,25 +131,28 @@ export async function planNsfFeeInvoice(
   },
 ): Promise<NsfFeeInvoicePlan | null> {
   const { dto } = args;
-  if (dto.status !== "BOUNCED" || dto.ackWriteOffGrow !== true) return null;
+  if (dto.status !== "BOUNCED") return null;
   if (!(roundMoney(dto.nsfFeeAmount ?? 0) > 0)) return null;
   const db = deps.prisma.forTenant();
   const inv = await db.invoice.findUnique({
     where: { id: args.invoiceId },
     select: { ...GROW_INVOICE_SELECT, customerId: true },
   });
-  if (!inv || !feeBillsSeparately(inv.status)) return null;
+  if (!inv || !feeBillsSeparately(inv)) return null;
+  const writtenOff = inv.status === InvoiceStatus.WRITTEN_OFF;
+  if (writtenOff && dto.ackWriteOffGrow !== true) return null;
   const pay = await db.invoicePayment.findFirst({
     where: { id: args.paymentId, invoiceId: args.invoiceId },
     select: PLAN_PAYMENT_SELECT,
   });
   if (!pay || pay.method !== "CHECK" || pay.status === "VOID") return null;
-  const customer = await db.customer.findFirst({
-    where: { id: inv.customerId },
-    select: BILLABLE_CUSTOMER_SELECT,
-  });
-  if (!isBillableCustomer(customer)) return null;
-  if (!(await writeOffLedgerSound(db, inv))) return null;
+  if (writtenOff) {
+    const customer = await db.customer.findFirst({
+      where: { id: inv.customerId },
+      select: BILLABLE_CUSTOMER_SELECT,
+    });
+    if (!isBillableCustomer(customer) || !(await writeOffLedgerSound(db, inv))) return null;
+  }
   // The refusals below would be raised by the transaction too (it stays the authority); asking first means the staff's retry
   // finds no number burnt. The transition: null here, the transaction names it (400).
   if (!CHECK_TRANSITIONS[pay.checkStatus ?? "RECORDED"].includes("BOUNCED")) return null;
@@ -175,11 +183,12 @@ export async function planNsfFeeInvoice(
   };
 }
 
-/** R4 (b), under the lock: a fee that would bill on its own invoice needs a billable customer, else the coded 409 (door bounce-fee). */
+/** R4 (b), under the lock: a written-off invoice's fee needs a billable customer, else the coded 409 (door bounce-fee). */
 export async function assertFeeCustomerBillable(
   tx: any,
-  inv: { customerId: string; invoiceNumber: string | null },
+  inv: { customerId: string; invoiceNumber: string | null; status: string },
 ): Promise<void> {
+  if (inv.status !== InvoiceStatus.WRITTEN_OFF) return; // before W-3415 this fee went through for anyone
   const customer = await tx.customer.findFirst({
     where: { id: inv.customerId },
     select: BILLABLE_CUSTOMER_SELECT,
@@ -288,18 +297,71 @@ export async function writeFeeInvoiceInTx(
   return { id: created.id, invoiceNumber: created.invoiceNumber };
 }
 
+/**
+ * The header of an invoice that bills money already paid out, made inside the caller's transaction. Every setting is read
+ * through that transaction, so it never waits for a second connection (B100). Shared by an undone return (W-3361) and by
+ * kept credit whose payment failed (W-3415).
+ */
+export async function planPaidOutInvoiceInTx(
+  tx: any,
+  of: { tenantId: string; customerId: string; invoiceNumber: string },
+): Promise<NsfFeeInvoicePlan & { zone: string | null }> {
+  const { tenantId, customerId, invoiceNumber } = of;
+  const zone = await tenantTimeZone(tx, { tenantId });
+  const issueDate = startOfCalendarDay(new Date(), zone);
+  const terms = await resolveDefaultTermsFor(
+    { forTenant: () => tx },
+    { get: async (key) => (await tx.systemConfig.findFirst({ where: { key } }))?.value ?? null },
+    customerId,
+  );
+  const config = await tx.tenantConfig.findUnique({
+    where: { tenantId },
+    select: { invoiceTerms: true },
+  });
+  return {
+    feeInvoiceId: randomUUID(),
+    invoiceNumber,
+    customerId,
+    issueDate,
+    ...orderInvoiceDue(undefined, issueDate, terms.terms, terms.dueDays),
+    terms: newInvoiceText(config?.invoiceTerms, null),
+    stamp: stampDiscountMode(),
+    zone,
+  };
+}
+
+/** One line per pay-out: "Cash paid out on Dec 22", then `tail`. */
+export function paidOutLineData(
+  out: { amount: number; refundedAt: Date },
+  what: "Cash" | "Credit",
+  zone: string | null,
+  tail: string,
+) {
+  const day = { timeZone: zone ?? "UTC", month: "short", day: "numeric" } as const;
+  return {
+    ...nsfFeeLineData({}, out.amount),
+    description: `${what} paid out on ${out.refundedAt.toLocaleDateString("en-US", day)}${tail}`,
+  };
+}
+
 /** How the line ends that bills credit paid out of an undone return (W-3361, `returns/cash-left.ts`). */
 export const PAID_OUT_LINE_END = "The goods are not back.";
 
-/** Why such a line can't be re-priced: a returned-check fee unless it is the paid-out credit's own line. */
-export const feeLinePriceLocked = (line: { description: string }): string =>
-  line.description.endsWith(PAID_OUT_LINE_END)
-    ? "This line bills credit that was already paid out, so its price can't change. To waive the amount, void this invoice."
-    : "The NSF fee line can't be re-priced. Void the bounce or issue a credit memo instead.";
+/** How the line ends that bills kept credit paid out before its payment failed (W-3415, `kept-credit-paid-out.ts`). */
+export const PAYMENT_FAILED_LINE_END = "The payment it came from never arrived.";
+
+/** Why such a line can't be re-priced: a returned-check fee unless it is one of the paid-out lines. */
+export const feeLinePriceLocked = (line: { description: string }): string => {
+  if (line.description.endsWith(PAID_OUT_LINE_END))
+    return "This line bills credit that was already paid out, so its price can't change. To waive the amount, void this invoice.";
+  if (line.description.endsWith(PAYMENT_FAILED_LINE_END))
+    return "This line bills credit that was paid out before its payment failed, so its price can't change. To waive the amount, void this invoice.";
+  return "The NSF fee line can't be re-priced. Void the bounce or issue a credit memo instead.";
+};
 
 /** R7: an invoice that bills a returned-check fee is voided, never deleted (its payment's link would dangle). */
 export function assertNotFeeInvoice(inv: { feeForPaymentId?: string | null }): void {
-  if (inv.feeForPaymentId)
+  if (inv.feeForPaymentId && !isPaidBackCharge(inv))
     throw new ConflictException({
       code: API_ERROR_CODES.NSF_FEE_INVOICE_LINKED,
       message: "This invoice bills a returned-check fee, so it can't be deleted. Void it instead.",

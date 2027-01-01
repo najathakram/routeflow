@@ -39,7 +39,15 @@ export interface SourceLine {
   /** The audit trail of a carried MANUAL/DISCOUNTED price: why, and by whom (both null for a standard line). */
   overrideReason: string | null;
   overriddenBy: string | null;
+  /** When that price was chosen (W-3965); none on a recurring template. */
+  pricedAt?: Date | null;
 }
+/** What of it `create()` stores as it is. */
+export const sourceTrail = ({ overrideReason, overriddenBy, pricedAt }: SourceLine) => ({
+  overrideReason,
+  overriddenBy,
+  pricedAt,
+});
 export type SourceLines = Readonly<Record<string, SourceLine>>;
 
 export function sourceLineFor(

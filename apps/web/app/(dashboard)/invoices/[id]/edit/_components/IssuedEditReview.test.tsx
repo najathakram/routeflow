@@ -81,6 +81,41 @@ describe("IssuedEditReview paid cut (W-2600)", () => {
     show(preview());
     expect(screen.queryByTestId("paid-cut-credit")).toBeNull();
   });
+
+  it("W-3415 says what of the applied credit goes back, beside what is new", () => {
+    const { unmount } = show(preview({ creditReturned: 50, creditCreated: 30 }));
+    expect(screen.getByTestId("credit-returned")).toHaveTextContent(
+      "$50.00 of applied credit goes back to the customer",
+    );
+    expect(screen.getByTestId("paid-cut-credit")).toBeInTheDocument();
+    unmount();
+    show(preview());
+    expect(screen.queryByTestId("credit-returned")).toBeNull();
+  });
+
+  it.each([
+    [50, "$50.00 goes on a new invoice. The customer owes $50.00 on it."],
+    [0, "$50.00 goes on a new invoice."],
+  ])("W-3415 names the second invoice and what is owed on it (%d.00)", (owed, words) => {
+    const { unmount } = show(
+      preview({
+        ...{ totalBefore: 200, totalAfter: 120, paid: 200, balanceAfter: 0, statusAfter: "PAID" },
+        ...{ taxAfter: 0, taxDifference: 0, creditCreated: 80 },
+        goodsInvoice: { total: 50, owed },
+      }),
+    );
+    expect(screen.getByTestId("goods-invoice").textContent).toBe(words);
+    const dl = screen.getByTestId("issued-edit-review").querySelector("dl")!.textContent;
+    expect(dl).toBe("Total$200.00 → $120.00Paid$200.00New balance$0.00StatusPaid");
+    unmount();
+    show(preview({ wouldRefuse: "PAID", goodsInvoice: { total: 50, owed } }));
+    expect(screen.queryByTestId("goods-invoice")).toBeNull();
+  });
+
+  it("an edit that makes no second invoice names none", () => {
+    show(preview());
+    expect(screen.queryByText(/new invoice/)).toBeNull();
+  });
 });
 
 describe("IssuedEditReview optional reason (W-1721)", () => {

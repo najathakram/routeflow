@@ -21,7 +21,7 @@ import { issuedRecomputeOf } from "./stored-tax-state";
 import { configReaderOf } from "./invoice-line-grouping";
 import { roundMoney } from "@routeflow/pricing";
 import { creditDriftTol, piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
-import { roundQty } from "../common/invoiced-sales";
+import { isPaidBackCharge, roundQty } from "../common/invoiced-sales";
 import { isSaleEdit } from "./invoice-led";
 import { issueSaleOffered } from "../orders/invoice-issue-offer";
 import { returnedPiecesByProduct } from "../returns/returns-pieces.util";
@@ -366,6 +366,7 @@ export function invoiceEditRefusal(
 
 type InvoiceForInputs = {
   id: string;
+  feeForPaymentId?: string | null;
   customerId: string;
   orderId?: string | null;
   items?: ReadonlyArray<{ id: string; unitLabel?: string | null }>;
@@ -438,7 +439,8 @@ export async function loadInvoiceEditInputs(
   }
 
   return {
-    payments,
+    // W-3415: a payment still to clear stops no save here; what is over the invoice when it clears becomes credit
+    payments: isPaidBackCharge(inv) ? { ...payments, live: payments.confirmed } : payments,
     creditAgainst: creditNotes + returned > 0,
     hasUnitLine: (inv.items ?? []).some((l) => !!(l.unitLabel ?? "").trim()),
     orderReach,

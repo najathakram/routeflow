@@ -289,7 +289,7 @@ export function IssuedEditReview({
   // Credit is today's result, so it starts chosen; after a refusal nothing does.
   const answer = pick && pick.of === question?.choices ? pick.answer : again ? undefined : "CREDIT";
   const credit = canSave && !question ? chosen?.creditCreated : undefined;
-  const returned = canSave ? chosen?.creditReturned : undefined; // W-2591
+  const returned = canSave ? (sale ? chosen : preview)?.creditReturned : undefined; // W-2591, W-3415
   const out = chosen?.stock.filter((r) => r.pieces < 0) ?? [];
   const goesOut = out.length > 0;
   // W-2602: no shelf question while no answer to it could be saved.
@@ -548,6 +548,13 @@ export function IssuedEditReview({
           {formatMoney(preview.creditCreated)} becomes customer credit.
         </p>
       ) : null}
+      {canSave && preview.goodsInvoice && (
+        <p className="text-sm font-medium text-navy" data-testid="goods-invoice">
+          {fmt(preview.goodsInvoice.total)} goes on a new invoice.
+          {preview.goodsInvoice.owed > 0 &&
+            ` ${creditMemo?.customer.businessName ?? "The customer"} owes ${fmt(preview.goodsInvoice.owed)} on it.`}
+        </p>
+      )}
       {canSave && consent && (
         <p role="alert" className="text-sm text-navy">
           This invoice&apos;s total was set{" "}
