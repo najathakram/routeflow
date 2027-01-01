@@ -27,6 +27,7 @@ import {
   type SoldLine,
 } from "./_components/nothing-surprising";
 import { HANDLED_CODES } from "@/lib/mutation-error-toast";
+import { paidCutAskOf, type PaidCutAsk } from "@/lib/paid-cut";
 import type { MemoHold } from "./_components/CreditMemoForDifference";
 import { InvoiceNotEditable } from "./_components/InvoiceNotEditable";
 import { EmptyDraftNotice, LastLineNotice } from "./_components/LastLineNotice";
@@ -649,9 +650,12 @@ export default function EditInvoicePage() {
     (err) => isIssuedEditLocalRefusal(err) || bare400(err) || (saleEdit && noAnswer(err)),
   );
   const recheckPreview = useInvoiceEditPreview(() => true);
-  const [review, setReview] = React.useState<{ dto: any; preview: InvoiceEditPreview } | null>(
-    null,
-  );
+  const [review, setReview] = React.useState<{
+    dto: any;
+    preview: InvoiceEditPreview;
+    /** W-3353: the question the last Save came back with. */
+    asked?: PaidCutAsk;
+  } | null>(null);
   const [consent, setConsent] = React.useState<{
     storedTotal: number;
     newTotal: number;
@@ -1373,6 +1377,8 @@ export default function EditInvoicePage() {
             return void recoverSave(noAnswer).then((ok) => ok || failed(err, false));
           }
           if (stoppedMirror(err)) return;
+          const asked = paidCutAskOf(err);
+          if (review && asked) return setReview({ ...review, asked });
           // Delivered between the check and "Save both": the same reread as at the check.
           if (
             mirror &&
@@ -1593,6 +1599,7 @@ export default function EditInvoicePage() {
     const reviewStep = (
       <IssuedEditReview
         preview={review.preview}
+        asked={review.asked}
         orderWay={<EditOnOrderLink invoice={invoice} />}
         emailed={emailedOf(invoice.sendState)}
         body={review.dto}
@@ -1655,12 +1662,13 @@ export default function EditInvoicePage() {
           // "Back to editing" may have closed the review meanwhile; a late answer must not reopen it.
           setReview((r) => (r?.dto === dto ? { dto, preview } : r));
         }}
-        onSave={(reason, shippedLines) => {
+        onSave={(reason, shippedLines, paidCut) => {
           setNotice("");
           saveDto({
             ...review.dto,
             ...(reason ? { revisionReason: reason } : {}),
             ...(shippedLines ? { shippedLines } : {}),
+            ...(paidCut ? { paidCut } : {}),
           });
         }}
         onBack={() => {

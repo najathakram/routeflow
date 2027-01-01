@@ -964,3 +964,137 @@ describe("IssuedEditReview a line the save leaves (W-2956)", () => {
     expect(saveButton()).toBeEnabled();
   });
 });
+
+describe("W-3353: the review asks credit, or fix the payment", () => {
+  const correctPayment = { invoiceId: "inv-1", paymentId: "pay-1", from: 100, to: 80 };
+  const both = { credit: 20, correctPayment };
+  const creditOnly = { credit: 20, whyNot: "This check is at the bank, so its amount stays." };
+  const CREDIT = { answer: "CREDIT" };
+  const PAYMENT = { answer: "PAYMENT", paymentId: "pay-1", from: 100, to: 80 };
+  const one = { totalAfter: 80, balanceAfter: 0, creditCreated: 20, choices: both };
+  const noCut = (answer: Record<string, unknown> = one) => ({
+    shippedCuts: [],
+    byAnswer: { KEPT: answerOf(answer), CAME_BACK: answerOf(answer) },
+  });
+  const orderless = (choices: object = both) =>
+    preview({ totalAfter: 80, balanceAfter: 0, creditCreated: 20, choices });
+
+  const onSave = jest.fn();
+  const review = (p: any, more: Partial<React.ComponentProps<typeof IssuedEditReview>> = {}) => (
+    <IssuedEditReview
+      preview={p}
+      body={BODY}
+      saving={false}
+      onSave={onSave}
+      onBack={jest.fn()}
+      creditMemo={MEMO as any}
+      {...more}
+    />
+  );
+  const group = () => screen.getByRole("radiogroup");
+  const radios = () =>
+    within(group())
+      .getAllByRole("radio")
+      .map((r) => [r.closest("label")!.textContent, (r as HTMLInputElement).checked]);
+  const choose = (name: RegExp) =>
+    userEvent.setup().click(within(group()).getByRole("radio", { name }));
+  const save = () => userEvent.setup().click(saveButton());
+  beforeEach(() => onSave.mockReset());
+
+  it.each<[string, () => any]>([
+    ["a sale", () => salePreview(noCut())],
+    ["an invoice with no order", () => orderless()],
+  ])("%s: both choices, credit already chosen, in place of the credit line", async (_n, p) => {
+    renderWithProviders(review(p()));
+    expect(group()).toHaveAccessibleName("The customer paid $100.00. The new total is $80.00.");
+    expect(group()).toHaveFocus();
+    expect(radios()).toEqual([
+      [expect.stringMatching(/^Leave \$20\.00 as credit/), true],
+      ["The payment was typed wrong. Change it to $80.00", false],
+    ]);
+    expect(screen.queryByTestId("credit-created")).toBeNull();
+    expect(screen.queryByTestId("paid-cut-credit")).toBeNull();
+    expect(screen.queryByText(/becomes (customer )?credit/)).toBeNull();
+    await save();
+    expect(onSave.mock.calls[0]).toStrictEqual([undefined, undefined, CREDIT]);
+  });
+
+  it("the payment chosen: the save carries the payment and both figures", async () => {
+    renderWithProviders(review(orderless()));
+    await choose(/typed wrong/);
+    await userEvent.setup().type(screen.getByLabelText(/Why are you changing/), "typo");
+    await save();
+    expect(onSave.mock.calls[0]).toStrictEqual(["typo", undefined, PAYMENT]);
+  });
+
+  it("with a shelf question the lines' answers and the choice go together", async () => {
+    renderWithProviders(review(salePreview(saleEdit(one, one))));
+    await save();
+    expect(onSave.mock.calls[0]).toStrictEqual([
+      undefined,
+      [{ orderItemId: "oi-1", answer: "CAME_BACK" }],
+      CREDIT,
+    ]);
+  });
+
+  it("only credit possible: the server's reason, and no second choice", () => {
+    renderWithProviders(review(orderless(creditOnly)));
+    expect(radios()).toEqual([[expect.stringMatching(/as credit/), true]]);
+    expect(group()).toHaveAccessibleDescription(creditOnly.whyNot);
+  });
+
+  it.each<[string, () => any, unknown[]]>([
+    [
+      "a sale that keeps credit with nothing to choose",
+      () => salePreview(noCut({ ...one, choices: undefined })),
+      [undefined],
+    ],
+    [
+      "an invoice with no order, nothing to choose",
+      () => preview({ creditCreated: 20 }),
+      [undefined],
+    ],
+    [
+      "a shelf question, nothing to choose",
+      () => salePreview(),
+      [undefined, [{ orderItemId: "oi-1", answer: "CAME_BACK" }]],
+    ],
+  ])("%s: no question, and the save sends no choice", async (_n, p, args) => {
+    renderWithProviders(review(p()));
+    expect(screen.queryByRole("radiogroup", { name: /customer paid/ })).toBeNull();
+    await save();
+    expect(onSave.mock.calls[0]).toStrictEqual(args);
+  });
+
+  it("a save the server would refuse asks nothing", () => {
+    renderWithProviders(review(preview({ choices: both, wouldRefuse: "PAID" })));
+    expect(screen.queryByRole("radiogroup")).toBeNull();
+  });
+
+  const asked = (paid: number, from = paid) => ({
+    paid,
+    total: 80,
+    choices: { credit: paid - 80, correctPayment: { ...correctPayment, from } },
+  });
+
+  it("refused with new figures: asks again with them, nothing chosen, focus on the question", async () => {
+    const p = orderless();
+    const { rerender } = renderWithProviders(review(p));
+    await choose(/typed wrong/);
+    saveButton().focus();
+    rerender(review(p, { asked: asked(90) }));
+    expect(group()).toHaveAccessibleName("The customer paid $90.00. The new total is $80.00.");
+    expect(group()).toHaveFocus();
+    expect(radios().map(([, on]) => on)).toEqual([false, false]);
+    expect(saveButton()).toBeDisabled();
+    expect(screen.getByTestId("issued-edit-review").querySelector("dl")!.textContent).toMatch(
+      /Paid\$90\.00/,
+    );
+    await choose(/typed wrong/);
+    await save();
+    expect(onSave.mock.calls[0]).toStrictEqual([undefined, undefined, { ...PAYMENT, from: 90 }]);
+    rerender(review(p, { asked: asked(95) }));
+    expect(radios().map(([, on]) => on)).toEqual([false, false]);
+    expect(saveButton()).toBeDisabled();
+  });
+});

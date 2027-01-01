@@ -2,7 +2,7 @@ import { InternalServerErrorException } from "@nestjs/common";
 import { MovementType } from "@prisma/client";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { roundMoney } from "@routeflow/pricing";
-import type { InvoiceRevisionSource, PaidCutChoice } from "@routeflow/types";
+import type { InvoiceRevisionSource, PaidCutChoice, PaidCutChoices } from "@routeflow/types";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { STOCK_MARK } from "../../inventory/stock-mark";
 import { orderStockReference } from "../../orders/order-stock";
@@ -64,6 +64,8 @@ export interface SaleEditDryRunFigures {
   stock: Array<{ productId: string; pieces: number }>;
   /** W-1900: what a real save would keep as customer credit (the excess of an already-paid invoice); absent when none. */
   creditCreated?: number;
+  /** W-3353: what the person can choose for that excess; absent when none. */
+  choices?: PaidCutChoices;
   /** W-2591: applied credit that goes back, own credit a raise uses, and what a picked memo pays of what is due; absent when none. */
   creditReturned?: number;
   creditUsed?: number;

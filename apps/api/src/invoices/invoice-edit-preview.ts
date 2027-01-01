@@ -49,7 +49,7 @@ import { mayEditIssuedInvoice } from "./issued-edit-permission";
 import { assertNoCustomerChangeInEdit } from "./invoice-customer-move";
 import { statusFromPayments } from "./invoice-status";
 import { planOrderlessCut } from "./orderless-cut";
-import { correctsPayment, paidCutAnswerOf } from "./paid-cut-choice";
+import { correctsPayment, paidCutAnswerOf, paidCutChoices } from "./paid-cut-choice";
 import { sumConfirmed } from "./payment-predicates";
 import {
   guardItemsEditTaxState,
@@ -299,6 +299,9 @@ export async function previewInvoiceEdit(
         ...(corrected ? {} : { creditCreated: move.excess }),
       }
     : { ...raw, excess: uncreditedExcess({ payments, total: figures.total, ownNotes }) };
+  // the question Save answers, from the same function; `{}` reads the person's Finance right
+  const asker = move ? await paidCutAnswerOf(deps.prisma, actor as any, {}) : undefined;
+  const choices = asker ? await paidCutChoices(db, [move!], asker.mayCorrect) : undefined;
   const regulated = (r: any) => !!r?.trackedCategoryId;
   const moved = editLines.filter((l) => !l.untouched);
   const keptIds = new Set(editLines.flatMap((l) => (l.rowId ? [l.rowId] : [])));
@@ -312,6 +315,7 @@ export async function previewInvoiceEdit(
   return {
     ...base,
     ...route,
+    ...(choices ? { choices } : {}),
     creditedBefore: roundMoney(ownNotes.reduce((s: number, n: any) => s + Number(n.amount), 0)),
     wouldRefuse: refusal?.reason ?? null,
     refusal,
@@ -408,6 +412,7 @@ function saleEditPreview(
       balanceAfter: f ? f.balance : null,
       stock: f ? f.stock : [],
       ...(f?.creditCreated ? { creditCreated: f.creditCreated } : {}),
+      ...(f?.choices ? { choices: f.choices } : {}),
       ...(f?.creditReturned ? { creditReturned: f.creditReturned } : {}),
       ...(f?.creditUsed ? { creditUsed: f.creditUsed } : {}),
       ...(f?.memoUsed ? { memoUsed: f.memoUsed } : {}),

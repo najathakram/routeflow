@@ -1,6 +1,6 @@
 import { ConflictException } from "@nestjs/common";
 import { BLOCKING_PAYMENT, CASH_METHOD_FILTER, roundMoney } from "@routeflow/pricing";
-import type { ExcessHold, InvoiceRestated } from "@routeflow/types";
+import type { ExcessHold, InvoiceRestated, PaidCutChoices } from "@routeflow/types";
 import { createAdvanceInTx } from "../customers/advance-balance-write";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { isCounterTenderRow } from "../orders/counter-sale/counter-tender-row";
@@ -51,7 +51,15 @@ export interface ExcessMoves {
   answer?: PaidCutAnswer;
   /** W-3353: with nothing chosen, the save is refused and the person is asked (an order page price, switch off). */
   asks?: boolean;
+  /** W-3353: a dry run's question for the review, read before the money moves. */
+  choices?: PaidCutChoices;
 }
+
+/** W-3353: what a save keeps as credit over all the invoices it restates, for a preview's answer. */
+export const creditAcross = (moved: ExcessMoves["moved"]) => {
+  const credit = [...moved.values()].reduce((n, m) => roundMoney(n + (m.creditCreated ?? 0)), 0);
+  return credit ? { creditCreated: credit } : {};
+};
 
 export const newExcessMoves = (user: RecorderUser): ExcessMoves => ({
   user,

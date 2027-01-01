@@ -12,7 +12,7 @@ import {
   type MovedMoney,
 } from "./excess-to-credit";
 import { useOwnCreditInTx } from "./own-credit";
-import { correctsPayment } from "./paid-cut-choice";
+import { correctsPayment, paidCutChoices } from "./paid-cut-choice";
 import { SYSTEM_RECORDER } from "./payment-row-writer";
 
 /** The two writers this step borrows; `OrdersService` holds both. */
@@ -43,6 +43,8 @@ export async function settleRestatedMoneyInTx(
     tenantId: string | null;
     /** The edit came through the invoice (`PATCH /invoices/:id`), so the memo choice on the order stands. */
     sale?: boolean;
+    /** W-3353: the invoice a preview is of; what Save would offer is kept while all the excess is its own. */
+    ask?: string;
     user: ({ role?: string | null } & ExcessMoves["user"]) | undefined;
     excess: ExcessMoves;
     rebuilt: RebuiltRow[];
@@ -76,6 +78,8 @@ export async function settleRestatedMoneyInTx(
     if ([...held.values()].some((h) => h.credit > 0 && h.over)) await settle(held);
   }
 
+  if (c.excess.pending.length && c.excess.pending.every((m) => m.invoiceId === c.ask))
+    c.excess.choices = await paidCutChoices(tx, c.excess.pending, !!c.excess.answer?.mayCorrect);
   const noCredit = await correctsPayment(tx, c.excess); // W-3353
   for (const move of c.excess.pending.splice(0)) {
     const done = await moveInvoiceExcessToCreditInTx(tx, await ctx(), move, { noCredit });

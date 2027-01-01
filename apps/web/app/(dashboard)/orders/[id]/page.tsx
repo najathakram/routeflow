@@ -697,7 +697,7 @@ export default function OrderDetailPage() {
     updateItems.mutate(
       rw.attach({
         ...body,
-        ...{ ...sentEdit.ack(), ...overpay.ack() }, // B1372 N2 revert; B1659 C2 invoiceUpdate
+        ...{ ...sentEdit.ack(), ...overpay.ack(body) }, // B1372 N2 revert; B1659 C2 invoiceUpdate
         ...(inlineReturn ? { inlineReturn } : {}),
       }),
       {
