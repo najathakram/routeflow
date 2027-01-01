@@ -135,7 +135,7 @@ import { CategorySummary, UngroupedInvoiceNote } from "./CategorySummary";
 import { invoiceLineSections } from "@/lib/invoice-line-sections";
 import { ComponentSubLines } from "@/components/ComponentSubLines";
 import { InvoiceDisplayRows, displayQtyText } from "@/components/InvoiceDisplayRows";
-import { billsPaidOutCredit, paidBackDoneCopy } from "@routeflow/types/payment-void-reason-copy";
+import { billsPaidOutCredit, undoDoneCopy } from "@routeflow/types/payment-void-reason-copy";
 import { PAID_OUT_SPARE_COPY } from "@routeflow/types/payment-void-reason-copy";
 import { CHECK_TRANSITIONS, PAYMENT_NO_LONGER_FITS_COPY, withRecordAnyway } from "@routeflow/types";
 import type { PaymentVoidClientReason, VoidInvoiceResult } from "@routeflow/types";
@@ -1131,10 +1131,9 @@ export default function InvoiceDetailPage() {
       {
         onSuccess: (done) => {
           setDeletingPayment(null);
-          const back = done?.paidBack;
           toast({
             title: "Payment voided",
-            ...(back && { description: paidBackDoneCopy(fmt(back.amount), back.invoice) }),
+            description: undoDoneCopy(fmt, done?.paidBack),
             variant: "info",
           });
         },
@@ -1168,17 +1167,12 @@ export default function InvoiceDetailPage() {
       {
         onSuccess: (done) => {
           if (checkStatus === "BOUNCED") setBouncingPayment(null);
-          const paidBack = done?.check?.paidBack;
-          const said = [
-            paidBack && paidBackDoneCopy(fmt(paidBack.amount), paidBack.invoice),
-            done?.feeInvoice && `The fee is on ${done.feeInvoice.invoiceNumber}.`,
-          ].filter(Boolean);
           toast({
             title:
               checkStatus === "BOUNCED"
                 ? "Check marked as bounced"
                 : `Check marked as ${checkStatus.toLowerCase()}`,
-            ...(said.length && { description: said.join(" ") }),
+            description: undoDoneCopy(fmt, done?.check?.paidBack, done?.feeInvoice),
             variant: checkStatus === "BOUNCED" ? "info" : "success",
           });
         },

@@ -50,6 +50,19 @@ export const paidBackDoneCopy = (amount: string, invoice: PaidBackCredit["invoic
     ? `${amount} that was paid back is owed again on ${invoice.invoiceNumber}.`
     : `${amount} that was paid back is not billed: this customer can't be billed.`;
 
+/** W-3415: what the message after a void or a returned check adds. Undefined: nothing. `fmt` is the caller's money format. */
+export const undoDoneCopy = (
+  fmt: (amount: number) => string,
+  paidBack?: PaidBackCredit,
+  feeInvoice?: { invoiceNumber: string },
+) =>
+  [
+    paidBack && paidBackDoneCopy(fmt(paidBack.amount), paidBack.invoice),
+    feeInvoice && `The fee is on ${feeInvoice.invoiceNumber}.`,
+  ]
+    .filter(Boolean)
+    .join(" ") || undefined;
+
 /** W-3415: this invoice bills credit that was paid out (the mark's shape is `PAID_BACK_CHARGE_PREFIX` in the API). */
 export const billsPaidOutCredit = (invoice: { feeForPaymentId?: string | null } | undefined) =>
   !!invoice?.feeForPaymentId?.startsWith("paid-back:");
