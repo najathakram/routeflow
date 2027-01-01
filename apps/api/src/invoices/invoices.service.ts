@@ -199,7 +199,7 @@ import * as drafts from "./split-draft-reconcile";
 import { finishedCounts, planOrderDraft, soleDraftTarget } from "./order-draft-plan";
 import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
 import type { SaleEditPort, SaleRevision, UnissuedSaleVoider } from "./correction/sale-revision";
-import { placeShipping, type TypedFigures } from "./correction/typed-figures";
+import { asKept, placeShipping, type TypedFigures } from "./correction/typed-figures";
 import * as invAudit from "./invoice-audit";
 import { auditRestatement, countLinesChanged, REVISION_SELECT } from "./invoice-audit";
 import { rebuildKeptItems } from "./kept-invoice-lines";
@@ -1939,12 +1939,12 @@ export class InvoicesService {
       pd.total = roundMoney(pd.subtotal - pd.discount + pd.shippingFee + pd.taxAmount);
       if (typed?.discount === undefined || typed.invoiceId !== pd.draft.id)
         pd.given = moreGiven(pd.draft, pd.discount, pd.taxAmount); // a typed one is a cut, held to its credit memos
-      pd.kept = keptDiscounts(pd.itemsData, { isTaxExempt });
+      pd.kept = keptDiscounts(asKept(pd.itemsData, typed), { isTaxExempt });
     }
 
     // SA-763r P-3: the overpay judge asks "what would this re-sync write?", never writing (one builder).
     if (opts?.planOnly)
-      return perDraft.map((pd) => ({ ...pd, id: pd.draft.id, lines: pd.itemsData }));
+      return perDraft.map((pd) => ({ ...pd, id: pd.draft.id, lines: asKept(pd.itemsData, typed) }));
     const updated: any[] = [];
     for (const [i, pd] of perDraft.entries()) {
       // Status: the sibling-draft callers force DRAFT (open pending mirrors). R1's

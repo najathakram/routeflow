@@ -6,6 +6,7 @@ import {
   type HeldLineMoney,
   type LineSubtotalInput,
 } from "@routeflow/pricing";
+import type { TypedLines } from "../invoices/correction/typed-figures";
 
 /** The invoice rows of an order line, void ones too: they say whether it keeps its discount (`keepsDiscount`). */
 export const LINE_INVOICE_ROWS = {
@@ -206,6 +207,7 @@ export function giveWay(
 /**
  * The order's live lines after an edit. Beside a discount of the order's own, its lines give way as far as their goods are
  * worth less than it, so no edit is refused over them; a line that had given way (to `was`) takes its discount back first.
+ * `sale`: the discounts typed on its invoice (W-3164), which replace what those lines had.
  */
 export async function refit(
   tx: any,
@@ -213,28 +215,34 @@ export async function refit(
   order: { discountAmount?: unknown },
   held: ReadonlyArray<any>,
   was: { discountAmount?: unknown } = order,
+  sale?: { typed?: { lines?: TypedLines } },
 ): Promise<any[]> {
+  const typed = sale?.typed?.lines;
   const off = Number(order.discountAmount ?? 0);
   const had = Number(was.discountAmount ?? 0);
   const lines: any[] = await tx.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" } },
     include: LINE_DISCOUNT_INCLUDE,
   });
-  if (!(off > 0 || had > 0)) return lines;
+  if (!(off > 0 || had > 0 || typed?.size)) return lines;
   const before = held.filter((h) => h.status !== "CANCELLED");
   const again = roundMoney(before.reduce((n, l) => n + Number(l.subtotal), 0)) <= had;
   const all = lines.map((l) => {
     const own = l.lineDiscount == null ? (held.find((h) => h.id === l.id) ?? l) : l;
     const full = recordedDiscount(l) ?? orderLineDiscount(own);
     const was = Number(l.subtotal);
-    return { l, full, was, own: roundMoney(was + takenDiscount(l, full)) };
+    const now = typed?.get(l.id)?.now;
+    if (now === undefined) return { l, full, was, own: roundMoney(was + takenDiscount(l, full)) };
+    // free units or a void bill: the line records none, so its own figures say what its amount lacks
+    const worth = roundMoney(was + Math.max(takenDiscount(l, full), heldLineDiscount(l)));
+    return { l, full: now, was: lessDiscount(worth, now).subtotal, own: worth, typed: true };
   });
   const to = giveWay(all, off, again);
-  for (const [i, { l, full, was }] of all.entries()) {
+  for (const [i, { l, full, was, typed }] of all.entries()) {
     const subtotal = to[i];
-    const lineDiscount = full || l.lineDiscount;
+    const lineDiscount = typed ? full : full || l.lineDiscount;
     Object.assign(l, { subtotal, lineDiscount });
-    if (subtotal !== was)
+    if (typed || subtotal !== was)
       await tx.orderItem.update({ where: { id: l.id }, data: { subtotal, lineDiscount } });
   }
   return lines;

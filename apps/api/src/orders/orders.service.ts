@@ -3280,7 +3280,7 @@ export class OrdersService implements OnApplicationBootstrap {
         // Recalculate order totals from all non-cancelled items
         const figures = editedFigures(dto, user, opts?.sale, stored);
         const priced = { ...order, ...stored, ...figures }; // W-3150: with the discount and shipping this edit leaves
-        const activeItems = await ld.refit(tx, orderId, priced, heldItems, stored);
+        const activeItems = await ld.refit(tx, orderId, priced, heldItems, stored, opts?.sale);
         const subtotal = roundMoney(activeItems.reduce((s, li) => s + Number(li.subtotal), 0));
         // RF-4: re-derive + persist each regulated line's category tax from the
         // edited set and fold Σ into the total (kept out of the `tax` column, which

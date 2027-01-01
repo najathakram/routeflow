@@ -8,6 +8,7 @@ import {
 import { roundMoney } from "@routeflow/pricing";
 import type { ExcessHold, OrderEditInvoiceOutOfStep, ShippedCut } from "@routeflow/types";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
+import { priceEditAllowedFor } from "../../auth/permissions/price-edit";
 import { FeatureConfigService } from "../../billing/feature-config.service";
 import { mayEditIssuedInvoice, mayEditSaleOnInvoice } from "../issued-edit-permission";
 import type { UpdateOrderItemsDto } from "../../orders/dto/update-order-items.dto";
@@ -37,7 +38,7 @@ import { loadUnitChanges, type UnitChanges } from "./line-unit-change";
 import { billsWholeOrder, liveInvoicesOfSale, saleHasSiblings } from "./sale-invoice-links";
 import { underSaleLock } from "./saved-draft-lock";
 import { isEditableSaleGroup, siblingTokens } from "./sibling-group";
-import { typedFiguresOf, type TypedFigures } from "./typed-figures";
+import { typedFiguresOf, type TypedFigures, type TypedLines } from "./typed-figures";
 import {
   SaleEditDryRun,
   type SaleEditDryRunFigures,
@@ -55,7 +56,7 @@ import {
 } from "./sale-header-edit";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { assertSalesNotLockedForEdit } from "../../regulated/filing-lock";
-import { takesReason } from "../../orders/staff-override";
+import { assertPriceEditAllowed, takesReason } from "../../orders/staff-override";
 
 /**
  * IF-1S PR 3 (decision 2026-12-01, "PR 3 — translator"): an admin's line edit of an invoice-led sale's one live invoice,
@@ -82,6 +83,7 @@ type StoredRow = {
   boxes?: number | null;
   pieces?: number | null;
   discount?: unknown;
+  lineDiscount?: unknown;
   taxRate?: unknown;
   promoFreeUnits?: number | null;
   unitLabel?: string | null;
@@ -121,12 +123,18 @@ const isUnclearUnit = (it: EditItem, row: StoredRow | null) =>
     num(it.boxes) > 0 ||
     num(it.pieces) > 0);
 
-/** A figure the order line cannot carry (line discount, tax rate, free units, unit, wording) must be unchanged. */
+/** W-3164: a stored line of the sale takes a discount typed on its invoice; a fee, a new line and another product don't. */
+const takesDiscount = (it: EditItem, row: StoredRow | null) =>
+  !!row?.orderItemId && (!it.productId || it.productId === row.productId);
+const uncarried = (it: EditItem, row: StoredRow | null) =>
+  uncarriedFigures(it, row).filter((f) => f !== "discount" || !takesDiscount(it, row));
+
+/** A figure the order line cannot carry (tax rate, free units, unit, wording) must be unchanged. */
 function assertCarriable(it: EditItem, row: StoredRow | null, newUnit = false): void {
   // the list itself: invoices/order-carriable.ts (shared with the recurring sale shape). W-3149: a product NEW to the
   // sale may be sold by a unit, and the order engine judges its count, split and name. W-3151: so may a stored line
   // whose unit or product this save changes (`newUnit`).
-  const changed = uncarriedFigures(it, row).filter(
+  const changed = uncarried(it, row).filter(
     (f) => f !== "unit" || (!newUnit && (row || !it.productId)),
   );
   if (changed.length > 0)
@@ -314,14 +322,28 @@ const sameFigures = (it: EditItem, row: StoredRow) =>
     : (it.boxes == null || it.boxes === row.boxes) &&
       (it.pieces == null || it.pieces === row.pieces));
 
+const discountNow = (row: StoredRow) => money(row.lineDiscount ?? row.discount);
+
+/** W-3164: the line discounts this save types, and those sent back beside a new count or price, which they stay with. */
+function typedLinesOf(stored: readonly StoredRow[], items: readonly EditItem[]): TypedLines {
+  const typed = new Map<string, { now: number; before: number }>();
+  for (const it of items) {
+    const row = stored.find((r) => r.id === it.id);
+    if (!row || it.discount == null || !takesDiscount(it, row)) continue;
+    const [now, before] = [money(it.discount), discountNow(row)];
+    if (now !== before || (now > 0 && !sameFigures(it, row)))
+      typed.set(row.orderItemId!, { now, before });
+  }
+  return typed;
+}
+
 /**
  * W-2580: a line sent back as stored. One that changes only its words or its note is not: it is judged as a line edit.
  * W-2614: the returned-check fee is never taxed (SA-549) and the edit page sends 0 for it, so 0 is no change to an old rate.
  */
 const sameLine = (it: EditItem, row: StoredRow) =>
   (!it.productId || it.productId === row.productId) &&
-  uncarriedFigures(it, isNsfLine(row) && !num(it.taxRate) ? { ...row, taxRate: 0 } : row).length ===
-    0 &&
+  uncarried(it, isNsfLine(row) && !num(it.taxRate) ? { ...row, taxRate: 0 } : row).length === 0 &&
   !isUnclearUnit(it, row) &&
   text(it.notes) === text(row.notes) &&
   !reasonChanged(it, row) &&
@@ -353,7 +375,9 @@ function toPack(
     !underLeft && delivered > EPS
       ? { id: line.id, action: "CANCEL", deliveredTo: 0 }
       : removed(line, fewer ? answers : new Map([[line.id, "CAME_BACK"]]));
-  return [old, added({ ...it, id: undefined })];
+  // a discount sent back unchanged is no new one; it goes with the old line, as before W-3164
+  const discount = money(it.discount) === discountNow(row) ? undefined : it.discount;
+  return [old, added({ ...it, id: undefined, discount })];
 }
 
 /**
@@ -383,7 +407,7 @@ export function toOrderEdit(
     seen.add(row.id);
     const line = lineOfRow(row);
     if (!line) {
-      if (!sameLine(it, row))
+      if (!sameLine(it, { ...row, orderItemId: null }))
         throw lineRefused("This line is not part of the sale and can't change here.");
       continue;
     }
@@ -507,7 +531,9 @@ async function readSaleEdit(
   if (preview && dto.items?.some((it) => it.id && !stored.some((r) => r.id === it.id)))
     assertInvoiceCurrent(inv, dto.expectedUpdatedAt);
   const asIs = !dto.items || sameLines(stored, dto.items);
-  if (asIs && !typedFiguresOf(inv, dto, [])) return { header, lineEdit: null, mirror };
+  const typedLines = typedLinesOf(stored, dto.items ?? []);
+  if (asIs && !typedFiguresOf(inv, dto, [], {}, typedLines))
+    return { header, lineEdit: null, mirror };
   const items = dto.items ?? [];
   const live = await liveInvoicesOfSale(db, orderId);
   if (!isEditableSaleGroup(live)) throw saleHasSiblings(orderId); // IF-1S PR 8: only one sibling group is one sale
@@ -580,7 +606,7 @@ async function readSaleEdit(
   );
   // W-3151: the unit of a stored line changes on a sent sale only; a draft's mirror answers as it did
   const units = mirror ? new Map<string, never>() : await loadUnitChanges(db, stored, items);
-  const typed = typedFiguresOf(inv, dto, live, was);
+  const typed = typedFiguresOf(inv, dto, live, was, typedLines);
   return { header, lineEdit: { orderId, live, lines, stored, units, typed, asIs }, mirror };
 }
 
@@ -630,6 +656,12 @@ async function editOrderOfSale(
       tenantId: deps.prisma.getTenantId() as string,
       invoiceId: sale.invoiceId,
     });
+  // W-3164: a discount is a price: who can't change one can't change the other
+  if ([...(sale.typed?.lines?.values() ?? [])].some((l) => l.now !== l.before)) {
+    const { prisma } = deps;
+    const site = "InvoiceSaleEditor.lineDiscount";
+    assertPriceEditAllowed(await priceEditAllowedFor(prisma as PrismaService, actor, site));
+  }
   const expectedRevisionNumber = sale.mirror?.orderRevision;
   const send = async (items: Entry[]): Promise<unknown> => {
     const dto = { replaceAll: false, items, expectedRevisionNumber } as unknown;
