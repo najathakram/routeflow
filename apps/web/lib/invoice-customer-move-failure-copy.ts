@@ -1,5 +1,6 @@
 import { API_ERROR_CODES } from "@routeflow/types";
 import { regulatedAuthErrorCopy } from "@routeflow/types/regulated-auth-copy";
+import { codedToastCopy } from "./generic-toast-copy";
 import { isReadOnlyRefusal, readOnlyRefusalCopy } from "./read-only-refusal";
 
 /**
@@ -16,6 +17,7 @@ export function moveFailureCopy(err: unknown, targetName?: string): string | nul
     return "This invoice changed while it was being moved. Reload it and try again.";
   if (code === API_ERROR_CODES.SELLING_RESTRICTED)
     return `${targetName ?? "This customer"} can't be sold some items on this invoice. Pick a different customer, or create a new invoice without those items.`;
+  if (code === API_ERROR_CODES.AUDIT_REASON_REQUIRED) return codedToastCopy(err); // an older API, mid-deploy
   const licence = regulatedAuthErrorCopy(err); // a person who can't answer the licence question reads it
   if (licence) return licence;
   if (code === API_ERROR_CODES.RESTRICTION_OVERRIDE_REASON_INVALID)

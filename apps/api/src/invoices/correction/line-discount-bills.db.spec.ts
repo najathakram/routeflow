@@ -279,6 +279,27 @@ describeDb("W-3647: a line's discount, bill by bill", () => {
         "72.00 + 144.00 | line 240.00 | order 190.00",
         "72.00 + 108.00 | line 180.00 | order 180.00",
       ],
+      // W-3856 cures both: the order says 220.00 and 186.00
+      [
+        "5 and 5, one to 25.00 by Adjust prices, voided and billed again",
+        [5, 5],
+        async (w) => {
+          await w.adjust(25, { index: 1 });
+          await w.voidAt(1);
+          await w.bill(5);
+        },
+        "95.00 + 110.00 | line 220.00 | order 220.00",
+      ],
+      [
+        "the 4 to 18.00, cut to 1, and the last 3 billed",
+        [6, 4],
+        async (w) => {
+          await w.page(1, { unitPrice: 18 });
+          await w.page(1, { qty: 1 });
+          await w.bill(3);
+        },
+        "114.00 + 18.00 + 55.80 | line 186.00 | order 186.00",
+      ],
     ];
     it.each(PARTS.flatMap(([name, ...row]) => [true, false].map((led) => ({ name, led, row }))))(
       "$name (invoice edits move stock: $led)",
@@ -326,6 +347,96 @@ describeDb("W-3647: a line's discount, bill by bill", () => {
       );
     },
   );
+
+  /** Every bill from before the column, and a whole line billed again after a void, records no discount in full. */
+  describe("10 x 20.00 less 10.00 on a bill that records none: 0.50, saved again, and back to 20.00", () => {
+    const STARTS: Record<string, (w: Bills) => Promise<unknown>> = {
+      "an old bill": async (w) => {
+        const data = { lineDiscount: null };
+        await w.p.orderItem.updateMany({ where: w.where, data });
+        await w.p.invoiceItem.updateMany({ where: w.where, data });
+      },
+      "billed, voided and billed again": async (w) => {
+        await w.voidAt(0);
+        await w.bill(10);
+      },
+      "an old bill, voided and billed again": async (w) => {
+        await STARTS["an old bill"](w);
+        await w.voidAt(0);
+        await w.bill(10);
+      },
+    };
+    const ways = Object.keys(STARTS).flatMap((start) =>
+      (["page", "adjust"] as const).flatMap((down) =>
+        (["page", "adjust"] as const).flatMap((up) =>
+          [true, false].map((led) => ({ start, down, up, led })),
+        ),
+      ),
+    );
+    it.each(ways)(
+      "$start, down by $down, up by $up: 190.00, and the box shows 10.00 all along (invoice edits move stock: $led)",
+      async ({ start, down, up, led }) => {
+        const w = await billed(ONE, [[10]], led);
+        await STARTS[start](w);
+        const got: string[] = [];
+        const look = async () => {
+          const [row] = (await w.list())[0].items;
+          const box = money(row.lineDiscount ?? row.discount);
+          got.push(`box ${box}: ${await seen(w)}`);
+        };
+        await look();
+        for (const save of [() => w.price[down](0.5), () => w.page(0), () => w.price[up](20)])
+          await save().then(look);
+        const whole = "box 10.00: 190.00 | line 190.00 | order 190.00";
+        const none = "box 10.00: 0.00 | line 0.00 | order 0.00";
+        expect(got).toEqual([whole, none, none, whole]);
+      },
+      T,
+    );
+
+    it.each([true, false])(
+      "an old bill, voided while it is at 0.50 and billed again: still 10.00 in the box (invoice edits move stock: %s)",
+      async (led) => {
+        const w = await billed(ONE, [[10]], led);
+        await STARTS["an old bill"](w);
+        await w.page(0, { unitPrice: 0.5 });
+        await w.voidAt(0);
+        await w.bill(10);
+        expect(await seen(w)).toBe("0.00 | line 0.00 | order 0.00");
+        await w.page(0, { unitPrice: 20 });
+        expect(await seen(w)).toBe("190.00 | line 190.00 | order 190.00");
+      },
+      T,
+    );
+
+    it(
+      "an old bill, down and back on the order; then 4.00 typed at 0.50: 196.00",
+      async () => {
+        const w = await billed(ONE, [[10]]);
+        await STARTS["an old bill"](w);
+        await onOrder(w, { unitPrice: 0.5 });
+        await onOrder(w, { unitPrice: 20 });
+        expect(await seen(w)).toBe("190.00 | line 190.00 | order 190.00");
+        await w.page(0, { unitPrice: 0.5 });
+        await w.page(0, { discount: 4 });
+        await w.page(0, { unitPrice: 20 });
+        expect(await seen(w)).toBe("196.00 | line 196.00 | order 196.00");
+      },
+      T,
+    );
+
+    it.each([true, false])(
+      "8.00 typed on a part bill, 0.50 and back: 112.00 again (invoice edits move stock: %s)",
+      async (led) => {
+        const w = await billed(ONE, [[6], [4]], led);
+        await w.page(0, { discount: 8 });
+        await w.page(0, { unitPrice: 0.5 });
+        await w.page(0, { unitPrice: 20 });
+        expect(await seen(w)).toBe("112.00 + 76.00 | line 188.00 | order 188.00");
+      },
+      T,
+    );
+  });
 
   describe("10 x 20.00 less 10.00", () => {
     it.each([true, false])(

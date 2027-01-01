@@ -130,7 +130,7 @@ describe("OrderChangeCustomer (W-1854)", () => {
     expect(screen.getByRole("button", { name: "Change customer" })).toBeInTheDocument();
   });
 
-  it("W-1913 PR-B: a route order's entry is for admins only; an operator never sees it, an admin does and must give a reason", () => {
+  it("W-1913 PR-B: a route order's entry is for admins only; an operator never sees it, an admin does and may give a reason", () => {
     const routed = order({ routeRunStopId: "stop-1" });
     mockRole = "OPERATOR";
     const { unmount } = renderWithProviders(<OrderChangeCustomer order={routed} />);
@@ -139,6 +139,6 @@ describe("OrderChangeCustomer (W-1854)", () => {
     mockRole = "TENANT_ADMIN";
     renderWithProviders(<OrderChangeCustomer order={routed} />);
     fireEvent.click(screen.getByRole("button", { name: "Change customer" }));
-    expect(screen.getByLabelText("Reason")).toBeInTheDocument();
+    expect(screen.getByLabelText("Reason (optional)")).toBeInTheDocument();
   });
 });

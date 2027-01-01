@@ -53,7 +53,6 @@ export function OrderChangeCustomer({ order }: { order: OrderForMove }) {
           onClose={() => setOpen(false)}
           invoice={invoice}
           from="order"
-          routed={routed}
           onNextStep={() => router.push(`/invoices/${invoiceId}`)}
         />
       )}

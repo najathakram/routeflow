@@ -13,6 +13,7 @@ import {
   ShoppingCart,
   CheckCircle2,
 } from "lucide-react";
+import { countsPieces, unitWords } from "@routeflow/pricing";
 import { Badge, Button } from "@routeflow/ui/web";
 import { reorderNoneAvailable, reorderSkippedNote } from "@/lib/buyer-reorder-review";
 import { useBuyerAuth } from "@/lib/buyer-auth-context";
@@ -127,7 +128,9 @@ function TemplateRow({
                       <td className="px-3 py-2 font-medium text-navy">
                         {displayProductName(item.product)}
                       </td>
-                      <td className="px-3 py-2 text-navy/70">{item.product.unit}</td>
+                      <td className="px-3 py-2 text-navy/70">
+                        {countsPieces(item) ? unitWords().baseFor(item.qty) : item.product.unit}
+                      </td>
                       <td className="px-3 py-2 text-right text-navy">{item.qty}</td>
                       <td className="px-3 py-2 text-navy/70 text-xs">{item.notes ?? "N/A"}</td>
                     </tr>

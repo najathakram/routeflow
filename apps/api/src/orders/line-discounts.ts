@@ -9,6 +9,7 @@ import {
 
 /** The invoice rows of an order line, void ones too: they say whether it keeps its discount (`keepsDiscount`). */
 export const LINE_INVOICE_ROWS = {
+  orderBy: { createdAt: "asc" },
   select: {
     id: true,
     invoiceId: true,
@@ -114,9 +115,19 @@ export function billShare(
     goods,
     less: (part: number) => {
       if (kept == null) {
-        // the whole line billed again after a void bill: the box shows the discount its amount lacks
-        const off = same(qty, line.qty) ? takenDiscount(line, Number(line.lineDiscount ?? 0)) : 0;
-        return { subtotal: part, discount: off, lineDiscount: null };
+        // the whole line billed again after a void bill: the box shows the discount its amount lacks, in full at 0.00
+        const bills = line.invoiceItems ?? [];
+        const again = bills.some((r: any) => r.invoice?.status === "VOID");
+        const was = bills
+          .filter((r: any) => again && same(r.qty, line.qty))
+          .map((r: any) => Number(r.lineDiscount ?? r.discount ?? 0));
+        const had = Number(line.lineDiscount ?? was.findLast((n: number) => n > 0) ?? 0);
+        const off = same(qty, line.qty) ? takenDiscount(line, had) : 0;
+        return {
+          subtotal: part,
+          discount: off,
+          lineDiscount: off && off < had && !part ? had : null,
+        };
       }
       const discount = Math.max(0, roundMoney(Math.min(Number(kept), part) - gaveWay));
       return { subtotal: roundMoney(part - discount), discount, lineDiscount: Number(kept) };

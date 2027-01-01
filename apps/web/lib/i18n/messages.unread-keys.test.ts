@@ -27,7 +27,6 @@ const SHRINK_ONLY_UNREAD: readonly string[] = [
   "nav.customers",
   "nav.settings",
   "common.save",
-  "common.cancel",
   "common.close",
   "common.undo",
   "common.restored",

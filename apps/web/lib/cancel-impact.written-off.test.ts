@@ -21,7 +21,7 @@ describe("describeCancelImpact: a written-off invoice (W-1797)", () => {
       title: "Can't cancel",
       lines: [],
       blockedReason:
-        "Invoice INV-1042 was written off, so this order can't be cancelled. Add anything missed on a new order.",
+        "Invoice INV-1042 was written off, so this order can't be cancelled. Add anything missed on a new order. To change that, take the write-off back on the invoice first.",
       confirmLabel: null,
     });
   });
