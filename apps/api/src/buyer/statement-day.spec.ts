@@ -54,6 +54,29 @@ const days = (s: Awaited<ReturnType<typeof statement>>) =>
   s.lineItems.filter((l) => l.type === "PAYMENT").map((l) => `${l.date.slice(0, 10)} ${l.amount}`);
 
 describe("the monthly statement (W-3064)", () => {
+  it("W-3625: written off on 20 Nov and taken back on 5 Dec: nothing owed at the end of Nov, all of it after Dec", async () => {
+    const prisma = mockPrisma("America/Chicago");
+    const [i1] = await prisma.invoice.findMany();
+    prisma.invoicePayment.findMany.mockResolvedValue([]);
+    prisma.invoice.findMany.mockResolvedValue([
+      {
+        ...i1,
+        payments: [],
+        writeOffEvents: [
+          { amount: 500, at: new Date("2026-11-20T15:00:00.000Z") },
+          { amount: -500, at: new Date("2026-12-05T15:00:00.000Z") },
+        ],
+      },
+    ]);
+    const month = async (m: string) => {
+      const s = await new StatementService(prisma as any).buildMonthlyStatement("c1", m);
+      return [s.opening, s.closing];
+    };
+    expect(await month("2026-10")).toEqual([0, 500]);
+    expect(await month("2026-11")).toEqual([500, 0]);
+    expect(await month("2026-12")).toEqual([0, 500]);
+  });
+
   it("Chicago: money taken on the evening of 30 Nov is in November, a typed 1 Dec in December", async () => {
     const nov = await statement("America/Chicago", "2026-11");
     expect(figures(nov)).toEqual([500, 112, 0, 388]);

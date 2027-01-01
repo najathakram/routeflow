@@ -19,12 +19,11 @@
  * deletes only rows this file created (by id), never a whole-table sweep.
  */
 jest.mock("../common/db-locks", () => ({
+  ...jest.requireActual("../common/db-locks"),
   withAdvisoryLock: async (_opts: unknown, fn: () => Promise<unknown>) => ({
     acquired: true,
     value: await fn(),
   }),
-  LockTimeoutError: class extends Error {},
-  LockUnavailableError: class extends Error {},
 }));
 
 import { randomUUID } from "crypto";

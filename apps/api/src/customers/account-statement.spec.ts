@@ -608,4 +608,14 @@ describe("SA-1078 account statement (PR-1)", () => {
     expect(res.openBalance).toBe(10);
     expect(res.customer).toEqual({ id: "cust-1", businessName: "Acme Corp" });
   });
+
+  it("W-3827: carries the customer number for staff and the printed page, not on the portal's own page", async () => {
+    const numbered = { ...CUSTOMER, customerNumber: "1001" };
+    arrange({ invoices: [inv("a", 10)] });
+    const printed = await buildAccountStatement(prisma as any, numbered, { staff: false });
+    expect(printed.customer.customerNumber).toBe("1001");
+    prisma.customer.findUnique.mockResolvedValue(numbered);
+    expect((await read()).customer.customerNumber).toBe("1001");
+    expect((await read(false)).customer).toEqual({ id: "cust-1", businessName: "Acme Corp" });
+  });
 });

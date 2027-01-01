@@ -22,6 +22,10 @@ export interface Customer {
   /** SA-655: the tenant's system walk-in customer (counter sales): never deactivated, deleted or merged. */
   isWalkIn?: boolean | null;
   businessName: string;
+  /** W-3827: the short number ("1001"), without "#"; null when the customer has none. */
+  customerNumber?: string | null;
+  /** The ID the customer had in the system it was imported from. */
+  zohoContactId?: string | null;
   contactName: string;
   phone?: string;
   notes?: string;

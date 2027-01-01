@@ -223,7 +223,6 @@ import { loadLiveTrioByProduct } from "./fold-target";
 import { carriedLineFor } from "./carry-line-category";
 import { assertLockedEditLines, assertRevisionCurrent, heldLineOf } from "./locked-edit-guards";
 import { saveNotesAlone, type NotesEdit } from "./note-alone";
-import { sentInvoiceStays } from "./sent-invoice-stays"; // W-3887
 import { denominationGate, guardBuyerEditLineIds, pairEditLines } from "./buyer-edit-lines";
 import * as keep from "./buyer-replace-keep"; // row 497 / 496
 import type { SplitPromoGroup } from "./split-promo-group";
@@ -2282,15 +2281,16 @@ export class OrdersService implements OnApplicationBootstrap {
         // delivered-line lock, unit checks): refuse first, write after. Lock order Order -> Invoice, NOWAIT on the
         // invoice rows (409 INVOICE_BUSY, retryable); the paid-mirror refusal is re-counted under that lock, because
         // the pre-tx preflight is advisory. Any later refusal in this tx rolls the revert back with the edit.
-        const sent = sentInvoiceStays(dto, heldItems, sentRevertNeedsAck(user, dto, opts), (how) =>
-          this.invoicesService.revertLinkedInvoicesForOrderEdit(orderId, tx, how),
-        );
+        const revertOpts = { lockRows: true, requireAck: sentRevertNeedsAck(user, dto, opts) };
         const carrierLocked = await carrierGuard.carrierRevertUnderLock(
           tx,
           orderId,
           carrier,
           postDeliveryEdit,
-          () => (opts?.sale ? Promise.resolve() : sent.before()), // IF-1S PR 3: a sale correction restates in place
+          () =>
+            opts?.sale // IF-1S PR 3: a sale correction restates its invoice in place in this tx, never the draft revert
+              ? Promise.resolve()
+              : this.invoicesService.revertLinkedInvoicesForOrderEdit(orderId, tx, revertOpts),
         );
 
         // Customer/Driver path: replace items by productId. A4: a DRIVER diff payload skips this branch
@@ -3299,7 +3299,6 @@ export class OrdersService implements OnApplicationBootstrap {
           subtotal,
         });
         const { regularTax: tax, categoryTax, total } = totals;
-        await sent.settle(tx, orderId, activeItems, total !== priorOrderTotal);
 
         // Returns Inside Order Creation PR-1c (design.md §4/§6.4, M7): a DRIVER edit that
         // drops this order's gross below the credit already issued/held against its own

@@ -74,6 +74,7 @@ jest.mock("@/lib/api/inventory", () => ({
   useSendPurchaseOrder: () => mockMutation(),
   useClosePurchaseOrder: () => mockMutation(),
   useCancelPurchaseOrder: () => mockMutation(),
+  useReopenPurchaseOrder: () => mockMutation(),
   usePurchaseOrderPdf: () => mockMutation(),
   useUpdatePurchaseOrder: () => mockMutation(),
   useAddPoCharge: () => mockMutation(),
