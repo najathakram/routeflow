@@ -271,9 +271,9 @@ export class MemoryPrisma {
       if (!SCHEMA.has(f.type)) continue;
       const more = sub === true ? {} : (sub as Row);
       const ids = new Set(this.related(model, row, f));
-      const rows = this.find(f.type, more).filter((r) => ids.has(r));
-      if (more.take != null || more.skip != null) unknown("a nested take");
-      const shown = rows.map((r) => this.show(f.type, r, more));
+      if (more.skip != null) unknown("a nested skip");
+      const all = this.find(f.type, { ...more, take: undefined }).filter((r) => ids.has(r));
+      const shown = all.slice(0, more.take ?? all.length).map((r) => this.show(f.type, r, more));
       out[key] = f.list ? shown : (shown[0] ?? null);
     }
     return out;
