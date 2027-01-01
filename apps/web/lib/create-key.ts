@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { createAttemptKeyHolder, mintSaleKey } from "@routeflow/types/sale-attempt";
 import { apiClient } from "./api-client";
+import { outcomeUnknown } from "./credit-note-error-copy";
 import { formatMoney } from "./format";
 import { CODED_COPY } from "./generic-toast-copy";
 
@@ -79,9 +80,13 @@ const KEY_SPENT = new Set<string | undefined>([
   API_ERROR_CODES.VENDOR_BILL_RECEIVE_KEY_CONFLICT,
   API_ERROR_CODES.CREATE_KEY_CONFLICT,
   API_ERROR_CODES.INVOICE_CREATE_KEY_CONFLICT,
+  "IDEMPOTENCY_KEY_CONFLICT", // credit memos and purchase orders
 ]);
 export const isSpentKey = (err: unknown) =>
   KEY_SPENT.has((err as { response?: { data?: { code?: string } } })?.response?.data?.code);
+
+/** For `meta.localErrorToast`: the form says these itself. */
+export const isKeyOutcome = (err: unknown) => outcomeUnknown(err) || isSpentKey(err);
 
 /** One form's or scanned invoice's holders. "anyway" ("Create anyway") is a second bill on purpose. */
 export const newKeySet = () => ({
@@ -142,26 +147,35 @@ export const pressAgainCopy = (button: string) =>
 
 /**
  * W-3715: the form was changed while the first answer was lost. What was saved, what wasn't, and the saved paper.
- * `amountOf` reads that paper: the page can't know which of its tries landed. Null: another refusal.
+ * `amountOf` reads that paper: the page can't know which of its tries landed. Without it no amount is named.
+ * Null: another refusal.
  */
 export async function changedTry(
   err: unknown,
   now: number,
   link: (id: string) => NonNullable<SavedTry["link"]>,
-  amountOf: (id: string) => Promise<number>,
+  amountOf: (id: string) => Promise<number> = async () => NaN,
 ): Promise<SavedTry | null> {
   if (!isSpentKey(err)) return null;
-  const { savedInvoiceId, savedPayoutId } = (err as { response: { data: Record<string, string> } })
-    .response.data;
-  const id = savedInvoiceId ?? savedPayoutId;
+  const { data } = (err as { response: { data: Record<string, string> } }).response;
+  const id = data[Object.keys(data).find((k) => /^saved\w+Id$/.test(k)) ?? ""];
   const was = await amountOf(id).catch(() => NaN);
   const text = Number.isNaN(was)
     ? "The first try was saved. Your changes aren't in it."
     : `The first try was saved: ${formatMoney(was)}. ${
         was === now ? "Your changes aren't" : `Your change to ${formatMoney(now)} isn't`
       } in it.`;
-  return { text, link: link(id) };
+  return { text, link: id ? link(id) : undefined };
 }
+
+/** The same for a credit memo, which two forms can make. */
+export const changedMemoTry = (err: unknown, now: number) =>
+  changedTry(
+    err,
+    now,
+    (id) => ({ href: `/credit-notes/${id}`, text: "Open the saved credit memo" }),
+    async (id) => Number((await apiClient.get(`/credit-notes/${id}`)).data.amount),
+  );
 
 export async function postWithKey<T>(
   url: string,

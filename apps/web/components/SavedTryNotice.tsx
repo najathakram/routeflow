@@ -2,6 +2,8 @@ import { Undo2 } from "lucide-react";
 import { newCreateKeys, type CreateKeys, type SavedTry } from "@/lib/create-key";
 
 const BUTTON = "ml-2 font-medium underline disabled:opacity-40";
+/** In a long form the button that was pressed can be far from here. */
+const intoView = (el: HTMLElement | null) => el?.scrollIntoView?.({ block: "nearest" });
 
 /**
  * W-3004: what became of the first try. The link opens in a new tab, so what is typed stays. The buttons are for a
@@ -20,6 +22,7 @@ export function SavedTryNotice({
 }) {
   return (
     <p
+      ref={onSkip ? undefined : intoView}
       role="alert"
       className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-800"
     >

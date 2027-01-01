@@ -10,7 +10,13 @@ import { ShieldCheck } from "lucide-react";
 import { Button, cn, useToast } from "@routeflow/ui/web";
 import type { MemoAutoApplyResult } from "@routeflow/types";
 import { useCreateCreditNote } from "@/lib/api/credit-notes";
-import { creditNoteErrorCopy, isExcessBoundRefusal } from "@/lib/credit-note-error-copy";
+import { SavedTryNotice } from "@/components/SavedTryNotice";
+import { changedMemoTry, isSpentKey, pressAgainCopy, type SavedTry } from "@/lib/create-key";
+import {
+  creditNoteErrorCopy,
+  isExcessBoundRefusal,
+  outcomeUnknown,
+} from "@/lib/credit-note-error-copy";
 import { isInvoiceStale } from "@/lib/invoice-stale";
 import { memoPlanGateLine } from "./memo-plan-gate";
 import { useInvoice } from "@/lib/api/invoices";
@@ -95,6 +101,7 @@ export function CreditAmountPane({
   const [confirming, setConfirming] = React.useState(false);
   const [settling, setSettling] = React.useState(false); // the host's re-read after the create is still out
   const [refusal, setRefusal] = React.useState("");
+  const [firstTry, setFirstTry] = React.useState<SavedTry | null>(null);
   React.useEffect(() => {
     onConfirmingChange?.(confirming);
     return () => onConfirmingChange?.(false);
@@ -165,6 +172,7 @@ export function CreditAmountPane({
     const errs = validate();
     setErrors(errs);
     setRefusal("");
+    setFirstTry(null);
     if (Object.keys(errs).length === 0) setConfirming(true);
     else focusInvalid(Object.values(errs).map((message) => ({ message })));
   }
@@ -214,12 +222,14 @@ export function CreditAmountPane({
         },
         onError: (err) => {
           setConfirming(false);
+          if (isSpentKey(err)) return void changedMemoTry(err, amount).then(setFirstTry);
           if (bound && isExcessBoundRefusal(err)) onExcessRefused?.();
           setRefusal(
             memoPlanGateLine(err) ??
               (isInvoiceStale(err)
                 ? "This invoice changed after you opened it. Go back and review it again."
                 : null) ??
+              (outcomeUnknown(err) ? pressAgainCopy("Continue, then Give credit,") : null) ??
               creditNoteErrorCopy(err, "Couldn't create the credit memo. Please try again."),
           );
         },
@@ -417,6 +427,7 @@ export function CreditAmountPane({
         </p>
       </div>
 
+      {firstTry && <SavedTryNotice saved={firstTry} />}
       {refusal && (
         <p ref={refusalRef} role="alert" className="scroll-mb-16 text-sm text-danger">
           {refusal}

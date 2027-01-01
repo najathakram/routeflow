@@ -4,6 +4,9 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
+import { SavedTryNotice } from "@/components/SavedTryNotice";
+import { changedTry, isSpentKey, pressAgainCopy, type SavedTry } from "@/lib/create-key";
+import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { useCreateRecurringInvoice } from "@/lib/api/invoices";
 import { RecurringInvoiceForm } from "../_components/RecurringInvoiceForm";
 
@@ -14,6 +17,7 @@ export default function NewRecurringInvoicePage() {
   const { setTitle } = usePageTitle();
   const { toast } = useToast();
   const createRecurring = useCreateRecurringInvoice();
+  const [firstTry, setFirstTry] = React.useState<SavedTry | null>(null);
 
   React.useEffect(() => {
     setTitle("New recurring template");
@@ -27,22 +31,34 @@ export default function NewRecurringInvoicePage() {
         mode="create"
         isPending={createRecurring.isPending}
         submitLabel="Create template"
-        onSubmit={(dto) =>
+        onSubmit={(dto) => {
+          setFirstTry(null);
           createRecurring.mutate(dto, {
             onSuccess: () => {
               toast({ title: "Recurring template created", variant: "success" });
               router.push("/invoices/recurring");
             },
             onError: (err: any) => {
+              if (isSpentKey(err)) {
+                // no amount: a template has no total of its own
+                void changedTry(err, 0, (id) => ({
+                  href: `/invoices/recurring/${id}/edit`,
+                  text: "Open the saved template",
+                })).then(setFirstTry);
+                return;
+              }
               toast({
                 title: "Failed to create template",
-                description: err?.response?.data?.message ?? "Please try again.",
+                description: outcomeUnknown(err)
+                  ? pressAgainCopy("Create template")
+                  : (err?.response?.data?.message ?? "Please try again."),
                 variant: "error",
               });
             },
-          })
-        }
+          });
+        }}
       />
+      {firstTry && <SavedTryNotice saved={firstTry} />}
     </div>
   );
 }

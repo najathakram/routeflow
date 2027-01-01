@@ -1,7 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { EstimateTaxBasis } from "../estimate-tax-basis";
 import { apiClient } from "../api-client";
-import { postWithKey, targetKeys } from "../create-key";
+import { isKeyOutcome, postWithKey, targetKeys } from "../create-key";
 import { outcomeUnknown } from "../credit-note-error-copy";
 import type { Estimate, EstimateStatus, SendEstimateRequest } from "@routeflow/types";
 import { splitIdAck, type IdWithAck } from "@/lib/api/restriction-warning";
@@ -69,7 +69,8 @@ export interface CreateEstimateDto {
 export function useCreateEstimate() {
   const qc = useQueryClient();
   return useMutation<Estimate, Error, CreateEstimateDto>({
-    mutationFn: (dto) => apiClient.post("/estimates", dto).then((r) => r.data),
+    meta: { localErrorToast: isKeyOutcome },
+    mutationFn: (dto) => postWithKey("/estimates", dto, targetKeys("estimate")),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["estimates"] }),
   });
 }

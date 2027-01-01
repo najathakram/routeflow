@@ -5,6 +5,9 @@ import { Plus, X } from "lucide-react";
 import { Button, Modal, ScrollShadow, useToast } from "@routeflow/ui/web";
 import { formatMoney } from "@/lib/format";
 import { Cost, CostEye, CostField, OwnCosts } from "@/components/cost/CostDisplay";
+import { SavedTryNotice } from "@/components/SavedTryNotice";
+import { changedTry, isSpentKey, pressAgainCopy, type SavedTry } from "@/lib/create-key";
+import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { useCreatePurchaseOrder, useStockPositions } from "@/lib/api/inventory";
 import { POLineStock } from "./POLineStock";
 import { PurchaseOrderScanBar } from "./PurchaseOrderScanBar";
@@ -51,6 +54,7 @@ function CreatePOWindow({
   initialLines?: POLineItem[];
 }) {
   const createPO = useCreatePurchaseOrder();
+  const [firstTry, setFirstTry] = React.useState<SavedTry | null>(null);
   const { toast } = useToast();
   const [supplierId, setSupplierId] = React.useState(defaultSupplierId ?? "");
   const [supplierError, setSupplierError] = React.useState(false);
@@ -150,6 +154,7 @@ function CreatePOWindow({
       return;
     }
 
+    setFirstTry(null);
     createPO.mutate(
       {
         supplierId,
@@ -162,7 +167,21 @@ function CreatePOWindow({
           toast({ title: "Purchase order created.", variant: "success" });
           onClose();
         },
-        onError: () => toast({ title: "Failed to create purchase order.", variant: "error" }),
+        onError: (err) => {
+          if (isSpentKey(err)) {
+            // no amount: it is a cost, and the cost eye may hide costs
+            void changedTry(err, 0, (id) => ({
+              href: `/purchase-orders/${id}`,
+              text: "Open the saved purchase order",
+            })).then(setFirstTry);
+            return;
+          }
+          toast({
+            title: "Failed to create purchase order.",
+            description: outcomeUnknown(err) ? pressAgainCopy("Create PO") : undefined,
+            variant: "error",
+          });
+        },
       },
     );
   };
@@ -196,6 +215,7 @@ function CreatePOWindow({
         }}
       >
         <div className="space-y-4">
+          {firstTry && <SavedTryNotice saved={firstTry} />}
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label htmlFor="po-supplier" className="mb-1 block text-xs text-navy">

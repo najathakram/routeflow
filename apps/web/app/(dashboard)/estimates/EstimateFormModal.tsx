@@ -50,6 +50,9 @@ import { tierLabel } from "@/lib/tier-label";
 import { fmt } from "@/lib/formatting";
 import { tenantDateOf, useOnTenantToday, useTenantTimeZone } from "@/lib/tenant-timezone";
 import type { PriceType } from "@routeflow/types";
+import { SavedTryNotice } from "@/components/SavedTryNotice";
+import { changedTry, isSpentKey, pressAgainCopy, type SavedTry } from "@/lib/create-key";
+import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { defaultExpiryDate, defaultIssueDate } from "./estimate-date-defaults";
 import { newClientId } from "@/lib/new-client-id";
@@ -149,6 +152,7 @@ export function CreateEstimateModal({
   const { toast } = useToast();
   const createEstimate = useCreateEstimate();
   const updateEstimate = useUpdateEstimate();
+  const [firstTry, setFirstTry] = React.useState<SavedTry | null>(null);
   const saving = createEstimate.isPending || updateEstimate.isPending;
   const priceEditAllowed = usePriceEditAllowed();
   // A draft edit reads its customer's tier (the estimate only carries the name).
@@ -517,6 +521,7 @@ export function CreateEstimateModal({
       return;
     }
     setErrors({});
+    setFirstTry(null);
 
     const items: CreateEstimateItem[] = lineItems.map((li) => ({
       // A draft edit names the stored line, so an unchanged price is not a new override.
@@ -531,7 +536,10 @@ export function CreateEstimateModal({
     const onError = (err: unknown) =>
       toast({
         title: estimate ? "Couldn't save the estimate" : "Couldn't create the estimate",
-        description: genericToastCopy(err),
+        description:
+          !estimate && outcomeUnknown(err)
+            ? pressAgainCopy("Create estimate")
+            : genericToastCopy(err),
         variant: "error",
       });
 
@@ -579,7 +587,15 @@ export function CreateEstimateModal({
           onClose();
           onSuccess(est.id);
         },
-        onError,
+        onError: (err) => {
+          if (!isSpentKey(err)) return onError(err);
+          void changedTry(
+            err,
+            subtotal,
+            (id) => ({ href: `/estimates/${id}`, text: "Open the saved estimate" }),
+            async (id) => Number((await apiClient.get(`/estimates/${id}`)).data.subtotal),
+          ).then(setFirstTry);
+        },
       },
     );
   }
@@ -628,6 +644,7 @@ export function CreateEstimateModal({
         noValidate
         className="space-y-5"
       >
+        {firstTry && <SavedTryNotice saved={firstTry} />}
         {/* Customer search */}
         <div>
           <label className="mb-1.5 block text-sm font-medium text-navy/80">Customer</label>

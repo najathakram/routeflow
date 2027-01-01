@@ -28,7 +28,9 @@ import {
   UndoReturnSheet,
   useUndoReturnAccess,
 } from "../../returns/_components/UndoReturnSheet";
-import { creditNoteErrorCopy } from "@/lib/credit-note-error-copy";
+import { SavedTryNotice } from "@/components/SavedTryNotice";
+import { isSpentKey, pressAgainCopy, type SavedTry } from "@/lib/create-key";
+import { creditNoteErrorCopy, outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { useInvoices } from "@/lib/api/invoices";
@@ -54,6 +56,7 @@ function ApplyToInvoiceModal({
   customerId,
   isPending,
   preselectInvoiceId,
+  firstTry,
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -62,6 +65,7 @@ function ApplyToInvoiceModal({
   isPending: boolean;
   /** R-1615: the invoice a memo was given "for"; chosen when it is one of the open invoices listed. */
   preselectInvoiceId?: string;
+  firstTry: SavedTry | null;
 }) {
   const [selectedInvoiceId, setSelectedInvoiceId] = React.useState("");
   const [error, setError] = React.useState("");
@@ -134,6 +138,7 @@ function ApplyToInvoiceModal({
       }
     >
       <form id="apply-cn-form" onSubmit={handleSubmit} noValidate className="space-y-4">
+        {firstTry && <SavedTryNotice saved={firstTry} />}
         <div>
           <label className="mb-1.5 block text-sm font-medium text-navy/80">Invoice</label>
           {invoicesLoading ? (
@@ -189,7 +194,7 @@ export default function CreditNoteDetailPage() {
   const { setTitle } = usePageTitle();
   const { toast } = useToast();
 
-  const { data: cn, isLoading, isError } = useCreditNote(id);
+  const { data: cn, isLoading, isError, refetch } = useCreditNote(id);
   const applyCreditNote = useApplyCreditNote();
   // R-1615: "Use on INV-n" from the memo form lands here with the apply step open on that invoice.
   const applyTo = useSearchParams()?.get("applyTo") ?? undefined;
@@ -198,6 +203,7 @@ export default function CreditNoteDetailPage() {
   const [isRefundOpen, setIsRefundOpen] = React.useState(false);
   const mayRefund = useMayRefundMoney();
   const [isApplyOpen, setIsApplyOpen] = React.useState(false);
+  const [firstTry, setFirstTry] = React.useState<SavedTry | null>(null);
   const autoOpened = React.useRef(false);
   React.useEffect(() => {
     if (cn && applyTo && !autoOpened.current && cn.status === "ISSUED") {
@@ -255,6 +261,7 @@ export default function CreditNoteDetailPage() {
   // ── Action handlers ──────────────────────────────────────────────────────────
 
   const handleApply = async (invoiceId: string) => {
+    setFirstTry(null);
     // `mutateAsync`: a per-call onError is dropped once staff leave the page, and the app-wide message is off for this save.
     try {
       await applyCreditNote.mutateAsync(
@@ -271,11 +278,22 @@ export default function CreditNoteDetailPage() {
         },
       );
     } catch (err: unknown) {
+      if (isSpentKey(err)) {
+        // W-3715: another invoice was picked while the first answer was lost; the newest use is that first try
+        const use = (await refetch()).data?.uses?.[0];
+        setFirstTry({
+          text: `The first try was saved${use ? `: ${fmt(use.amount)} is on ${use.invoiceNumber}` : ""}. Your change isn't in it.`,
+          link: use && { href: `/invoices/${use.invoiceId}`, text: "Open that invoice" },
+        });
+        return;
+      }
       // B921 (owner rule: no raw server strings): the apply refusals carry a CREDIT_NOTE_* `body.code`;
       // the toast shows its FIXED copy (the same map mobile uses), never the server message.
       ownedErrorToast(toast, err, () => ({
         title: "Failed to apply credit memo",
-        description: creditNoteErrorCopy(err, genericToastCopy(err)),
+        description: outcomeUnknown(err)
+          ? pressAgainCopy("Apply credit memo")
+          : creditNoteErrorCopy(err, genericToastCopy(err)),
         variant: "error",
       }));
     }
@@ -608,11 +626,15 @@ export default function CreditNoteDetailPage() {
 
       <ApplyToInvoiceModal
         isOpen={isApplyOpen}
-        onClose={() => setIsApplyOpen(false)}
+        onClose={() => {
+          setIsApplyOpen(false);
+          setFirstTry(null);
+        }}
         onApply={handleApply}
         customerId={cn.customerId}
         isPending={applyCreditNote.isPending}
         preselectInvoiceId={applyTo}
+        firstTry={firstTry}
       />
     </div>
   );

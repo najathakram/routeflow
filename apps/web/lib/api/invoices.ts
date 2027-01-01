@@ -44,7 +44,7 @@ import {
   withAttemptKey,
 } from "@routeflow/types/sale-attempt";
 import { apiClient } from "../api-client";
-import { isSpentKey, postWithKey, targetKeys } from "../create-key";
+import { isKeyOutcome, isSpentKey, postWithKey, targetKeys } from "../create-key";
 import { outcomeUnknown } from "../credit-note-error-copy";
 import { isRecordPaymentLocalRefusal } from "@/lib/duplicate-payment-ref";
 import { isDayClosedRefusal } from "../day-closed-copy";
@@ -962,7 +962,11 @@ export function useApplyCreditNote() {
   const qc = useQueryClient();
   return useMutation<Invoice, Error, { creditNoteId: string; invoiceId: string; amount?: number }>({
     mutationFn: ({ creditNoteId, ...data }) =>
-      apiClient.post(`/credit-notes/${creditNoteId}/apply`, data).then((r) => r.data),
+      postWithKey(
+        `/credit-notes/${creditNoteId}/apply`,
+        data,
+        targetKeys(`memo-apply:${creditNoteId}`),
+      ),
     onSuccess: (updated) => {
       invalidateInvoiceMoney(qc, updated.id);
       qc.invalidateQueries({ queryKey: ["credit-notes"] });
@@ -1392,7 +1396,8 @@ export function useRecurringInvoice(id: string) {
 export function useCreateRecurringInvoice() {
   const qc = useQueryClient();
   return useMutation<RecurringInvoice, Error, CreateRecurringInvoiceDto>({
-    mutationFn: (dto) => apiClient.post("/recurring-invoices", dto).then((r) => r.data),
+    meta: { localErrorToast: isKeyOutcome },
+    mutationFn: (dto) => postWithKey("/recurring-invoices", dto, targetKeys("recurring")),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["recurring-invoices"] }),
   });
 }

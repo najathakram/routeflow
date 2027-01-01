@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
+import { forgetKey, postWithKey, targetKeys } from "../create-key";
 import { invalidateInvoiceMoney } from "./invoices";
 import { auditHistoryKey } from "./audit";
 import type {
@@ -150,12 +151,13 @@ export function useCreateCreditNote(options?: LocalErrorToastOption) {
   const qc = useQueryClient();
   return useMutation<CreatedCreditNote, Error, CreateCreditNoteDto & { idempotencyKey?: string }>({
     meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
-    // W-1722: an optional key makes a retry of the same prompt a replay (IF-2c0); without one the request is as before.
+    // W-1722: a host's own key makes a retry of the same prompt a replay (IF-2c0); W-3715: every other form shares one.
     mutationFn: ({ idempotencyKey, ...dto }) =>
-      (idempotencyKey
-        ? apiClient.post("/credit-notes", dto, { headers: { "Idempotency-Key": idempotencyKey } })
-        : apiClient.post("/credit-notes", dto)
-      ).then((r) => r.data),
+      idempotencyKey
+        ? apiClient
+            .post("/credit-notes", dto, { headers: { "Idempotency-Key": idempotencyKey } })
+            .then((r) => r.data)
+        : postWithKey("/credit-notes", dto, targetKeys("memo")),
     // B343: the customer statement's outstanding/available-credit figures come from a
     // separate query (useCustomerStatement) that this mutation never invalidated — a
     // statement left open showed pre-credit-note numbers until an unrelated remount.
@@ -168,12 +170,14 @@ export function useCreateCreditNote(options?: LocalErrorToastOption) {
   });
 }
 
+/** W-3715: one key per memo until the answer is known, so a second part applied on purpose gets its own. */
+export const memoApplyKey = (id: string) => `memo-apply:${id}`;
 export function useApplyCreditNote() {
   const qc = useQueryClient();
   return useMutation<CreditNote, Error, { id: string; invoiceId: string }>({
     meta: { localErrorToast: true }, // the page says it
     mutationFn: ({ id, invoiceId }) =>
-      apiClient.post(`/credit-notes/${id}/apply`, { invoiceId }).then((r) => r.data),
+      postWithKey(`/credit-notes/${id}/apply`, { invoiceId }, targetKeys(memoApplyKey(id))),
     onSuccess: (data, { id, invoiceId }) => {
       qc.invalidateQueries({ queryKey: ["credit-notes"] });
       qc.invalidateQueries({ queryKey: ["credit-notes", id] });
@@ -197,6 +201,7 @@ export function useUnapplyCreditNote() {
     mutationFn: ({ id, invoiceId }) =>
       apiClient.post(`/credit-notes/${id}/unapply`, { invoiceId }).then((r) => r.data),
     onSuccess: (data, { id, invoiceId }) => {
+      forgetKey(memoApplyKey(id)); // or applying it again would only repeat the answer of the use just removed
       qc.invalidateQueries({ queryKey: ["credit-notes"] });
       qc.invalidateQueries({ queryKey: ["credit-notes", id] });
       qc.invalidateQueries({ queryKey: auditHistoryKey("CreditNote", id) }); // W-1504 R16

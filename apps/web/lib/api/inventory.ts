@@ -3,6 +3,7 @@ import type { LocalErrorToastOption } from "@/lib/local-error-toast";
 import { costAskOf } from "@/lib/cost-entry";
 import * as React from "react";
 import { apiClient } from "../api-client";
+import { isKeyOutcome, postWithKey, targetKeys } from "../create-key";
 import { singleFlight } from "./single-flight";
 import { createAttemptKeyHolder, mintSaleKey } from "@routeflow/types/sale-attempt";
 import { outcomeUnknown } from "../credit-note-error-copy";
@@ -406,8 +407,9 @@ export function useStockPositions(productIds: string[], opts?: { excludePoId?: s
 export function useCreatePurchaseOrder() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { localErrorToast: isKeyOutcome },
     mutationFn: (data: CreatePurchaseOrderInput) =>
-      apiClient.post("/inventory/purchase-orders", data).then((r) => r.data),
+      postWithKey("/inventory/purchase-orders", data, targetKeys("po")),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders"] });
       qc.invalidateQueries({ queryKey: ["inventory", "stock-position"] });
