@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SplitInvoiceModal } from "@/app/(dashboard)/orders/_components/SplitInvoiceModal";
 import { RecordPayoutModal } from "@/app/(dashboard)/finance/commissions/_components/RecordPayoutModal";
 import { useConvertEstimateToInvoice } from "@/lib/api/estimates";
+import { useDuplicateInvoice } from "@/lib/api/invoices";
 import { useDuplicateInvoiceAction } from "@/lib/use-duplicate-invoice-action";
 import { toSplitInvoiceLine } from "@/lib/split-invoice-line";
 
@@ -16,12 +17,24 @@ let byKey = new Map<string, Paper>();
 let loseNext = false;
 /** What the invoice has become since, when another person touched it. */
 let touched: string | null = null;
+/** The paper is saved, but the step after it (issuing it) is refused. */
+let refuseAfter = false;
+/** The next request never arrives: nothing is saved. */
+let dropNext = false;
+/** Pieces the server still has to bill. */
+let left = Infinity;
 
 /** The server of #6222: the same key and body answer the first paper, another body 409, no key a new paper each time. */
 async function mockPost(url: string, body?: Sent, config?: { headers?: Record<string, string> }) {
   const key = config?.headers?.["Idempotency-Key"];
   const text = JSON.stringify(body);
+  if (dropNext) {
+    dropNext = false;
+    throw Object.assign(new Error("Network Error"), { request: {} });
+  }
   const first = key ? byKey.get(key) : undefined;
+  if (!first && (body?.items ?? []).some((i) => i.qty > left))
+    throw { response: { status: 400, data: { message: "raw" } } };
   const payout = url.endsWith("/payouts");
   if (first && first.body !== text) {
     const data = payout
@@ -38,8 +51,15 @@ async function mockPost(url: string, body?: Sent, config?: { headers?: Record<st
     loseNext = false;
     throw Object.assign(new Error("Network Error"), { request: {} });
   }
+  if (refuseAfter)
+    throw { response: { status: 409, data: { code: "ISSUE_REFUSED", invoiceId: paper.id } } };
   // a repeat's own status is not to be trusted: it says Draft
-  const answer = { id: paper.id, invoiceNumber: `INV-${paper.id}`, status: "DRAFT" };
+  const answer = {
+    id: paper.id,
+    amount: paper.sent.amount,
+    invoiceNumber: `INV-${paper.id}`,
+    status: "DRAFT",
+  };
   return { data: { ...answer, ...(first && { replayed: true, changedSince: !!touched }) } };
 }
 /** An invoice at $5 a piece, or the statement with its payouts. */
@@ -74,6 +94,9 @@ beforeEach(() => {
   byKey = new Map();
   loseNext = false;
   touched = null;
+  refuseAfter = false;
+  dropNext = false;
+  left = Infinity;
   mockToast.mockClear();
 });
 afterEach(() => jest.restoreAllMocks());
@@ -216,6 +239,37 @@ it.each([
   expect(saved()[0]).toMatchObject({ title: "Invoice INV-p1 was already saved", description });
 });
 
+it("split with issue now: the draft is saved, the issue refused; the same split again is a second invoice", async () => {
+  refuseAfter = true;
+  const { rerender } = renderWithProviders(split(4));
+  const issue = () => act(() => screen.getByRole("checkbox", { name: /Issue it now/ }).click());
+  issue();
+  await press("Create invoice", true); // the answer is lost too: still one paper
+  await press("Create invoice");
+  expect(papers).toHaveLength(1);
+  expect(mockToast).toHaveBeenLastCalledWith(
+    expect.objectContaining({ title: "Saved as a draft, not issued" }),
+  );
+  rerender(split(4, false)); // the page closes the window
+  rerender(split(4));
+  issue();
+  await press("Create invoice");
+  expect(papers.map((p) => p.sent.items?.[0].qty)).toEqual([4, 4]);
+});
+
+it("split: the answer lost, nothing saved, a colleague bills part: the next press but one bills what is left", async () => {
+  const { rerender } = renderWithProviders(split(8));
+  dropNext = true;
+  await press("Create invoice");
+  left = 3;
+  rerender(split(3));
+  await press("Create invoice"); // the first try as it was: refused
+  expect(papers).toHaveLength(0);
+  await press("Create invoice");
+  expect(papers.map((p) => p.sent.items?.[0].qty)).toEqual([3]);
+  expect(saved()).toHaveLength(1);
+});
+
 it("payout: a day after a lost answer the form reads the statement and shows what is paid", async () => {
   const { rerender } = renderWithProviders(payout(8));
   await press("Record payout", true);
@@ -253,7 +307,11 @@ it("payout: answer lost, the page loaded again, pressed again: one payout", asyn
   expect(papers).toHaveLength(1);
   await load()();
   expect(papers).toHaveLength(1);
-  expect(saved()[0].title).toBe("Payout was already recorded");
+  expect(saved()[0]).toMatchObject({
+    title: "Payout was already recorded",
+    description:
+      "Your first try saved $80.00. Nothing new was recorded now. To pay more, record another payout.",
+  });
   await load()(); // the outcome is known, so the next one is a new payout
   expect(papers).toHaveLength(2);
 });
@@ -275,6 +333,19 @@ describe("doors with nothing to type", () => {
     expect(papers).toHaveLength(1);
     expect(saved()).toHaveLength(1);
     await copy();
+    expect(papers).toHaveLength(2);
+  });
+
+  it.each<[string, () => { mutateAsync: (id: string) => Promise<unknown> }]>([
+    ["copy", useDuplicateInvoice],
+    ["convert", useConvertEstimateToInvoice],
+  ])("%s: saved, but a later step is refused: the next press is a new one", async (_, useDoor) => {
+    const { result } = renderHook(() => useDoor(), { wrapper });
+    const go = () => act(() => result.current.mutateAsync(`kept-${n}`).catch(() => undefined));
+    refuseAfter = true;
+    await go();
+    refuseAfter = false;
+    await go();
     expect(papers).toHaveLength(2);
   });
 

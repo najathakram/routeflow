@@ -138,6 +138,8 @@ export function SplitInvoiceModal({
           async (id) => Number((await apiClient.get(`/invoices/${id}`)).data.subtotal),
         );
         if (first) return setFirstTry(first);
+        // Nothing was saved and the order has changed: the next press sends what the form shows now.
+        if (err?.response?.status === 400) setSent(null);
         toast({
           title: "Could not create invoice",
           description: outcomeUnknown(err)

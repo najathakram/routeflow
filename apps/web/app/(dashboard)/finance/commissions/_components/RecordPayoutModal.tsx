@@ -100,8 +100,13 @@ export function RecordPayoutModal({
       },
       {
         onSuccess: (payout) => {
-          const title = payout.replayed ? "Payout was already recorded" : "Payout recorded";
-          toast({ title, variant: "success" });
+          toast({
+            title: payout.replayed ? "Payout was already recorded" : "Payout recorded",
+            description: payout.replayed
+              ? `Your first try saved ${fmt(Number(payout.amount))}. Nothing new was recorded now. To pay more, record another payout.`
+              : undefined,
+            variant: "success",
+          });
           onClose();
         },
         onError: async (err) => {

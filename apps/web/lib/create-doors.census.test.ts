@@ -58,7 +58,13 @@ function keyedRoutes(code: string): string[] {
 
 const CALL = /\b(post|postWithKey)\s*(?:<[^()]*?>+)?\(\s*(?:"([^"]*)"|`([^`]*)`)/g;
 /** The web calls to `doors` that send no key. */
-function keyless(file: string, code: string, doors: Set<string>): string[] {
+function keyless(file: string, source: string, doors: Set<string>): string[] {
+  const code = source
+    .replace(/\brequest\(\s*\{([^;]*?)\burl:\s*("[^"]*"|`[^`]*`)/g, "post($2, {$1")
+    .replace(/\b(post(?:WithKey)?(?:<[^()]*?>+)?\(\s*)(\w+)(?=\s*[,)])/g, (all, call, name) => {
+      const url = new RegExp(`const ${name} = ("[^"]*"|\`[^\`]*\`)`).exec(source)?.[1];
+      return url ? call + url : all; // the address stands in a constant of the same file
+    });
   return [...code.matchAll(CALL)].flatMap((m) => {
     const door = shape(m[2] ?? m[3]);
     if (!doors.has(door)) return [];
@@ -92,11 +98,16 @@ describe("W-3715: every web create door sends a one-time key, or is named as ope
       apiClient.post("/invoices", dto, { headers: { "Idempotency-Key": key } });
       apiClient.post(\`/invoices/\${id}/payments\`, data, { ...config });
       apiClient.post("/inventory/movements/purchase", data, header(data));
-      apiClient.post("/invoices/preview", dto);`;
+      apiClient.post("/invoices/preview", dto);
+      const URL = "/estimates";
+      apiClient.post<A>(URL, dto);
+      apiClient.request({ method: "post", url: "/recurring-invoices", data });`;
     expect(keyless("x.ts", code, DOORS)).toEqual([
       "x.ts invoices/:/duplicate",
       "x.ts invoices/:/payments", // `config` and `header(` count only where they were read
       "x.ts inventory/movements/purchase",
+      "x.ts estimates", // the address in a constant
+      "x.ts recurring-invoices", // the call written as request({...})
     ]);
     expect(keyless("lib/api/invoices.ts", code, DOORS)).not.toContain(
       "lib/api/invoices.ts invoices/:/payments",
