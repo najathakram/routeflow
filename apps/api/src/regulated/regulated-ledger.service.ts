@@ -1642,7 +1642,7 @@ export class RegulatedLedgerService {
       const exact = (q: number) =>
         packs.map((p) => Math.round(q * p) / p).find((k) => Math.abs(k - q) < 0.00051) ?? q;
       // The row's own piece count comes first: the return that takes the last goods also holds the others' roundings.
-      const part = (r: { qty: unknown; unitBasisQty: unknown; returnId: string }) => {
+      const part = (r: { qty: unknown; unitBasisQty: unknown; returnId: string }, all?: number) => {
         const q = Number(r.qty);
         // A row without pieces goes by its quantity: an old one holds its part of a case there.
         const pieces = Math.abs(Number(r.unitBasisQty)) >= 1 ? Number(r.unitBasisQty) : NaN;
@@ -1660,7 +1660,7 @@ export class RegulatedLedgerService {
           .filter((p) => p > 1)
           .map((p) => pieces / p)
           .sort((x, y) => off(x) - off(y));
-        return near(k) ? k : exact(q);
+        return near(k) ? k : (all ?? exact(q));
       };
       // The undo goes oldest first: the return that empties the line took all that was left, and its undo gives back the same.
       const walk = besideMemos
@@ -1678,7 +1678,7 @@ export class RegulatedLedgerService {
         if (besideMemos && r.returnId) {
           const undone = took.get(r.correctsEntryId);
           if (undone && undone.q === -q) k = -undone.k;
-          else k = q < 0 && Math.abs(stored) < 0.0005 ? -heldQty : part(r);
+          else k = part(r, q < 0 && Math.abs(stored) < 0.0005 ? -heldQty : undefined);
           took.set(r.id, { q, k });
         }
         heldQty += k;

@@ -503,6 +503,9 @@ describeDb("the tax ledger after a return is undone (real Postgres)", () => {
     ["pieces of 24 on both sides of 599.50, all back, the oldest undone", { price: 600, box: 24, mugs: true }, [back(7), adjust(599.5), back(7), back(7), back(219), undoOldest], [0.29, 174.85, 0], 8],
     ["10.002 cases of 24, 599.00, undone", { price: 600, box: 24, qty: 10.002 }, [back(1), adjust(599), undo], [10, 5991.2, 0], 5],
     ["pieces of 400 on both sides of 588.00, the oldest undone", { price: 600, box: 400 }, [back(1), back(1), adjust(588), back(1), back(1), undoOldest], [9.99, 5875.59, 0], 8],
+    // the quantities add up to nothing left while 1 piece is still sold: 2 pieces after the undo
+    ["pieces of 400, 1 case, all but one back, the oldest undone", { price: 600, box: 400, qty: 1, mugs: true }, [...ones(4), back(395), adjust(588), undoOldest], [0, 2.94, 0], 8],
+    ["pieces of 400, 10 cases, all but one back, the oldest undone", { price: 600, box: 400, mugs: true }, [...ones(4), back(3995), adjust(596), undoOldest], [0, 2.98, 0], 8],
     // an old row holds its part of a case where the pieces are now
     ["pieces of 200, an old sale, 1 of 8 undone", { price: 600, box: 200 }, [...ones(8), adjust(588), legacy, undoOldest], [9.97, 5859.42, 0], 12],
     ["pieces of 400, an old sale, 1 of 3 undone", { price: 600, box: 400 }, [...ones(3), adjust(588), legacy, undoOldest], [9.99, 5877.06, 0], 7],
