@@ -437,6 +437,23 @@ describe("cost actions on the bulk bar (W-1991 PR3b)", () => {
     expect(costs()).toEqual([String(down)]);
   });
 
+  it.each([
+    ["a percent alone leaves the pack as stored", false, { caseCost: 13.2 }],
+    [
+      "a cost typed on the line, then a percent, states the box",
+      true,
+      { caseCost: 52.8, packStated: true },
+    ],
+  ])("W-3632: %s", (_name, typed, want) => {
+    open(withItems([boxedItem("b1")]));
+    if (typed) fireEvent.change(screen.getByLabelText(/^Cost per /), { target: { value: "48" } });
+    pick(1);
+    byPercent("10");
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    const rest = { id: "b1", productId: "p2", packSize: 24, cases: 2, loosePieces: 0, sku: null };
+    expect(mockMutate.mock.calls[0][0].items).toEqual([{ ...rest, ...want }]);
+  });
+
   it("a boxed line changes its CASE cost, a per-piece line its piece cost; Save sends both", () => {
     open(withItems([priced("i1", "0.5"), boxedItem("b1", { unitCost: "0.5" })]));
     fireEvent.click(screen.getByLabelText("Select all"));

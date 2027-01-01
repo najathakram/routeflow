@@ -54,7 +54,7 @@ it("the sentence stays until Close, then the Change control is gone", async () =
   );
   fireEvent.click(await screen.findByRole("button", { name: "Change" }));
   fireEvent.change(screen.getByLabelText("Search customers"), { target: { value: "Acme" } });
-  fireEvent.click(await screen.findByRole("button", { name: "Acme New" }, { timeout: 2000 }));
+  fireEvent.click(await screen.findByRole("button", { name: "Acme New" }));
   fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Changing the customer is turned off for this business. Ask support to make the change.",

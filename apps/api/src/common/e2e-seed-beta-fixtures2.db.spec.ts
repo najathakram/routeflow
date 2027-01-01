@@ -505,6 +505,20 @@ describeDb("e2e-seed.js W-2423 beta fixtures - real Postgres", () => {
     expect(again[0].id).toBe(first.id);
   }, 300_000);
 
+  it("W-3665: one draft bill dated 30 days back, with no product on its line", async () => {
+    const bills = await prisma.vendorBill.findMany({
+      where: { tenantId, billNumber: "E2E-FIX-BILL-OLDDRAFT" },
+      include: { items: true },
+    });
+    expect(
+      bills.map((b) => ({
+        status: b.status,
+        daysOld: (utcMidnight().getTime() - b.billDate!.getTime()) / DAY,
+        products: b.items.map((i) => i.productId),
+      })),
+    ).toEqual([{ status: "DRAFT", daysOld: 30, products: [null] }]);
+  });
+
   // T8
   it("the older fixture products keep their stock and average cost", async () => {
     const after = await stockOf();

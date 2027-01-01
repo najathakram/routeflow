@@ -1,5 +1,6 @@
 import { ConflictException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
+import { poLineValueAbove } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 
 /**
@@ -13,7 +14,7 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
  *   - every line is a product on the PO (an unmapped line — freight, a deposit, a
  *     mistyped item — carries money the PO never authorised, so a linked bill
  *     can't have one; charges like that belong on their own bill);
- *   - per product, billed PIECES <= ordered pieces;
+ *   - per product, billed PIECES <= ordered pieces, or received ones when more arrived (W-3632, `allowedByPoLine`);
  *   - per line, the billed value <= the larger of the PO line's two stored figures
  *     for the billed pieces (pieces x `unitCost`, or `totalCost` x pieces / ordered),
  *     give or take a cent of entry rounding (a PO hand-raised at 3.33 a piece still
@@ -25,7 +26,7 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
  * stored at 9.9996); the bill-wide cent then widens by that line's rounding only.
  *
  * One bill per PO (`VendorBill.purchaseOrderId` is unique), so "remaining" is the
- * whole ordered quantity. Three-way match against goods receipts is deferred.
+ * whole allowed quantity. Three-way match against goods receipts is deferred.
  * Tax is not compared here: the PO carries no tax to compare against.
  *
  * Check X (SA-1207 P2a): QTY is judged in pieces, but line MONEY is judged in the
@@ -46,6 +47,10 @@ export interface PoLineLike {
   unitCost: Prisma.Decimal | number | string;
   /** The stored line total. Absent (old callers, specs) = pieces x `unitCost`. */
   totalCost?: Prisma.Decimal | number | string | null;
+  /** Pieces that arrived. Absent = none. */
+  qtyReceived?: Prisma.Decimal | number | string | null;
+  /** Non-null marks a case line (its total is the entered figure). */
+  packSize?: number | null;
 }
 
 export interface BillLinePieces {
@@ -101,21 +106,37 @@ function bestPieceRate(p: PoLineLike): Prisma.Decimal {
     : unit;
 }
 
+/** W-3632: what one PO line allows: the larger of ordered and received, in pieces and in its two stored values. */
+function allowedByPoLine(i: PoLineLike) {
+  const ordered = D(i.qtyOrdered);
+  const pieces = Prisma.Decimal.max(ordered, D(i.qtyReceived ?? 0));
+  const pieceSum = pieces.mul(D(i.unitCost));
+  if (i.totalCost == null) return { pieces, pieceSum, stored: pieceSum };
+  if (pieces.lte(ordered)) return { pieces, pieceSum, stored: D(i.totalCost) };
+  const line = {
+    totalCost: Number(i.totalCost),
+    qtyOrdered: Number(i.qtyOrdered),
+    unitCost: Number(i.unitCost),
+    packSize: i.packSize ?? null,
+  };
+  return { pieces, pieceSum, stored: D(poLineValueAbove(line, pieces.toNumber())) };
+}
+
 /** Pure: every way the bill's lines exceed the PO. Empty = the bill is within the PO. */
 export function findPoMatchViolations(
   poItems: PoLineLike[],
   billLines: BillLinePieces[],
 ): PoMatchViolation[] {
-  const ordered = new Map<string, Prisma.Decimal>();
+  const allowedQty = new Map<string, Prisma.Decimal>();
   const poLines = new Map<string, PoLineLike[]>();
   let poValue = D(0);
   let poStored = D(0);
   for (const i of poItems) {
-    ordered.set(i.productId, (ordered.get(i.productId) ?? D(0)).add(D(i.qtyOrdered)));
+    const allows = allowedByPoLine(i);
+    allowedQty.set(i.productId, (allowedQty.get(i.productId) ?? D(0)).add(allows.pieces));
     poLines.set(i.productId, [...(poLines.get(i.productId) ?? []), i]);
-    const pieceSum = D(i.qtyOrdered).mul(D(i.unitCost));
-    poValue = poValue.add(pieceSum);
-    poStored = poStored.add(i.totalCost != null ? D(i.totalCost) : pieceSum);
+    poValue = poValue.add(allows.pieceSum);
+    poStored = poStored.add(allows.stored);
   }
   poValue = Prisma.Decimal.max(poValue, poStored);
 
@@ -136,7 +157,7 @@ export function findPoMatchViolations(
       });
       continue;
     }
-    if (!ordered.has(line.productId)) {
+    if (!allowedQty.has(line.productId)) {
       violations.push({
         reason: "NOT_ON_PO",
         productId: line.productId,
@@ -178,7 +199,7 @@ export function findPoMatchViolations(
   }
 
   for (const [productId, qty] of billedQty) {
-    const allowed = ordered.get(productId)!;
+    const allowed = allowedQty.get(productId)!;
     if (qty.gt(allowed)) {
       violations.push({
         reason: "QTY_EXCEEDS_PO",

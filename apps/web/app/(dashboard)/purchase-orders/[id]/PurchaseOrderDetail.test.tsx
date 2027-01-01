@@ -99,10 +99,7 @@ beforeEach(() => {
 
 describe("poActions (status to actions)", () => {
   it.each([
-    [
-      "DRAFT",
-      { edit: true, send: true, receive: false, close: false, cancel: true, reopen: false },
-    ],
+    ["DRAFT", { edit: true, send: true, receive: true, close: false, cancel: true, reopen: false }],
     ["SENT", { edit: true, send: false, receive: true, close: true, cancel: true, reopen: false }],
     [
       "PARTIAL",
@@ -110,7 +107,7 @@ describe("poActions (status to actions)", () => {
     ],
     [
       "RECEIVED",
-      { edit: true, send: false, receive: false, close: true, cancel: false, reopen: false },
+      { edit: true, send: false, receive: true, close: true, cancel: false, reopen: false },
     ],
     [
       "CLOSED",
@@ -255,12 +252,12 @@ describe("PurchaseOrderDetail", () => {
     expect(setTitle).toHaveBeenCalledWith("PO-0007");
   });
 
-  it("DRAFT offers Edit, Send to supplier and Mark as sent, and no Receive or Close", () => {
+  it("DRAFT offers Edit, Send to supplier, Mark as sent and Receive (W-3632), and no Close", () => {
     show(po());
     expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send to supplier" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Mark as sent" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Receive" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Receive" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
   });
 
