@@ -1,6 +1,13 @@
 import { displayProductName } from "./product-display";
 import { codedToastCopy } from "./generic-toast-copy";
-import { applyBestPromotion, computeLineSubtotal, roundMoney } from "@routeflow/pricing";
+import {
+  applyBestPromotion,
+  computeLineSubtotal,
+  countsPieces,
+  pieceCountSplit,
+  roundMoney,
+  unitWords,
+} from "@routeflow/pricing";
 import type { PromotionRule } from "@routeflow/pricing";
 import type { BuyerOrderTemplate, BuyerProduct } from "@/lib/api/buyer";
 
@@ -10,7 +17,8 @@ import type { BuyerOrderTemplate, BuyerProduct } from "@/lib/api/buyer";
  * catalog row: a template qty is a SELLING-UNIT count (a box for a boxed product, bought at
  * the BOX price), the promo context sees the true piece count (qty x unitsPerBox), and the line
  * bills `computeLineSubtotal({ unitPrice, qty, freeUnits })` — the one shared money helper,
- * never `qty * unitPrice` re-derived here. A line whose product is not in the buyer's catalog
+ * never `qty * unitPrice` re-derived here. A line marked as a piece count is boxes + pieces at the live
+ * box size instead (`pieceCountSplit`, W-3898). A line whose product is not in the buyer's catalog
  * is `unresolved`: it is excluded from the total (never counted as $0) and the sheet says so.
  * The catalog `buyerPrice` already carries the buyer's tier and any remembered above-list price,
  * so the only divergence from the server is promotion stacking on a remembered above-list price.
@@ -52,7 +60,7 @@ export function priceReorderReview(
     const base = {
       id: item.id,
       name: displayProductName(item.product),
-      unit: item.product.unit,
+      unit: countsPieces(item) ? unitWords().baseFor(item.qty) : item.product.unit,
       qty: item.qty,
     };
     const product = byId.get(item.productId);
@@ -60,13 +68,13 @@ export function priceReorderReview(
       return { ...base, unresolved: true, unitPrice: null, freeUnits: 0, lineSubtotal: null };
     }
     const upb = Number(product.unitsPerBox ?? 0);
+    const counted = pieceCountSplit(item, upb);
     const promo = applyBestPromotion(product.buyerPrice, promoRules, {
       productId: item.productId,
       category: product.category ?? null,
-      qtyPieces: upb > 1 ? item.qty * upb : item.qty,
-      qtyUnits: item.qty,
-      boxes: null,
-      pieces: null,
+      qtyPieces: upb > 1 && !counted ? item.qty * upb : item.qty,
+      qtyUnits: counted ? counted.boxes : item.qty,
+      ...(counted ?? { boxes: null, pieces: null }),
       unitsPerBox: upb,
     });
     const freeUnits = promo.freeUnits ?? 0;
@@ -78,6 +86,7 @@ export function priceReorderReview(
       lineSubtotal: computeLineSubtotal({
         unitPrice: promo.unitPrice,
         qty: item.qty,
+        ...(counted && { ...counted, unitsPerBox: upb }),
         freeUnits,
       }),
     };

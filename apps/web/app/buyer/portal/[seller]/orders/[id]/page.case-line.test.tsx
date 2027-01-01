@@ -33,6 +33,31 @@ jest.mock("@/lib/api/buyer-capabilities", () => ({
   }),
 }));
 
+/** The page shows the server's answer (W-3129); this one gives the amount the case expects. */
+let mockAmount = 0;
+let mockFree = 0;
+let mockPrice: number | undefined;
+const answered = async (row: HTMLElement, amount: number, freeUnits = 0, unitPrice?: number) => {
+  [mockAmount, mockFree, mockPrice] = [amount, freeUnits, unitPrice];
+  await waitFor(() => expect(subtotal(row)).toBe(`$${amount.toFixed(2)}`));
+};
+jest.mock("@/lib/buyer-api-client", () => ({
+  ...jest.requireActual("@/lib/buyer-api-client"),
+  buyerApiClient: {
+    post: async () => ({
+      data: {
+        ...{ subtotal: 0, tax: 0, categoryTax: 0, shippingFee: 0, discount: 0, total: 0 },
+        lines: [
+          {
+            ...{ id: "new", productId: "p-1", qty: 1 },
+            ...{ subtotal: mockAmount, freeUnits: mockFree, unitPrice: mockPrice },
+          },
+        ],
+      },
+    }),
+  },
+}));
+
 let mockOrder: unknown;
 const mockUpdateItems = jest.fn().mockResolvedValue({});
 jest.mock("@/lib/api/buyer", () => ({
@@ -151,7 +176,7 @@ describe("buyer edit preview of a Case line (W-2968)", () => {
     expect(subtotal(c.row)).toBe("$88.00");
     fireEvent.click(c.plus);
     expect(c.box.value).toBe("4");
-    expect(subtotal(c.row)).toBe("$140.00");
+    await answered(c.row, 140, 0, 30);
     expect(within(c.row).getByText("$30.00")).toBeInTheDocument();
     expect(within(c.row).getByText("Case + 8 pcs")).toBeInTheDocument();
     expect(await saved()).toEqual([{ productId: "p-1", qty: 56, orderItemId: "li-1" }]);
@@ -181,7 +206,7 @@ describe("buyer edit preview of a Case line (W-2968)", () => {
     expect(c.box.value).toBe("0");
     expect(subtotal(c.row)).toBe("$16.00");
     fireEvent.click(c.plus);
-    expect(subtotal(c.row)).toBe("$50.00");
+    await answered(c.row, 50, 0, 30);
     fireEvent.click(c.minus);
     expect(subtotal(c.row)).toBe("$16.00");
     expect(await saved()).toEqual([{ productId: "p-1", qty: 8, orderItemId: "li-1" }]);

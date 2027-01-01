@@ -199,7 +199,7 @@ describe("void feedback", () => {
       page.indexOf("const handleVoid"),
       page.indexOf("const handleRevertToDraft"),
     );
-    expect(handleVoid).toContain("toast(voidFailureToast(err))");
+    expect(handleVoid).toContain("ownedErrorToast(toast, err, () => voidFailureToast(err))");
     expect(handleVoid).toContain('costHistoryGapToast(updated?.gapsDetected, "voided")');
     expect(handleVoid).toContain("toast(voidSuccessToast(bill.billNumber, updated?.gapsDetected))");
   });
