@@ -297,6 +297,7 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.IMPERSONATION_NOT_ALLOWED]:
     "This action isn't available in a support session. Ask the account admin to do it.",
   // W-3531: same sentences as the server's.
+  [API_ERROR_CODES.AUDIT_REASON_REQUIRED]: "Add a reason for this change.",
   [API_ERROR_CODES.ACCESS_NOT_INCLUDED]: "This isn't part of your access. Ask your account admin.",
   [API_ERROR_CODES.ACCESS_FIELD_NOT_INCLUDED]:
     "Your access doesn't include this change. Ask your account admin to make it.",

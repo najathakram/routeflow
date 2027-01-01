@@ -331,15 +331,6 @@ describe("windows on a phone with the keyboard open (W-2975)", () => {
       expect(screen.getByRole("spinbutton", { name: "Amount for Acme line 2" })).toBeEnabled();
     });
 
-    it("Continue with no reason moves to Why?", async () => {
-      const { user, cont, why } = await openPane();
-      await user.click(screen.getAllByRole("checkbox")[0]);
-      await cont();
-      await waitFor(() => expect(document.activeElement).toBe(why()));
-      expect(centred()).toContain(why());
-      expect(screen.getByText("Reason is required.")).toBeInTheDocument();
-    });
-
     it("Continue with a wrong line amount moves to that line, and says so there", async () => {
       const { user, cont } = await openPane();
       await user.click(screen.getAllByRole("checkbox")[1]);

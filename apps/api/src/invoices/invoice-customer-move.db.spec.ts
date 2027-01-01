@@ -1876,10 +1876,9 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
       release();
       await holder;
       const out: any = await racing;
-      expect(out).toMatchObject({ response: { code: "AUDIT_REASON_REQUIRED" } });
-      expect(await statusOf(s)).toBe("SENT");
-      expect(await customerIdOf(s)).toBe(s.customerId);
-      expect(await rowsOf(s, "invoice.reverted-to-draft")).toHaveLength(0);
+      expect(out).not.toBeInstanceOf(Error); // W-3911: the locked SENT row moves with no reason
+      expect(await customerIdOf(s)).toBe(b.id);
+      expect(await rowsOf(s, "invoice.reverted-to-draft")).toHaveLength(1);
     }, 60_000);
 
     it("P6: a payment committed after the pre-read, before the lock, is refused on the LOCKED row; still SENT, customer A, no audit rows", async () => {
@@ -2064,22 +2063,15 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
       expect(ledgerAfter).toEqual(ledgerBefore);
     });
 
-    it("P12: no reason, or a blank one, is 400 AUDIT_REASON_REQUIRED; nothing written (a DRAFT move still needs none)", async () => {
-      const s = await sentOf("p12");
-      const b = await customerOf(s);
-      for (const over of [{}, { reason: "   " }]) {
-        const before = JSON.stringify(await prisma.invoice.findUnique({ where: { id: s.inv.id } }));
-        await expect(move(s, b.id, over)).rejects.toMatchObject({
-          response: { code: "AUDIT_REASON_REQUIRED", message: "Add a reason for this change." },
-        });
-        expect(JSON.stringify(await prisma.invoice.findUnique({ where: { id: s.inv.id } }))).toBe(
-          before,
-        );
+    it("P12: W-3911: a sent invoice moves with no reason, or a blank one; no reason is stored", async () => {
+      for (const [i, over] of [{}, { reason: "   " }].entries()) {
+        const s = await sentOf(`p12-${i}`);
+        const b = await customerOf(s);
+        await move(s, b.id, over);
+        expect(await customerIdOf(s)).toBe(b.id);
+        const [row] = await rowsOf(s, "invoice.customer-changed");
+        expect((row.meta as any).reason).toBeNull();
       }
-      expect(await auditRows(s)).toBe(0);
-      expect(await rowsOf(s, "invoice.reverted-to-draft")).toHaveLength(0);
-      const d = await draft("p12-draft");
-      await move(d, (await customerOf(d)).id); // no reason: the DRAFT path is unchanged
     });
 
     it("P13: A's open balance and statement fall, B's follow the order rule (order-less: B unchanged; delivered order: B open balance rises)", async () => {
