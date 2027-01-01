@@ -42,6 +42,7 @@ describeDb("W-3672: a standing order saved with its answer lost is made once", (
   const run = randomUUID().slice(0, 8);
   const slug = assertTestTenant(`qa-w3672-${run}`, "order-templates.run-key.db.spec.ts");
   let tenantId = "";
+  let other: { tenantId: string; customerId: string; productId: string }; // W-2959: a second business
   let customerId = "";
   let productId = "";
   let operator: any;
@@ -98,11 +99,14 @@ describeDb("W-3672: a standing order saved with its answer lost is made once", (
     }
   }
 
+  const both = () => ({ where: { tenantId: { in: [tenantId, other.tenantId] } } });
   async function wipe() {
-    const where = { where: { tenantId } };
+    const where = both();
     await raw.orderRevision.deleteMany(where);
     await raw.auditLog.deleteMany(where);
-    await raw.stockMovement.deleteMany({ where: { productId } });
+    await raw.stockMovement.deleteMany({
+      where: { productId: { in: [productId, other.productId] } },
+    });
     await raw.orderItem.deleteMany(where);
     await raw.order.deleteMany(where);
     await raw.idempotencyKey.deleteMany({ where: { response: { contains: tenantId } } });
@@ -156,6 +160,16 @@ describeDb("W-3672: a standing order saved with its answer lost is made once", (
     customerId = (await raw.customer.create({ data: customer })).id;
     const product = { tenantId, name: `p ${run}`, unit: "each", pricePerUnit: 12 };
     productId = (await raw.product.create({ data: product })).id;
+    const twin = `${slug}-b`;
+    const second = { tenantId: (await raw.tenant.create({ data: { slug: twin, name: twin } })).id };
+    const buyer = { email: `${twin}@example.test`, username: twin, role: UserRole.CUSTOMER };
+    const buyerId = (await raw.user.create({ data: { ...buyer, ...second } })).id;
+    other = {
+      ...second,
+      customerId: (await raw.customer.create({ data: { ...customer, ...second, userId: buyerId } }))
+        .id,
+      productId: (await raw.product.create({ data: { ...product, ...second } })).id,
+    };
   });
 
   beforeEach(async () => {
@@ -167,12 +181,14 @@ describeDb("W-3672: a standing order saved with its answer lost is made once", (
 
   afterAll(async () => {
     const swallow = () => undefined; // a failed cleanup must never mask a test's result
-    const where = { where: { tenantId } };
+    const where = both();
     await wipe().catch(swallow);
     await raw.product.deleteMany(where).catch(swallow);
     await raw.customer.deleteMany(where).catch(swallow);
     await raw.user.deleteMany(where).catch(swallow);
-    await raw.tenant.delete({ where: { id: tenantId } }).catch(swallow);
+    await raw.tenant
+      .deleteMany({ where: { id: { in: [tenantId, other.tenantId] } } })
+      .catch(swallow);
     await _resetLockPoolForTests();
     await prisma?.$disconnect();
     await raw?.$disconnect();
@@ -386,6 +402,69 @@ describeDb("W-3672: a standing order saved with its answer lost is made once", (
         });
       },
     );
+
+    it("two businesses save at the same moment: each goes on in its own series", async () => {
+      await have("ORD-00041")();
+      const { productId: theirs, ...b } = other;
+      await raw.order.create({ data: { ...b, orderNumber: "ORD-00900", status: "DELIVERED" } });
+      const save = () =>
+        tenantCtx.run(b.tenantId, () =>
+          orders.create(
+            { customerId: b.customerId, items: [{ productId: theirs, qty: 1 }] },
+            { ...operator, tenantId: b.tenantId },
+            { skipAutoMerge: true },
+          ),
+        );
+      await Promise.all([typed(5)(), ...Array.from({ length: 5 }, save)]);
+      const theirOrders = await raw.order.findMany({ where: { tenantId: b.tenantId } });
+      expect({
+        ours: (await all()).map((o) => o.orderNumber).sort(),
+        theirs: theirOrders.map((o) => o.orderNumber).sort(),
+      }).toEqual({ ours: ORD(41, 6), theirs: ORD(900, 6) });
+    });
+
+    describe.each<[string, () => Promise<unknown>]>([
+      ["typed", typed(1)],
+      ["standing", press],
+    ])("the series is used up, %s", (_kind, make) => {
+      const LATER = MS + 600_000;
+      const again = async () => {
+        // ten minutes on: the first order is delivered, and a second press is no double click
+        const data = { status: "DELIVERED", createdAt: new Date(MS - 600_000) } as const;
+        await raw.order.updateMany({ where: { tenantId }, data });
+        jest.spyOn(Date, "now").mockReturnValue(LATER);
+        await make();
+      };
+      const numbers = async () => (await all()).map((o) => o.orderNumber).sort();
+      const counter = async () =>
+        (await raw.numberingSequence.findFirst({ where: { tenantId } }))?.nextNumber;
+
+      it.each([
+        ["with a counter row", 42],
+        ["without one", undefined],
+      ])("%s: the clock's number, and the series goes on after a delete", async (_, next) => {
+        await have("ORD-00041")();
+        if (next)
+          await raw.numberingSequence.create({
+            data: { tenantId, docType: "ORDER", prefix: "ORD-", padding: 5, nextNumber: next },
+          });
+        await have("ORD-999999999")();
+        await make();
+        expect(await numbers()).toEqual(["ORD-00041", `ORD-${MS}`, "ORD-999999999"]);
+        expect(await counter()).toBe(next);
+        await raw.order.deleteMany({ where: { tenantId, orderNumber: "ORD-999999999" } });
+        await again();
+        expect(await numbers()).toEqual(["ORD-00041", "ORD-00042", `ORD-${MS}`]);
+      });
+
+      it("the last number is given out, then the clock's", async () => {
+        await have("ORD-999999998")();
+        await make();
+        expect(await numbers()).toEqual(["ORD-999999998", "ORD-999999999"]);
+        await again();
+        expect(await numbers()).toEqual([`ORD-${LATER}`, "ORD-999999998", "ORD-999999999"]);
+      });
+    });
 
     it.each([
       [2, "made on the third try", "fulfilled", ORD(1, 3), 90],

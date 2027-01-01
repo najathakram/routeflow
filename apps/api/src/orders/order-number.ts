@@ -46,6 +46,7 @@ interface RawTx {
  * client: ask BEFORE the order transaction opens, once per attempt. An attempt that fails leaves a gap, never a
  * duplicate. `max` comes back as the number before the one taken. Null = a tenant-less caller: no counter, the
  * scan over all tenants as before.
+ * Once ORD-999999999 is in use or was given out, the number is `ORD-<ms>` and the counter is not touched.
  */
 export async function nextOrderNumberFor(db: RawTx, tenantId: string | null): Promise<string> {
   if (tenantId) {
@@ -53,14 +54,18 @@ export async function nextOrderNumberFor(db: RawTx, tenantId: string | null): Pr
       WITH used AS (
         SELECT COALESCE(MAX(CASE WHEN "orderNumber" ~ ${ORDER_SEQ_PATTERN}
                                  THEN CAST(substring("orderNumber" from 5) AS bigint) END), 0) AS max
-        FROM "Order" WHERE "tenantId" = ${tenantId})
+        FROM "Order" WHERE "tenantId" = ${tenantId}), taken AS (
       INSERT INTO "NumberingSequence" AS seq
         ("id", "tenantId", "docType", "prefix", "padding", "nextNumber", "updatedAt")
       SELECT gen_random_uuid(), ${tenantId}, 'ORDER', 'ORD-', 5, used.max + 2, NOW() FROM used
+      WHERE used.max < 999999999
       ON CONFLICT ("tenantId", "docType", "year") DO UPDATE
         SET "nextNumber" = GREATEST(seq."nextNumber" + 1, EXCLUDED."nextNumber"), "updatedAt" = NOW()
-      RETURNING "nextNumber" - 2 AS max`;
-    return nextOrderNumber(taken?.[0]?.max);
+        WHERE seq."nextNumber" <= 999999999
+      RETURNING "nextNumber" - 2 AS max)
+      SELECT COALESCE((SELECT max FROM taken), 999999999) AS max`;
+    const max = taken?.[0]?.max;
+    return max === MAX_SEQ ? `${ORDER_NUMBER_PREFIX}${Date.now()}` : nextOrderNumber(max);
   }
   const rows = await db.$queryRaw<Array<{ max: bigint | number | string | null }>>`
     SELECT MAX(CASE WHEN "orderNumber" ~ ${ORDER_SEQ_PATTERN}

@@ -279,6 +279,7 @@ describe("OrdersService.create — B587 order-number generation", () => {
   };
   // W-2959: the number is asked on the plain client, before the order transaction opens; the transaction's own
   // $queryRaw (the stock decrement, B562 PR-2) is answered with no rows, so a number asked there would show.
+  // Only the stand-in moved from the transaction to the client; no expected figure changed.
   const withQueryRaw = (qr: jest.Mock) => {
     (prisma as any).$queryRaw = qr;
     (prisma.tenantTransaction as jest.Mock).mockImplementation((fn: any) =>
