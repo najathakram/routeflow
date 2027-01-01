@@ -434,6 +434,9 @@ describeDb("the tax ledger after a return is undone (real Postgres)", () => {
     undo,
   ];
 
+  /** 1 piece back, so many times. */
+  const ones = (times: number): Step[] => Array.from({ length: times }, () => back(1));
+
   /** The last numbers: pieces, net sales and excise the ledger holds, and the rows it took. */
   // prettier-ignore
   const UNDONE: Array<[string, Sale, Step[], number[], number]> = [
@@ -490,6 +493,8 @@ describeDb("the tax ledger after a return is undone (real Postgres)", () => {
     ["a pack of 24 changed to 25", { ...DRAFT, price: 600, box: 24 }, packs(25), [9.96, 5855.5, 0], 8],
     ["a pack of 30 changed to 32", { ...DRAFT, price: 600, box: 30 }, packs(32), [9.97, 5860.4, 0], 8],
     ["a pack of 48 changed to 50", { ...DRAFT, price: 600, box: 48 }, packs(50), [9.98, 5867.75, 0], 8],
+    ["a pack of 96 changed to 100, the newest undone", { ...DRAFT, price: 600, box: 96 }, packs(100), [9.99, 5873.88, 0], 8],
+    ["a pack of 96 changed to 100, the oldest undone", { ...DRAFT, price: 600, box: 96 }, [back(1), repack(100), adjust(590), send, back(1), adjust(588), undoOldest], [9.99, 5874.12, 0], 8],
     ["a pack of 24 changed to 25, 599.50", { ...DRAFT, price: 600, box: 24 }, packs(25, 599.5), [9.96, 5970.02, 0], 8],
     ["10.002 cases of 24, the oldest undone", { price: 600, box: 24, qty: 10.002 }, [back(1), adjust(588), back(1), undoOldest], [9.96, 5856.68, 0], 6],
     ["pieces of 24, an old sale the office never answered, the oldest undone", OLD, [back(1), back(19), adjust(588), back(1), back(4), legacy, undoOldest], [9, 5292, 0], 8],
@@ -498,6 +503,16 @@ describeDb("the tax ledger after a return is undone (real Postgres)", () => {
     ["pieces of 24 on both sides of 599.50, all back, the oldest undone", { price: 600, box: 24, mugs: true }, [back(7), adjust(599.5), back(7), back(7), back(219), undoOldest], [0.29, 174.85, 0], 8],
     ["10.002 cases of 24, 599.00, undone", { price: 600, box: 24, qty: 10.002 }, [back(1), adjust(599), undo], [10, 5991.2, 0], 5],
     ["pieces of 400 on both sides of 588.00, the oldest undone", { price: 600, box: 400 }, [back(1), back(1), adjust(588), back(1), back(1), undoOldest], [9.99, 5875.59, 0], 8],
+    // the quantities add up to nothing left while 1 piece is still sold: 2 pieces after the undo
+    ["pieces of 400, 1 case, all but one back, the oldest undone", { price: 600, box: 400, qty: 1, mugs: true }, [...ones(4), back(395), adjust(588), undoOldest], [0, 2.94, 0], 8],
+    ["pieces of 400, 10 cases, all but one back, the oldest undone", { price: 600, box: 400, mugs: true }, [...ones(4), back(3995), adjust(596), undoOldest], [0, 2.98, 0], 8],
+    // an old row holds its part of a case where the pieces are now
+    ["pieces of 200, an old sale, 1 of 8 undone", { price: 600, box: 200 }, [...ones(8), adjust(588), legacy, undoOldest], [9.97, 5859.42, 0], 12],
+    ["pieces of 400, an old sale, 1 of 3 undone", { price: 600, box: 400 }, [...ones(3), adjust(588), legacy, undoOldest], [9.99, 5877.06, 0], 7],
+    ["pieces of 400, an old sale, 599.50, 1 of 5 undone", { price: 600, box: 400 }, [...ones(5), adjust(599.5), legacy, undoOldest], [9.99, 5989.01, 0], 9],
+    ["pieces of 3, an old sale, all back, one undone", { price: 600, box: 3, mugs: true }, [...ones(2), back(28), adjust(599.5), legacy, undoOldest], [0.33, 199.83, 0], 6],
+    ["pieces of 24, an old sale, all back, one undone", { price: 600, box: 24, mugs: true }, [back(7), back(7), back(7), back(219), adjust(599.5), legacy, undoOldest], [0.29, 174.85, 0], 7],
+    ["pieces of 12, an old sale, all back, one undone", { price: 600, box: 12, mugs: true }, [...ones(3), back(117), adjust(599.5), legacy, undoOldest], [0.08, 49.96, 0], 7],
   ];
 
   it.each(UNDONE)("undone after %s", async (_name, sale, steps, net, rows) => {

@@ -59,6 +59,8 @@ const NOT_SHOWN: Record<string, string> = {
   "invoices/price-return-credit.ts": "returned slices by line id",
   "invoices/resync-plan.ts":
     "reads line links and quantities to vouch for a hand-added fee line a restate keeps (B1659 PR-K); shows no list",
+  "invoices/return-undo-ledger.ts":
+    "W-3907: the lines an undone return was booked on, by id (moved out of price-adjustment-ledger.ts); shows no list",
   "invoices/split-draft-reconcile.ts":
     "reads line links, category, pack, quantities and ids to pair drafts and spot a stale one (W-2667); shows no list",
   "invoices/split-invoice-retry.ts": "a comment names the read",

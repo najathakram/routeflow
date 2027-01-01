@@ -126,7 +126,7 @@ import {
   refundTenderOfReturn,
 } from "./refund-tender";
 import { selectEditRevertedInvoices } from "../invoices/order-edit-revert-set";
-import { syncLedgerAfterReturnUndo } from "../invoices/price-adjustment-ledger";
+import { syncLedgerAfterReturnUndo } from "../invoices/return-undo-ledger";
 import { uniqueViolationOn } from "../common/prisma-unique";
 import { ledgerDocumentTargets, lockLedgerDocumentRows } from "../regulated/ledger-locks";
 import { returnCustomerLockKey } from "./return-customer-lock";
