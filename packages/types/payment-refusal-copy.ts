@@ -9,6 +9,10 @@
 import { API_ERROR_CODES, type WrittenOffDoor } from "./api/error-codes";
 import type { InvoiceStatus } from "./api/enums";
 
+/** W-3625: the way out of every refusal on a written-off invoice ("Take write-off back" in the invoice's More menu). */
+export const TAKE_BACK_WRITE_OFF_FIRST =
+  "To change that, take the write-off back on the invoice first.";
+
 /** INVOICE_NOT_PAYABLE: one sentence per body `reason` (DRAFT, VOID, WRITTEN_OFF). */
 // Each reason is its own constant, `satisfies InvoiceStatus` so a value that is not an InvoiceStatus fails to compile (L-072).
 const REASON_DRAFT = "DRAFT" satisfies InvoiceStatus;
@@ -17,7 +21,7 @@ const REASON_WRITTEN_OFF = "WRITTEN_OFF" satisfies InvoiceStatus;
 export const INVOICE_NOT_PAYABLE_COPY: Partial<Record<InvoiceStatus, string>> = {
   [REASON_DRAFT]: "This invoice is still a draft. Issue it first, then record the payment.",
   [REASON_VOID]: "This invoice is void, so it can't take a payment.",
-  [REASON_WRITTEN_OFF]: "This invoice was written off, so it can't take a payment.",
+  [REASON_WRITTEN_OFF]: `This invoice was written off, so it can't take a payment. ${TAKE_BACK_WRITE_OFF_FIRST}`,
 };
 
 /** INVOICE_NOT_PAYABLE with no or an unknown reason: no claim about the status. */
@@ -65,8 +69,7 @@ export const WRITTEN_OFF_DOOR_SENTENCE: Record<WrittenOffDoor, (invoiceNumber: s
   };
 
 /** INVOICE_WRITTEN_OFF_LOCKED with no known door or no invoice number: no claim about which action was refused. */
-export const WRITTEN_OFF_LOCKED_DEFAULT_COPY =
-  "This invoice was written off, so it can't be changed.";
+export const WRITTEN_OFF_LOCKED_DEFAULT_COPY = `This invoice was written off, so it can't be changed. ${TAKE_BACK_WRITE_OFF_FIRST}`;
 
 /** The confirm line before a staff click that grows the write-off (owner box 1, answer a): the amount joins it. `amount` is already rounded by the caller (roundMoney); this only formats it. */
 export function writtenOffGrowConfirmCopy(invoiceNumber: string, amount: number): string {
@@ -80,7 +83,8 @@ export function writtenOffDoorCopy(door: unknown, invoiceNumber: unknown): strin
     Object.prototype.hasOwnProperty.call(WRITTEN_OFF_DOOR_SENTENCE, door) &&
     typeof invoiceNumber === "string" &&
     invoiceNumber.length > 0
-    ? WRITTEN_OFF_DOOR_SENTENCE[door as WrittenOffDoor](invoiceNumber)
+    ? // a void invoice has no write-off on it to take back, so that door names no step
+      `${WRITTEN_OFF_DOOR_SENTENCE[door as WrittenOffDoor](invoiceNumber)}${door === "unvoid" ? "" : ` ${TAKE_BACK_WRITE_OFF_FIRST}`}`
     : WRITTEN_OFF_LOCKED_DEFAULT_COPY;
 }
 

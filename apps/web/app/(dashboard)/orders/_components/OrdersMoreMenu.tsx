@@ -59,7 +59,7 @@ export function OrdersMoreMenu({
           sideOffset={6}
           onCloseAutoFocus={onCloseAutoFocus}
           className={cn(
-            "z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-[10rem] overflow-y-auto rounded-lg border border-surface-border bg-white p-1 shadow-dropdown",
+            "z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-[10rem] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-lg border border-surface-border bg-white p-1 shadow-dropdown",
             // W-1870 feel: the house enter/exit (as Modal: ease out in 200 ms, ease in out 150 ms), none under reduced motion.
             "data-[state=open]:animate-in data-[state=closed]:animate-out",
             "data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0",
