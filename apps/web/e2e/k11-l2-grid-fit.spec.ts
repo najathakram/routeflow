@@ -53,11 +53,11 @@ for (const vp of VIEWPORTS) {
       await expect(page.getByTestId("units-v2-grid")).toBeVisible({ timeout: 20_000 });
 
       if (vp.cards) {
-        // Phone: one card per unit with all five tiers, no table, no cue.
+        // Phone: one card per unit with its average cost and all five tiers, no table, no cue.
         await expect(page.getByTestId("units-v2-units-table")).toBeHidden();
         await expect(page.getByTestId("units-v2-scroll-cue")).toHaveCount(0);
         const card = page.locator('[data-testid^="units-v2-card-"]:visible').first();
-        await expect(card.locator("dt")).toHaveCount(5);
+        await expect(card.locator("dt")).toHaveCount(6);
         await shot(page, info, "k11-10-cards");
         return;
       }
