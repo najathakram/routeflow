@@ -5,6 +5,7 @@ import { useToast } from "@routeflow/ui/web";
 import { useDuplicateInvoice } from "@/lib/api/invoices";
 import { pressAgainCopy } from "@/lib/create-key";
 import { outcomeUnknown } from "@/lib/credit-note-error-copy";
+import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 
 /**
@@ -39,7 +40,11 @@ export function useDuplicateInvoiceAction() {
       onError: (err) => {
         if (rw.handle(err, () => run(invoiceId)) || !outcomeUnknown(err)) return;
         const description = pressAgainCopy("Duplicate");
-        toast({ title: "Copy not confirmed", description, variant: "error" });
+        ownedErrorToast(toast, err, () => ({
+          title: "Copy not confirmed",
+          description,
+          variant: "error",
+        }));
       },
     });
   };

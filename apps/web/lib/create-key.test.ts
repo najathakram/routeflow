@@ -78,3 +78,19 @@ it.each(["CREATE_REPLAY_TARGET_REMOVED", "INVOICE_REPLAY_TARGET_REMOVED"])(
     expect(mockPost).toHaveBeenCalledTimes(2);
   },
 );
+
+it("W-3715: a stored key is shared by two open tabs, until the outcome is known", () => {
+  const tab = () => {
+    jest.resetModules();
+    return (require("./create-key") as typeof import("./create-key")).targetKeys(
+      "payout:tabs",
+      true,
+    );
+  };
+  const [one, two] = [tab(), tab()];
+  const key = one.keyFor("40");
+  one.settle(key, { ok: false, error: new Error("lost") });
+  expect(two.keyFor("40")).toBe(key);
+  two.settle(key, { ok: true });
+  expect(two.keyFor("40")).not.toBe(key);
+});

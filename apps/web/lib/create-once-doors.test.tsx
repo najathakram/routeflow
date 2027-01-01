@@ -230,6 +230,34 @@ it("payout: a day after a lost answer the form reads the statement and shows wha
   expect(button("Record payout").disabled).toBe(false); // it informs, it doesn't refuse
 });
 
+it("payout: answer lost, the page loaded again, pressed again: one payout", async () => {
+  const load = () => {
+    jest.resetModules(); // what a reload forgets
+    process.env.RTL_SKIP_AUTO_CLEANUP = "true"; // it can't add its hook inside a test
+    const rtl = require("@/test-utils/render") as typeof import("@/test-utils/render");
+    const { RecordPayoutModal: Window } =
+      require("@/app/(dashboard)/finance/commissions/_components/RecordPayoutModal") as {
+        RecordPayoutModal: typeof RecordPayoutModal;
+      };
+    const view = rtl.renderWithProviders(<Window {...payout(8).props} />);
+    return async (lose = false) => {
+      loseNext = lose;
+      await rtl.act(async () => {
+        button("Record payout").click();
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      view.unmount();
+    };
+  };
+  await load()(true);
+  expect(papers).toHaveLength(1);
+  await load()();
+  expect(papers).toHaveLength(1);
+  expect(saved()[0].title).toBe("Payout was already recorded");
+  await load()(); // the outcome is known, so the next one is a new payout
+  expect(papers).toHaveLength(2);
+});
+
 describe("doors with nothing to type", () => {
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>

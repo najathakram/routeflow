@@ -475,7 +475,7 @@ export function useRecordCommissionPayout() {
     // The window says these two itself.
     meta: { localErrorToast: (err: unknown) => outcomeUnknown(err) || isSpentKey(err) },
     mutationFn: ({ id, ...data }) =>
-      postWithKey(`/commission-statements/${id}/payouts`, data, targetKeys(payoutKey(id))),
+      postWithKey(`/commission-statements/${id}/payouts`, data, targetKeys(payoutKey(id), true)),
     // W-3715: a changed form met a payout that was saved: the statement has moved.
     onError: (err, { id }) =>
       void (isSpentKey(err) && qc.invalidateQueries({ queryKey: ["commission-statements", id] })),

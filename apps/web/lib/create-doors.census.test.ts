@@ -10,19 +10,22 @@ const API = path.resolve(__dirname, "../../api/src");
 
 const OPEN = [
   // PR 2
-  "app/(dashboard)/orders/_components/CreditNotePicker.tsx credit-notes",
+  "lib/api/credit-notes.ts credit-notes", // its key is optional, and CreditNotePicker gives none
   "lib/api/credit-notes.ts credit-notes/:/apply",
   "lib/api/estimates.ts estimates",
   "lib/api/finance.ts bookkeeping/expenses/bulk",
   "lib/api/inventory.ts inventory/purchase-orders",
+  "lib/api/invoices.ts credit-notes/:/apply",
   "lib/api/invoices.ts recurring-invoices",
   // PR 3
   "lib/api/bookkeeping.ts bookkeeping/transactions/:/payments",
 ];
+/** The key in the call itself, by postWithKey, by the stock windows' `header(body)` or by sendWithPaymentKey's `config`. */
+const KEYED = /Idempotency-Key|postWithKey|\bheader\(|\.\.\.config\b/;
 /** Doors the server takes no header for: one key a row in the body, and a route that gets its key in PR 3. */
 const NO_HEADER = {
   "bookkeeping/expenses/bulk": /rowKey/,
-  "bookkeeping/transactions/:/payments": /Idempotency-Key|postWithKey/,
+  "bookkeeping/transactions/:/payments": KEYED,
 };
 
 const files = (dir: string, want: RegExp): string[] =>
@@ -53,7 +56,7 @@ function keyless(file: string, code: string, doors: Set<string>): string[] {
     const door = shape(m[2] ?? m[3]);
     if (!doors.has(door)) return [];
     const call = code.slice(m.index, code.indexOf(";", m.index));
-    const key = NO_HEADER[door as keyof typeof NO_HEADER] ?? /Idempotency-Key|postWithKey/;
+    const key = NO_HEADER[door as keyof typeof NO_HEADER] ?? KEYED;
     return key.test(call) ? [] : [`${file} ${door}`];
   });
 }
@@ -78,6 +81,8 @@ describe("W-3715: every web create door sends a one-time key, or is named as ope
       apiClient.post<A>(\`/invoices/\${id}/duplicate\`, body).then((r) => r.data);
       postWithKey(\`/invoices/\${id}/duplicate\`, body, keys);
       apiClient.post("/invoices", dto, { headers: { "Idempotency-Key": key } });
+      apiClient.post(\`/invoices/\${id}/payments\`, data, { ...config });
+      apiClient.post("/inventory/movements/purchase", data, header(data));
       apiClient.post("/invoices/preview", dto);`;
     expect(keyless("x.ts", code, DOORS)).toEqual(["x.ts invoices/:/duplicate"]);
     expect(routes.length).toBeGreaterThan(30);

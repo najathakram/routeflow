@@ -14,6 +14,7 @@ import {
 } from "@/lib/api/sales-agents";
 import { changedTry, forgetKey, keyIsOld, pressAgainCopy, type SavedTry } from "@/lib/create-key";
 import { outcomeUnknown } from "@/lib/credit-note-error-copy";
+import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { fmt } from "@/lib/formatting";
 import { tenantTodayIso, useResyncOnZone, useTenantTimeZone } from "@/lib/tenant-timezone";
 
@@ -60,7 +61,7 @@ export function RecordPayoutModal({
       if (!now) return;
       forgetKey(payoutKey(statement.id));
       qc.setQueryData(["commission-statements", statement.id], now);
-      const paid = `${fmt(now.paidAmount)} of ${fmt(now.totalAmount)} is paid`;
+      const paid = `${fmt(Number(now.paidAmount))} of ${fmt(Number(now.totalAmount))} is paid`;
       setFirstTry({ text: `An earlier payout wasn't confirmed. ${paid} on this statement.` });
     };
     void check();
@@ -106,7 +107,11 @@ export function RecordPayoutModal({
         onError: async (err) => {
           if (outcomeUnknown(err)) {
             const description = pressAgainCopy("Record payout");
-            toast({ title: "Payout not confirmed", description, variant: "error" });
+            ownedErrorToast(toast, err, () => ({
+              title: "Payout not confirmed",
+              description,
+              variant: "error",
+            }));
             return;
           }
           setFirstTry(

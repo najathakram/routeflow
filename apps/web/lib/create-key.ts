@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { API_ERROR_CODES } from "@routeflow/types";
-import { createAttemptKeyHolder } from "@routeflow/types/sale-attempt";
+import { createAttemptKeyHolder, mintSaleKey } from "@routeflow/types/sale-attempt";
 import { apiClient } from "./api-client";
 import { formatMoney } from "./format";
 import { CODED_COPY } from "./generic-toast-copy";
@@ -14,19 +14,63 @@ export type CreateKeys = ReturnType<typeof newCreateKeys>;
 
 /** W-3005: one holder per paid bill / supplier / received bill for the session, so Cancel -> reopen keeps an unknown key. */
 const targetHolders = new Map<string, { keys: CreateKeys; at: number }>();
-export const targetKeys = (target: string): CreateKeys => {
-  const held = targetHolders.get(target) ?? { keys: newCreateKeys(), at: 0 };
+export const targetKeys = (target: string, stored = false): CreateKeys => {
+  const held = heldKeys(target, stored);
   if (!held.keys.peek()) held.at = Date.now(); // no key is held, so the next one is made now
-  targetHolders.set(target, held);
   return held.keys;
 };
-
-/** W-3715: the server forgets a key after a day, so an older one no longer stops a second save. */
-export function keyIsOld(target: string): boolean {
-  const held = targetHolders.get(target);
-  return !!held?.keys.peek() && Date.now() - held.at > 24 * 60 * 60 * 1000;
+function heldKeys(target: string, stored: boolean) {
+  const held =
+    targetHolders.get(target) ??
+    (stored ? storedKeys(STORE + target) : { keys: newCreateKeys(), at: 0 });
+  targetHolders.set(target, held);
+  return held;
 }
-export const forgetKey = (target: string) => void targetHolders.delete(target);
+
+/** W-3715: a holder that outlives a reload: its key is stored before it is sent, until the outcome is known. */
+const STORE = "rf-create-key:";
+function storedKeys(name: string) {
+  const read = (): { key: string; at: number } | null => {
+    try {
+      return JSON.parse(localStorage.getItem(name) ?? "null");
+    } catch {
+      return null; // no storage: the key lives in memory, for the page
+    }
+  };
+  const kept = read();
+  const keys = createAttemptKeyHolder(() => {
+    const next = read() ?? { key: mintSaleKey(), at: Date.now() }; // another tab may hold one
+    try {
+      localStorage.setItem(name, JSON.stringify(next));
+    } catch {
+      /* as above */
+    }
+    return next.key;
+  });
+  const settle: CreateKeys["settle"] = (key, outcome) => {
+    keys.settle(key, outcome);
+    if (!keys.peek()) forgetStored(name);
+  };
+  if (kept) settle(keys.keyFor(""), { ok: false, error: null }); // a kept key's outcome is unknown
+  return { keys: { ...keys, settle }, at: kept?.at ?? 0 };
+}
+function forgetStored(name: string) {
+  try {
+    localStorage.removeItem(name);
+  } catch {
+    /* nothing is stored */
+  }
+}
+
+/** W-3715: the server forgets a key after a day, so an older stored one no longer stops a second save. */
+export function keyIsOld(target: string): boolean {
+  const { keys, at } = heldKeys(target, true);
+  return !!keys.peek() && Date.now() - at > 24 * 60 * 60 * 1000;
+}
+export function forgetKey(target: string) {
+  targetHolders.delete(target);
+  forgetStored(STORE + target);
+}
 
 /** Key answers that prove the first try landed: only a new key can record another. */
 const KEY_SPENT = new Set<string | undefined>([
