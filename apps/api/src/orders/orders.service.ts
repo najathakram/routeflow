@@ -64,7 +64,7 @@ import {
   paidOrderAtStop,
   CHANGE_WINDOW_RUN_NOT_ACTIVE,
 } from "./at-stop-conflicts";
-import { sourceLineFor } from "./source-line";
+import { sourceLineFor, sourceTrail } from "./source-line";
 import { assertCustomerMayNotDraft, type CreateOrderOptions } from "./order-create-options";
 import {
   checkQtySplitConsistency,
@@ -1113,9 +1113,7 @@ export class OrdersService implements OnApplicationBootstrap {
         priceType,
         originalPrice,
         // D-20: a carried override keeps its audit trail (source-line.ts); #2696(c) a staff one's.
-        ...(source
-          ? { overrideReason: source.overrideReason, overriddenBy: source.overriddenBy }
-          : (staffOverride ?? {})),
+        ...(source ? sourceTrail(source) : (staffOverride ?? {})),
         // BUY_N_GET_M sale-time snapshot; null for every other line (unaffected).
         promoFreeUnits: freeUnits > 0 ? freeUnits : null,
         subtotal: itemSubtotal,
@@ -3038,6 +3036,7 @@ export class OrdersService implements OnApplicationBootstrap {
                 await writeLineUpdate(tx, orderId, item.id, {
                   productId: item.substituteProductId,
                   unitPrice,
+                  pricedAt: new Date(), // W-3965: another product's price
                   qty: qtyVal,
                   // Always set the split explicitly — a loose substitute must not
                   // keep the replaced product's boxes/pieces.

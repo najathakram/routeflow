@@ -1,3 +1,4 @@
+import { EXCLUDE_OPENING_INVOICES } from "../common/invoiced-sales";
 import { notNsfLineWhere } from "../invoices/nsf-line";
 import { uncategorisedLineWarnings } from "./uncategorised-lines";
 
@@ -66,7 +67,7 @@ describe("uncategorisedLineWarnings", () => {
     // (L-205).
     expect(db.invoice.findMany.mock.calls[0][0].where).toEqual({
       status: { notIn: ["DRAFT", "VOID"] },
-      legacyDocumentId: null,
+      ...EXCLUDE_OPENING_INVOICES,
       issueDate: { gte: range.from, lt: range.toExclusive },
       items: {
         some: { productId: null, ...notNsfLineWhere },

@@ -526,6 +526,23 @@ describe("errors", () => {
     });
   });
 
+  it.each([[INVOICES_ONLY], [INVOICES_AND_PAYMENTS]])(
+    "W-3415, %s with the switch: the edit page hears of an invoice for paid-out credit, and the save of the second one",
+    async (access) => {
+      const own = { id: "i1", status: "SENT" };
+      const row = { ...own, feeForPaymentId: "paid-back:p1" };
+      const find = "InvoicesController.findOne";
+      expect(await as([access], find, row, SWITCH)).toMatchObject(row);
+      expect(await as([access], find, row)).not.toHaveProperty("feeForPaymentId");
+      const second = { id: "i2", invoiceNumber: "INV-2", total: 50 };
+      const save = "InvoicesController.update";
+      const saved = { ...row, goodsInvoice: { ...second, unitCost: 7 } };
+      expect(await as([access], save, saved, SWITCH)).toEqual({ ...own, goodsInvoice: second });
+      expect(await as([access], save, saved)).toEqual(own);
+      expect(await as([access], save, own, SWITCH)).toEqual(own);
+    },
+  );
+
   it("over the credit limit: refused without the figures, in the body or the sentence", async () => {
     for (const access of [[INVOICES_ONLY], [INVOICES_AND_PAYMENTS]]) {
       const err = await failed("OrdersController.sell", over("order"), access);

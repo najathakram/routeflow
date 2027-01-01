@@ -242,7 +242,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/StoredLineUnit.tsx`: `StoredLineUnit({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/UnitLineQty.tsx`: `UnitLineQty({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/credit-memo-text.ts`: `reductionMemoText(invoiceNumber, lines)`
-- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/edit-body.ts`: `interface LineItemState`, `priceMoved(it)`, `carryReason(was, next)`, `offersReason(it)`, `lineSplit(it)`, `lineFreeUnits(it)`, `type EditHeader`, `editBody({…})`, `servedOnly(input, short)`
+- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/edit-body.ts`: `interface LineItemState`, `priceMoved(it)`, `carryReason(was, next)`, `offersReason(it)`, `lineSplit(it)`, `lineFreeUnits(it)`, `createEmptyItem()`, `isUntouched([…])`, `type EditHeader`, `editBody({…})`, `servedOnly(input, short)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/edit-totals-lines.ts`: `editTotalsLines(items, stored)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/line-changes.ts`: `type LineChange`, `lineWords(l, amount)`, `lineChangesOf(stored, typed)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/line-levy.ts`: `lineLevy(it, priced, stored, category?)`, `useLineLevy(items, rows)`

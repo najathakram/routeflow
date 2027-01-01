@@ -30,6 +30,7 @@ import { norm } from "./unit-label-norm";
 import { customerPricing, type CustomerPricing } from "./units-prices-v2";
 import { liveLines } from "./order-edit-cancelled";
 import { writeLineUpdate } from "./order-line-removal";
+import { repriced, type PricedLine } from "./priced-at";
 import type { UpdateOrderItemsDto } from "./dto/update-order-items.dto";
 import type { OrdersService } from "./orders.service";
 import { API_ERROR_CODES } from "../common/api-error-codes";
@@ -572,7 +573,9 @@ export async function updateUnitLine(
     beforeQty !== undefined && !isSubstitute
       ? raisedBy(ctx.authorOf.editor, beforeQty, rest.qty)
       : {};
-  await writeLineUpdate(ctx.tx, ctx.orderId, lineId, { ...data, ...stamp }); // #2577: { id, orderId }, never bare
+  const held = ctx.held?.get(lineId) as PricedLine | undefined;
+  const priced = repriced(held, { productId: product.id, unitPrice: rest.unitPrice }); // W-3965
+  await writeLineUpdate(ctx.tx, ctx.orderId, lineId, { ...data, ...stamp, ...priced }); // #2577: { id, orderId }, never bare
 }
 
 /**

@@ -15,6 +15,7 @@ import {
 import * as unitAware from "./unit-aware-guard";
 import { buyerLinePieces, normalizeBoxesPieces } from "@routeflow/pricing";
 import { assertBuyerLinesWithinCap } from "./buyer-line-cap";
+import { pricedAtOf } from "./priced-at";
 import { PrismaService } from "../prisma/prisma.service";
 import { JwtPayload } from "../auth/jwt-payload.interface";
 import { OrdersService } from "./orders.service";
@@ -723,6 +724,7 @@ export class ChangeRequestsService {
                     sourceItem.originalPrice != null ? Number(sourceItem.originalPrice) : null,
                   overrideReason: sourceItem.overrideReason ?? null,
                   overriddenBy: sourceItem.overriddenBy ?? null,
+                  pricedAt: pricedAtOf(sourceItem),
                 },
               },
             }
