@@ -247,6 +247,7 @@ export async function refit(
   // it goes only where that invoice would be left at 0.00, which can't be saved, as before W-3164
   const on = (l: any, it = true) =>
     l.invoiceItems?.some(
+      // scan-ok: draft-payment-not-void (an invoice's status, not a payment's)
       (r: any) => r.invoice?.status !== "VOID" && (r.invoiceId === sale?.typed?.invoiceId) === it,
     );
   const its = lines.some((l) => on(l, false)) ? all.filter((x) => on(x.l)) : all;
