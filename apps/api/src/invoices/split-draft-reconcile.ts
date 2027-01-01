@@ -44,6 +44,8 @@ export interface DraftReconcileOpts {
   held?: HeldCounts;
   /** W-2846: this rebuild follows an order edit: it bills what the edits still owe the invoice (orders/invoice-owed.ts). */
   owed?: true;
+  /** W-3647: this rebuild follows a change (the order's goods or fee, a merge, the invoice's own page): a deposit invoice paid by its discounts follows too. */
+  paidDeposit?: true;
   /** W-2846: the order is finished (delivered, picked up, shipped): its lone short draft takes what isn't billed yet. */
   finish?: { handOver: boolean } | false;
   /** W-3150: typed on one of the drafts by the save this rebuild follows. */

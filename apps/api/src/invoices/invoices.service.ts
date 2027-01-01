@@ -1435,7 +1435,8 @@ export class InvoicesService {
     const split = await drafts.reconcileSplitOrderDrafts(this.splitDeps(), orderId, opts, db);
     if (split) return split;
 
-    const target = await soleDraftTarget(db, orderId, await this.findOpenOrderDraft(orderId, db));
+    const open = await this.findOpenOrderDraft(orderId, db);
+    const target = await soleDraftTarget(db, orderId, open, opts.paidDeposit);
     if (!target) return null;
     const { draft, isDepositMirror } = target;
     if (target.partial) return RECONCILE_PARTIALS; // SA-681
@@ -3398,7 +3399,7 @@ export class InvoicesService {
   async revertLinkedInvoicesForOrderEdit(
     orderId: string,
     tx?: any,
-    opts?: { lockRows?: boolean; preflightOnly?: boolean; requireAck?: boolean }, // B1372 N2: requireAck
+    opts?: Parameters<typeof revertLinkedInvoicesToDraft>[2], // B1372 N2: requireAck
   ): Promise<string[]> {
     const db = tx ?? this.prisma.forTenant();
     const reverted = await revertLinkedInvoicesToDraft(db, orderId, opts);

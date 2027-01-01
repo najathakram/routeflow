@@ -207,6 +207,7 @@ export async function restateMirrorInTx(p: {
     after: p.after,
     actor: p.actor,
     typed: input.typed,
+    paidDeposit: true,
   });
   if (rows === null || rows === RECONCILE_PARTIALS)
     throw new ConflictException({
