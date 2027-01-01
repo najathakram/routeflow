@@ -3276,7 +3276,7 @@ export class OrdersService implements OnApplicationBootstrap {
           await settleSplitFreeUnits(tx, orderId, [...heldById.values()], settlePromos);
         await this.syncCompositions(tx, orderId);
         // Recalculate order totals from all non-cancelled items
-        const figures = editedFigures(dto, user, opts?.sale);
+        const figures = editedFigures(dto, user, opts?.sale, stored);
         const priced = { ...order, ...stored, ...figures }; // W-3150: with the discount and shipping this edit leaves
         const activeItems = await ld.refit(tx, orderId, priced, heldItems, stored);
         const subtotal = roundMoney(activeItems.reduce((s, li) => s + Number(li.subtotal), 0));

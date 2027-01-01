@@ -568,9 +568,9 @@ async function readSaleEdit(
       notes: true,
     },
   });
-  const { status } = await db.order.findUniqueOrThrow({
-    where: { id: orderId }, // discount-source: exempt (status only)
-    select: { status: true },
+  const { status, ...was } = await db.order.findUniqueOrThrow({
+    where: { id: orderId }, // discount-source: exempt (status, and the figures only to see if they move before the lock)
+    select: { status: true, discountAmount: true, shippingFee: true },
   });
   const lines: SaleLine[] = await heldWithCounts(
     db,
@@ -580,7 +580,7 @@ async function readSaleEdit(
   );
   // W-3151: the unit of a stored line changes on a sent sale only; a draft's mirror answers as it did
   const units = mirror ? new Map<string, never>() : await loadUnitChanges(db, stored, items);
-  const typed = typedFiguresOf(inv, dto, live);
+  const typed = typedFiguresOf(inv, dto, live, was);
   return { header, lineEdit: { orderId, live, lines, stored, units, typed, asIs }, mirror };
 }
 

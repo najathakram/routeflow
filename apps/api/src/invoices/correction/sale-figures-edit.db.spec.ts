@@ -504,6 +504,191 @@ describeDb("W-3150: discount and shipping on a sale's invoice, real Postgres", (
     T,
   );
 
+  /** The order page's save, committed, its invoice not brought up to date until `finish` (the switch is off). */
+  const orderPageSaves = async (w: World, shippingFee: number) => {
+    const real = all.h.orders.reconcileOrderAfterEdit.bind(all.h.orders);
+    let [inside, go] = [() => undefined as void, () => undefined as void];
+    const reached = new Promise<void>((r) => (inside = r));
+    const released = new Promise<void>((r) => (go = r));
+    jest.spyOn(all.h.orders, "reconcileOrderAfterEdit").mockImplementationOnce(async (...args) => {
+      inside();
+      await released;
+      return real(...args);
+    });
+    const saved = w.edit({ A: { notes: "x" } }, "TENANT_ADMIN", { shippingFee });
+    await Promise.race([reached, saved]);
+    return () => (go(), saved);
+  };
+  /** Runs `then` once the invoice page's save has read the sale and before it gets the order's lock. */
+  const beforeTheLock = (then: () => Promise<unknown>) => {
+    const real = all.h.orders.updateOrderItems.bind(all.h.orders);
+    jest.spyOn(all.h.orders, "updateOrderItems").mockImplementationOnce(async (...args) => {
+      await then();
+      return real(...args);
+    });
+  };
+
+  it(
+    "shipping 8.00 saved on the order page while 10.00 off is typed here: reload, and then both are there",
+    async () => {
+      const w = await at("SENT");
+      all.h.switchOn.delete(w.tenantId);
+      let finish = async (): Promise<unknown> => undefined;
+      beforeTheLock(async () => (finish = await orderPageSaves(w, 8)));
+      expect(await refusal(w.save({}, { discount: 10 }))).toBe("409 INVOICE_STALE");
+      await finish();
+      await w.save({}, { discount: 10 });
+      const want = "98 / 10 / 8 / 0";
+      expect(await seen(w)).toMatchObject({ invoices: [want], order: want });
+    },
+    T,
+  );
+
+  it(
+    "the order page saved shipping 8.00 and its invoice is still behind: 10.00 off typed here keeps the 8.00",
+    async () => {
+      const w = await at("SENT");
+      all.h.switchOn.delete(w.tenantId);
+      const finish = await orderPageSaves(w, 8);
+      await w.save({}, { discount: 10 });
+      await finish();
+      const want = "98 / 10 / 8 / 0";
+      expect(await seen(w)).toMatchObject({ invoices: [want], order: want });
+    },
+    T,
+  );
+
+  it(
+    "the order's discount moves while shipping is typed here: reload; a price alone never meets that",
+    async () => {
+      const w = await at("SENT");
+      const { id } = await w.order();
+      const moves = (discountAmount: number) => () =>
+        w.p.order.update({ where: { id }, data: { discountAmount, total: 100 - discountAmount } });
+      beforeTheLock(moves(4));
+      expect(await refusal(w.save({}, { shippingFee: 5 }))).toBe("409 INVOICE_STALE");
+      beforeTheLock(moves(0));
+      await w.save({ A: { unitPrice: 7 } });
+      expect(await seen(w)).toMatchObject({
+        invoices: ["110 / 0 / 0 / 0"],
+        order: "110 / 0 / 0 / 0",
+      });
+    },
+    T,
+  );
+
+  it(
+    "an older invoice whose tax counts the order's 10.00 off but that shows none: shipping 5.00 adds 5.00",
+    async () => {
+      const w = await at("SENT", { off: 10, taxRate: "10" });
+      const { id } = await w.inv();
+      await w.p.invoice.update({ where: { id }, data: { discount: 0, taxAmount: 9, total: 109 } });
+      const now = await saves(w, {}, { shippingFee: 5 });
+      expect([now.invoices, now.order]).toEqual([["114 / 0 / 5 / 9"], "104 / 10 / 5 / 9"]);
+    },
+    T,
+  );
+
+  it(
+    "10.00 off on both, typed as 0 on purpose beside shipping 5.00: the order's goes too",
+    async () => {
+      const w = await at("SENT", { off: 10 });
+      const now = await saves(w, {}, { discount: 0, shippingFee: 5 });
+      expect([now.invoices, now.order]).toEqual([["105 / 0 / 5 / 0"], "105 / 0 / 5 / 0"]);
+    },
+    T,
+  );
+
+  // every pair: 4.00 off and/or 2.00 shipping typed, over what the invoices have and the order beside it; a shipping nobody
+  // typed stays as it is on both, a discount nobody typed follows the invoices when they have one
+  it.each([
+    ["discount", "has it", "equal", "101 / 4 / 5 / 0", "101 / 4 / 5 / 0"],
+    ["discount", "has it", "higher", "101 / 4 / 5 / 0", "104 / 4 / 8 / 0"],
+    ["discount", "has it", "lower", "101 / 4 / 5 / 0", "98 / 4 / 2 / 0"],
+    ["discount", "has none", "equal", "96 / 4 / 0 / 0", "96 / 4 / 0 / 0"],
+    ["discount", "has none", "higher", "96 / 4 / 0 / 0", "99 / 4 / 3 / 0"],
+    [
+      "discount",
+      "one of two has it",
+      "equal",
+      "55 / 10 / 5 / 0 + 36 / 4 / 0 / 0",
+      "91 / 14 / 5 / 0",
+    ],
+    [
+      "discount",
+      "one of two has it",
+      "higher",
+      "55 / 10 / 5 / 0 + 36 / 4 / 0 / 0",
+      "94 / 14 / 8 / 0",
+    ],
+    [
+      "discount",
+      "one of two has it",
+      "lower",
+      "55 / 10 / 5 / 0 + 36 / 4 / 0 / 0",
+      "88 / 14 / 2 / 0",
+    ],
+    ["shipping", "has it", "equal", "92 / 10 / 2 / 0", "92 / 10 / 2 / 0"],
+    ["shipping", "has it", "higher", "92 / 10 / 2 / 0", "92 / 10 / 2 / 0"],
+    ["shipping", "has it", "lower", "92 / 10 / 2 / 0", "92 / 10 / 2 / 0"],
+    ["shipping", "has none", "equal", "102 / 0 / 2 / 0", "102 / 0 / 2 / 0"],
+    ["shipping", "has none", "higher", "102 / 0 / 2 / 0", "99 / 3 / 2 / 0"],
+    [
+      "shipping",
+      "one of two has it",
+      "equal",
+      "55 / 10 / 5 / 0 + 42 / 0 / 2 / 0",
+      "97 / 10 / 7 / 0",
+    ],
+    [
+      "shipping",
+      "one of two has it",
+      "higher",
+      "55 / 10 / 5 / 0 + 42 / 0 / 2 / 0",
+      "97 / 10 / 7 / 0",
+    ],
+    [
+      "shipping",
+      "one of two has it",
+      "lower",
+      "55 / 10 / 5 / 0 + 42 / 0 / 2 / 0",
+      "97 / 10 / 7 / 0",
+    ],
+    ["both", "has it", "equal", "98 / 4 / 2 / 0", "98 / 4 / 2 / 0"],
+    ["both", "has it", "higher", "98 / 4 / 2 / 0", "98 / 4 / 2 / 0"],
+    ["both", "has it", "lower", "98 / 4 / 2 / 0", "98 / 4 / 2 / 0"],
+    ["both", "has none", "equal", "98 / 4 / 2 / 0", "98 / 4 / 2 / 0"],
+    ["both", "has none", "higher", "98 / 4 / 2 / 0", "98 / 4 / 2 / 0"],
+    ["both", "one of two has it", "equal", "55 / 10 / 5 / 0 + 38 / 4 / 2 / 0", "93 / 14 / 7 / 0"],
+    ["both", "one of two has it", "higher", "55 / 10 / 5 / 0 + 38 / 4 / 2 / 0", "93 / 14 / 7 / 0"],
+    ["both", "one of two has it", "lower", "55 / 10 / 5 / 0 + 38 / 4 / 2 / 0", "93 / 14 / 7 / 0"],
+  ])(
+    "%s typed, invoices: %s, the order's own: %s",
+    async (typed, state, order, invoices, after) => {
+      const w = await at("SENT");
+      const ids = state === "one of two has it" ? await split(w) : [(await w.inv()).id];
+      const [discount, shippingFee] = state === "has none" ? [0, 0] : [10, 5];
+      const first = await w.p.invoice.findUniqueOrThrow({ where: { id: ids[0] } });
+      const had = { discount, shippingFee, total: n(first.subtotal) - discount + shippingFee };
+      await w.p.invoice.update({ where: { id: ids[0] }, data: had });
+      const by = order === "equal" ? 0 : order === "higher" ? 3 : -3;
+      const own = { discountAmount: discount + by, shippingFee: shippingFee + by };
+      const total = 100 - discount + shippingFee;
+      await w.p.order.update({ where: { id: (await w.order()).id }, data: { ...own, total } });
+      const header = {
+        ...(typed !== "shipping" && { discount: 4 }),
+        ...(typed !== "discount" && { shippingFee: 2 }),
+      };
+      const last = ids[ids.length - 1];
+      await saveOn(w, last, header);
+      const now = await seen(w);
+      expect([now.invoices.join(" + "), now.order]).toEqual([invoices, after]);
+      await saveOn(w, last, {});
+      expect(await seen(w)).toEqual(now);
+    },
+    T,
+  );
+
   it(
     "after a save on the order page the discount and the shipping stay as typed",
     async () => {
