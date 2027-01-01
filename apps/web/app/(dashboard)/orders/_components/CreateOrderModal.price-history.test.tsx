@@ -268,7 +268,7 @@ describe("CreateOrderModal - the remembered price pre-fill (SA-1072)", () => {
     return createOrderMutate.mock.calls[nth][0];
   };
 
-  it.each([
+  it.each<[number | null, string]>([
     [null, "no free units"],
     [3, "free units, which stay at the list price"],
   ])("the list price typed over an offered 7.00 is named and sent (%s: %s)", async (freeUnits) => {
