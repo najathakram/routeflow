@@ -6,6 +6,7 @@ import { INVOICE_EDIT_MOVES_STOCK_KEY } from "../invoices/invoice-led";
 import type { UserRole } from "@prisma/client";
 import { groupPayableInvoicesByOrder } from "../routes/run-invoice-balance";
 import { askEditTotal } from "./order-edit-total";
+import { OrdersController } from "./orders.controller";
 import { MemoryPrisma } from "./testing/memory-prisma";
 import { answerOf, saleWorlds, type WorldOptions } from "./testing/sale-world";
 
@@ -24,7 +25,14 @@ const run = async <T>(tenantId: string, fn: () => Promise<T>): Promise<T> => {
     tenant = was;
   }
 };
-const { world, orders, invoicesService } = saleWorlds(prisma, run, INVOICE_EDIT_MOVES_STOCK_KEY);
+const { world, orders, invoicesService, setTaxRate } = saleWorlds(
+  prisma,
+  run,
+  INVOICE_EDIT_MOVES_STOCK_KEY,
+);
+const route: OrdersController = Object.assign(Object.create(OrdersController.prototype), {
+  ordersService: orders,
+});
 
 const REFUSED = "400 ORDER_EDIT_INVOICE_HAS_PAYMENTS";
 const HALF: WorldOptions = { deposit: true, payments: [{ amount: 50 }] };
@@ -33,7 +41,7 @@ type World = Awaited<ReturnType<typeof world>>;
 const line = (w: World, change: object) => [{ id: w.line.id, action: "UPDATE", ...change }];
 const at = (w: World, unitPrice: number, qty = 10) => line(w, { qty, unitPrice });
 
-/** One save: its answer and the money after it. A refusal must leave every row as it was. */
+/** One save: its answer and the money after it, through the route unless a caller's `opts` are given. A refusal must leave every row as it was. */
 async function saved(
   w: World,
   items: any[],
@@ -43,7 +51,11 @@ async function saved(
 ) {
   const before = await w.rows();
   const { said, body } = await answerOf(
-    run(w.tenantId, () => orders.updateOrderItems(w.order.id, { items, ...more }, w.as(who), opts)),
+    run(w.tenantId, () =>
+      opts
+        ? orders.updateOrderItems(w.order.id, { items, ...more }, w.as(who), opts)
+        : route.updateOrderItems(w.order.id, { items, ...more } as never, w.as(who) as never),
+    ),
   );
   if (said !== "saved") {
     expect(await w.rows()).toEqual(before);
@@ -91,6 +103,53 @@ describe("W-3671: a paid deposit invoice follows its undelivered order", () => {
     expect((await w.rows()).invoice[0].paidAt).toBeInstanceOf(Date);
     await saved(w, at(w, 11));
     expect((await w.rows()).invoice[0].paidAt).toBeNull();
+  });
+
+  it.each<[string, (w: World) => any[], object, string]>([
+    ["a note", (w) => line(w, { notes: "Back door" }), {}, "saved"],
+    ["a note beside the same count", (w) => line(w, { qty: 10, notes: "Back door" }), {}, "saved"],
+    [
+      "a note beside the same count and price",
+      (w) => at(w, 10, 10).map((e) => ({ ...e, notes: "x" })),
+      {},
+      "saved",
+    ],
+    ["an order note alone", () => [], { orderNotes: "Call first" }, "saved"],
+    ["a price reason alone", (w) => line(w, { overrideReason: "Regular" }), {}, REFUSED],
+    [
+      "the same credit list",
+      () => [],
+      { appliedCreditNotes: [{ creditNoteId: "cn1", amount: 50 }] },
+      REFUSED,
+    ],
+    ["the same count and price, no note", (w) => at(w, 10), {}, REFUSED],
+    ["the same count and delivery fee", (w) => line(w, { qty: 10 }), { shippingFee: 0 }, REFUSED],
+  ])(
+    "the tax went from 8%% to 10%%: %s leaves a paid invoice alone",
+    async (_name, items, more, said) => {
+      const w = await world({ deposit: true, taxRate: 8, payments: [{ amount: 108 }] });
+      await w.p.invoice.update({ where: { id: w.invoice.id }, data: { paidAt: new Date() } });
+      setTaxRate(w.tenantId, 10);
+      const { invoice, invoiceItem, invoicePayment } = await w.rows();
+      expect(await saved(w, items(w), more)).toBe(
+        `${said}: order 108.00 | PAID 108.00 paid 108.00 owes 0.00`,
+      );
+      expect(await w.rows()).toMatchObject({ invoice, invoiceItem, invoicePayment });
+    },
+  );
+
+  it("the tax went from 8% to 10%: a changed line, or fee, is billed at today's tax", async () => {
+    const taxed: WorldOptions = { deposit: true, taxRate: 8, payments: [{ amount: 108 }] };
+    const goods = await world(taxed);
+    setTaxRate(goods.tenantId, 10);
+    expect(await saved(goods, line(goods, { qty: 11, notes: "x" }))).toBe(
+      "saved: order 121.00 | PARTIAL 121.00 paid 108.00 owes 13.00",
+    );
+    const fee = await world(taxed);
+    setTaxRate(fee.tenantId, 10);
+    expect(await saved(fee, line(fee, { qty: 10 }), { shippingFee: 5 })).toBe(
+      "saved: order 115.00 | PARTIAL 115.00 paid 108.00 owes 7.00",
+    );
   });
 
   it.each<[string, WorldOptions, (w: World) => any[], string]>([
