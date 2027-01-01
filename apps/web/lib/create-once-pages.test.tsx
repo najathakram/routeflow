@@ -14,7 +14,13 @@ import { useUnapplyCreditNote } from "@/lib/api/credit-notes";
 import { forgetKey } from "@/lib/create-key";
 
 /** W-3715, second part: the other pages that make a paper. Same rule as create-once-doors.test.tsx. */
-type Body = { amount?: number; invoiceId?: string; expenses?: (Body & { rowKey?: string })[] };
+type Body = {
+  amount?: number;
+  invoiceId?: string;
+  customerId?: string;
+  supplierId?: string;
+  expenses?: (Body & { rowKey?: string })[];
+};
 type Paper = { id: string; url: string; text: string; body: Body };
 const papers: Paper[] = [];
 let byKey = new Map<string, Paper>();
@@ -255,6 +261,8 @@ interface Door {
   says: string;
   href: string;
   ok: () => number;
+  /** The open form is changed to be for `mockCustomer`. */
+  turn?: () => Promise<void> | void;
   /** What the changed form sends. */
   sends: RegExp;
   /** The title of the one message after the page was left and the answer lost. None: silent, as it always was. */
@@ -325,6 +333,11 @@ const DOORS: Door[] = [
     says: "The first try was saved: $36.00. Your change to $30.00 isn't in it.",
     href: "/estimates/p1",
     ok: () => done.mock.calls.length,
+    turn: async () => {
+      const chosen = screen.getByText(/^Acme (Foods|Market)$/).parentElement;
+      fireEvent.click(chosen?.parentElement?.querySelector("button") as HTMLElement);
+      await DOORS[3].ready();
+    },
     sends: /"unitPrice":30/,
     left: "Couldn't create the estimate",
     again: "Estimate EST-p1 was already saved",
@@ -346,6 +359,7 @@ const DOORS: Door[] = [
     says: "The first try was saved. Your changes aren't in it.",
     href: "/purchase-orders/p1",
     ok: () => done.mock.calls.length,
+    turn: () => void fill(document.querySelector("select"), mockCustomer.id),
     sends: /call first/,
     left: "Failed to create purchase order.",
     again: "Purchase order was already saved",
@@ -359,6 +373,7 @@ const DOORS: Door[] = [
     says: "The first try was saved. Your changes aren't in it.",
     href: "/invoices/recurring/p1/edit",
     ok: () => saved().length,
+    turn: () => undefined,
     sends: /call first/,
     left: "Failed to create template",
     again: "Recurring template was already saved",
@@ -567,6 +582,51 @@ describe.each(DOORS.filter((d) => !["apply a credit memo", "several expenses"].i
     });
   },
 );
+
+describe.each(DOORS.filter((d) => d.turn))("$name, changed to somebody else", (door) => {
+  const press = () => pressUntil(door.button, () => undefined);
+  const form = async (who: typeof ACME) => {
+    mockCustomer = who;
+    const page = renderWithProviders(door.el());
+    await door.ready();
+    return page;
+  };
+  const turn = async (who: typeof ACME) => {
+    mockCustomer = who;
+    await door.turn?.();
+  };
+  const onePaper = async (who: typeof ACME) => {
+    expect(papers.map((p) => p.body.customerId ?? p.body.supplierId)).toEqual([who.id]);
+    await waitFor(() => expect(door.ok()).toBe(1));
+    expect(saved()).toEqual([expect.objectContaining({ title: door.again })]);
+  };
+
+  it("the first never arrives, the changed one is saved and its answer lost, typed again in a new form: one", async () => {
+    const page = await form(ACME);
+    dropNext = true;
+    await press();
+    await turn(OTHER);
+    loseNext = true;
+    await press();
+    page.unmount();
+    await form(OTHER);
+    await press();
+    await onePaper(OTHER);
+  });
+
+  it("saved and the answer lost, a new form never arrives and is changed to the first one: one", async () => {
+    const page = await form(ACME);
+    loseNext = true;
+    await press();
+    page.unmount();
+    await form(OTHER);
+    dropNext = true;
+    await press();
+    await turn(ACME);
+    await press();
+    await onePaper(ACME);
+  });
+});
 
 it("estimate: the notice of the last one is gone when the window opens again", async () => {
   const door = DOORS[3];

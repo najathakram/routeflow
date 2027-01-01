@@ -42,9 +42,8 @@ import { isPaidBackCharge } from "../common/invoiced-sales";
 import { moveOrderlessCutInTx } from "./orderless-cut";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { retryOnTxConflict } from "../common/tx-retry";
-import { NOT_REVERSED_ADVANCE_WHERE } from "../customers/advance-balance-write";
 import * as payAudit from "./payment-audit"; // W-1503 H-2: payment.* audit rows and the void date
-import { assertReopenKeepsRunAdvance, receiptPaymentIds } from "./payment-reopen-guard";
+import { assertReopenKeepsRunAdvance, receiptStillHoldsCredit } from "./payment-reopen-guard";
 import { resolveCheckEdit, resolveCheckFields } from "./payment-check-fields";
 import { assertStaffPaymentMethod } from "./payment-method-rules";
 import { assertPayable } from "./invoice-send-guard";
@@ -844,12 +843,7 @@ async function assertKeptCreditAmountOpen(
   if (payment.status !== "PAID") return;
   const changed = roundMoney(Number(payment.amount)) !== amount || newStatus !== "PAID";
   if (!changed) return;
-  const ids = await receiptPaymentIds(tx, payment);
-  const kept = await tx.advancePayment.findFirst({
-    where: { sourcePaymentId: { in: ids }, ...NOT_REVERSED_ADVANCE_WHERE },
-    select: { id: true },
-  });
-  if (!kept) return;
+  if (!(await receiptStillHoldsCredit(tx, payment))) return;
   throw new ConflictException({
     code: API_ERROR_CODES.KEPT_CREDIT_AMOUNT_LOCKED,
     message:

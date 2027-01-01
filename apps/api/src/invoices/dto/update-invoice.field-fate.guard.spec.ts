@@ -26,6 +26,7 @@ export const INVOICE_PATCH_FIELD_FATE: Readonly<Record<string, Fate>> = {
   issueDate: "written",
   items: "written",
   notes: "written",
+  paidCut: "control",
   paymentTermsLabel: "written",
   referenceNumber: "written",
   restrictionOverrides: "control",

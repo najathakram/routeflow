@@ -192,3 +192,56 @@ it("W-3715: an open form keeps the key of a lost answer when its customer is cha
   expect(changed).toBe(first);
   expect(next).not.toBe(first);
 });
+
+describe("W-3715: one form's key, each customer's lost paper", () => {
+  const lost = new Error("Network Error");
+  const form = () => renderHook(() => useFormKeys("seq")).result;
+  const press = (on: ReturnType<typeof form>, to: string, answer: object = lost) => {
+    if (answer === lost) mockPost.mockRejectedValueOnce(lost);
+    else if ("response" in answer) mockPost.mockRejectedValueOnce(answer);
+    else mockPost.mockResolvedValueOnce(answer);
+    return postWithKey("/x", { to }, on.current(to)).catch(() => undefined);
+  };
+  const ok = { data: {} };
+  const told = { response: { status: 409, data: { code: "CREATE_KEY_CONFLICT" } } };
+
+  it("lost, the customer changed, lost again, the form left: typed again it has the key it was sent with", async () => {
+    const first = form();
+    await press(first, "a1");
+    await press(first, "b1");
+    await press(form(), "b1", ok);
+    const [a, b, again] = sentKeys();
+    expect([b, again]).toEqual([a, a]);
+  });
+
+  it("a lost paper typed again in a form whose own first try was lost too: its own key, then the form's", async () => {
+    await press(form(), "b2");
+    const next = form();
+    await press(next, "a2");
+    await press(next, "b2", told);
+    await press(next, "b2", ok);
+    const [b, a, again, then] = sentKeys();
+    expect(a).not.toBe(b);
+    expect([again, then]).toEqual([b, a]);
+  });
+
+  it("A, then B, then A again in one open window, each answer lost: one key, also in the next form", async () => {
+    const one = form();
+    await press(one, "a3");
+    await press(one, "b3");
+    await press(one, "a3");
+    expect(new Set(sentKeys()).size).toBe(1);
+    await press(form(), "b3", ok);
+    expect(new Set(sentKeys()).size).toBe(1);
+  });
+
+  it("once the shared key is settled the two customers share nothing", async () => {
+    const one = form();
+    await press(one, "a4");
+    await press(one, "b4", ok);
+    await press(form(), "a4");
+    await press(form(), "b4", ok);
+    const [, shared, a, b] = sentKeys();
+    expect(new Set([shared, a, b]).size).toBe(3);
+  });
+});
