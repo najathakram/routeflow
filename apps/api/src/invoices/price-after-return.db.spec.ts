@@ -285,7 +285,7 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
                 qty: bill[i],
                 unitPrice: g.price,
                 discount: n ? 0 : g.off,
-                lineDiscount: o.onFile ? g.off : null,
+                lineDiscount: o.onFile ? (n ? 0 : g.off) : null,
                 subtotal: (g.sold * bill[i]) / g.qty - (n ? 0 : g.off),
                 taxRate: rate,
                 trackedCategoryId: i ? null : trackedCategoryId,
@@ -358,7 +358,9 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
           status: "PAID",
         } as any,
       });
-      await prisma.invoice.update({ where: { id: invoices[0] }, data: { status: "PARTIAL" } });
+      const { total } = await prisma.invoice.findUniqueOrThrow({ where: { id: invoices[0] } });
+      const status = o.paid < Number(total) ? "PARTIAL" : "PAID";
+      await prisma.invoice.update({ where: { id: invoices[0] }, data: { status } });
     }
 
     const inTenant = <T>(run: () => Promise<T>): Promise<T> => h.tenantCtx.run(tenantId, run);
@@ -660,6 +662,15 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     const memo = await w.memo();
     await w.inTenant(() => creditNotes.unapplyFromInvoice(memo.id, w.invoices[0], w.admin.sub));
   };
+  /** What credit memos pay on each invoice of the sale. */
+  const creditOn = async (w: W) => {
+    const paid = await h.prisma.invoicePayment.findMany({
+      where: { tenantId: w.tenantId, method: "CREDIT_NOTE", status: "PAID" },
+    });
+    return w.invoices.map((id) =>
+      cents(paid.filter((p) => p.invoiceId === id).reduce((t, p) => t + Number(p.amount), 0)),
+    );
+  };
   const payOut: Step = async (w) =>
     recordRefund(h.prisma, {
       tenantId: w.tenantId,
@@ -733,6 +744,7 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     // The memo only fills what the check leaves open; the rest of it is still to spend.
     ["45.00, a 500.00 check not cleared", { check: 500 }, [back(2)], adjust(45), 90, 500],
     ["55.00, a 500.00 check not cleared", { check: 500 }, [back(2)], adjust(55), 110, 500],
+    ["45.00, then 50.00 again, a 500.00 check not cleared", { check: 500 }, [back(2)], steps(adjust(45), adjust(50)), 100, 500],
     ["45.00, draft invoice", { status: "DRAFT" }, [back(2)], adjust(45), 90, 410],
     ["45.00, stock switch off", { switchOff: true }, [back(2)], adjust(45), 90, 410],
     ["45.00 and Mugs 8.00, only Tea back", {}, [back(2)], adjust(45, 8), 90, 400],
@@ -743,6 +755,7 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     ["45.00 saved twice", {}, [back(2)], steps(adjust(45), adjust(45)), 90, 410],
     ["45.00, then 40.00", {}, [back(2)], steps(adjust(45), adjust(40)), 80, 370],
     ["45.00, memo taken off the invoice", {}, [back(2), takeOff], adjust(45), 90, 500],
+    ["40.00, then 50.00 again, memo taken off the invoice", {}, [back(2), takeOff], steps(adjust(40), adjust(50)), 100, 550],
     ["45.00, 2 of the 10 free", { free: 2 }, [back(2)], adjust(45), 72, 338],
     ["55.00, 2 of the 10 free", { free: 2 }, [back(2)], adjust(55), 88, 402],
     ["225.00 a box of 5", { box: 5 }, [back(2)], adjust(225), 90, 410],
@@ -962,6 +975,54 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     await w.adjust(45);
     expect(await w.figures()).toMatchObject({ invoiced: 380, memo: 66, owes: 0, open: 40 });
     expect(await w.memos()).toEqual(["void 76", "live 66"]);
+  });
+
+  /** At the first price the cash covers the invoice, so the memo sits nowhere: what is paid over waits on it. */
+  // prettier-ignore
+  const ROOM_AGAIN: Array<[string, number, Step[], object, string[]]> = [
+    ["40.00", 354, [adjust(40)], { invoiced: 330, memo: 56, owes: -24, open: 56 }, ["void 76", "live 56"]],
+    ["40.00, then 50.00", 354, [adjust(40), adjust(50)], { invoiced: 430, memo: 76, owes: 0, open: 0 }, ["void 76", "void 56", "live 76"]],
+    ["40.00, then 45.00", 354, [adjust(40), adjust(45)], { invoiced: 380, memo: 66, owes: 0, open: 40 }, ["void 76", "void 56", "live 66"]],
+    ["40.00, then 55.00", 354, [adjust(40), adjust(55)], { invoiced: 480, memo: 86, owes: 40, open: 0 }, ["void 76", "void 56", "live 86"]],
+    ["55.00, 430.00 cash before the return", 430, [adjust(55)], { invoiced: 480, memo: 86, owes: 0, open: 36 }, ["void 76", "live 86"]],
+    ["35.00, every invoice since", 354, [all(35)], { invoiced: 280, memo: 46, owes: -74, open: 46 }, ["void 76", "live 46"]],
+  ];
+
+  it.each(ROOM_AGAIN)(
+    "line discount 120, paid in cash, then %s",
+    async (_n, paid, list, want, memos) => {
+      const { w, got } = await run({ ...ON_FILE, paid }, [back(2), ...list]);
+      expect({ ...got, memos: await w.memos() }).toMatchObject({ ...want, memos });
+    },
+  );
+
+  const first =
+    (tea: number): Step =>
+    (w) =>
+      w.adjust(tea, 10, [w.invoices[0]]);
+  const toSecond: Step = async (w) => {
+    await takeOff(w);
+    const memo = await w.memo();
+    const by = { via: "STAFF" as const, userId: w.admin.sub };
+    await w.inTenant(() => creditNotes.applyToInvoice(memo.id, w.invoices[1], by));
+  };
+
+  /** One return from two invoices, line discount 120 on the first: cash paid on the first, the steps, then the memo, what Acme owes, credit left, and the credit on each invoice. */
+  // prettier-ignore
+  const TWO_BILLS: Array<[string, number, Step[], number[], number[]]> = [
+    ["the first at 35.00, then 50.00", 160, [back(6), first(35), first(50)], [260, 10, 0], [60, 200]],
+    ["the first at 35.00, then 45.00: the second keeps its part", 170, [back(6), first(35), first(45)], [250, 0, 20], [30, 200]],
+    ["the first paid in full, then 55.00", 230, [back(6), first(55)], [270, 0, 40], [30, 200]],
+    ["staff took the memo off the first, then 35.00 and 50.00", 170, [back(6), takeOff, first(35), first(50)], [260, 60, 60], [0, 200]],
+    ["staff put the memo on the second only, then 45.00 and 50.00", 0, [back(6), toSecond, first(45), first(50)], [260, 230, 60], [0, 200]],
+    ["every invoice since, 35.00 and then 50.00", 100, [back(2), all(35), all(50)], [100, 230, 0], [40, 60]],
+    // At 35.00 the memo pays the second in full, so the next change leaves it as it is.
+    ["every invoice since, 35.00 and then 50.00, the second paid", 160, [back(6), all(35), all(50)], [200, 10, 0], [60, 140]],
+  ];
+
+  it.each(TWO_BILLS)("two invoices: %s", async (_n, paid, list, want, parts) => {
+    const { w, got } = await run({ ...SPLIT, ...ON_FILE, paid }, list);
+    expect([[got.memo, got.owes, got.open], await creditOn(w)]).toEqual([want, parts]);
   });
 
   it("the same, every invoice since", async () => {
