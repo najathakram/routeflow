@@ -612,7 +612,10 @@ export function ChangeCustomerDialog({
                 title="Pick a different customer"
                 aria-label="Pick a different customer"
                 className="rounded p-1 text-navy/70 hover:text-danger"
-                onClick={() => setPicked(null)}
+                onClick={() => {
+                  setPicked(null);
+                  setPaidBy(null);
+                }}
               >
                 <X className="h-4 w-4" />
               </button>

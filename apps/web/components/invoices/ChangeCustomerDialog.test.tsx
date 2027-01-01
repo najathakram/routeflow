@@ -1377,6 +1377,12 @@ describe("W-1909 PR-3: an admin moves a sent, unpaid invoice in one step", () =>
         />,
       );
       await pickNew();
+      if (status === "SENT")
+        expect(
+          screen.getByText(
+            "This invoice goes back to draft under the new customer. Review it, then issue it again.",
+          ),
+        ).toBeInTheDocument();
       if (status === "PAID") fireEvent.click(screen.getByRole("radio", { name: "Acme New paid" }));
       expect(screen.getByLabelText("Reason (optional)")).toHaveValue("");
       expect(screen.queryByText("Add a reason to continue.")).toBeNull();
@@ -1573,6 +1579,19 @@ describe("W-1913 PR-A: an admin moves a PAID invoice when the new customer paid"
       paidBy: "NEW_CUSTOMER",
       reason: "wrong account",
     });
+  });
+
+  it("W-3911: X clears the who-paid answer with the picked customer", async () => {
+    openPaid();
+    await pickNew();
+    fireEvent.click(screen.getByRole("radio", { name: "Acme New paid" }));
+    fireEvent.click(screen.getByRole("button", { name: "Pick a different customer" }));
+    await pickNew();
+    expect(screen.getByRole("radio", { name: "Acme New paid" })).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+    expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeDisabled();
   });
 
   it("the bounce sentence shows only for a check that has not cleared", async () => {
@@ -1852,4 +1871,11 @@ describe("W-3620: the licence question a new order for this customer gets", () =
   it("a person who can't answer it reads what is missing", () => {
     expect(moveFailureCopy(refused)).toContain("no verified license on file");
   });
+});
+
+it("W-3911: an older API still asking for a reason says so, in the move window's words", () => {
+  const err = {
+    response: { status: 400, data: { code: "AUDIT_REASON_REQUIRED", message: "server text" } },
+  };
+  expect(moveFailureCopy(err)).toBe("Add a reason for this change.");
 });

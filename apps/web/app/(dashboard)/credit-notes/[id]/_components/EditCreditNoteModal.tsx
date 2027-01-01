@@ -330,7 +330,7 @@ export function EditCreditNoteModal({
         )}
         <div className="flex flex-col gap-1">
           <label htmlFor="cn-edit-reason" className="text-sm font-medium text-navy">
-            Reason
+            Reason <span className="font-normal text-navy/70">(optional)</span>
           </label>
           <textarea
             id="cn-edit-reason"
