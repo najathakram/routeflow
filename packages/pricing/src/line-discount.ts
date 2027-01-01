@@ -109,7 +109,7 @@ export function heldLineDiscount(line: HeldLineMoney, recorded = 0): number {
     .map((own) => roundMoney(own - Number(line.subtotal)))
     .filter((gap) => gap >= 0);
   const [gap = 0] = gaps.sort((a, b) => Math.abs(a - recorded) - Math.abs(b - recorded) || a - b);
-  return gap > 0.01 ? gap : 0;
+  return recorded || gap > 0.01 ? gap : 0; // a cent is rounding, unless a discount is recorded
 }
 
 /** A line with the discount it gives, and what its tax and levy are worked out from. */
@@ -145,4 +145,26 @@ export function keptDiscounts(
     return 1 + Number(l.taxRate ?? 0) + levy;
   };
   return roundMoney(lines.reduce((n, l) => n + Number(l.discount ?? 0) * perDollar(l), 0));
+}
+
+/** Whether stored lines had given way: together they are worth no more than `off`, the order's own discount then. */
+export const gaveWay = (lines: ReadonlyArray<{ subtotal?: unknown }>, off: unknown): boolean =>
+  roundMoney(lines.reduce((n, l) => n + Number(l.subtotal), 0)) <= Number(off ?? 0);
+
+/**
+ * What each line comes to beside `off`, the order's own discount: lines give way as far as all of them are worth less than
+ * it. `own` is a line's worth, `full` its discount; `again`: they had given way, so each takes its discount back first.
+ */
+export function giveWay(
+  lines: ReadonlyArray<{ own: number; full: number; was: number }>,
+  off: number,
+  again: boolean,
+): number[] {
+  const to = lines.map((l) => (again ? Math.max(0, roundMoney(l.own - l.full)) : l.was));
+  let short = roundMoney(to.reduce((n, t) => n - t, off));
+  return to.map((t, i) => {
+    const back = Math.max(0, Math.min(short, roundMoney(lines[i].own - t)));
+    short -= back;
+    return roundMoney(t + back);
+  });
 }

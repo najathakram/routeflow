@@ -50,6 +50,7 @@ const ASSERT_COUNTS: Record<string, number> = {
   "orders/unit-line-build.ts": 1, // a unit line's new override (create + unit-line-edit)
   "orders/replace-all-line-build.ts": 1, // replace-all repriced line + the create auto-merge's new line
   "invoices/invoice-line-override.ts": 1, // invoice line create / edit, pack and unit
+  "invoices/correction/invoice-line-to-order-edit.ts": 1, // W-3164: a line discount changed on a sale's invoice
   "estimates/estimates.service.ts": 1, // estimate create + draft edit (priceEstimate): a typed catalog price off the customer price (rule 5)
   "recurring-invoices/recurring-invoices.service.ts": 1, // template create + update: a catalog price moved off the baseline (rule 6)
 };
@@ -75,6 +76,7 @@ const COMPUTE_COUNTS: Record<string, number> = {
   "orders/orders.controller.ts": 1, // W-3487: the staff Merge, before its lock: may a typed price replace the open line's
   "invoices/invoice-line-override.ts": 1, // loadOverride: invoice create and edit
   "orders/typed-prices.ts": 1, // stampTypedPrices: whose word on a price counts; after the save, moves no amount
+  "invoices/correction/invoice-line-to-order-edit.ts": 1, // editOrderOfSale: a changed line discount (save and check)
   "returns/inline-returns-quote.service.ts": 1, // priceInlineReturn: the quote and the capture's credit price
   "estimates/estimates.service.ts": 1, // priceEstimate (create + draft edit)
   "recurring-invoices/recurring-invoices.service.ts": 1, // assertAuthoredPricesAllowed (template create + update)
