@@ -296,6 +296,8 @@ export interface CreditFacts {
    * read only when `projectedTotal` is over the limit. The write is then saved and recorded, never refused.
    */
   refusalTotal?: () => Promise<number>;
+  /** W-3487: staff's Merge. An order its goods alone (`refusalTotal`) don't raise is not refused for the newer price or fee. */
+  merged?: boolean;
   excludeOrderId?: string | null;
   /** The edited order's issued invoices survive the edit untouched (a delivered, partially invoiced order). */
   invoicesSurviveEdit?: boolean;
@@ -352,8 +354,9 @@ export async function judgeCreditAt(
     const { limit, exposure } = e.getResponse() as { limit: number; exposure: number };
     const stored = facts.storedTotal;
     const storedTotal = typeof stored === "function" ? await stored() : stored;
-    const raised =
-      storedTotal == null || roundMoney(facts.projectedTotal) > roundMoney(storedTotal);
+    const own = facts.merged ? await facts.refusalTotal?.() : undefined;
+    const total = Math.min(facts.projectedTotal, own ?? Infinity);
+    const raised = storedTotal == null || roundMoney(total) > roundMoney(storedTotal);
     if (act === "refuse" && raised) {
       const over = facts.refusalTotal ? await overLimitAt(judge, await facts.refusalTotal()) : e;
       if (over)

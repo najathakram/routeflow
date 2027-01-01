@@ -134,7 +134,7 @@
 - `apps/api/src/orders/due-today.ts`: `readDueToday(db, zone, now)`
 - `apps/api/src/orders/edit-dry-run.ts`: `EditDryRun`
 - `apps/api/src/orders/edit-overpay-judge.ts`: `interface OverpayJudgeScope`, `type Projected`, `assertEditCannotOverpay(deps, tx, orderId, scope)`, `assertNoWrittenOffInvoice(tx, orderId, namesLockedLine)`, `judgeEditTail(deps, tx, orderId, edit)`, `interface EditInvoiceUpdate`, `invoiceUpdateOf(dto, svc, user?)`, `type EditTailInput`, `isMoneyRefusal(e)`, `assertNoCutBelowCredit(tx, tenantId, orderId, at)`
-- `apps/api/src/orders/edit-return-price.ts`: `pricesMoved(tx, orderId, before)`
+- `apps/api/src/orders/edit-return-price.ts`: `pricesMoved(tx, orderId, before)`, `onlyPricesMoved(tx, orderId, before)`
 - `apps/api/src/orders/edit-window.ts`: `BUYER_EDIT_CLOSED_STATUSES`, `buyerEditClosed(order, lines)`, `computeEditWindow(order, role, lines)`
 - `apps/api/src/orders/edited-line-qty.ts`: `resolveEditedLineQty(tx, li, item, warnSplit)`
 - `apps/api/src/orders/fold-target.ts`: `interface FoldTrio`, `type FoldTargetVerdict`, `foldTarget(existing, incoming)`, `loadLiveTrioByProduct(db, productIds)`, `liveTrioFor(product, category)`
@@ -164,6 +164,7 @@
 - `apps/api/src/orders/merge-contention.ts`: `MERGE_IN_PROGRESS`, `LOCK_UNAVAILABLE`, `MERGE_IN_PROGRESS_MESSAGE`, `LOCK_UNAVAILABLE_MESSAGE`, `isMergeContention(e)`, `mergeInProgress()`, `isRawLockTimeout(e)`, `mapLockError(e)`, `assertMergeLockAcquired(result)`
 - `apps/api/src/orders/merge-discount-guard.ts`: `DISCOUNTED_SKIP_REASON`, `mergeBlockedByDiscount(participants)`, `orderMergeDiscounted()`, `logDiscountedSkip(where, customerId)`
 - `apps/api/src/orders/merge-fold-cap.ts`: `mergeWritesOverCap(writes, winnerLines, loserLines)`, `foldInvolvesBuyer(orders, buyerInitiated)`, `splitLosersByCap(winner, losers, liveUnitsPerBoxFor)`
+- `apps/api/src/orders/merge-header.ts`: `joinedNotes(older?, newer?)`, `headerOnto(open, added?)`, `pricesStayed(typed, lines)`, `joinedHeader(open, added)`
 - `apps/api/src/orders/merge-idempotency.ts`: `mergeRequestHash(input)`, `{IDEMPOTENCY_KEY_CONFLICT}`, `IDEMPOTENCY_REPLAY_NEEDS_RECONCILE`, `QTY_EPSILON`, `shouldSkipInPlaceResync(lines)`, `type HeldCounts`, `heldShortCounts(lines)`, `isShort(li)`, `billedCountOf(li, held?)`, `isFullyBilled(lines)`, `interface IdempotencyLookupDeps`, `findOrderIdByIdempotencyKey(deps, idempotencyKey, customerId, requestHash?)`, `findOrderIdByKeyCheckingReturn(deps, idempotencyKey, customerId, requestHash, inlineReturn, cart)`, `loadReplayCandidateByKey(deps, idempotencyKey, customerId)`, `stampOrderIdempotencyKey(deps, orderId, idempotencyKey)`, `insertMergeIdempotencyKey(deps, tx, orderId, idem)`, `otherOrderConflict()`, `cartMismatchConflict(orderId)`, `draftMismatchConflict(orderId, storedIsDraft)`, `shortDraftOf(lines)`
 - `apps/api/src/orders/merge-items.ts`: `interface MergeLineSnapshot`, `interface MergeIncomingItem`, `deriveUnitsPerBox(row)`, `interface FoldMergeItemsResult`, `interface FoldMergeOptions`, `foldMergeItems(existingLines, incoming, opts)`, `normalizeBoxUnawareSnapshots(lines, liveUnitsPerBoxByProductId)`, `normalizeBareIncomingSellingUnits(incoming, existingLines, liveUnitsPerBoxByProductId)`
 - `apps/api/src/orders/merge-line-writes.ts`: `{compositionStampOf}`, `interface MergeLine`, `interface MergeLineWriteData`, `type MergeLineWrite`, `interface MergeWarning`, `interface BuildMergeLineWritesOptions`, `buildMergeLineWrites(winnerLines, loserLines, opts)`, `type MergeAppend`, `orderMergeAppends(writes, unlisted)`, `withAppendRanks(lines, ranks)`
@@ -172,6 +173,7 @@
 - `apps/api/src/orders/merge-pack-resolve.ts`: `interface PackCandidate`, `interface PackResolution`, `resolveLinePack(c, liveUnitsPerBox)`, `interface PackGroup`, `interface GroupedContributions`, `groupContributionsByPack(winners, losers, liveUnitsPerBox)`
 - `apps/api/src/orders/merge-pack-warnings.ts`: `reportPackWarnings(logger, caller, winnerId, packWarnings, opts?)`
 - `apps/api/src/orders/merge-restriction-warning.ts`: `interface BannedMergedLine`, `interface MergeWarnOpts`, `type MergeWinner`, `type MergeLosers`, `type MergePush`, `warnBannedMergedLines(deps, p)`
+- `apps/api/src/orders/merge-rounds.ts`: `type MergeRound`, `mergeRounds(round)`
 - `apps/api/src/orders/merge-split-promo.ts`: `interface SplitPromoOptions`, `allocateSplitFreeUnits(writes, winnerLines, opts)`
 - `apps/api/src/orders/merge-unlisted-lines.ts`: `interface UnlistedMergeItem`, `collectUnlistedLoserItems(losers, ranks)`, `createUnlistedLoserLine(tx, winnerId, data, position)`
 - `apps/api/src/orders/note-alone.ts`: `notesOnly(dto)`, `notesAlone(dto)`, `changesOnlyNotes(dto, held)`, `interface NotesEdit`, `saveNotesAlone(prisma, {…})`
@@ -256,8 +258,8 @@
 - `apps/api/src/orders/recipe-snapshot.adapter.ts`: `recipeSnapshotPort(tx, tenantId)`
 - `apps/api/src/orders/recompute-line-category-taxes.ts`: `recomputeLineCategoryTaxes(tx, lines, logger?, isTaxExempt, look)`
 - `apps/api/src/orders/reopen-credit.ts`: `reopenCreditHold(svc, order, target, user?)`
-- `apps/api/src/orders/replace-after-delivery.ts`: `{walkInSaleLocked} from ./counter-sale/walk-in-sale-lock`, `LINES_REPLACE_AFTER_DELIVERY_MESSAGE`, `assertNoReplaceAfterDelivery(postDeliveryEdit, user, dto, isDiffPayload)`, `editGuards(deps, order, user, dto, isDiffPayload)`, `lockEditedOrder(tx, orderId, tenantId)`, `assertStatusUnchanged(tx, orderId, read)`
-- `apps/api/src/orders/replace-all-line-build.ts`: `buildBogoCounterpart(li)`, `buildExistingLineMaps(lineItems, preEditLinesByProduct, incomingLinesByProduct)`, `interface ReplaceAllLineBuildCtx`, `buildReplaceAllLineData(ctx, item, liveProduct, soldPack?)`, `buildReplaceAllPairing(order, dto)`
+- `apps/api/src/orders/replace-after-delivery.ts`: `{walkInSaleLocked} from ./counter-sale/walk-in-sale-lock`, `LINES_REPLACE_AFTER_DELIVERY_MESSAGE`, `assertNoReplaceAfterDelivery(postDeliveryEdit, user, dto, isDiffPayload)`, `editGuards(deps, order, user, dto, isDiffPayload, opts?)`, `lockEditedOrder(tx, orderId, tenantId)`, `assertStatusUnchanged(tx, orderId, read)`
+- `apps/api/src/orders/replace-all-line-build.ts`: `buildBogoCounterpart(li)`, `buildExistingLineMaps(lineItems, preEditLinesByProduct, incomingLinesByProduct)`, `interface ReplaceAllLineBuildCtx`, `buildReplaceAllLineData(ctx, item, liveProduct, soldPack?)`, `mergedLineData(...args)`, `buildReplaceAllPairing(order, dto)`
 - `apps/api/src/orders/replace-all-pack-resolution.ts`: `assertReplaceAllPackMatchesLive(item, livePack, soldPack?)`
 - `apps/api/src/orders/replay-cart-normalize.ts`: `{isIdempotencyKeyViolation} from ./replay-same-cart`, `normalizeReplayItems(db, customerId, items)`, `replayCartOf(db, customerId, dto)`, `assertReplayOfCart(db, customerId, existing, dto, options?)`
 - `apps/api/src/orders/replay-merge-reconcile.ts`: `replayMergeReconcile(deps, orderId, customerId, appliedCreditNotes)`
@@ -267,7 +269,7 @@
 - `apps/api/src/orders/sale-options.ts`: `interface SaleOptions`, `resolveSaleDelivery(dto, user, zone, now, gate)`, `assertDraftNotDelivered(isDraft, deliveredNow)`, `oldestFirst(invoices)`, `saleCreateOptions(sale, idempotencyKey, markReplay, deliveredNow?)`
 - `apps/api/src/orders/sale-replay-guard.ts`: `type StoredSaleState`, `storedSaleState(orderStatus, invoiceStatuses)`, `saleChangedConflict()`, `saleOrderChangedConflict()`, `saleVoidedConflict()`, `assertSaleReplayable(db, order)`, `sendSale(invoices, inv, orderId, replay, ...opts)`, `keepOrderOnInvoiceFailure(orderId, invoicing, kept)`
 - `apps/api/src/orders/same-size-lines.ts`: `sameSizeLineIds(db, orderId, held)`
-- `apps/api/src/orders/settle-split-free-units.ts`: `settleSplitFreeUnits(tx, orderId, held, promos)`
+- `apps/api/src/orders/settle-split-free-units.ts`: `settleSplitFreeUnits(tx, orderId, held, promos, asBefore?, look)`
 - `apps/api/src/orders/ship-state-markers.ts`: `SHIP_STATE_UNMARKED`, `SHIP_STATE_REOPENED`, `SHIP_STATE_SOURCES`, `EDIT_REVISIONS`
 - `apps/api/src/orders/shipment-notifications.ts`: `SHIPPED_STATUSES`, `interface ShipmentNotifyOrder`, `shipmentVars(order)`, `notifyOrderShipped(deps, order, senderId)`, `notifyTrackingAdded(deps, order, senderId)`, `isFirstShipment(order)`
 - `apps/api/src/orders/shipment-text.ts`: `MAX_SHIPPING_CARRIER`, `MAX_SHIPPING_TRACKING`, `interface ShipmentTextInput`, `resolveShipmentText(dto, stored?)`
