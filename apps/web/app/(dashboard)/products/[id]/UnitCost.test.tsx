@@ -102,6 +102,15 @@ describe("prices grid", () => {
     }
   });
 
+  // W-3923 try, F1: "2 <long unit name>s" on one line made Contains 241 px and pushed Tier 5 off the edge at 1536 to 1660.
+  it("from 2xl a long unit name in Contains wraps, whole, so the cost column leaves room for Tier 5", () => {
+    show("grid", { averageCost: "2.00" });
+    const contains = within(screen.getByTestId(T.row("box"))).getAllByRole("cell")[0];
+    expect(contains).toHaveTextContent(`2 ${LONG}s`);
+    expect(contains.children).toHaveLength(2);
+    for (const l of contains.children) expect(l).toHaveClass("2xl:whitespace-normal");
+  });
+
   // W-3923 read 2: a column more cut off Tier 5 at 768 and 1280, so below 2xl the cost stands under the unit name.
   it("a column only from 2xl; narrower, and always in the price window, it stands under the unit name", () => {
     show("grid", { averageCost: "2.00" });

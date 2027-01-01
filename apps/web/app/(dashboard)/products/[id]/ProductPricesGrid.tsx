@@ -642,12 +642,11 @@ export function ProductPricesGrid({
                   {rowAction && <td className="px-2 py-3">{rowAction(row, "table")}</td>}
                   {showContains && (
                     <td className="min-w-[7rem] px-2 py-3 text-navy/80">
+                      {/* W-3923: beside the cost column (2xl) a long unit name wraps, so Tier 5 stays in view */}
                       {containsLines(row, ascending).map((l, n) => (
                         <div
                           key={l}
-                          className={
-                            n === 0 ? "whitespace-nowrap" : "whitespace-nowrap text-xs text-navy/60"
-                          }
+                          className={`whitespace-nowrap 2xl:whitespace-normal ${n === 0 ? "" : "text-xs text-navy/60"}`}
                         >
                           {l}
                         </div>
