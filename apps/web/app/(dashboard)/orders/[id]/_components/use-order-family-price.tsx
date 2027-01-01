@@ -98,8 +98,7 @@ export function useOrderFamilyPrice({
         saved: !it.isNew && stored && it.unitLabel === it.originalUnitLabel,
         moved: !!it.priceEdited,
         stays: staysOf(it),
-        amount: row,
-        kept: row?.lineDiscount, // the server's answer: 0 where a save here drops it
+        amount: row && { ...row, kept: row.lineDiscount }, // the server's answer: 0 where a save here drops it
         layerOf: (id) => id && layerOf?.(id),
         customerPrices,
         item: it,

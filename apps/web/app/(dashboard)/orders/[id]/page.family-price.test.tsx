@@ -1031,3 +1031,14 @@ it("a discount the server keeps moves (W-3670); one it would drop stays and is n
     ["li-Kiwi", 12],
   ]);
 });
+
+it("a part box whose discount the server would drop stays and is named (W-3670)", async () => {
+  const partBox = counted("Date", 10, { qty: 1.5, subtotal: 9.5, lineDiscount: 0 });
+  const user = await open([line("Lime"), line("Mango"), partBox]);
+  await type(user, row("Lime"), "12");
+  expect(
+    screen.getByText(/Date would lose its discount, so it stays at \$13\.00\./),
+  ).toBeInTheDocument();
+  await tap(user, "Make it $12.00 too");
+  expect(values()).toEqual(["12.00", "12.00", "13.00"]);
+});

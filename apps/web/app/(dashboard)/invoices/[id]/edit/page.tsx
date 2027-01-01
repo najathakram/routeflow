@@ -675,7 +675,9 @@ export default function EditInvoicePage() {
     !!invoice && !orderLines && hasUnitLine(invoice.items) && !unitLinesOpen(invoice);
   const orderNo = invoice?.order?.orderNumber ?? "";
   // A credit memo picked on the order settles after the save: the dry run's balance can't count it.
-  const { data: order } = useOrder(orderLines && !limited ? (invoice?.orderId ?? "") : "");
+  const { data: order, isLoading: orderLoading } = useOrder(
+    orderLines && !limited ? (invoice?.orderId ?? "") : "",
+  );
   const hideBalance = mirror && !(order && !order.orderCreditNotes?.length);
   // A pickup order is handed over, never delivered (SA-1066 M3).
   const untilMoment = savedDraft
@@ -1021,43 +1023,51 @@ export default function EditInvoicePage() {
   // W-3138: one price for a family; this page's own writers move it.
   const typePrice = (key: string, unitPrice: number) =>
     updateItem(key, { unitPrice, startedFrom: undefined, priceEdited: true });
-  const fam = useFamilyPriceOffer({
-    lines: items.map((it) => {
-      const row = invoice?.items?.find((x) => x.id === it.id);
-      return storedFamilyLine({
-        key: it.key,
-        productId: it.productId,
-        product:
-          aids.productOf.get(it.productId!) ??
-          invoice?.items?.find((x) => x.product?.id === it.productId)?.product,
-        description: it.description,
-        price: Number(it.unitPrice),
-        list: it.unitLabel ? undefined : Number(aids.productOf.get(it.productId!)?.pricePerUnit),
-        // a unit chosen here has no stored row yet: size it by that unit, never as a single
-        stored: it.unitFactor
-          ? { unitLabel: it.unitLabel, unitsPerBox: it.unitFactor }
-          : it.storedLine,
-        pack: it.unitsPerBox ?? (it.id ? it.storedPack : undefined),
-        saved: !!it.id, // a swapped row is not the stored line
-        moved: priceMoved(it),
-        locked: isNsfLine(it) || !!it.charge,
-        stays: it.locked
-          ? STAYS.unreadable
-          : orderLines && it.startOnDefaultUnit
-            ? STAYS.waiting
-            : undefined,
-        amount: row,
-        // W-3670: a sale's line keeps what the server says its order line keeps; unread is not kept
+  const famLines = items.map((it) => {
+    const row = invoice?.items?.find((x) => x.id === it.id);
+    return storedFamilyLine({
+      key: it.key,
+      productId: it.productId,
+      product:
+        aids.productOf.get(it.productId!) ??
+        invoice?.items?.find((x) => x.product?.id === it.productId)?.product,
+      description: it.description,
+      price: Number(it.unitPrice),
+      list: it.unitLabel ? undefined : Number(aids.productOf.get(it.productId!)?.pricePerUnit),
+      // a unit chosen here has no stored row yet: size it by that unit, never as a single
+      stored: it.unitFactor
+        ? { unitLabel: it.unitLabel, unitsPerBox: it.unitFactor }
+        : it.storedLine,
+      pack: it.unitsPerBox ?? (it.id ? it.storedPack : undefined),
+      saved: !!it.id, // a swapped row is not the stored line
+      moved: priceMoved(it),
+      locked: isNsfLine(it) || !!it.charge,
+      stays: it.locked
+        ? STAYS.unreadable
+        : orderLines && it.startOnDefaultUnit
+          ? STAYS.waiting
+          : undefined,
+      amount: row && {
+        ...row,
+        // W-3670: a sale's line keeps what the server says its order line keeps
         kept: orderLines
-          ? order?.lineItems?.find((l) => l.id === row?.orderItemId)?.lineDiscount
-          : (row?.lineDiscount ?? row?.discount),
-        credited: !!invoice?.creditedLineIds?.includes(it.id!),
-        layerOf: priceLayer.layerOf,
-        customerPrices: customerPricesData,
-        item: it,
-      });
-    }),
-    hold: priceBlocked || tierPricingPending || !mayPrice || (mirror && !mirrorEdit),
+          ? order?.lineItems?.find((l) => l.id === row.orderItemId)?.lineDiscount
+          : (row.lineDiscount ?? row.discount),
+      },
+      credited: !!invoice?.creditedLineIds?.includes(it.id!),
+      layerOf: priceLayer.layerOf,
+      customerPrices: customerPricesData,
+      item: it,
+    });
+  });
+  const fam = useFamilyPriceOffer({
+    lines: famLines,
+    hold:
+      (orderLoading && famLines.some((l) => l.stays === STAYS.discount)) ||
+      priceBlocked ||
+      tierPricingPending ||
+      !mayPrice ||
+      (mirror && !mirrorEdit),
     customerId: invoice?.customerId,
     write: {
       typed: typePrice,

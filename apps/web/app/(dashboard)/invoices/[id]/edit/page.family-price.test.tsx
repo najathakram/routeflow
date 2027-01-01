@@ -69,6 +69,12 @@ jest.mock("@/lib/api/my-permissions", () => ({
   ...jest.requireActual("@/lib/api/my-permissions"),
   usePriceEditAllowed: () => mockRight,
 }));
+/** Staff who may change an invoice and its prices, and never read an order. */
+let mockLimited = false;
+jest.mock("@/lib/staff-access", () => ({
+  ...jest.requireActual("@/lib/staff-access"),
+  useStaffAccess: () => ({ limited: mockLimited, pricesOpen: mockLimited }),
+}));
 jest.mock("@/lib/api-client", () => ({
   apiClient: { get: jest.fn(async () => ({ data: {} })), post: jest.fn() },
 }));
@@ -144,6 +150,7 @@ beforeEach(() => {
   mockUpdate.mockReset();
   mockPrices = { data: [], isLoading: false };
   mockRight = true;
+  mockLimited = false;
   mockUnits = false;
   mockCatalog = [];
   mockFresh = undefined;
@@ -623,46 +630,107 @@ describe("flavors that are single products (W-3657)", () => {
 });
 
 /** The server's answer for Peach's order line: the discount its next save keeps (undefined: the order can't be read). */
-const orderKeeps = (lineDiscount?: string) =>
+const orderKeeps = (lineDiscount?: string, after?: Promise<void>) =>
   (apiClient.get as jest.Mock).mockImplementation(async (url: string) => {
     if (url !== "/orders/o1") return { data: {} };
+    await after;
     if (lineDiscount === undefined) throw new Error("no order");
     return { data: { id: "o1", lineItems: [{ id: "oi-Peach", lineDiscount }] } };
   });
+const ten = { subtotal: 16, discount: 10 };
+/** 1.5 boxes without a split, less 10.00. */
+const partBox = { qty: 1.5, boxes: null, pieces: null, subtotal: 9.5 };
 
 describe("a line with a discount", () => {
   afterEach(() => (apiClient.get as jest.Mock).mockImplementation(async () => ({ data: {} })));
 
   it.each([
-    ["in the amount only", { subtotal: 16, discount: 0 }, "0", mirrored],
-    ["on a line with free units", { subtotal: 3, discount: 10, promoFreeUnits: 1 }, "0", mirrored],
-    ["on a count its boxes contradict", { subtotal: 16, qty: 20, boxes: 3 }, "0", mirrored],
-    ["billed, voided and billed again", { subtotal: 16, discount: 10 }, "0", sale],
-    ["and its order can't be read", { subtotal: 16, discount: 10 }, undefined, sale],
-  ])(
-    "a sale's line that would lose it stays and is named: %s",
-    async (_name, held, keeps, over) => {
-      orderKeeps(keeps);
-      const user = await open([line("Lime"), line("Mango"), line("Peach", 13, held)], over);
-      await type(user, 0, "12");
-      expect(said().join()).toContain("Peach would lose its discount, so it stays at $13.00.");
-      await tap(user, "Make it $12.00 too");
-      expect(values()).toEqual(["12.00", "12.00", "13.00"]);
-    },
-  );
+    ["in the amount only", { subtotal: 16, discount: 0 }, mirrored],
+    ["on a line with free units", { subtotal: 3, discount: 10, promoFreeUnits: 1 }, mirrored],
+    ["on a count its boxes contradict", { subtotal: 16, qty: 20, boxes: 3 }, mirrored],
+    ["billed, voided and billed again", ten, sale],
+    ["the same, on a part box", { ...partBox, discount: 10 }, sale],
+  ])("a sale's line that would lose it stays and is named: %s", async (_name, held, over) => {
+    orderKeeps("0");
+    const user = await open([line("Lime"), line("Mango"), line("Peach", 13, held)], over);
+    await type(user, 0, "12");
+    // only the order's own 0 says so
+    await waitFor(() =>
+      expect(said().join()).toContain("Peach would lose its discount, so it stays at $13.00."),
+    );
+    await tap(user, "Make it $12.00 too");
+    expect(values()).toEqual(["12.00", "12.00", "13.00"]);
+  });
 
   it.each([
-    ["not delivered", mirrored],
-    ["sent", sale],
-  ])("a %s sale's line that keeps it takes the price (W-3670)", async (_name, over) => {
-    orderKeeps("10");
-    const lines = [line("Lime"), line("Peach", 13, { subtotal: 16, discount: 10 })];
-    const user = await open(lines, over);
-    await waitFor(() => expect(apiClient.get).toHaveBeenCalledWith("/orders/o1"));
+    ["the order can't be read", false],
+    ["staff who never read an order", true],
+  ])("without an answer the line stays, and no loss is claimed: %s", async (_name, limited) => {
+    mockLimited = limited;
+    (apiClient.get as jest.Mock).mockClear();
+    orderKeeps();
+    const user = await open([line("Lime"), line("Mango"), line("Peach", 13, ten)], sale);
     await type(user, 0, "12");
+    await waitFor(() =>
+      expect(said().join()).toContain("Peach has a discount, so it stays at $13.00."),
+    );
+    const read = (apiClient.get as jest.Mock).mock.calls.some(([url]) => url === "/orders/o1");
+    expect(read).toBe(!limited);
+    await tap(user, "Make it $12.00 too");
+    expect(values()).toEqual(["12.00", "12.00", "13.00"]);
+  });
+
+  it.each([
+    ["not delivered", mirrored, ten],
+    ["sent", sale, ten],
+    ["sent, with a part box", sale, { ...partBox, discount: 10 }],
+  ])("a sale's line that keeps it takes the price (W-3670): %s", async (_name, over, held) => {
+    orderKeeps("10");
+    const user = await open([line("Lime"), line("Peach", 13, held)], over);
+    await type(user, 0, "12");
+    await screen.findByRole("button", { name: "Make it $12.00 too" });
     expect(said().join()).not.toContain("discount");
     await tap(user, "Make it $12.00 too");
     expect(values()).toEqual(["12.00", "12.00"]);
+  });
+
+  it("the question waits for a late answer, only where a line has a discount", async () => {
+    let answer!: () => void;
+    orderKeeps("10", new Promise<void>((r) => (answer = r)));
+    const user = await open([line("Lime"), line("Mango"), line("Peach", 13, ten)], sale);
+    await type(user, 0, "12");
+    expect(offer()).toBeNull();
+    await act(async () => answer());
+    await screen.findByRole("button", { name: "Make the other 2 $12.00" });
+    await tap(user, "Make the other 2 $12.00");
+    expect(values()).toEqual(["12.00", "12.00", "12.00"]);
+  });
+
+  it("no discount, no wait", async () => {
+    orderKeeps("0", new Promise<void>(() => {}));
+    const user = await open([line("Lime"), line("Peach")], sale);
+    await type(user, 0, "12");
+    expect(offer()).toHaveTextContent("Make it $12.00 too");
+  });
+
+  it("a sent sale saves only the price; each Undo gives it back, the discount is never sent", async () => {
+    orderKeeps("10");
+    const body = async () => {
+      await sent(user);
+      return mockPreview.mock.calls.at(-1)![0].items as Array<Record<string, unknown>>;
+    };
+    const user = await open([line("Lime"), line("Mango"), line("Peach", 13, ten)], sale);
+    await type(user, 0, "12");
+    await screen.findByRole("button", { name: "Make the other 2 $12.00" });
+    const before = await body();
+    expect(before[2].discount).toBeUndefined();
+    await tap(user, "Make the other 2 $12.00");
+    expect(await body()).toEqual(before.map((i) => ({ ...i, unitPrice: 12 })));
+    clock += 700;
+    await user.click(screen.getByRole("button", { name: "Undo Peach: back to $13.00" }));
+    expect((await body()).map((i) => i.unitPrice)).toEqual([12, 12, 13]);
+    await tap(user, /^Undo: back to/);
+    expect(await body()).toEqual(before);
   });
 
   it("the invoice's own line sends its discount, so it takes the price", async () => {

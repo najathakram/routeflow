@@ -278,12 +278,16 @@ it("a recorded discount is kept, so it moves (W-3670); one the row doesn't recor
     line("Mango", 13, { subtotal: 16, discount: 10 }),
     line("Kiwi", 13, { subtotal: 0, discount: 26, lineDiscount: 30 }),
     line("Plum", 13, { subtotal: 3, discount: 10, promoFreeUnits: 1 }),
+    // its boxes contradict its count, and it has no discount
+    line("Fig", 13, { qty: 27, subtotal: 26, discount: 0 }),
     line("Peach", 13, { subtotal: 16, discount: 0, lineDiscount: null }),
+    // 1.5 boxes, billed in parts
+    line("Date", 13, { qty: 1.5, boxes: null, pieces: null, subtotal: 9.5, discount: 0 }),
   ]);
   await type(user, 0, "12");
   expect(
-    screen.getByText(/Peach would lose its discount, so it stays at \$13\.00\./),
+    screen.getByText(/Peach and Date would lose their discounts, so they stay at \$13\.00\./),
   ).toBeInTheDocument();
-  await tap(user, "Make the other 3 $12.00");
-  expect(values().map(Number)).toEqual([12, 12, 12, 12, 13]);
+  await tap(user, "Make the other 4 $12.00");
+  expect(values().map(Number)).toEqual([12, 12, 12, 12, 12, 13, 13]);
 });
