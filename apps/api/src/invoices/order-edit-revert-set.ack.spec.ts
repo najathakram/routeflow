@@ -1,5 +1,6 @@
 import { ConflictException } from "@nestjs/common";
 import {
+  editRevertRules,
   revertLinkedInvoicesToDraft,
   seesSentRevertConfirm,
   sentRevertNeedsAck,
@@ -95,4 +96,11 @@ describe("who must confirm (B1372 N2, one predicate with the order read)", () =>
     expect(sentRevertNeedsAck({ role: "DRIVER" }, {})).toBe(false);
     expect(sentRevertNeedsAck(undefined, {})).toBe(false);
   });
+});
+
+it("W-3150: a discount or shipping typed on the invoice takes a paid deposit's invoice along; the same save without one doesn't", () => {
+  const order = { shippingFee: 0, lineItems: [] };
+  const rule = (sale: object) =>
+    editRevertRules({ role: "TENANT_ADMIN" }, { items: [] }, { sale }, order).paidDeposit;
+  expect([rule({ typed: { discount: 5 } }), rule({})]).toEqual([true, false]);
 });

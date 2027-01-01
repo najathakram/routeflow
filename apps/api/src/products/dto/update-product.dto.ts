@@ -90,6 +90,8 @@ export class UpdateProductDto extends CostUnitDto {
   @IsOptional() @IsIn(PACK_READINGS) packReading?: PackReading;
   // W-2159: what the COST was entered for, when it differs from the stock answer. An answer, never a column.
   @IsOptional() @IsIn(PACK_READINGS) costAnswer?: PackReading;
+  // W-3898: what the PRICES are for when this save changes the box size; absent = "box". An answer, never a column.
+  @IsOptional() @IsIn(PACK_READINGS) priceAnswer?: PackReading;
   // SA-797 (row 218): the pack the form READ when it opened, sent with a save that carries `unit`. The
   // server compares them under the pack lock: a 409 PRODUCT_PACK_STALE when any moved. A check, never written.
   @IsOptional() @IsString() expectedUnit?: string;

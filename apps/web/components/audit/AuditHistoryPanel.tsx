@@ -77,6 +77,9 @@ function priceLines(entry: AuditHistoryEntry): string[] {
   if (entry.action === "products.prices-changed") {
     return [`${after.products} ${after.products === 1 ? "product" : "products"}`];
   }
+  if (entry.action === "product.prices-per-piece") {
+    return [`Box size: ${before.packSize} → ${after.packSize}`];
+  }
   const change = (label: string, key: string) =>
     `${label}: ${valueText(before[key], key, true)} → ${valueText(after[key], key, true)}`;
   const customerRef = entry.refs.find((r) => r.type === "Customer");

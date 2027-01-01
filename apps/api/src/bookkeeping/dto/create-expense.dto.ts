@@ -8,6 +8,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   Min,
   ValidateNested,
 } from "class-validator";
@@ -81,11 +82,18 @@ export class CreateMileageRateDto {
   @IsOptional() @IsString() unit?: string;
 }
 
+/** One row of "Add several expenses". `rowKey` is the row's own one-time key: a repeat saves only what is missing. */
+export class BulkExpenseRowDto extends CreateExpenseDto {
+  @IsOptional()
+  @Matches(/^[\x21-\x7e]{1,128}$/)
+  rowKey?: string;
+}
+
 export class BulkCreateExpenseDto {
   @IsArray()
   @ValidateNested({ each: true })
-  @Type(() => CreateExpenseDto)
-  expenses: CreateExpenseDto[];
+  @Type(() => BulkExpenseRowDto)
+  expenses: BulkExpenseRowDto[];
 }
 
 export class ReportQueryDto {

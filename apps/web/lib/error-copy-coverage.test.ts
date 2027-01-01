@@ -23,6 +23,8 @@ const WEB_ROOT = path.resolve(__dirname, "..");
 const TYPES_ROOT = path.resolve(__dirname, "../../../packages/types");
 /** Files in packages/types that name codes without giving them words: the code list itself and the onboarding code list. */
 const NOT_COPY = new Set(["api/error-codes.ts", "api/onboarding.ts"]);
+/** Names codes only to decide what to do: a code is not worded because it is compared here. */
+const LOGIC_ONLY = "lib/create-key.ts";
 const SKIP_DIRS = new Set([...GENERATED_DIRS, "e2e", "__tests__"]);
 const TEST_FILE = /\.(spec|test)\.[cm]?[tj]sx?$/;
 const SOURCE_FILE = /\.[cm]?[tj]sx?$/;
@@ -354,6 +356,7 @@ function referencedNames(): Set<string> {
   const names = new Set<string>();
   for (const file of files) {
     if (file.endsWith("error-copy-coverage.test.ts")) continue;
+    if (path.relative(WEB_ROOT, file).split(path.sep).join("/") === LOGIC_ONLY) continue;
     const text = withoutComments(fs.readFileSync(file, "utf8"));
     for (const m of text.matchAll(/API_ERROR_CODES\.([A-Z0-9_]+)/g)) {
       names.add(m[1]);

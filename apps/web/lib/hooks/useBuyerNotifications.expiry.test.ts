@@ -123,3 +123,33 @@ it("expiry → refresh fails → sessionExpired, and the socket is not reconnect
   expect(mockRefresh).toHaveBeenCalledTimes(1);
   expect(socket.connect).not.toHaveBeenCalled();
 });
+
+it("W-3695: expiry in an outage → no expired state, and it reconnects once the server answers", async () => {
+  jest.useFakeTimers();
+  try {
+    const fresh = jwtWithExp(nowSec() + 3600);
+    mockRefresh.mockRejectedValue(Object.assign(new Error("Network Error"), { request: {} }));
+    const { result, unmount } = renderHook(() => useBuyerNotifications("t-1"), {
+      wrapper: Wrapper,
+    });
+    act(() => {
+      socket.connected = false;
+      socket.emit("disconnect", "io server disconnect");
+    });
+    await act(() => jest.advanceTimersByTimeAsync(30_000));
+    expect(mockRefresh.mock.calls.length).toBeGreaterThan(3);
+    expect(result.current.sessionExpired).toBe(false);
+    expect(socket.connect).not.toHaveBeenCalled();
+
+    mockRefresh.mockImplementation(async () => {
+      localStorage.setItem(BUYER_KEYS.accessToken, fresh);
+      return { buyer: { id: "buyer-1" } };
+    });
+    await act(() => jest.advanceTimersByTimeAsync(15_000));
+    expect(socket.connect).toHaveBeenCalledTimes(1);
+    expect(result.current.sessionExpired).toBe(false);
+    unmount();
+  } finally {
+    jest.useRealTimers();
+  }
+});

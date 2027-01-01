@@ -8,11 +8,26 @@ import { ORDERS_INLINE_RETURNS_ADDON } from "@/lib/api/addons";
 import {
   orderOverpayCopy,
   parseOrderEditBelowCredit,
+  parseOrderEditEmptiesInvoice,
   parseOrderEditWouldOverpay,
   type OrderOverpayInfo,
 } from "@/lib/order-overpay";
 import { RecordInlineReturnDialog } from "../../../returns/_components/RecordInlineReturnDialog";
 import { useOrderInvoiceSyncGuard } from "./OrderInvoiceSyncNotice";
+
+/**
+ * Row 313: the notice sits by the line items, far above Save on a long order, so a refusal looked like nothing
+ * happened. Each new refusal brings it into view and takes focus (role="alert" alone does not move the eye).
+ */
+export function useNoticeInView(refusal: object | null) {
+  const noticeRef = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    if (!refusal) return;
+    noticeRef.current?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    noticeRef.current?.focus({ preventScroll: true });
+  }, [refusal]);
+  return noticeRef;
+}
 
 /**
  * P-4: a refused edit (`409 ORDER_EDIT_WOULD_OVERPAY`) shows FIXED copy and a "Record a return" button that opens the
@@ -26,7 +41,7 @@ export function useOrderOverpayGuard(
         id: string;
         customerId: string;
         customer?: { businessName?: string };
-        invoices?: Array<{ id: string; status: string }>;
+        invoices?: Array<{ id: string; status: string; invoiceNumber?: string }>;
       }
     | undefined,
   editing = true,
@@ -38,15 +53,7 @@ export function useOrderOverpayGuard(
   const [credit, setCredit] = React.useState<ReturnType<typeof parseOrderEditBelowCredit>>(null);
   const [returnOpen, setReturnOpen] = React.useState(false);
   const hasInlineReturns = useHasAddon(ORDERS_INLINE_RETURNS_ADDON);
-  const noticeRef = React.useRef<HTMLDivElement>(null);
-
-  // Row 313: the notice sits by the line items, far above Save on a long order, so a refusal looked like nothing
-  // happened. Each new refusal brings it into view and takes focus (role="alert" alone does not move the eye).
-  React.useEffect(() => {
-    if (!info && !credit) return;
-    noticeRef.current?.scrollIntoView?.({ block: "center", behavior: "smooth" });
-    noticeRef.current?.focus({ preventScroll: true });
-  }, [info, credit]);
+  const noticeRef = useNoticeInView(info ?? credit);
 
   // The notice belongs to edit mode: leaving it (Cancel, a successful save, a status change) must not leave a
   // stale "this edit would overpay" notice, or its open return dialog, on the read-only page.
@@ -57,11 +64,13 @@ export function useOrderOverpayGuard(
     setReturnOpen(false);
   }, [editing]);
 
+  const linked = (err: unknown) =>
+    parseOrderEditBelowCredit(err) ?? parseOrderEditEmptiesInvoice(err, order?.invoices);
   // The notice renders only in edit mode, so only an edit-mode 409 is ours; anywhere else it falls through
   // to the global toast (mutation-error-toast.ts no longer swallows the code).
   const capture = (err: unknown): boolean => {
     const parsed = editing ? parseOrderEditWouldOverpay(err) : null;
-    const below = editing && !parsed ? parseOrderEditBelowCredit(err) : null;
+    const below = editing && !parsed ? linked(err) : null;
     if (parsed || below) {
       setInfo(parsed); // one notice at a time: the newest refusal
       setCredit(below);
@@ -71,8 +80,7 @@ export function useOrderOverpayGuard(
   };
   /** `meta.localErrorToast` predicate for the edit-save mutation: skip the global toast when the notice shows. */
   const ownsToast = (err: unknown): boolean =>
-    (editing &&
-      (parseOrderEditWouldOverpay(err) !== null || parseOrderEditBelowCredit(err) !== null)) ||
+    (editing && (parseOrderEditWouldOverpay(err) !== null || linked(err) !== null)) ||
     sync.ownsToast(err);
 
   const overpayNode =

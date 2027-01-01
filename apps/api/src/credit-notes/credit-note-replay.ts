@@ -37,7 +37,12 @@ export function creditNoteReplay<T extends object>(
   const match = (hit: Stored<T> | null): T | null => {
     if (!hit) return null;
     if (hit.fingerprint !== fingerprint) {
-      throw new ConflictException({ code: IDEMPOTENCY_KEY_CONFLICT, message: conflictMessage });
+      const { creditNoteId } = hit as { creditNoteId?: string };
+      throw new ConflictException({
+        code: IDEMPOTENCY_KEY_CONFLICT,
+        ...(creditNoteId && { savedCreditNoteId: creditNoteId }),
+        message: conflictMessage,
+      });
     }
     return hit;
   };

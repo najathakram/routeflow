@@ -365,7 +365,10 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
     });
     saleShow(salePreview(twoCuts()));
     await userEvent.setup().click(radio(0, NOT_BACK));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Only an admin can change");
+    // W-3624: an admin can give staff this access, so "only an admin can" was not true.
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Your account can't change a sent invoice. Ask an admin to change it, or to give you access.",
+    );
     expect(screen.getByRole("link", { name: "Open the invoice" })).toHaveAttribute(
       "href",
       "/invoices/inv-1",

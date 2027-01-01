@@ -17,6 +17,7 @@ import { Pool } from "pg";
 import { describeDb, requireLocalDatabaseUrl } from "./db-spec";
 import { PrismaService } from "../../prisma/prisma.service";
 import { TenantContextService } from "../../tenant/tenant-context.service";
+import { IdempotencyService } from "../idempotency.service";
 import { EstimatesService } from "../../estimates/estimates.service";
 import { CreditNotesService } from "../../credit-notes/credit-notes.service";
 import { asReadableConflict } from "../../credit-notes/credit-note-errors";
@@ -128,33 +129,45 @@ describeDb("B1186: unique-violation readers match the pg adapter's P2002 shape",
     expect(e?.getStatus?.()).toBe(409);
   }, 60_000);
 
-  it("S2b estimates.create: a P2002 from ANOTHER constraint must propagate, not read as 'number conflict'", async () => {
-    const c = await customer();
-    const real = await realWrongConstraintError();
-    const est = new EstimatesService(
-      dbPrisma,
-      {} as never,
-      { reserveNext: async () => `E2-${run}` } as never,
-      {} as never,
-      { assertLinesSellable: jest.fn() } as never,
-      { can: async () => false } as never,
-    );
-    const realFor = dbPrisma.forTenant.bind(dbPrisma);
-    jest.spyOn(dbPrisma, "forTenant").mockImplementation((() => {
-      const t: any = realFor();
-      return new Proxy(t, {
-        get: (o, p) =>
-          p === "estimate" ? { ...o.estimate, create: () => Promise.reject(real) } : o[p],
-      });
-    }) as never);
-    const e = await errorOf(
-      tenantCtx.run(tenantId, () =>
-        est.create({ customerId: c.id, items: [] } as never, NO_PRICE_RIGHTS),
-      ),
-    );
-    jest.restoreAllMocks();
-    expect(e?.code).toBe("P2002"); // propagates untouched
-  }, 60_000);
+  it.each([
+    ["without a key", undefined],
+    ["under a one-time key", `k-${run}`],
+  ])(
+    "S2b estimates.create %s: a P2002 from ANOTHER constraint must propagate, not read as 'number conflict'",
+    async (_name, key) => {
+      const c = await customer();
+      const real = await realWrongConstraintError();
+      const est = new EstimatesService(
+        dbPrisma,
+        {} as never,
+        { reserveNext: async () => `E2-${run}` } as never,
+        {} as never,
+        { assertLinesSellable: jest.fn() } as never,
+        { can: async () => false } as never,
+        new IdempotencyService(),
+      );
+      // W-3715: the insert runs inside the transaction that also saves the key.
+      const refuse = jest.fn(() => Promise.reject(real));
+      const realTx = dbPrisma.tenantTransaction.bind(dbPrisma) as any;
+      jest.spyOn(dbPrisma, "tenantTransaction").mockImplementation(((fn: any) =>
+        realTx((tx: any) =>
+          fn(
+            new Proxy(tx, {
+              get: (o, p) => (p === "estimate" ? { ...o.estimate, create: refuse } : o[p]),
+            }),
+          ),
+        )) as never);
+      const e = await errorOf(
+        tenantCtx.run(tenantId, () =>
+          est.createOnce({ customerId: c.id, items: [] } as never, NO_PRICE_RIGHTS, key),
+        ),
+      );
+      jest.restoreAllMocks();
+      expect(refuse).toHaveBeenCalledTimes(1);
+      expect(e).toBe(real); // propagates untouched
+    },
+    60_000,
+  );
 
   it("S3 credit-notes.create: real creditNoteNumber collision is the 409 (control, green)", async () => {
     const c = await customer();

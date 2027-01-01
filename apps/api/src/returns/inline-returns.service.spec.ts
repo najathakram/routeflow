@@ -627,7 +627,7 @@ describe("InlineReturnsService", () => {
 
     // B735: every capture exit now carries a fresh parkedReversals read, so a bare `toBe`
     // referential-equality check no longer holds — the response is a new wrapped object.
-    expect(result).toEqual({ ...existing, parkedReversals: null });
+    expect(result).toEqual({ ...existing, parkedReversals: null, replayed: true });
     expect(prisma.return.create).not.toHaveBeenCalled();
     expect(prisma.stockMovement.create).not.toHaveBeenCalled();
     expect(creditNotes.mintStandaloneInTx).not.toHaveBeenCalled();
@@ -656,8 +656,10 @@ describe("InlineReturnsService", () => {
       return null;
     });
 
-    await service.capture(CAPTURE_DTO as any, OPERATOR);
+    prisma.return.findUnique.mockResolvedValue({ ...stuck, creditNoteId: "cn-1" });
+    const answer = await service.capture(CAPTURE_DTO as any, OPERATOR);
 
+    expect(answer.replayed).toBe(true); // W-3715
     expect(prisma.return.create).not.toHaveBeenCalled(); // never re-captures
     expect(creditNotes.mintStandaloneInTx).toHaveBeenCalledWith(
       expect.anything(),
@@ -733,7 +735,8 @@ describe("InlineReturnsService", () => {
     const DIFFERENT = { ...CAPTURE_DTO, items: [{ productId: "prod-1", qty: 9 }] };
 
     it("the capture stores the request items' fingerprint on the Return", async () => {
-      await service.capture(CAPTURE_DTO as any, OPERATOR);
+      const answer = await service.capture(CAPTURE_DTO as any, OPERATOR);
+      expect(answer).not.toHaveProperty("replayed"); // W-3715: a new one is never "already saved"
       expect(prisma.return.create.mock.calls[0][0].data.capturePayload).toEqual(
         inlineReturnItemsFingerprint(CAPTURE_DTO.items),
       );
@@ -995,7 +998,7 @@ describe("InlineReturnsService", () => {
 
       const result = await service.capture(CAPTURE_DTO as any, OPERATOR);
       // B735: same wrapping as the pre-tx replay branch — no longer referentially equal.
-      expect(result).toEqual({ ...raced, parkedReversals: null });
+      expect(result).toEqual({ ...raced, parkedReversals: null, replayed: true });
     });
 
     it("throws a 409 Conflict (never a raw P2002) when the raced row belongs to someone else", async () => {
