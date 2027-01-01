@@ -940,11 +940,15 @@ export function lineCost(
   };
   const cost = costSince(sold.createdAt);
   const sale = Number(sold.subtotal);
-  if (!(sale > 0 && cost > 2 * sale)) return cost;
-  // Over twice what it sold for. Nothing on a bare line says what its qty or its cost counts: as stored. Any other line got its
-  // pack in a later edit, so the answers up to that edit count too.
-  const bare = sold.boxes == null && sold.pieces == null && !sold.unitLabel?.trim();
-  return Math.min(cost, bare ? Number(sold.qty) * unit : costSince(sold.updatedAt));
+  const dear = cost > 2 * sale;
+  // Nothing on a bare line says what its qty or its cost counts. Over twice what it sold for, or over it while the stored cost
+  // leaves a normal markup (a pack of 2 or 3): as stored.
+  if (sold.boxes == null && sold.pieces == null && !sold.unitLabel?.trim()) {
+    const asStored = Number(sold.qty) * unit;
+    return dear || (cost > sale && 2 * asStored > sale) ? Math.min(cost, asStored) : cost;
+  }
+  // Any other line at over twice what it sold for got its pack in a later edit: the answers up to that edit count too.
+  return dear && sale > 0 ? Math.min(cost, costSince(sold.updatedAt)) : cost;
 }
 
 /**

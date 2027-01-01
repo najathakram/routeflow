@@ -332,6 +332,26 @@ const TABLE: Record<string, Row> = {
     pieces: 24,
     cost: 24,
   },
+  "24 pieces sold below half their cost, cost for a box": {
+    line: { qty: 24, subtotal: 10 },
+    costs: [OLD(12)],
+    answers: [answer("piece", "box")],
+    pieces: 24,
+    cost: 24,
+  },
+  "R-5922 10 boxes of 2 at 30.00, a cost row that holds the box price 24.00": {
+    line: { qty: 10, unitsPerBox: 2 },
+    pack: 2,
+    costs: [OLD(24)],
+    pieces: 20,
+    cost: 240,
+  },
+  "R-5922 10 boxes of 12 given for 0.00, a cost row that holds the box price": {
+    line: { qty: 10, unitsPerBox: 12, subtotal: 0 },
+    costs: [OLD(24)],
+    pieces: 120,
+    cost: 240,
+  },
   "the same box cost on a sale just under half of it: read as a piece cost": {
     line: { qty: 10, unitsPerBox: 12, subtotal: 120 },
     pieces: 120,
