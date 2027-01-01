@@ -794,7 +794,7 @@ describe("REG-B1593: the sale profile (R3)", () => {
 
   it("20. WRITTEN_OFF copy promises no exit (W-1797)", () => {
     expect(INVOICE_EDIT_REFUSAL_MESSAGES.WRITTEN_OFF).toBe(
-      "This invoice was written off, so it can't be changed.",
+      "This invoice was written off, so it can't be changed. To change that, take the write-off back on the invoice first.",
     );
   });
 });

@@ -49,6 +49,7 @@ import { isDayClosedRefusal } from "../day-closed-copy";
 import { isVoidReasonRequired } from "../void-reason-required";
 import { isWrittenOffLocked } from "../written-off-locked";
 import { isWriteOffReplay } from "../write-off-replay";
+import { saleChangedMeanwhile } from "../sale-changed-meanwhile";
 import { fetchPdfBlob } from "../fetch-pdf-blob";
 import { isInvoiceStale, sameAsShown, type ShownInvoice } from "../invoice-stale";
 import { priceAdjustmentFailure } from "../price-adjustment-failure";
@@ -258,6 +259,10 @@ export interface Invoice extends Pick<
   invoiceNumber: string;
   /** W-1913 PR-B: read-only; the invoice's order sits on a delivery stop (its move asks for a reason, admins only). */
   routed?: boolean;
+  /** W-3625, on a written-off invoice: credit that still counts as paid but whose own payment was returned or voided. */
+  goneCredit?: number;
+  /** W-3625, on a written-off invoice: the part of its write-off that a profit report here counted as a loss, before tax. */
+  bookedLoss?: number;
   /** W-1485: "category" = print headings over the stored line order; frozen at create, null on every older invoice. */
   lineGrouping?: string | null;
   /** SA-1026: STAFF reads only: "To collect" (a check not received yet), derived by the server. Never computed here. */
@@ -699,6 +704,10 @@ export function useChangeInvoiceCustomer() {
     meta: { localErrorToast: true },
     mutationFn: ({ id, ...dto }) =>
       apiClient.post(`/invoices/${id}/change-customer`, dto).then((r) => r.data),
+    // W-3910: someone changed the sale meanwhile: read it again, so the next press sends what is on the screen.
+    onError: (e, { id }) => {
+      if (saleChangedMeanwhile(e)) invalidateInvoiceMoney(qc, id);
+    },
     onSuccess: (_, { id }) => {
       invalidateInvoiceMoney(qc, id);
       qc.invalidateQueries({ queryKey: ["customers"] });
@@ -1039,6 +1048,19 @@ export function useWriteOffInvoice() {
     onSuccess: (_, { id }) => {
       invalidateInvoiceMoney(qc, id);
     },
+  });
+}
+
+/** W-3625: takes a write-off back. A second press, or one another person already made, answers the invoice as it stands.
+ *  `onError` words the refusal, also when its window was closed during the save; the app-wide message then stays off. */
+export function useReinstateInvoice(onError?: (err: Error) => void) {
+  const qc = useQueryClient();
+  return useMutation<Invoice, Error, { id: string; reason: string }>({
+    meta: { localErrorToast: !!onError },
+    onError,
+    mutationFn: ({ id, reason }) =>
+      apiClient.post(`/invoices/${id}/reinstate`, { reason }).then((r) => r.data),
+    onSuccess: (_, { id }) => invalidateInvoiceMoney(qc, id),
   });
 }
 

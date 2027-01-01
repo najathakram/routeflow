@@ -2,7 +2,7 @@ import { billLineAmount } from "./bill-line-amount";
 import { billLineUnit } from "./bill-line-unit";
 import { fromCents, toCents } from "./cents";
 import { storedPOLineTotal } from "./po-display-total";
-import { derivedCaseCost, round3 } from "./po-line";
+import { derivedCaseCost, poLineValueAbove, round3 } from "./po-line";
 import { computeLineSubtotal, prorateLineSubtotal, round4, roundMoney } from "./pricing";
 
 /**
@@ -63,6 +63,11 @@ const cents = (v: number) => (v < 0 ? -1 : 1) * toCents(Math.abs(roundMoney(v)))
 
 function receivedValue(l: ReconPoLine): number {
   const rcv = num(l.qtyReceived);
+  const [qtyOrdered, unitCost] = [num(l.qtyOrdered), num(l.unitCost)];
+  if (num(l.totalCost) > 0 && qtyOrdered > 0 && rcv > qtyOrdered) {
+    const packSize = num(l.packSize) > 1 ? num(l.packSize) : null;
+    return poLineValueAbove({ totalCost: num(l.totalCost), qtyOrdered, unitCost, packSize }, rcv);
+  }
   // The stored line total is the truth (R-029): pro-rate it, as billLinesFromPO builds the bill.
   if (l.totalCost != null && l.totalCost !== "")
     return prorateLineSubtotal(num(l.totalCost), rcv, num(l.qtyOrdered));
@@ -125,10 +130,10 @@ export function reconcilePoLines(po: ReconPoLine[], bill: ReconBillLine[]): PoRe
     };
     g.poLineCount += 1;
     g.src.push(l);
-    // the received value before its own cent rounding, capped at the ordered quantity as receivedValue is
+    // the received value before its own cent rounding; above the order it is the receivedValue itself
     g.exact +=
-      l.totalCost != null && num(l.qtyOrdered) > 0
-        ? (num(l.totalCost) * Math.min(num(l.qtyReceived), num(l.qtyOrdered))) / num(l.qtyOrdered)
+      l.totalCost != null && num(l.qtyOrdered) > 0 && num(l.qtyReceived) <= num(l.qtyOrdered)
+        ? (num(l.totalCost) * num(l.qtyReceived)) / num(l.qtyOrdered)
         : receivedValue(l);
     g.ordered.qty = round3(g.ordered.qty + num(l.qtyOrdered));
     g.ordered.value = roundMoney(g.ordered.value + storedPOLineTotal(l));

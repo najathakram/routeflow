@@ -15,16 +15,15 @@ describe("InventoryController Set cost doors pass the impersonator (W-1504 PR-5c
 
   beforeEach(() => jest.clearAllMocks());
 
-  it("single Set cost: a support token hands its operator, a staff token hands null", async () => {
-    await ctrl.setCostBasis("p-1", { unitCost: 4 } as never, {
-      id: "user-1",
-      impersonatedBy: "sa-1",
-    });
-    await ctrl.setCostBasis("p-1", { unitCost: 4 } as never, { id: "user-1" });
+  it("single Set cost: a support token hands its operator, a staff token hands null; both hand who asks (W-3902)", async () => {
+    const support = { id: "user-1", impersonatedBy: "sa-1" } as never;
+    const staff = { id: "user-1" } as never;
+    await ctrl.setCostBasis("p-1", { unitCost: 4 } as never, support);
+    await ctrl.setCostBasis("p-1", { unitCost: 4 } as never, staff);
 
     expect(service.setCostBasis.mock.calls).toEqual([
-      ["p-1", { unitCost: 4 }, "user-1", "sa-1"],
-      ["p-1", { unitCost: 4 }, "user-1", null],
+      ["p-1", { unitCost: 4 }, "user-1", "sa-1", support],
+      ["p-1", { unitCost: 4 }, "user-1", null, staff],
     ]);
   });
 

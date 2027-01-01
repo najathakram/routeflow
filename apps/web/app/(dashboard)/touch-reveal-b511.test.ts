@@ -120,4 +120,19 @@ describe("B511 — hover-reveal row actions stay visible on touch", () => {
     expect(tagRemoveTag).toMatch(/\bopacity-0\b/);
     expect(tagRemoveTag).toMatch(/\bgroup-hover:opacity-100\b/);
   });
+
+  // W-2960: an action that only a mouse could see. Decoration (sort arrows) stays as it is.
+  it.each([
+    ["vendor-bills/page.tsx", 'aria-label="Delete expense"'],
+    ["products/page.tsx", 'title="Edit price"'],
+    ["../../components/ScanInvoiceModal.tsx", 'title="Remove line"'],
+  ])("%s: the button with %s carries touch-reveal", (file, marker) => {
+    expect(extractButtonOpenTag(read(file), marker)).toMatch(/\btouch-reveal\b/);
+  });
+
+  it("suppliers: the copy button and the row's edit and delete carry touch-reveal", () => {
+    const hidden = read("suppliers/page.tsx").match(/className="[^"]*\bopacity-0\b[^"]*"/g) ?? [];
+    expect(hidden).toHaveLength(2);
+    for (const cls of hidden) expect(cls).toMatch(/\btouch-reveal\b/);
+  });
 });
