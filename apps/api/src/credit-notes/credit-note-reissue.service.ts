@@ -310,29 +310,8 @@ export class CreditNoteReissueService {
               sourceRefs({ invoiceId: old.invoiceId, replaces: old.id }),
             );
 
-            // SA-535a(2): SUPERSEDED on the old note, REISSUED on the new one (SA-442 vocabulary). W-1504 PR-3c: both
-            // are v1 rows, each ref'ing the other note, their old meta keys kept in extra.
-            const actor = noteActor(actorId);
-            await writeCreditNoteEventInTx(tx, {
-              action: "credit-note.superseded",
-              noteId: old.id,
-              before: await snapshotCreditNoteInTx(tx, old.id),
-              refs: [{ type: "CreditNote", id: created.id }],
-              extra: { replacedById: created.id, replacedByNumber: created.creditNoteNumber },
-              actor,
-            });
-            await writeCreditNoteEventInTx(tx, {
-              action: "credit-note.reissued",
-              noteId: created.id,
-              before: null, // the new note did not exist before this write (R-1850 nit)
-              refs: [{ type: "CreditNote", id: old.id }],
-              extra: {
-                replaces: old.id,
-                replacesNumber: old.creditNoteNumber,
-                unapplied: reopened,
-              },
-              actor,
-            });
+            const extra = { unapplied: reopened };
+            await writeReplacedNoteEventsInTx(tx, old, created, extra, noteActor(actorId));
 
             const stored: StoredReissue = {
               fingerprint,

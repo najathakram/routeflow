@@ -174,13 +174,13 @@ export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?
       : {
           ...(await invoiceStaffDetailFields(deps.prisma, deps.featureConfig, user, inv)), // + SA-1508 editAction / editBlocked
           creditedLineIds,
-          // W-3907: a memo for the whole invoice credits no line (a buyer's read comes without a user)
-          returnMemos: user || creditedLineIds.length ? await returnMemosOf(db, inv) : undefined,
           // a buyer's read comes without a user
-          movedPrices:
-            user && user.role !== UserRole.DRIVER
-              ? await movedPricesOf(deps.prisma, deps.entitlements, inv, user)
-              : undefined,
+          ...(user && user.role !== UserRole.DRIVER
+            ? {
+                returnMemos: await returnMemosOf(db, inv), // W-3907
+                movedPrices: await movedPricesOf(deps.prisma, deps.entitlements, inv, user),
+              }
+            : {}),
         }),
     // W-3625: what "Take write-off back" will show as owed again, beyond the live payments
     ...(user?.role !== UserRole.CUSTOMER && inv.status === InvoiceStatus.WRITTEN_OFF

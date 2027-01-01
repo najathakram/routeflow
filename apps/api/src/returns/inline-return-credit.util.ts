@@ -71,8 +71,8 @@ export async function mintReturnCreditInTx(
     creditNoteNumber?: string;
     /** More of the Return's own columns, in the same guarded write. */
     link?: Record<string, unknown>;
-    /** W-3907: what the new memo takes over from the one it replaces. */
-    old?: { creditNoteNumber: string; createdAt: Date } & Record<string, any>;
+    /** W-3907: what the new memo takes over from the last one, and that one's number if it replaces it. */
+    old?: { creditNoteNumber?: string; createdAt: Date } & Record<string, any>;
   } = {},
 ): Promise<any> {
   const { numbering, creditNotes } = deps as {
@@ -93,7 +93,7 @@ export async function mintReturnCreditInTx(
     {
       customerId: ret.customerId,
       amount,
-      reason: old ? `Replaces ${old.creditNoteNumber} — ${reason}` : reason,
+      reason: old?.creditNoteNumber ? `Replaces ${old.creditNoteNumber} — ${reason}` : reason,
       ...(old && {
         createdAt: old.createdAt,
         expiresAt: old.expiresAt,

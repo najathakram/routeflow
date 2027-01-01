@@ -579,21 +579,28 @@ export class CreditNotesService {
   async applyReturnCreditInTx(
     tx: any,
     creditNoteId: string,
-    places: Array<{ id: string; was: number; mayClose: boolean }>,
+    /** `since`: the parts that were there, each from when; `paidAt`: when it was paid in full with them. */
+    places: Array<{
+      id: string;
+      was: number;
+      mayClose: boolean;
+      since: ReadonlyArray<readonly [number, Date?]>;
+      paidAt?: Date | null;
+    }>,
     mostOf: (orderId: string) => number,
     tenantId: string | null,
   ): Promise<void> {
     const tz = await tenantTimeZone(tx, { tenantId });
     const { amount } = await tx.creditNote.findUniqueOrThrow({ where: { id: creditNoteId } });
     const rows: any[] = [];
-    for (const { id, was, mayClose } of places) {
+    for (const { id, was, mayClose, since, paidAt } of places) {
       const inv = await tx.invoice.findUniqueOrThrow({
         where: { id },
         include: { payments: true },
       });
       const open = !CREDIT_SETTLE_EXCLUDED.includes(inv.status);
       const room = open ? remainingCapacity(Number(inv.total), inv.payments) : 0;
-      rows.push({ inv, was, mayClose, put: 0, room });
+      rows.push({ inv, was, mayClose, since, paidAt, put: 0, room });
     }
     let left = Number(amount);
     const byPrice = [...rows].sort((a, b) => Number(b.mayClose) - Number(a.mayClose));
@@ -607,12 +614,22 @@ export class CreditNotesService {
         r.put = roundMoney(r.put + part);
         left = roundMoney(left - part);
       }
-    for (const { inv, put } of rows) {
-      const cn = await tx.creditNote.findUniqueOrThrow({ where: { id: creditNoteId } });
-      await this.applyCreditInTx(tx, tz, cn, inv, SYSTEM_RECORDER, put, {
-        tenantId,
-        skipWhenUnreviewed: true,
-      });
+    for (const { inv, put, since, paidAt } of rows) {
+      let rest = put;
+      // Each part keeps its day; what is more goes with the last one, and a part that is new here is of today.
+      for (const [n, [most, at]] of (since.length > 0 ? since : [[put]]).entries()) {
+        const part = n === since.length - 1 ? rest : Math.min(most, rest);
+        rest = roundMoney(rest - part);
+        const cn = await tx.creditNote.findUniqueOrThrow({ where: { id: creditNoteId } });
+        const where = { id: inv.id };
+        const live = await tx.invoice.findUniqueOrThrow({ where, include: { payments: true } });
+        await this.applyCreditInTx(tx, tz, cn, live, SYSTEM_RECORDER, part, {
+          tenantId,
+          skipWhenUnreviewed: true,
+          since: at,
+          invoicePaidAt: paidAt,
+        });
+      }
     }
   }
 
@@ -1151,6 +1168,9 @@ export class CreditNotesService {
       tenantId?: string | null;
       /** SA-1124 PR-1b: a SYSTEM caller (the send-time sweep, the order-intent settle) skips a flagged order; absent = a person, refused with 409. */
       skipWhenUnreviewed?: boolean;
+      /** W-3907: a replaced memo's credit was on the invoice from this day, and the invoice was paid in full on that one. */
+      since?: Date;
+      invoicePaidAt?: Date | null;
     },
   ): Promise<{ applied: number; invoiceStatus: InvoiceStatus | null }> {
     // F09/B67: the write is gated here, not at the callers' queries — settle,
@@ -1199,6 +1219,7 @@ export class CreditNotesService {
         creditNoteId: cn.id,
         reference: cn.creditNoteNumber,
         autoApplied: !!opts?.autoApplied, // SA-436: the sweep's payments; every other writer is manual
+        paidAt: opts?.since,
         ...(effectiveTenantId ? { tenantId: effectiveTenantId } : {}),
       },
       by,
@@ -1220,7 +1241,10 @@ export class CreditNotesService {
     );
     await tx.invoice.update({
       where: { id: inv.id },
-      data: { status: newStatus, paidAt: newStatus === InvoiceStatus.PAID ? new Date() : null },
+      data: {
+        status: newStatus,
+        paidAt: newStatus === InvoiceStatus.PAID ? (opts?.invoicePaidAt ?? new Date()) : null,
+      },
     });
 
     // B1052: `cn` was read under its row lock (see the doc above), so this absolute value can't
@@ -1233,7 +1257,7 @@ export class CreditNotesService {
         amountUsed: newAmountUsed,
         status: fullyApplied ? "APPLIED" : "ISSUED",
         appliedToInvoiceId: fullyApplied ? inv.id : cn.appliedToInvoiceId,
-        appliedAt: cn.appliedAt ?? new Date(),
+        appliedAt: cn.appliedAt ?? opts?.since ?? new Date(),
         autoApplied: opts?.autoApplied ? true : (cn.autoApplied ?? false),
       },
     });

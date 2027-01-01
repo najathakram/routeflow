@@ -81,6 +81,32 @@ export async function writeCreditNoteEventInTx(
   });
 }
 
+/** SA-535a(2): SUPERSEDED on the old note, REISSUED on the new one, each ref'ing the other (W-1504 PR-3c). */
+export async function writeReplacedNoteEventsInTx(
+  tx: any,
+  old: { id: string; creditNoteNumber: string },
+  fresh: { id: string; creditNoteNumber: string },
+  extra: Record<string, unknown> = {},
+  actor?: AuditActor,
+): Promise<void> {
+  await writeCreditNoteEventInTx(tx, {
+    action: "credit-note.superseded",
+    noteId: old.id,
+    before: await snapshotCreditNoteInTx(tx, old.id),
+    refs: [{ type: "CreditNote", id: fresh.id }],
+    extra: { replacedById: fresh.id, replacedByNumber: fresh.creditNoteNumber },
+    actor,
+  });
+  await writeCreditNoteEventInTx(tx, {
+    action: "credit-note.reissued",
+    noteId: fresh.id,
+    before: null, // the new note did not exist before this write (R-1850 nit)
+    refs: [{ type: "CreditNote", id: old.id }],
+    extra: { replaces: old.id, replacesNumber: old.creditNoteNumber, ...extra },
+    actor,
+  });
+}
+
 /** A new note's refs: the invoice it credits, the return it refunds, the note it replaces (each when there is one). */
 export const sourceRefs = (s: {
   invoiceId?: string | null;
