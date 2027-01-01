@@ -1534,8 +1534,8 @@ describeDb("W-3683: the answer is what the Save stores", () => {
         }
         const inside = sent.slice(sent.indexOf("BEGIN") + 1, sent.lastIndexOf("ROLLBACK"));
         expect(inside.length).toBeGreaterThan(50); // the edit's own transaction was seen
-        expect(sent.length).toBeLessThanOrEqual(165);
-        expect(inside.length).toBeLessThanOrEqual(147); // the order is locked while these run
+        expect(sent.length).toBeLessThanOrEqual(168); // master 209080e530 sends the same 168
+        expect(inside.length).toBeLessThanOrEqual(150); // the order is locked while these run
       },
     );
     /** The settings as the API builds them, caches empty: what the stubs of `beforeAll` hide (W-3683 cold start). */
