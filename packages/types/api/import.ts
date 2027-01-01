@@ -362,3 +362,18 @@ export interface ImportCostRow {
   piece: number;
   box: number;
 }
+
+/** W-3478: one question of an invoices or payments import. "Finish import" sends the same file with a choice per key. */
+export interface ImportQuestion {
+  key: string;
+  text: string;
+  choices: { value: string; label: string }[];
+}
+/** What the invoices and payments imports add to their result. */
+export interface ImportAsked {
+  /** The file's content hash: answers count for this file only. */
+  file: string;
+  questions: ImportQuestion[];
+  /** Every row that was not simply written, in whole sentences. */
+  report: { text: string; invoiceId?: string }[];
+}
