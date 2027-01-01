@@ -1,6 +1,5 @@
 import {
   BadRequestException,
-  ForbiddenException,
   HttpException,
   Injectable,
   Logger,
@@ -16,6 +15,7 @@ import {
 } from "../invoices/payment-row-writer";
 import type {
   FamilyJoinDto,
+  ImportAsked,
   ImportCostRow,
   ImportFamilyRowInfo,
   ImportFamilySummary,
@@ -62,9 +62,11 @@ import {
   importPaymentRefusal,
   importPaymentStatus,
 } from "./import-payment-status";
+import { csvShape, isEntitlementDenial, normalizeNameKey } from "./import-file-helpers";
 import { parseImportMoney, parseImportNumber, unreadableCell } from "./parse-import-number";
 import { parse } from "csv-parse/sync";
-import { ImportEntityType, InvoiceStatus, Prisma, UserRole } from "@prisma/client";
+import { CONFIRMED_STATUS, sumConfirmed } from "../invoices/payment-predicates";
+import { ImportEntityType, InvoiceStatus, Prisma, UserRole, type Invoice } from "@prisma/client";
 import { pairExpenseDuplicates, type PlannedExpense } from "./expense-duplicate-pairing";
 import { importInventory, type InventoryImportOptions } from "./inventory-import";
 import {
@@ -98,32 +100,8 @@ const PRODUCT_MONEY_FIELDS = new Set([
   "msrp",
 ]);
 
-/** Lowercase + collapse whitespace — the "unique within the file" key for name-only matching. */
-function normalizeNameKey(name: string): string {
-  return name.toLowerCase().replace(/\s+/g, " ").trim();
-}
-
-/**
- * B858/B859 file-level entitlement gate (import.service.ts's `importProducts`): tells a genuine
- * entitlement DENIAL apart from an entitlement-check OUTAGE, so the gate's catch never turns an
- * outage into a false "needs the flag" skip (SA-1193: a denial skips the column; an outage refuses the file).
- *
- * The three asserts this backs (`ProductsService.assertMsrpAllowed` / `assertCanFlagTobacco` /
- * `assertReorderAllowed`) only ever throw a `ForbiddenException` for an actual denial — a plain
- * message (tobacco/msrp) or `buildPlanGateBody`'s `{ code: "PLAN_GATE", ... }` (msrp/reorder).
- * `assertReorderAllowed` can ALSO throw a `ForbiddenException` shaped by `buildPlanFlagDenial` as
- * `{ code: "PLAN_GATE_UNAVAILABLE", ... }` when entitlement resolution itself failed — that is an
- * outage wearing a `ForbiddenException`, not a denial, and must never be relabelled. Any other
- * thrown value (a DB/network error, or anything not a `ForbiddenException`) is unambiguously an
- * outage too.
- */
-function isEntitlementDenial(e: unknown): boolean {
-  if (!(e instanceof ForbiddenException)) return false;
-  const body = e.getResponse();
-  const code =
-    typeof body === "object" && body !== null ? (body as { code?: unknown }).code : undefined;
-  return code !== API_ERROR_CODES.PLAN_GATE_UNAVAILABLE;
-}
+type InvoiceRow = Pick<Invoice, "id" | "invoiceNumber" | "customerId" | "total" | "status">;
+type PaymentRow = PlanRow & { row: number; text: string; names?: string };
 
 export interface ImportRowPlan {
   row: number;
@@ -156,6 +134,17 @@ import {
   readInvoiceMoney,
   resolveImportStatus,
 } from "./invoice-import-preconditions";
+import {
+  customerKey,
+  dayText,
+  ImportCustomers,
+  ImportRun,
+  paymentText,
+  type Paid,
+} from "./import-questions";
+import { planPayments, type PlanRow, type RowPlan } from "./import-payment-plan";
+import { confirmedBalance } from "../invoices/invoice-balance-classify";
+import { fmtPdfMoney } from "../common/pdf-money";
 import { withImportPackReading } from "./import-pack-reading";
 import * as IN from "./import-notes";
 import { ensureWriteOffEvent, writeOffTakenBack } from "../invoices/invoice-write-off";
@@ -272,32 +261,6 @@ export class ImportService {
       );
     }
     return records;
-  }
-
-  /**
-   * The file's raw shape: its header row (the keyed rows from parseCsv keep only the last copy of a repeated name) and the
-   * 1-based data rows that carry a non-blank cell beyond the header (relax_column_count would drop them silently).
-   */
-  private csvShape(buffer: Buffer): [string[], number[]] {
-    try {
-      const all: string[][] = parse(buffer.toString("utf8"), {
-        columns: false,
-        skip_empty_lines: true,
-        relax_column_count: true,
-        relax_quotes: true,
-        trim: true,
-        bom: true,
-      });
-      const header = all[0] ?? [];
-      const overlong: number[] = [];
-      all.slice(1).forEach((r, i) => {
-        if (r.length > header.length && r.slice(header.length).some((c) => c.trim() !== ""))
-          overlong.push(i + 1);
-      });
-      return [header, overlong];
-    } catch {
-      return [[], []];
-    }
   }
 
   /**
@@ -1223,16 +1186,19 @@ export class ImportService {
     by: PaymentRecorder, // W-1503 K2a: `recorderOf(user, "IMPORT")`; stamps the synthetic payment rows
     /** Row 510: the support agent's id when the import runs in a support session (the marker's audit rows name it). */
     impersonatedBy?: string | null,
-  ): Promise<{
-    imported: number;
-    updated: number;
-    skipped: number;
-    errors: string[];
-    restrictedLines: ImportRestrictedLine[];
-  }> {
+    answers?: string,
+  ): Promise<
+    {
+      imported: number;
+      updated: number;
+      skipped: number;
+      errors: string[];
+      restrictedLines: ImportRestrictedLine[];
+    } & ImportAsked
+  > {
     // B1405: judge the decoded rows against what this importer reads, before any write (invoice-import-preconditions.ts);
     // `rows` carries the payment headers under their canonical names, the only form the writer reads.
-    const { rows, refusal } = checkInvoiceFile(this.parseCsv(buffer), ...this.csvShape(buffer));
+    const { rows, refusal } = checkInvoiceFile(this.parseCsv(buffer), ...csvShape(buffer));
     if (refusal) {
       throw new BadRequestException({
         code: API_ERROR_CODES.IMPORT_INVOICE_FILE_REFUSED,
@@ -1255,6 +1221,8 @@ export class ImportService {
     let autoCreatedCustomers = false;
     let lastNumber: string | null = null; // W-3827: the number the previous new customer got
     const errors: string[] = [];
+    const run = new ImportRun(buffer, errors, this.prisma.getTenantId() ?? "", answers);
+    const customers = new ImportCustomers(this.prisma, run);
 
     // Group by Invoice ID
     const groups: Record<string, any[]> = {};
@@ -1308,19 +1276,26 @@ export class ImportService {
       .customer.findFirst({ where: { isWalkIn: true, deletedAt: null } });
     const walkInName = walkInRow?.isWalkIn === true ? walkInRow.businessName : null;
 
-    for (const [, invoiceRows] of orderedGroups) {
+    const keysOf = ([groupId, [first]]: [string, any[]]) => [
+      `name:${customerKey((first["Customer Name"] || first["Company Name"] || "").trim())}`,
+      `invoice:${groupId}`,
+    ];
+    const unrun = await run.groups(orderedGroups, keysOf, async ([groupId, invoiceRows]) => {
       const first = invoiceRows[0];
       const customerName = (first["Customer Name"] || first["Company Name"] || "").trim();
       if (!customerName) {
         skipped++;
-        continue;
+        run.notWritten(
+          `Row ${groupFirstRow.get(invoiceRows)} has no customer name. Nothing was written. Add the name, then import the row again.`,
+        );
+        return;
       }
       if (walkInName && normalizeNameKey(customerName) === normalizeNameKey(walkInName)) {
         skipped++;
         errors.push(
           `Row ${groupFirstRow.get(invoiceRows)} skipped: this name is reserved for walk-in sales.`,
         );
-        continue;
+        return;
       }
 
       // #2190: a money cell that is not a plain number refuses the file before any write (checkInvoiceFile); this guards only a group the check never judged
@@ -1331,15 +1306,82 @@ export class ImportService {
         errors.push(
           `${(first["Invoice Number"] || "").trim() || (first["Invoice ID"] || "").trim() || customerName}: ${money.reason}`,
         );
-        continue;
+        return;
       }
 
-      // Try to find existing customer
-      let customer = await this.prisma.forTenant().customer.findFirst({
-        where: excludeWalkIn({
-          businessName: { contains: customerName, mode: "insensitive" as const },
-        }),
-      });
+      const total = money.total;
+      // B268/D4: a row carrying a source number keeps it verbatim (the upsert-by-number
+      // branch below repairs status drift on re-import). A row with NO source number is a
+      // live mint, not a preserved import — reserved further down, inside the try, via
+      // NumberingService so it never collides with a real tenant invoice.
+      const numberFromSource = (first["Invoice Number"] || "").trim();
+      // The CSV's own group key. For a source-numberless row this is the ONLY
+      // durable identity the created invoice has (nothing else from the row is
+      // persisted), so re-import idempotency keys on it (B268/D4).
+      const importRef = (first["Invoice ID"] || "").trim();
+      // B335 (invoice slice): an absent or unreadable Invoice Date is refused up front (checkInvoiceFile); the fallback is only
+      // for a group the check never judges (no customer), which the writer skips before this line.
+      const issueDate = parseImportInvoiceDate(first["Invoice Date"]) ?? new Date();
+      const invoiceByRef = async (ref: string) => {
+        const id = await this.externalRefs.findLocalId(
+          ImportEntityType.INVOICE,
+          IMPORT_INVOICE_REF_SOURCE,
+          ref,
+        );
+        return id ? this.prisma.forTenant().invoice.findFirst({ where: { id } }) : null;
+      };
+      // An invoice that reused an ID for another customer or total is under the longer key, so the plain key stays with the
+      // ORIGINAL invoice (REG-B268-F).
+      const refOf = (customerId: string) => `${importRef}|${customerId}|${total.toFixed(2)}`;
+      const sameTotal = (p: { total: unknown }) => !(Math.abs(Number(p.total) - total) > 0.01);
+      const invoiceById = async (...customerIds: string[]) => {
+        if (!importRef) return null;
+        // one whose total was changed here since gives way to the one that still has the file's total
+        let changed: Awaited<ReturnType<typeof invoiceByRef>> = null;
+        for (const id of customerIds) {
+          const found = await invoiceByRef(refOf(id));
+          if (found && sameTotal(found)) return found;
+          changed ??= found;
+        }
+        return changed ?? invoiceByRef(importRef);
+      };
+
+      // W-3478 rule 2: the invoice that is already here (same ID or number, same total) names the customer, unless the
+      // file's name is another live customer. Then the one whole name. Only then a new one.
+      const { sure, like } = await customers.find(customerName);
+      const called = like.filter((c) => customerKey(c.businessName) === customerKey(customerName));
+      const other = (p: { customerId: string }) =>
+        !!sure && !sure.deletedAt && sure.id !== p.customerId;
+      let prior = numberFromSource
+        ? await this.prisma
+            .forTenant()
+            .invoice.findFirst({ where: { invoiceNumber: numberFromSource } })
+        : await invoiceById(...(sure ? [sure] : called).map((c) => c.id)); // the answer may have been any of them
+      let customer: { id: string } | null = null;
+      if (prior && sameTotal(prior) && !other(prior)) customer = { id: prior.customerId };
+      else if (prior && numberFromSource) {
+        const choice = run.ask(
+          `invoice:${groupId}`,
+          `Invoice ${numberFromSource} is already here: ${customers.nameOf(prior.customerId)}, ${fmtPdfMoney(Number(prior.total))}. The file says ${customerName}, ${fmtPdfMoney(total)}. Nothing was written yet. To bring it in as another invoice, give it its own number in the file and import that row again.`,
+          {
+            same: "It's the same invoice. Keep the customer and total that are here.",
+            skip: "Leave out",
+          },
+        );
+        if (choice === "skip") run.note(`Invoice ${numberFromSource} was left out.`, prior.id);
+        if (choice !== "same") {
+          skipped++;
+          return;
+        }
+        customer = { id: prior.customerId };
+      } else {
+        const chosen = sure ?? (await customers.choose(customerName));
+        if (!chosen) {
+          skipped++;
+          return;
+        }
+        if (chosen !== "new") customer = chosen;
+      }
 
       // Auto-create customer if not found
       if (!customer) {
@@ -1351,7 +1393,7 @@ export class ImportService {
         if (nameViolation) {
           skipped++;
           errors.push(`${customerName}: ${nameViolation}`);
-          continue;
+          return;
         }
         // B964: the auto-created customer's billing address text, same rule, before any user or customer write
         const addressText = addressViolation({
@@ -1363,7 +1405,7 @@ export class ImportService {
         if (addressText) {
           skipped++;
           errors.push(`${customerName}: ${addressText}`);
-          continue;
+          return;
         }
         const baseUsername = this.slugify(customerName);
         let username = baseUsername;
@@ -1378,7 +1420,7 @@ export class ImportService {
         if (existingUser) {
           skipped++;
           errors.push(`${customerName}: user conflict, skipped`);
-          continue;
+          return;
         }
         try {
           const hashedPassword = await bcrypt.hash(this.generateTempPassword(), 10);
@@ -1388,7 +1430,7 @@ export class ImportService {
           const zip = (first["Billing Code"] || "").trim();
           const phone = (first["Billing Phone"] || "").replace(/['+]/g, "").trim();
 
-          await this.prisma.tenantTransaction(async (tx) => {
+          customer = (await this.prisma.tenantTransaction(async (tx) => {
             const user = await tx.user.create({
               data: {
                 email: userEmail,
@@ -1398,7 +1440,7 @@ export class ImportService {
                 forcePasswordChange: true,
               },
             });
-            customer = await tx.customer.create({
+            const created = await tx.customer.create({
               data: {
                 userId: user.id,
                 businessName: customerName,
@@ -1407,11 +1449,11 @@ export class ImportService {
                 customerNumber: await nextCustomerNumber(tx, this.prisma.getTenantId(), lastNumber),
               },
             });
-            lastNumber = customer!.customerNumber;
+            lastNumber = created.customerNumber;
             if (street || city) {
               await tx.customerAddress.create({
                 data: {
-                  customerId: customer!.id,
+                  customerId: created.id,
                   label: "default",
                   line1: street || city || "Unknown",
                   city: city || "Unknown",
@@ -1422,39 +1464,26 @@ export class ImportService {
                 },
               });
             }
-          });
+            return created;
+          })) as { id: string };
+          customers.add(customer.id, customerName);
           autoCreatedCustomers = true;
         } catch (e: any) {
           skipped++;
           this.pushRowError(errors, customerName, e);
-          continue;
+          return;
         }
       }
 
-      if (!customer) {
-        skipped++;
-        continue;
-      }
+      // A name that was just answered or made: its own earlier invoice, if this ID was reused
+      if (!numberFromSource && !sure) prior = await invoiceById(customer.id);
 
-      const total = money.total;
       const subtotal = money.subtotal || total;
       const discount = money.discount;
       const shippingFee = money.shippingFee;
-      // B268/D4: a row carrying a source number keeps it verbatim (the upsert-by-number
-      // branch below repairs status drift on re-import). A row with NO source number is a
-      // live mint, not a preserved import — reserved further down, inside the try, via
-      // NumberingService so it never collides with a real tenant invoice.
-      const numberFromSource = (first["Invoice Number"] || "").trim();
-      // The CSV's own group key. For a source-numberless row this is the ONLY
-      // durable identity the created invoice has (nothing else from the row is
-      // persisted), so re-import idempotency keys on it (B268/D4).
-      const importRef = (first["Invoice ID"] || "").trim();
       const notes = first["Notes"] || null;
       const terms = first["Terms & Conditions"] || null;
 
-      // B335 (invoice slice): an absent or unreadable Invoice Date is refused up front (checkInvoiceFile); the fallback is only
-      // for a group the check never judges (no customer), which the writer skips before this line.
-      const issueDate = parseImportInvoiceDate(first["Invoice Date"]) ?? new Date();
       let dueDate: Date | null = null;
       let paidDate: Date | null = null;
       // #2493: the literal calendar day the CSV names, never `new Date(raw)` (whose offset or
@@ -1468,6 +1497,9 @@ export class ImportService {
       const status = resolveImportStatus(first["Invoice Status"], balanceDue, total);
 
       const paidAt = status === InvoiceStatus.PAID ? paidDate || dueDate || issueDate : null;
+
+      const filePaid = status === InvoiceStatus.PAID || status === InvoiceStatus.PARTIAL;
+      const paidAmount = filePaid ? importPaidAmount(status, balanceDue, total) : 0;
 
       // Build line items; try to match product by SKU
       const itemsData: any[] = [];
@@ -1534,197 +1566,166 @@ export class ImportService {
         : importRef
           ? `import-ref ${importRef}`
           : `${customerName} (no invoice number)`;
-      // Opus re-check fix (REG-B268-F): hoisted above the try/else so the
-      // external-ref record() call below (outside the `else` block's scope)
-      // can see whether THIS row's prior lookup was a mismatch and choose the
-      // composite key instead of repointing the plain one.
-      let priorMismatch = false;
+      let refToRecord = importRef;
+      // W-3478: counts the row and puts its line in the report
+      const word = (st: string) => st.toLowerCase().replace("_", " ");
+      let to: InvoiceStatus = status; // where an invoice that is already here ends
+      let open = ""; // why the file's status and payment were not written to it
+      const done = (wrote: boolean, was: InvoiceStatus, id: string) => {
+        if (wrote) updated++;
+        else skipped++;
+        if (open)
+          return run.notWritten(
+            `${rowLabel}: ${open}${wrote ? " Only the due date was changed." : ""}`,
+            id,
+          );
+        run.note(
+          wrote
+            ? `${rowLabel} is already here and was updated: ${was === to ? "its dates or what was paid" : `from ${word(was)} to ${word(to)}`}.`
+            : `${rowLabel} is already here. Nothing was changed.`,
+          id,
+        );
+      };
       try {
-        if (numberFromSource) {
-          // If the invoice already exists, only sync the Zoho-authoritative status
-          // and dueDate. Totals/items/customer assignment are preserved so any
-          // local edits aren't clobbered, but re-importing the same CSV will
-          // repair any status drift (e.g. a Draft that got auto-flipped to
-          // Overdue by an earlier buggy recalc). This upsert-by-number branch is
-          // ONLY for rows carrying their ORIGINAL source number — never for a
-          // synthesized fallback number (B268/D4).
-          const existing = await this.prisma
-            .forTenant()
-            .invoice.findFirst({ where: { invoiceNumber } });
-          if (existing) {
-            // #2468 / SA-468: the sync runs under the invoice's row lock and re-reads it there — an
-            // invoice the app VOIDed or WROTE OFF is never resurrected by the external file (a
-            // row error, no write), even when the void lands while this import waits.
-            const wrote = await this.prisma.tenantTransaction(async (tx) => {
-              // SA-214 house order (Order → Invoice): the flip to WRITTEN_OFF below also locks the Order.
-              await lockInvoiceRow(tx, existing.id, existing.orderId);
-              const locked = await tx.invoice.findFirst({ where: { id: existing.id } });
-              const cur = locked ?? existing;
-              const needsUpdate =
-                cur.status !== status ||
-                (cur.dueDate?.getTime() ?? 0) !== (dueDate?.getTime() ?? 0) ||
-                (cur.paidAt?.getTime() ?? 0) !== (paidAt?.getTime() ?? 0);
-              // #2478: nothing would change (e.g. an already-VOID invoice re-imported as void) ⇒ a
-              // silent no-op skip, every run. Only a re-import that WOULD write is refused below.
-              if (!needsUpdate) return false;
-              const refused = locked ? importPaymentRefusal(locked.status) : null;
-              if (refused) throw new ImportRowRefused(`${refused} — re-import skipped`);
-              // W-3625: the file is older than the take-back of this write-off: a silent skip, as when it stood.
-              if (status === InvoiceStatus.WRITTEN_OFF && (await writeOffTakenBack(tx, cur.id)))
-                return false;
-              // SA-1130: an order-linked invoice with an open price review is not moved past it by a file.
-              if (
-                locked?.orderId &&
-                (await hasOpenReviewBlock(tx, locked.orderId, locked.tenantId ?? undefined))
-              )
-                throw new ImportRowRefused(IMPORT_REVIEW_REQUIRED_REASON);
-              if (await importSyncOutOfStep(tx, locked, status))
-                // B1659 F-7: a file never issues a DRAFT out of step
-                throw new ImportRowRefused(IMPORT_OUT_OF_STEP_REASON);
-              await tx.invoice.update({
-                where: { id: existing.id },
-                data: { status, dueDate, paidAt },
-              });
-              // SA-1050 rule 3: a re-import that flips the invoice to WRITTEN_OFF gets its undated event.
-              if (status === InvoiceStatus.WRITTEN_OFF)
-                await ensureWriteOffEvent({ prisma: this.prisma }, tx, existing.id);
-              return true;
-            });
-            if (wrote) updated++;
-            else skipped++;
-            continue;
-          }
-        } else {
-          // No source number: this row is a live mint, not a preserved import.
-          // Re-import idempotency therefore keys on the CSV's own "Invoice ID"
-          // rather than on a number (B268/D4) — the invoice this row would mint may
-          // already have been created by an earlier run of the SAME file, and
-          // reserving a fresh number unconditionally is what duplicates it (and its
-          // synthetic payment). The ref is recorded on create below, so a hit here
-          // is always THIS row's own prior invoice, never a number-keyed match
-          // against an unrelated live one.
-          //
-          // Opus re-check fix (REG-B268-F): a customer/total MISMATCH (below)
-          // records its new invoice under a composite key
-          // `${importRef}|${customerId}|${total}` instead of the plain
-          // `importRef` key, so it never repoints the plain key away from the
-          // ORIGINAL invoice. Look up the composite key for THIS row's own
-          // customer/total FIRST — that's the exact key a prior mismatched
-          // re-import of this same file would have recorded under — and fall
-          // back to the plain key only when no composite hit exists (the
-          // normal, never-mismatched path).
-          const compositeRef = importRef ? `${importRef}|${customer.id}|${total.toFixed(2)}` : null;
-          const compositePriorId = compositeRef
-            ? await this.externalRefs.findLocalId(
-                ImportEntityType.INVOICE,
-                IMPORT_INVOICE_REF_SOURCE,
-                compositeRef,
-              )
-            : null;
-          const priorId =
-            compositePriorId ||
-            (importRef
-              ? await this.externalRefs.findLocalId(
-                  ImportEntityType.INVOICE,
-                  IMPORT_INVOICE_REF_SOURCE,
-                  importRef,
-                )
-              : null);
-          const prior = priorId
-            ? await this.prisma.forTenant().invoice.findFirst({ where: { id: priorId } })
-            : null;
+        if (prior && !numberFromSource) {
           // F3 (REG-B268-D): the ("import", CSV "Invoice ID") key has no
           // file/job scope, so an unrelated document from a DIFFERENT file
           // whose "Invoice ID" cell happens to collide with a prior import
           // must never silently overwrite that prior invoice. Compare the
           // prior's customer AND total against THIS row before treating it as
           // a re-import; either differing means a NEW invoice, not an update.
-          priorMismatch =
-            !!prior &&
-            (prior.customerId !== customer.id || Math.abs(Number(prior.total) - total) > 0.01);
-          if (priorMismatch) {
+          if (prior.customerId !== customer.id || !sameTotal(prior)) {
             errors.push(
               `${rowLabel}: Invoice ID "${importRef}" is already used by a different invoice ` +
                 `(customer or total mismatch) — imported as a new invoice instead of updating it`,
             );
-          } else if (prior) {
-            // Same status/dueDate/paidAt sync as the source-numbered branch above.
-            // #2262 / SA-404b: the status write and its synthetic payment are ONE tx that updates the
-            // Invoice row (the void invariant; invoice + payment atomic). #2468 / SA-468: that tx locks
-            // the row first and re-reads it — a VOID / WRITTEN_OFF prior is skipped with a row error,
-            // never resurrected to PAID/PARTIAL with a synthetic payment.
-            const wrote = await this.prisma.tenantTransaction(async (tx) => {
-              // SA-214 house order (Order → Invoice): the flip to WRITTEN_OFF below also locks the Order.
-              await lockInvoiceRow(tx, prior.id, prior.orderId);
-              const locked = await tx.invoice.findFirst({ where: { id: prior.id } });
-              const cur = locked ?? prior;
-              const needsUpdate =
-                cur.status !== status ||
-                (cur.dueDate?.getTime() ?? 0) !== (dueDate?.getTime() ?? 0) ||
-                (cur.paidAt?.getTime() ?? 0) !== (paidAt?.getTime() ?? 0);
-              // #2478: nothing would change (e.g. an already-VOID invoice re-imported as void) ⇒ a
-              // silent no-op skip, every run. Only a re-import that WOULD write is refused below.
-              if (!needsUpdate) return false;
-              const refused = locked ? importPaymentRefusal(locked.status) : null;
-              if (refused) throw new ImportRowRefused(`${refused} — re-import skipped`);
-              // W-3625: the file is older than the take-back of this write-off: a silent skip, as when it stood.
-              if (status === InvoiceStatus.WRITTEN_OFF && (await writeOffTakenBack(tx, cur.id)))
-                return false;
-              // SA-1130: as the source-number branch above (this one also writes the synthetic payment below).
-              if (
-                locked?.orderId &&
-                (await hasOpenReviewBlock(tx, locked.orderId, locked.tenantId ?? undefined))
-              )
-                throw new ImportRowRefused(IMPORT_REVIEW_REQUIRED_REASON);
-              if (await importSyncOutOfStep(tx, locked, status))
-                // B1659 F-7: a file never issues a DRAFT out of step
-                throw new ImportRowRefused(IMPORT_OUT_OF_STEP_REASON);
-              await tx.invoice.update({
-                where: { id: prior.id },
-                data: { status, dueDate, paidAt },
-              });
-              // SA-1050 rule 3: a re-import that flips the invoice to WRITTEN_OFF gets its undated event.
-              if (status === InvoiceStatus.WRITTEN_OFF)
-                await ensureWriteOffEvent({ prisma: this.prisma }, tx, prior.id);
-              // F2 (REG-B268-C): a re-import that flips the prior invoice to
-              // PAID/PARTIAL must get the SAME synthetic-payment treatment a
-              // brand-new PAID/PARTIAL invoice gets on create (:897-915) —
-              // otherwise the invoice is PAID with zero InvoicePayment rows,
-              // which reconciliation/balance-due math reads as unpaid. Guarded
-              // on "no payment already exists" so a SECOND re-import of an
-              // already-synthesized-payment row doesn't duplicate it.
-              if (status === InvoiceStatus.PAID || status === InvoiceStatus.PARTIAL) {
-                // W-1469 H-1: a VOID prior is not "a payment already exists" (row 498 dedupe set).
-                const existingPayment = await tx.invoicePayment.findFirst({
-                  where: { invoiceId: prior.id, status: { in: [...DEDUPE_STATUSES] } },
-                });
-                if (!existingPayment) {
-                  // B779: total/balanceDue are individually rounded (parseImportMoney), but
-                  // their subtraction can still land off-cent in float (24.30 - 10.10 =
-                  // 14.200000000000001) — round every monetary write.
-                  const paidAmount = importPaidAmount(status, balanceDue, total);
-                  if (paidAmount > 0.01) {
-                    await createPaymentRowInTx(
-                      tx,
-                      {
-                        invoiceId: prior.id,
-                        amount: paidAmount,
-                        method: "OTHER",
-                        reference: "zoho-import",
-                        notes: "Imported from Zoho",
-                        createdAt: paidAt || issueDate,
-                      },
-                      by,
-                    );
-                  }
-                }
-              }
-              return true;
-            });
-            if (wrote) updated++;
-            else skipped++;
-            continue;
+            refToRecord = refOf(customer.id);
+            prior = null;
+          } else if (dayText(prior.issueDate) !== dayText(issueDate)) {
+            // W-3478 rule 4: another date is asked once; the answer is kept under a key that holds the day
+            const dayRef = `${refOf(customer.id)}|${issueDate.toISOString().slice(0, 10)}`;
+            const known = await invoiceByRef(dayRef);
+            const choice = known
+              ? null
+              : run.ask(
+                  `invoice:${groupId}`,
+                  `Invoice ID ${importRef} of ${customerName} is already here with the date ${dayText(prior.issueDate)}. The file says ${dayText(issueDate)}. Nothing was written yet.`,
+                  { same: "It's the same invoice", new: "Add as a new invoice" },
+                );
+            if (!known && !choice) {
+              skipped++;
+              return;
+            }
+            if (choice === "same")
+              await this.externalRefs.record(
+                ImportEntityType.INVOICE,
+                prior.id,
+                IMPORT_INVOICE_REF_SOURCE,
+                dayRef,
+              );
+            if (choice === "new") refToRecord = dayRef;
+            prior = known ?? (choice === "same" ? prior : null);
           }
+        }
+        const existing = prior;
+        if (existing) {
+          // If the invoice already exists, only sync the Zoho-authoritative status, dueDate and paidAt, and the payment
+          // the file says was made. Totals/items/customer assignment are preserved so any local edits aren't clobbered,
+          // but re-importing the same CSV will repair any status drift (e.g. a Draft that got auto-flipped to Overdue
+          // by an earlier buggy recalc).
+          // #2262 / SA-404b: the status write and its synthetic payment are ONE tx that updates the
+          // Invoice row (the void invariant; invoice + payment atomic). #2468 / SA-468: that tx locks
+          // the row first and re-reads it — an invoice the app VOIDed or WROTE OFF is never resurrected by the
+          // external file (a row error, no write), even when the void lands while this import waits.
+          const wrote = await this.prisma.tenantTransaction(async (tx) => {
+            // SA-214 house order (Order → Invoice): the flip to WRITTEN_OFF below also locks the Order.
+            await lockInvoiceRow(tx, existing.id, existing.orderId);
+            const locked = await tx.invoice.findFirst({ where: { id: existing.id } });
+            const cur = locked ?? existing;
+            // W-3478 rule 5: only an import's own stand-in is topped up; a real payment, also one on its way, never is
+            const here = filePaid
+              ? await tx.invoicePayment.findMany({
+                  where: { invoiceId: existing.id, status: { in: [...DEDUPE_STATUSES] } },
+                })
+              : [];
+            const missing = roundMoney(
+              Math.min(paidAmount, Number(cur.total)) - sumConfirmed(here),
+            );
+            // the same invoice with another total in the file: paid or part paid is judged by the total that is here
+            const change =
+              filePaid && !sameTotal(cur)
+                ? importPaymentStatus(
+                    { status, total: cur.total, dueDate },
+                    [...here, { amount: Math.max(missing, 0), status: CONFIRMED_STATUS }],
+                    new Date(),
+                    null, // no zone: a zone only tells when an invoice with nothing paid is overdue
+                  )
+                : null;
+            const next = { status, paidAt, ...change };
+            // still paid by the total here: the day it was paid stays
+            if (change?.status === "PAID" && cur.status === "PAID") next.paidAt = cur.paidAt;
+            const newDue = (cur.dueDate?.getTime() ?? 0) !== (dueDate?.getTime() ?? 0);
+            const needsUpdate =
+              missing > 0.01 ||
+              newDue ||
+              cur.status !== next.status ||
+              (cur.paidAt?.getTime() ?? 0) !== (next.paidAt?.getTime() ?? 0);
+            // #2478: nothing would change (e.g. an already-VOID invoice re-imported as void) ⇒ a
+            // silent no-op skip, every run. Only a re-import that WOULD write is refused below.
+            if (!needsUpdate) return false;
+            const refused = locked ? importPaymentRefusal(locked.status) : null;
+            if (refused) throw new ImportRowRefused(`${refused} — re-import skipped`);
+            // W-3625: the file is older than the take-back of this write-off: a silent skip, as when it stood.
+            if (status === InvoiceStatus.WRITTEN_OFF && (await writeOffTakenBack(tx, cur.id)))
+              return false;
+            // SA-1130: an order-linked invoice with an open price review is not moved past it by a file.
+            if (
+              locked?.orderId &&
+              (await hasOpenReviewBlock(tx, locked.orderId, locked.tenantId ?? undefined))
+            )
+              throw new ImportRowRefused(IMPORT_REVIEW_REQUIRED_REASON);
+            if (await importSyncOutOfStep(tx, locked, status))
+              // B1659 F-7: a file never issues a DRAFT out of step
+              throw new ImportRowRefused(IMPORT_OUT_OF_STEP_REASON);
+            if (missing > 0.01 && here.some((p) => p.reference !== "zoho-import")) {
+              const amount = fmtPdfMoney(missing);
+              open = here.some((p) => p.status === "PENDING")
+                ? "a payment is on its way. The status and payments stay as they are. Finish or cancel that payment, then import the row again."
+                : here.some((p) => p.status === "DRAFT")
+                  ? "a payment here is not confirmed yet. Void it and record it again as paid, then import the row again."
+                  : `${amount} of what the file says was paid is not recorded here. Import the payments file next. Only if the payment isn't in it, record ${amount} on the invoice.`;
+              if (!newDue || !dueDate) return false;
+              await tx.invoice.update({ where: { id: existing.id }, data: { dueDate } });
+              return true;
+            }
+            to = next.status;
+            await tx.invoice.update({
+              where: { id: existing.id },
+              data: { ...next, dueDate },
+            });
+            // SA-1050 rule 3: a re-import that flips the invoice to WRITTEN_OFF gets its undated event.
+            if (status === InvoiceStatus.WRITTEN_OFF)
+              await ensureWriteOffEvent({ prisma: this.prisma }, tx, existing.id);
+            // F2 (REG-B268-C): an invoice the file flips to PAID/PARTIAL gets the same synthetic payment a new one gets,
+            // for what is missing only, so a SECOND re-import doesn't duplicate it.
+            if (missing > 0.01)
+              await createPaymentRowInTx(
+                tx,
+                {
+                  invoiceId: existing.id,
+                  amount: missing,
+                  method: "OTHER",
+                  reference: "zoho-import",
+                  notes: "Imported from Zoho",
+                  createdAt: paidAt || issueDate,
+                },
+                by,
+              );
+            return true;
+          });
+          return done(wrote, existing.status, existing.id);
+        }
+        if (!numberFromSource) {
           // Reserve a fresh number through NumberingService (standalone — no
           // transaction is open here) instead of a local `seq` counter, so it can
           // never collide with (and silently overwrite) a real tenant invoice. A
@@ -1759,24 +1760,19 @@ export class ImportService {
           });
           // For PAID/PARTIAL invoices, create a synthetic payment record so
           // balance-due calculations are correct without a separate payments import
-          if (status === InvoiceStatus.PAID || status === InvoiceStatus.PARTIAL) {
-            // B779: round every monetary write — see the sibling branch's comment above.
-            const paidAmount = importPaidAmount(status, balanceDue, total);
-            if (paidAmount > 0.01) {
-              await createPaymentRowInTx(
-                tx,
-                {
-                  invoiceId: created.id,
-                  amount: paidAmount,
-                  method: "OTHER",
-                  reference: "zoho-import",
-                  notes: "Imported from Zoho",
-                  createdAt: paidAt || issueDate,
-                },
-                by,
-              );
-            }
-          }
+          if (paidAmount > 0.01)
+            await createPaymentRowInTx(
+              tx,
+              {
+                invoiceId: created.id,
+                amount: paidAmount,
+                method: "OTHER",
+                reference: "zoho-import",
+                notes: "Imported from Zoho",
+                createdAt: paidAt || issueDate,
+              },
+              by,
+            );
           // SA-1050 rule 3: an imported WRITTEN_OFF invoice has no writtenOffAt (F-8), so its one event is undated
           // (`at` null: it sits in no window, exactly like today). Same tx as the invoice.
           if (status === InvoiceStatus.WRITTEN_OFF)
@@ -1787,18 +1783,8 @@ export class ImportService {
         // Durable identity for a source-numberless row (B268/D4) — recorded right after the
         // invoice + payment tx commits (no write follows it), so a re-upload of the same file
         // finds THIS invoice instead of minting a second one.
-        //
-        // Opus re-check fix (REG-B268-F): a customer/total MISMATCH must NOT
-        // repoint the plain `importRef` key — that key belongs to the ORIGINAL
-        // invoice forever. Record this new, different invoice under the
-        // customer+total-scoped composite key instead, so re-importing the
-        // mismatched file again finds THIS invoice (via the composite lookup
-        // above) while re-importing the original file again still finds the
-        // original via the plain key — alternating files are both idempotent.
+        // `refToRecord` is the plain ID, or the longer key of a row that reused an ID (REG-B268-F, see `refOf`).
         if (!numberFromSource && importRef) {
-          const refToRecord = priorMismatch
-            ? `${importRef}|${customer.id}|${total.toFixed(2)}`
-            : importRef;
           await this.externalRefs.record(
             ImportEntityType.INVOICE,
             newInvoice.id,
@@ -1824,11 +1810,12 @@ export class ImportService {
       } catch (e: any) {
         // #2468: a deliberate refusal is reported by its reason, not the generic "import failed".
         if (e instanceof ImportRowRefused)
-          errors.push(`${invoiceNumber || rowLabel}: ${e.message}`);
+          run.notWritten(`${invoiceNumber || rowLabel}: ${e.message}`, prior?.id);
         else this.pushRowError(errors, invoiceNumber || rowLabel, e);
         skipped++;
       }
-    }
+    });
+    skipped += unrun;
     // Never throws — opens a grace window only if the auto-created customers took
     // the tenant over cap, so the next deliberate create is gated as it should be.
     if (autoCreatedCustomers) await this.customersService.maybeStartCustomerGrace();
@@ -1864,14 +1851,17 @@ export class ImportService {
       );
     }
 
-    return { imported, updated, skipped, errors, restrictedLines };
+    return { imported, updated, skipped, errors, restrictedLines, ...run.result };
   }
 
   async importPayments(
     buffer: Buffer,
     userId: string,
     by: PaymentRecorder, // W-1503 K2a: `recorderOf(user, "IMPORT")`
-  ): Promise<{ imported: number; skipped: number; duplicates: number; errors: string[] }> {
+    answers?: string,
+  ): Promise<
+    { imported: number; skipped: number; duplicates: number; errors: string[] } & ImportAsked
+  > {
     const rows = this.parseCsv(buffer);
     const zone = await tenantTimeZone(this.prisma); // SA-964 §3: resolved once per run; OVERDUE is judged in it
     let imported = 0,
@@ -1879,121 +1869,107 @@ export class ImportService {
       duplicates = 0;
     const errors: string[] = [];
 
-    // Snapshot of payments that existed BEFORE this run's inserts, per invoice —
-    // dedupe compares against history only, so identical legit rows within one
-    // file still both import while a re-upload of the same file creates nothing.
-    const preRunPayments = new Map<string, { amount: number; method: string; createdAt: Date }[]>();
-
-    for (const [rowIdx, row] of rows.entries()) {
+    const run = new ImportRun(buffer, errors, this.prisma.getTenantId() ?? "", answers);
+    const customers = new ImportCustomers(this.prisma, run);
+    // W-3478: the good rows, by invoice: the payments of one invoice are planned together
+    const files = new Map<string, { invoice: InvoiceRow; rows: PaymentRow[] }>();
+    const readRow = async (i: number, row: any): Promise<void> => {
+      const keys = [`payer:${i + 1}`, `payment:${i + 1}`];
+      const settled = run.leavesOut(...keys);
       const invoiceNumber = row["Invoice Number"];
-      if (!invoiceNumber) {
+      const rowName = `Row ${i + 1}`;
+      const skip = (text: string) => {
+        if (settled) return;
         skipped++;
-        continue;
-      }
+        run.notWritten(text);
+      };
+      if (!invoiceNumber)
+        return skip(
+          `${rowName} has no invoice number. Nothing was written. Add the number, then import the row again.`,
+        );
 
       const invoice = await this.prisma.forTenant().invoice.findFirst({ where: { invoiceNumber } });
-      if (!invoice) {
-        skipped++;
-        continue;
-      }
-
-      if (!preRunPayments.has(invoice.id)) {
-        const existing = await this.prisma
-          .forTenant()
-          .invoicePayment.findMany({ where: { invoiceId: invoice.id } });
-        preRunPayments.set(
-          invoice.id,
-          existing
-            // Not every existing row is history a new payment can duplicate:
-            // the synthetic "zoho-import" placeholder importInvoices writes for
-            // PAID/PARTIAL invoices is meant to be REPLACED by the real payment
-            // (it is deleted just below every create), so counting it would make
-            // the FIRST payments import after an invoices import "dedupe" the
-            // real row away — dropping its method/reference/notes and leaving the
-            // placeholder standing. VOID rows (e.g. a bounced check) are likewise
-            // not something a legitimately re-recorded payment collides with.
-            // W-1573: the same DEDUPE_STATUSES set the reference check reads, so
-            // a status added later is excluded here too.
-            // scan-ok: draft-payment-not-void — a dedup candidate list (does this
-            // new row collide with an existing one), never summed into a paid/
-            // status figure.
-            .filter(
-              (p) =>
-                p.reference !== "zoho-import" &&
-                (DEDUPE_STATUSES as readonly string[]).includes(p.status),
-            )
-            .map((p) => ({
-              amount: Number(p.amount),
-              method: p.method,
-              createdAt: p.createdAt,
-            })),
+      if (!invoice)
+        return skip(
+          `${rowName}: there is no invoice ${invoiceNumber} here. Nothing was written. Import the invoice first, then this row again.`,
         );
-      }
 
       const amount = parseImportMoney(row["Amount Applied to Invoice"] || row["Amount"] || "0");
-      if (amount <= 0) {
-        skipped++;
-        continue;
-      }
+      if (amount <= 0)
+        return skip(
+          `${rowName}: a payment of ${fmtPdfMoney(amount)} on ${invoiceNumber} can't be imported. Nothing was written. Fix the amount, then import the row again.`,
+        );
 
-      const method = this.mapPaymentMethod(row["Mode"]) as any;
-      const reference = row["Reference Number"] || null;
       const createdAt = row["Date"] ? new Date(row["Date"]) : new Date();
       const bad = unreadableCell(row, "payment", amount, createdAt);
-      if (bad) {
-        errors.push(`Row ${rowIdx + 1} (payment for ${invoiceNumber}): ${bad}`);
-        skipped++;
-        continue;
-      }
+      if (bad) return skip(`${rowName} (payment for ${invoiceNumber}): ${bad}`);
+      const ref = row["Reference Number"] || null;
+      const payer = (row["Customer Name"] || "").trim();
+      const named = payer ? (await customers.find(payer)).sure : undefined;
+      const file = files.get(invoice.id) ?? { invoice, rows: [] };
+      files.set(invoice.id, file);
+      file.rows.push({
+        row: i + 1,
+        text: `${rowName}: ${fmtPdfMoney(amount)} of ${dayText(createdAt)}${ref ? ` (${ref})` : ""} on ${invoiceNumber}`,
+        names: named?.businessName,
+        amount,
+        method: this.mapPaymentMethod(row["Mode"]),
+        createdAt,
+        ref,
+        id: (row["InvoicePayment ID"] || "").trim(), // Zoho's InvoicePayment ID
+        other: !!named && !named.deletedAt && named.id !== invoice.customerId,
+        settled,
+        payer: run.chosen(keys[0]),
+        payment: run.chosen(keys[1]),
+      });
+    };
+    for (const [i, row] of rows.entries()) await readRow(i, row);
 
-      // Zoho's InvoicePayment ID used as zohoId for deduplication
-      const zohoPaymentId = (row["InvoicePayment ID"] || "").trim();
-
+    const importRow = async (
+      invoice: InvoiceRow,
+      r: PaymentRow,
+      plan: RowPlan<Paid>,
+      group: PaymentRow[],
+    ): Promise<void> => {
+      if (r.settled) return;
+      const { invoiceNumber } = invoice;
+      const { amount, createdAt, ref: reference, id: zohoPaymentId } = r;
+      const method = r.method as any;
       try {
-        // Skip if already imported (check by zohoId reference, or amount+date combo)
-        if (zohoPaymentId) {
-          const dup = await this.prisma.forTenant().invoicePayment.findFirst({
-            // W-1469 H-1: a VOID row with the same reference is never a duplicate (row 498).
-            where: {
-              invoiceId: invoice.id,
-              reference: zohoPaymentId,
-              status: { in: [...DEDUPE_STATUSES] },
-            },
-          });
-          if (dup) {
-            skipped++;
-            continue;
-          }
-        } else {
-          // Fallback dedupe: no external reference to key off, so compare
-          // against payments that existed before this run — cent-equal
-          // amount, same method, created within ±1 day. Catches a re-upload
-          // of the same payments file without double-counting two identical
-          // legit rows from ONE file (those are compared against the same
-          // pre-run snapshot, not against each other).
-          //
-          // CONSUME ON MATCH: each snapshot entry may dedupe AT MOST ONE
-          // incoming row, so the matched entry is spliced out. Without that,
-          // ONE history row absorbs MANY incoming rows — a file holding two
-          // identical legitimate payments (e.g. two $500 CASH rows the same
-          // day) where only the first persisted would, on the operator's
-          // documented re-upload, report both as duplicates and lose the
-          // second real payment. The array held in `preRunPayments` is this
-          // run's own private copy of history, so mutating it is safe and is
-          // exactly how the at-most-once rule is enforced.
-          const snapshot = preRunPayments.get(invoice.id) || [];
-          const duplicateIndex = snapshot.findIndex(
-            (p) =>
-              Math.abs(p.amount - amount) < 0.005 &&
-              p.method === method &&
-              Math.abs(p.createdAt.getTime() - createdAt.getTime()) <= 86_400_000,
+        if (plan.is === "twice") {
+          skipped++;
+          return run.note(
+            `${r.text} has the same payment ID as row ${group[plan.row].row}. Nothing was written.`,
+            invoice.id,
           );
-          if (duplicateIndex !== -1) {
-            snapshot.splice(duplicateIndex, 1);
-            duplicates++;
-            continue;
-          }
         }
+        if (plan.is === "same") {
+          // a row with the source's own payment ID counts as skipped, as it always did
+          if (r.id && plan.here?.reference === r.id) skipped++;
+          else duplicates++;
+          return run.note(
+            plan.here
+              ? `${r.text} is already here: ${paymentText(plan.here, zone)}. Nothing was written.`
+              : `${r.text} was not written: you chose "The same payment", and no other payment here matches it. If it is a payment of its own, import the file again.`,
+            invoice.id,
+          );
+        }
+
+        const payer = !r.other
+          ? "invoice"
+          : run.ask(
+              `payer:${r.row}`,
+              `${r.text} names ${r.names}, but the invoice belongs to ${customers.nameOf(invoice.customerId)}. Nothing was written yet.`,
+              { invoice: "Record it on this invoice", skip: "Leave out" },
+            );
+        if (payer === "skip") run.note(`${r.text} was left out.`, invoice.id);
+        else if (plan.is === "ask")
+          run.ask(
+            `payment:${r.row}`,
+            `${r.text} looks like a payment that is already here: ${plan.here.map((p) => paymentText(p, zone)).join(" or ")}. Is it the same one? Nothing was written yet.`,
+            { same: "The same payment", [`another:${plan.known}`]: "Another payment" },
+          );
+        if (payer !== "invoice" || plan.is === "ask") return void skipped++;
 
         // Also remove any synthetic "zoho-import" placeholder payment for this invoice
         // now that we have the real payment record
@@ -2058,6 +2034,26 @@ export class ImportService {
         else this.pushRowError(errors, `Payment for ${invoiceNumber}`, e);
         skipped++;
       }
+    };
+    for (const { invoice, rows: group } of files.values()) {
+      const open = group.filter((r) => !r.settled).map((r) => r.row);
+      if (!open.length) continue;
+      const ran = await run.row(`Row${open[1] ? "s" : ""} ${open.join(", ")}`, async () => {
+        // read inside the lock: another upload may have written a payment a moment ago
+        const here = (
+          await this.prisma
+            .forTenant()
+            .invoicePayment.findMany({ where: { invoiceId: invoice.id } })
+        ).filter(
+          // an import's stand-in is replaced by the real payment, and a void one repeats nothing
+          (p) =>
+            p.reference !== "zoho-import" &&
+            (DEDUPE_STATUSES as readonly string[]).includes(p.status),
+        );
+        const plan = planPayments(confirmedBalance(invoice.total, here), here, group, zone);
+        for (const [k, r] of group.entries()) await importRow(invoice, r, plan[k], group);
+      });
+      if (!ran) skipped += open.length;
     }
 
     // Sweep every invoice's status from its payments (wrapped in a single transaction) with the
@@ -2089,7 +2085,7 @@ export class ImportService {
       );
     }
 
-    return { imported, skipped, duplicates, errors };
+    return { imported, skipped, duplicates, errors, ...run.result };
   }
 
   async importExpenses(

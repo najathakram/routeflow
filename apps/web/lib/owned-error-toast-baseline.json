@@ -136,7 +136,7 @@
     "app/(dashboard)/settings/_components/UndoLastNavChange.tsx": 1,
     "app/(dashboard)/settings/batch-import/page.tsx": 1,
     "app/(dashboard)/settings/billing/page.tsx": 3,
-    "app/(dashboard)/settings/import/page.tsx": 7,
+    "app/(dashboard)/settings/import/page.tsx": 6,
     "app/(dashboard)/settings/migration/page.tsx": 5,
     "app/(dashboard)/settings/page.tsx": 31,
     "app/(dashboard)/settings/restrictions/_components/CustomersWithoutState.tsx": 1,

@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync, statSync } from "fs";
 import { join } from "path";
+import { DEPOSIT_MIRROR_STATUSES } from "./invoice-status-sets";
 
 /**
  * SA-1144 (W-871 reopened), case 13: the refusal of a pre-delivery edit of a paid, part-paid or written-off invoice has ONE
@@ -55,5 +56,21 @@ describe("selectEditBlockingInvoices (SA-1144)", () => {
         /invoices: \{ none: EDIT_BLOCKING_INVOICE_WHERE \}/g,
       ),
     ).toHaveLength(1);
+  });
+
+  it("one list says when a deposit invoice follows its order, without PAID; four files read it (W-3671)", () => {
+    expect(DEPOSIT_MIRROR_STATUSES).toEqual(["SENT", "VIEWED", "PARTIAL", "OVERDUE"]);
+    const named = walk(SRC).filter((f) => /DEPOSIT_MIRROR_STATUSES/.test(readFileSync(f, "utf8")));
+    expect(named.map((f) => f.split(/[\\/]/).pop()).sort()).toEqual([
+      "invoice-status-sets.ts",
+      "invoices.service.ts",
+      "order-draft-plan.ts",
+      "order-edit-revert-set.ts",
+      "run-invoice-balance.ts",
+    ]);
+    for (const f of named)
+      expect(readFileSync(f, "utf8")).not.toMatch(
+        /SENT,\s*InvoiceStatus\.VIEWED,\s*InvoiceStatus\.PARTIAL,\s*InvoiceStatus\.OVERDUE,\s*(InvoiceStatus\.PAID,\s*)?\]\)?;/,
+      );
   });
 });

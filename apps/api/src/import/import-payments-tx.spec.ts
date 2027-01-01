@@ -21,6 +21,15 @@ import { ExternalRefService } from "./external-ref.service";
 import { ProductsService } from "../products/products.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 
+/** The lock needs a real database: import-questions.w3478.db.spec.ts proves it. */
+jest.mock("../common/db-locks", () => ({
+  ...jest.requireActual("../common/db-locks"),
+  withAdvisoryLock: async (_o: unknown, fn: () => Promise<unknown>) => ({
+    acquired: true,
+    value: await fn(),
+  }),
+}));
+
 type Write = {
   op: "payment" | "invoiceUpdate" | "invoiceCreate";
   tx: number | null;
@@ -116,7 +125,7 @@ describe("#2262 import writes payments + the Invoice row in one transaction (SA-
       writes.push({ op: "invoiceCreate", tx: currentTx, invoiceId: "inv-new" });
       return { id: "inv-new" };
     });
-    prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
+    prisma.customer.findMany.mockResolvedValue([{ id: "cust-1", businessName: "Acme Corp" }]);
   });
 
   /** Every payment write ran in a tx that also wrote THAT invoice's row (update or create). */
@@ -144,6 +153,7 @@ describe("#2262 import writes payments + the Invoice row in one transaction (SA-
       id: "inv-prior",
       customerId: "cust-1",
       total: 100,
+      issueDate: new Date("2026-09-15"),
       status: InvoiceStatus.SENT,
       dueDate: null,
       paidAt: null,

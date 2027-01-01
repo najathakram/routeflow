@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import Link from "next/link";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useAuth } from "@/lib/auth-context";
 import { isAccountAdmin } from "@/lib/auth";
@@ -8,7 +9,6 @@ import { apiClient } from "@/lib/api-client";
 import { useToast } from "@routeflow/ui/web";
 import {
   Upload,
-  CheckCircle2,
   AlertCircle,
   FileText,
   Users,
@@ -36,6 +36,7 @@ import {
   type IncompleteProduct,
 } from "@/lib/api/import-resolution";
 import { ImportCsvPanel } from "@/components/import/ImportCsvPanel";
+import { ImportQuestions } from "@/components/import/ImportQuestions";
 import { useStockFileCheck } from "@/components/import/StockFileCheck";
 import {
   PRODUCT_IMPORT_COLUMNS,
@@ -43,6 +44,7 @@ import {
   PRODUCT_IMPORT_TEMPLATE_HEADERS,
   CUSTOMER_IMPORT_TEMPLATE_HEADERS,
   LEGACY_IMPORT_KEY_COLUMNS,
+  type ImportAsked,
   type InventoryImportRow,
 } from "@routeflow/types";
 import { validateDocumentPrefix } from "@/lib/document-prefix";
@@ -62,6 +64,25 @@ interface ImportResult {
   /** The stock file only: what was done with each row. */
   rows?: InventoryImportRow[];
 }
+type AskedResult = ImportResult & Partial<ImportAsked>;
+
+/** True when the browser can't read the chosen file any more: it was changed or moved after it was chosen. */
+const isGone = (file: File): Promise<boolean> =>
+  new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(false);
+    reader.onerror = () => resolve(true);
+    reader.readAsArrayBuffer(file.slice(0, 1));
+  });
+
+/** Every row that was not simply written: what the result says about it, then what it lists only as an error. */
+const linesOf = (r: AskedResult): ImportAsked["report"] => {
+  const told = new Set([...(r.report ?? []), ...(r.questions ?? [])].map((l) => l.text));
+  return [
+    ...(r.report ?? []),
+    ...r.errors.filter((text) => !told.has(text)).map((text) => ({ text })),
+  ];
+};
 
 interface ImportSection {
   id: string;
@@ -138,80 +159,7 @@ const STEP_LABELS = ["Products", "Customers", "Inventory", "Invoices", "Payments
 // ─── Import Card ──────────────────────────────────────────────────────────────
 
 function ImportCard({ section, step }: { section: ImportSection; step: number }) {
-  const { toast } = useToast();
-  const [file, setFile] = React.useState<File | null>(null);
-  const [result, setResult] = React.useState<ImportResult | null>(null);
-  const [loading, setLoading] = React.useState(false);
-  const [showErrors, setShowErrors] = React.useState(false);
-  const inputRef = React.useRef<HTMLInputElement>(null);
   const Icon = section.icon;
-
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    if (f) {
-      setFile(f);
-      setResult(null);
-      setShowErrors(false);
-    }
-  };
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    const f = e.dataTransfer.files?.[0];
-    if (f && f.name.endsWith(".csv")) {
-      setFile(f);
-      setResult(null);
-    }
-  };
-
-  const handleImport = async () => {
-    if (!file) return;
-    setLoading(true);
-    try {
-      const formData = new FormData();
-      formData.append("file", file);
-      const res = await apiClient.post(section.endpoint, formData, {
-        headers: { "Content-Type": "multipart/form-data" },
-        timeout: 300_000, // 5 min for large files
-      });
-      setResult(res.data);
-      const d = res.data;
-      const skipped = d.skipped ?? 0;
-      const duplicates = d.duplicates ?? 0;
-      const created = d.created ?? d.imported ?? 0;
-      let summary =
-        d.updated !== undefined
-          ? `${d.updated} updated, ${created} created, ${skipped} skipped`
-          : `${d.imported} ${d.imported === 1 ? "record" : "records"} imported, ${skipped} skipped`;
-      if (duplicates > 0) {
-        summary += `, ${duplicates} duplicate${duplicates !== 1 ? "s" : ""} skipped`;
-      }
-      if (d.suppliersCreated || d.suppliersUpdated) {
-        const parts: string[] = [];
-        if (d.suppliersCreated)
-          parts.push(
-            `${d.suppliersCreated} supplier${d.suppliersCreated !== 1 ? "s" : ""} created`,
-          );
-        if (d.suppliersUpdated)
-          parts.push(
-            `${d.suppliersUpdated} supplier${d.suppliersUpdated !== 1 ? "s" : ""} matched`,
-          );
-        summary += ` · ${parts.join(", ")}`;
-      }
-      toast({ title: `${section.label} imported`, description: summary, variant: "success" });
-    } catch (err: any) {
-      toast({
-        title: "Import failed",
-        description: err?.response?.data?.message ?? "Check your file format and try again.",
-        variant: "error",
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const skipped = result?.skipped ?? 0;
-  const duplicates = result?.duplicates ?? 0;
 
   return (
     <div className="rounded-xl border border-surface-border bg-white overflow-hidden flex flex-col">
@@ -234,28 +182,6 @@ function ImportCard({ section, step }: { section: ImportSection; step: number })
           </div>
           <p className="text-xs text-navy/70 mt-0.5 leading-relaxed">{section.description}</p>
         </div>
-        {result && (
-          <div className="flex flex-col items-end gap-1 text-xs shrink-0">
-            <span className="flex items-center gap-1 text-success">
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              {result.updated !== undefined
-                ? `${result.updated} updated, ${result.created ?? result.imported ?? 0} created`
-                : `${result.imported} imported`}
-            </span>
-            {skipped > 0 && (
-              <span className="flex items-center gap-1 text-warning">
-                <AlertCircle className="h-3.5 w-3.5" />
-                {skipped} skipped
-              </span>
-            )}
-            {duplicates > 0 && (
-              <span className="flex items-center gap-1 text-warning">
-                <AlertCircle className="h-3.5 w-3.5" />
-                {duplicates} duplicate{duplicates !== 1 ? "s" : ""} skipped
-              </span>
-            )}
-          </div>
-        )}
       </div>
 
       {/* Body */}
@@ -280,11 +206,13 @@ function ImportCard({ section, step }: { section: ImportSection; step: number })
 function LegacyImportBody({ section }: { section: ImportSection }) {
   const { toast } = useToast();
   const [file, setFile] = React.useState<File | null>(null);
-  const [result, setResult] = React.useState<ImportResult | null>(null);
+  const [result, setResult] = React.useState<AskedResult | null>(null);
+  const [choices, setChoices] = React.useState<Record<string, string>>({});
   const [loading, setLoading] = React.useState(false);
-  const [showErrors, setShowErrors] = React.useState(false);
+  const [showErrors, setShowErrors] = React.useState(true);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const check = useStockFileCheck(section.id === "inventory" ? file : null, result?.rows);
+  const lines = result ? linesOf(result) : [];
   const seeList = check.list && !result && !check.unsure;
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -292,7 +220,7 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
     if (f) {
       setFile(f);
       setResult(null);
-      setShowErrors(false);
+      setShowErrors(true);
     }
     // the same name chosen again is a change only when the field is empty
     e.target.value = "";
@@ -307,19 +235,32 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
     }
   };
 
-  const handleImport = async () => {
+  const handleImport = async (open?: AskedResult) => {
     if (!file) return;
     setLoading(true);
     try {
       const formData = new FormData();
       formData.append("file", file);
       if (check.page) formData.append("page", check.page);
+      const asked = open?.questions ?? [];
+      if (open) {
+        // a question without a choice goes along empty, so it is asked again
+        const picked = Object.fromEntries(asked.map((q) => [q.key, choices[q.key] ?? ""]));
+        // `choices` holds every answer given for this file; the server runs only the rows that are still open
+        formData.append(
+          "answers",
+          JSON.stringify({ file: open.file, choices: picked, earlier: choices }),
+        );
+      }
       const res = await apiClient.post(section.endpoint, formData, {
         headers: { "Content-Type": "multipart/form-data" },
         timeout: 300_000, // 5 min for large files
       });
-      setResult(res.data);
       const d = res.data;
+      // "Finish import" runs the asked rows only: what the first run said about the others stays on the page
+      const same = open?.file === d.file ? open : undefined;
+      setResult(same ? { ...d, report: [...linesOf(same), ...(d.report ?? [])] } : d);
+      if (!same) setChoices({});
       const skipped = d.skipped ?? 0;
       const duplicates = d.duplicates ?? 0;
       const created = d.created ?? d.imported ?? 0;
@@ -330,11 +271,11 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
       if (duplicates > 0) {
         summary += `, ${duplicates} duplicate${duplicates !== 1 ? "s" : ""} skipped`;
       }
-      const kept = ((d.rows ?? []) as InventoryImportRow[]).filter(
+      const newer = ((d.rows ?? []) as InventoryImportRow[]).filter(
         (r) => r.status === "unchanged" && r.fromPieces !== r.toPieces,
       ).length;
-      if (kept > 0)
-        summary += `, ${kept} ${kept === 1 ? "product kept its" : "products kept their"} newer stock`;
+      if (newer > 0)
+        summary += `, ${newer} ${newer === 1 ? "product kept its" : "products kept their"} newer stock`;
       if (d.suppliersCreated || d.suppliersUpdated) {
         const parts: string[] = [];
         if (d.suppliersCreated)
@@ -347,11 +288,23 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
           );
         summary += ` · ${parts.join(", ")}`;
       }
-      toast({ title: `${section.label} imported`, description: summary, variant: "success" });
+      const left = d.questions?.length ?? 0;
+      const unwritten = d.errors?.length > 0 || (d.questions && (skipped > 0 || duplicates > 0));
+      toast({
+        title: left
+          ? `${section.label}: answer the questions to finish`
+          : `${section.label} imported`,
+        description: summary,
+        variant: unwritten ? "warning" : "success",
+      });
     } catch (err: any) {
       toast({
         title: "Import failed",
-        description: err?.response?.data?.message ?? "Check your file format and try again.",
+        description:
+          err?.response?.data?.message ??
+          (!err?.response && (await isGone(file))
+            ? "Choose the file again."
+            : "Check your file format and try again."),
         variant: "error",
       });
       if (section.id === "inventory") setResult(null);
@@ -427,15 +380,27 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
 
       {check.list}
 
-      {/* Errors */}
-      {result && result.errors.length > 0 && (
+      {!!result?.questions?.length && (
+        <ImportQuestions
+          questions={result.questions}
+          choices={choices}
+          onChoose={setChoices}
+          onFinish={() => handleImport(result)}
+          busy={loading}
+        />
+      )}
+
+      {/* Every row that was not simply written */}
+      {lines.length > 0 && (
         <div className="rounded-lg border border-warning/30 bg-warning-bg/50 px-3 py-2">
           <button
             onClick={() => setShowErrors((v) => !v)}
             className="flex w-full items-center justify-between text-xs font-medium text-warning"
           >
             <span>
-              {result.errors.length} error{result.errors.length > 1 ? "s" : ""} during import
+              {result?.questions
+                ? `${lines.length} row${lines.length > 1 ? "s" : ""} to look at`
+                : `${lines.length} error${lines.length > 1 ? "s" : ""} during import`}
             </span>
             {showErrors ? (
               <ChevronUp className="h-3.5 w-3.5" />
@@ -444,15 +409,21 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
             )}
           </button>
           {showErrors && (
-            <ul className="mt-2 space-y-0.5 text-xs text-navy/70 max-h-32 overflow-y-auto">
-              {result.errors.slice(0, 20).map((e, i) => (
-                <li key={i} className="truncate">
-                  • {e}
+            <ul className="mt-2 space-y-1 text-sm text-navy">
+              {lines.map((l, i) => (
+                <li key={i} className="break-words">
+                  • {l.text}
+                  {l.invoiceId && (
+                    <Link
+                      href={`/invoices/${l.invoiceId}`}
+                      target="_blank"
+                      className="ml-1 inline-block py-1 font-medium text-brand-600 underline"
+                    >
+                      Open the invoice
+                    </Link>
+                  )}
                 </li>
               ))}
-              {result.errors.length > 20 && (
-                <li className="text-navy/70">…and {result.errors.length - 20} more</li>
-              )}
             </ul>
           )}
         </div>

@@ -341,7 +341,8 @@
 - `apps/web/app/(dashboard)/orders/[id]/_components/HeaderInvoiceButton.tsx`: `canGenerateInvoice(order)`, `HeaderInvoiceButton({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/InvoicedEditNotice.tsx`: `interface InvoicedEditNoticeInvoice`, `liveInvoices(invoices?)`, `InvoicedEditNotice({…})`, `EditItemsLockedNote({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/InvoicesNeedReviewBadge.tsx`: `newestDraftId(invoices?)`, `flaggedAtStopLine(review?)`, `InvoicesNeedReviewBadge({…})`
-- `apps/web/app/(dashboard)/orders/[id]/_components/OrderDateLine.tsx`: `OrderDateHeader(props)`, `OrderDateRow(props)`
+- `apps/web/app/(dashboard)/orders/[id]/_components/OrderDateLine.tsx`: `OrderDateHeader(props)`, `OrderDateRows({…})`
+- `apps/web/app/(dashboard)/orders/[id]/_components/OrderDatesModal.tsx`: `OrderDatesModal({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderEditTotalBox.tsx`: `Figure({…})`, `OrderEditTotalBox({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderEditTotals.tsx`: `OrderEditTotals({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderInvoiceStatusLine.tsx`: `OrderInvoiceStatusLine({…})`
@@ -659,4 +660,3 @@
 - `apps/web/app/(dashboard)/settings/_components/InterfacePresetSheet.tsx`: `InterfacePresetSheet({…})`
 - `apps/web/app/(dashboard)/settings/_components/InvoiceCcCard.tsx`: `CC_ADDRESS_RE`, `ccRowErrors(rows)`, `InvoiceCcCard()`
 - `apps/web/app/(dashboard)/settings/_components/InvoiceCopyCard.tsx`: `InvoiceCopyCard()`
-- `apps/web/app/(dashboard)/settings/_components/InvoiceLayoutCard.tsx`: `InvoiceLayoutCard({…})`

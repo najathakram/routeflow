@@ -65,7 +65,7 @@ const SENT_WRITERS: Record<string, string> = {
   "invoices/invoice-status.ts":
     "statusFromPayments derives a status from payments for an already ISSUED invoice; a DRAFT is returned unchanged",
   "import/invoice-import-preconditions.ts":
-    "resolveImportStatus names the status an imported invoice is written with (SENT for an open one); the writes stay in import.service.ts: (a) order-less historical creates, allowed (the create carries no orderId, pinned below); (b) the two status-sync branches (`data: { status, dueDate, paidAt }`) ask the judge before they write (F-7, THROW as a row refusal)",
+    "resolveImportStatus names the status an imported invoice is written with (SENT for an open one); the writes stay in import.service.ts: (a) order-less historical creates, allowed (the create carries no orderId, pinned below); (b) the one status-sync branch (`data: { ...next, dueDate }`) asks the judge before it writes (F-7, THROW as a row refusal). The judge gets the file's `status`, the write takes `next.status`: they differ only when the file says PAID or PARTIAL, never DRAFT, so the judge is never skipped",
   "invoices/nsf-fee-invoice.ts":
     "W-1903: a returned-check fee on a written-off invoice is issued raw as its own SENT invoice in the bounce transaction (a bank fact, like the deposit flip): no send(), no notice, no email, no credit sweep",
   "invoices/delivery-payment-writer.ts":
@@ -114,8 +114,8 @@ describe("B1659: every writer of the status SENT is behind the send choke point 
 
   it("F-6 no exceptions left: every SENT writer calls the judge (THROW or RECORD), and the scan still sees each one", () => {
     const importSrc = read("import/import.service.ts");
-    expect(importSrc.match(/data: \{ status, dueDate, paidAt \}/g) ?? []).toHaveLength(2); // positive control: both branches are in view
-    expect(importSrc.match(/importSyncOutOfStep\(tx, locked, status\)/g) ?? []).toHaveLength(2); // each judges before it writes
+    expect(importSrc.match(/data: \{ \.\.\.next, dueDate \}/g) ?? []).toHaveLength(1); // positive control: the one branch is in view
+    expect(importSrc.match(/importSyncOutOfStep\(tx, locked, status\)/g) ?? []).toHaveLength(1); // it judges before it writes
     expect(read("invoices/delivery-payment-writer.ts")).toMatch(
       /if \(wasDraft\) \{[\s\S]{0,400}recordIssuedOutOfStep\(tx, /,
     ); // path 4 records, once per DRAFT it finalizes

@@ -95,6 +95,12 @@ const W3345_STOCK_GAP: Record<string, GapRef> = { packAtSale: "unfiled", outPiec
 const W3345_STOCK_RESET = " backPieces saidBackPieces keptPieces";
 
 /**
+ * W-3965: when a line's price was chosen (`pricedAt`; null = as old as the line). Nothing writes it yet, so it is a known gap
+ * on every OrderItem and InvoiceItem copier until the API part: a copy then takes the source's time.
+ */
+const W3965_PRICED_AT_GAP: Record<string, GapRef> = { pricedAt: "unfiled" };
+
+/**
  * W-3647: `lineDiscount`, a line's discount in full. A new sale starts without one (its first save after a discount fills
  * it); a merge carries it, or adds the two lines' together. On an invoice line it is that bill's part; an invoice without an
  * order has none.
@@ -144,6 +150,7 @@ const MERGE = {
   gaps: {
     ...P0A_LABELS,
     ...SA772_ORDER_TAX_GAP,
+    ...W3965_PRICED_AT_GAP,
     ...W3345_STOCK_GAP,
     // B776/SA-124a (#938): buildMergeLineWrites now carries the contributing line's OWN
     // snapshot pack through every write (the whole point of the fix — never re-split at the
@@ -175,7 +182,7 @@ export const COPIERS: Copier[] = [
     reset: INVOICE_UNIT_RESET,
     // #2169 (SA-395): built from a request line, never a copy of a system-stamped source line.
     na: "systemKind",
-    gaps: { ...P0A_LABELS_LINECODE },
+    gaps: { ...P0A_LABELS_LINECODE, ...W3965_PRICED_AT_GAP },
   },
   {
     id: "C2",
@@ -197,7 +204,7 @@ export const COPIERS: Copier[] = [
     reset: R510_STAMP + " " + INVOICE_UNIT_RESET,
     rederived: "position", // copyInvoicePositions after the literal: the source's shown order
     components: "na",
-    gaps: { ...P0A_LABELS_LINECODE },
+    gaps: { ...P0A_LABELS_LINECODE, ...W3965_PRICED_AT_GAP },
   },
   {
     id: "C4",
@@ -239,6 +246,7 @@ export const COPIERS: Copier[] = [
     components: "na",
     gaps: {
       ...P0A_LABELS_LINECODE,
+      ...W3965_PRICED_AT_GAP,
       priceType: "unfiled",
       originalPrice: "unfiled",
     },
@@ -261,6 +269,7 @@ export const COPIERS: Copier[] = [
     components: "na",
     gaps: {
       ...P0A_LABELS_LINECODE,
+      ...W3965_PRICED_AT_GAP,
       boxes: "B646",
       pieces: "B646",
       unitsPerBox: "B646",
@@ -290,6 +299,7 @@ export const COPIERS: Copier[] = [
     gaps: {
       ...P0A_LABELS,
       ...SA772_ORDER_TAX_GAP,
+      ...W3965_PRICED_AT_GAP,
       ...W3345_STOCK_GAP,
       boxes: "B647", // W-3898 writes the three through `...split` for a line that counts pieces; a box line has none yet
       pieces: "B647",
@@ -324,6 +334,7 @@ export const COPIERS: Copier[] = [
     gaps: {
       ...P0A_LABELS,
       ...SA772_ORDER_TAX_GAP,
+      ...W3965_PRICED_AT_GAP,
       ...W3345_STOCK_GAP,
       unitLabel: "unfiled",
       notes: "unverified",
@@ -347,7 +358,13 @@ export const COPIERS: Copier[] = [
     components: "rederived", // written by OrdersService.create, which syncs compositions in its tx
     na: "deliveredQty invoicedQty status notes" + W3647_NEW_SALE,
     reset: R510_STAMP + W3345_STOCK_RESET, // a banned line never reaches here: the template is judged first, and the principal acknowledges nothing
-    gaps: { ...P0A_LABELS, ...SA772_ORDER_TAX_GAP, ...W3345_STOCK_GAP, unitLabel: "unfiled" },
+    gaps: {
+      ...P0A_LABELS,
+      ...SA772_ORDER_TAX_GAP,
+      ...W3965_PRICED_AT_GAP,
+      ...W3345_STOCK_GAP,
+      unitLabel: "unfiled",
+    },
   },
   { id: "C9a", fn: "mergeAllPendingForCustomerImpl", ...MERGE },
   { id: "C9b", fn: "forceConsolidateCustomerImpl", ...MERGE },
@@ -368,6 +385,7 @@ export const COPIERS: Copier[] = [
     gaps: {
       ...P0A_LABELS,
       ...SA772_ORDER_TAX_GAP,
+      ...W3965_PRICED_AT_GAP,
       unitLabel: "unfiled",
       trackedSubcategoryId: "unverified",
       // the loser line's staff-override stamp is not carried onto an unlisted line (the catalog literal carries it)
@@ -437,7 +455,7 @@ export const COPIERS: Copier[] = [
     components: "na",
     // row 510 (#2093): historical import is exempt; it STAMPS the fixed "Imported (historical)" marker (importing user,
     // rules matched at import) AFTER the loop, through import-restriction-marker.ts: re-derived from the live rules.
-    gaps: { ...P0A_LABELS_LINECODE },
+    gaps: { ...P0A_LABELS_LINECODE, ...W3965_PRICED_AT_GAP },
   }, // CSV: per-piece by construction
   // C17 (not in R-ui's first table: the discovery pass found it; R-ui then verified it, invoices.service.ts
   // 2273-2420, callers 3540/3601/6342 = invoice edit and status flows). It UPDATES an existing order line, and
@@ -468,6 +486,7 @@ export const COPIERS: Copier[] = [
     gaps: {
       ...P0A_LABELS,
       ...SA772_ORDER_TAX_GAP,
+      ...W3965_PRICED_AT_GAP,
       ...W3345_STOCK_GAP,
       originalPrice: "unfiled",
       notes: "unfiled",
