@@ -49,7 +49,7 @@ export function MergeChanges(props: {
     // a boxed price is per box, its quantity in pieces
     const which = [alone && "all ", !packOf(last) && `${formatQty(qty)} `].filter(Boolean).join("");
     says.push(
-      `${last.productName}: ${which}at ${formatMoney(last.discountedPrice!)} (was ${formatMoney(was.unitPrice)}).`,
+      `${last.productName}: ${which}at ${formatMoney(last.discountedPrice!)} (was ${formatMoney(was.unitPrice)}).${was.freeUnits ? " It no longer gets free units." : ""}`,
     );
   }
   if (!says.length) return null;

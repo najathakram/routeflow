@@ -124,6 +124,7 @@ import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
+import { noRevisions } from "./testing/no-revisions";
 
 const operatorPayload = {
   sub: "user-op",
@@ -264,7 +265,7 @@ async function buildOrdersService(
 }
 
 const buildController = (svc: any) =>
-  new OrdersController(svc, {} as any, {} as any, {} as any, {} as any);
+  new OrdersController({ prisma: noRevisions, ...svc }, {} as any, {} as any, {} as any, {} as any);
 
 const activeOrderFixture = {
   id: "ord-active",

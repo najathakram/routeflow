@@ -55,7 +55,7 @@ function mergeDescription(
 /** W-3487: the prices a merge could not change, said once after the save; undefined when there are none. */
 function pricesStayedLine(created: OrderCreatedToastInput["created"]): string | undefined {
   const stayed = (created?.pricesStayed ?? []).map(
-    (p, i) => `${p.name} ${i ? "" : "stayed "}${formatMoney(p.unitPrice)}`,
+    (p, i) => `${p.name} ${i ? "" : "is "}${formatMoney(p.unitPrice)}`,
   );
   if (!stayed.length) return undefined;
   return `The price of ${stayed.join(" and of ")}, because credit was already given on that invoice.`;

@@ -408,16 +408,24 @@ export function buildReplaceAllLineData(
 /**
  * W-3487: a line of staff's Merge as it is saved, and `was`: the same line at the open order's price alone, the total a
  * credit limit is judged on. An agreed lower price (`agreed`, from the fold) that today's price beats is no discount any more.
+ * A line beside one with a price of its own keeps its free units (`buildReplaceAllPairing`), at today's price if that is lower.
  */
 export function mergedLineData(...args: Parameters<typeof buildReplaceAllLineData>) {
   const [ctx, item, product, soldPack] = args;
-  const line = buildReplaceAllLineData(...args);
+  let line = buildReplaceAllLineData(...args);
   const { agreed, sourceLineId } = item as { agreed?: boolean; sourceLineId?: string };
   const open = ctx.isCreateMerge ? ctx.existingLineById.get(sourceLineId ?? "") : undefined;
   if (!line || !open) return { line };
   const unitPrice = open.priceType === "MANUAL" || soldPack ? open.unitPrice : undefined;
   const quiet = { ...ctx, warnLine: undefined };
   const was = buildReplaceAllLineData(quiet, { ...item, unitPrice }, product, soldPack)!;
+  const own = (agreed || item.unitPrice == null) && ctx.bogoCounterparts.get(sourceLineId!);
+  if (own) {
+    const price = agreed ? own.unitPrice : Math.min(own.unitPrice, Number(was.unitPrice));
+    const bogoCounterparts = new Map([[item.productId!, { ...own, unitPrice: price }]]);
+    const bogoPromos = own.qty === item.qty ? [] : ctx.bogoPromos; // the same quantity: the units as stored
+    line = buildReplaceAllLineData({ ...quiet, bogoCounterparts, bogoPromos }, item, product)!;
+  }
   const beaten = agreed && Number(was.subtotal) < Number(line.subtotal);
   return { line: beaten ? was : line, was };
 }
@@ -470,6 +478,14 @@ export function buildReplaceAllPairing(
     if (!it.productId) continue;
     incomingLinesByProduct.set(it.productId, (incomingLinesByProduct.get(it.productId) ?? 0) + 1);
   }
+  // W-3487: once staff's Merge leaves a line at a price of its own (typed, or agreed), no later step hands its product's
+  // free units out (`reallocateFreeUnits`): each other line's own are found here by its id.
+  const stored = new Map((order.lineItems ?? []).map((li) => [li.id, Number(li.unitPrice)]));
+  const priced = (dto.items ?? []).filter(
+    (it: any) =>
+      it.agreed || (it.unitPrice != null && Number(it.unitPrice) !== stored.get(it.sourceLineId)),
+  );
+  const ownPrice = new Set(priced.map((it) => it.productId));
   const bogoCounterparts = new Map<string, any>();
   for (const li of order.lineItems ?? []) {
     if (
@@ -481,6 +497,8 @@ export function buildReplaceAllPairing(
       !bogoCounterparts.has(li.productId)
     ) {
       bogoCounterparts.set(li.productId, buildBogoCounterpart(li));
+    } else if (ownPrice.has(li.productId) && Number(li.promoFreeUnits ?? 0) > 0) {
+      bogoCounterparts.set(li.id, buildBogoCounterpart(li));
     }
   }
   return { preEditLinesByProduct, incomingLinesByProduct, bogoCounterparts };

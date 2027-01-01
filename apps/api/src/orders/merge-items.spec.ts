@@ -31,6 +31,7 @@ import {
   type MergeIncomingItem,
   type MergeLineSnapshot,
 } from "./merge-items";
+import { buildReplaceAllPairing } from "./replace-all-line-build";
 
 /**
  * SCOPE — R12 MOVE-PINS, NOT B47 PROOF. `foldMergeItems` was moved out of
@@ -1021,6 +1022,29 @@ describe("merge-items: W-3487, staff's Merge keeps what was agreed and takes wha
     expect(folded).toMatchObject({ qty: 2, unitPrice: price });
     expect(folded.overrideReason ?? undefined).toBe(reason);
   });
+
+  it.each([
+    ["typed", undefined, { unitPrice: 9 }, [9, undefined], ["b"]],
+    ["nothing typed: the agreed one", undefined, {}, [8, undefined], ["b"]],
+    ["the open prices stay", "stay", { unitPrice: 9 }, [8, 10], []],
+    ["priced as before", "asBefore", { unitPrice: 9 }, [undefined, undefined], []],
+  ] as const)(
+    "free units beside a line with its own price: %s",
+    (_name, later, add, prices, own) => {
+      const lineItems = [
+        ...open({ id: "a" }),
+        ...open({ id: "b", unitPrice: 10, priceType: "STANDARD", promoFreeUnits: 1 } as object),
+      ];
+      const { items } = foldMergeItems(lineItems, [{ productId: "p1", qty: 1, ...add }], {
+        liveUnitsPerBoxByProductId: new Map(),
+        bare: "pieces",
+        ...(later ? { open: later } : { mayPrice: true }),
+      });
+      expect(items.map((i) => i.unitPrice)).toEqual(prices);
+      const { bogoCounterparts } = buildReplaceAllPairing({ lineItems }, { items });
+      expect([...bogoCounterparts.keys()]).toEqual(own);
+    },
+  );
 
   it("the notes of both lines stay, the older first and each once", () => {
     expect(fold(open({ notes: "cold" }), { notes: "ripe" }, true).notes).toBe("cold\nripe");

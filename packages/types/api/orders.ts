@@ -23,6 +23,7 @@ export interface ActiveOrderSummary {
     qty: number;
     unitPrice: number;
     unitsPerBox: number | null;
+    freeUnits?: number;
   }>;
 }
 

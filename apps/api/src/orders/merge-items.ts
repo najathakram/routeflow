@@ -167,6 +167,8 @@ export interface FoldMergeOptions {
   liveTrioByProductId?: Map<string, FoldTrio>;
   /** W-3487: staff who may change prices. A price typed on the new order is the newest: it counts for the whole line. */
   mayPrice?: boolean;
+  /** W-3487: a later round (`mergeRounds`): every open line keeps its own price, or is priced as before. */
+  open?: "stay" | "asBefore";
 }
 
 export function foldMergeItems(
@@ -517,12 +519,17 @@ export function foldMergeItems(
         liveUnitsPerBoxByProductId.has(productId) &&
         acc.unitsPerBox !== livePack;
       // W-3487: staff's Merge keeps an agreed lower price (DISCOUNTED) too, unless today's is lower (`mergedLineData`).
-      const agreed = opts.bare === "pieces" && !acc.typed && acc.existingPriceType === "DISCOUNTED";
+      const agreed =
+        !opts.open &&
+        opts.bare === "pieces" &&
+        !acc.typed &&
+        acc.existingPriceType === "DISCOUNTED";
       const overrideOk =
         !acc.hadExisting ||
         acc.typed ||
         acc.existingPriceType === "MANUAL" ||
         agreed ||
+        opts.open === "stay" ||
         packDiffersFromLive;
       const priceSurvives = denominationOk && overrideOk;
       merged.push({

@@ -58,7 +58,7 @@ type Row = {
 const one = (qty: number, unitPrice?: number, more: Partial<Line> = {}): Side => ({
   items: [{ qty, ...(unitPrice != null && { unitPrice }), ...more }],
 });
-const boxes = (n: number, loose: number, unitPrice: number): Side =>
+const boxes = (n: number, loose: number, unitPrice?: number): Side =>
   one(n * 12 + loose, unitPrice, { boxes: n, pieces: loose });
 
 const plums = (qty: number): Side => ({ items: [{ of: "plum", qty }] });
@@ -168,6 +168,12 @@ const ROWS: Record<string, Row> = {
     add: { ...one(6), shippingFee: 25 },
     total: 115,
   },
+  "two agreed lines keep the free units of an older promotion": {
+    ...free,
+    open: { items: [...free.open.items, ...free.open.items] },
+    add: plums(2),
+    total: 80,
+  },
   "a limit free units break": { ...free, limit: 44.99, add: one(1, 10), over: true, total: 36 },
   "a limit only the fee breaks, on an order today's list makes smaller": {
     limit: 17.99,
@@ -202,6 +208,39 @@ const ROWS: Record<string, Row> = {
     add: one(1, 15),
     total: 50,
   },
+};
+
+/**
+ * One product on several lines, buy 2 get 1 free; the new order's piece (or box) joins the first. `page`: what the order's
+ * own page stores for the same change, the same as the merge unless the list price fell.
+ */
+type Split = {
+  open: Line[];
+  at?: number;
+  agreed?: number;
+  list?: number;
+  box?: boolean;
+  total: number;
+  page?: number;
+};
+const qtys = (...all: number[]): Line[] => all.map((qty) => ({ qty }));
+const SPLITS: Record<string, Split> = {
+  "4 and 5, 9.00 typed": { open: qtys(4, 5), at: 9, total: 85 },
+  "5 and 4, 9.00 typed": { open: qtys(5, 4), at: 9, total: 84 },
+  "1 and 8, 9.00 typed": { open: qtys(1, 8), at: 9, total: 78 },
+  "three lines, 9.00 typed": { open: qtys(4, 5, 3), at: 9, total: 105 },
+  "boxes with loose pieces, 54.00 typed": {
+    box: true,
+    open: [...boxes(2, 6).items, ...boxes(3, 0).items],
+    at: 54,
+    total: 309,
+  },
+  "the first agreed at 8.00, no price typed": { open: qtys(4, 5), agreed: 0, total: 80 },
+  "the first agreed at 8.00, 9.00 typed": { open: qtys(4, 5), agreed: 0, at: 9, total: 85 },
+  "the second agreed at 8.00, no price typed": { open: qtys(5, 4), agreed: 1, total: 72 },
+  "the second agreed at 8.00, 9.00 typed": { open: qtys(4, 5), agreed: 1, at: 9, total: 85 },
+  "9.00 typed, the list price rose": { open: qtys(4, 5), at: 9, list: 15, total: 85 },
+  "9.00 typed, the list price fell": { open: qtys(4, 5), at: 9, list: 5, total: 65, page: 85 },
 };
 
 describeDb("W-3487: staff's Merge keeps price, fee, notes and urgent, real Postgres", () => {
@@ -359,6 +398,50 @@ describeDb("W-3487: staff's Merge keeps price, fee, notes and urgent, real Postg
     expect(Number((await kept()).total)).toBe(row.total);
   });
 
+  it.each(Object.entries(SPLITS))("free units of the other lines stay: %s", async (_name, row) => {
+    const promo = { id: "promo", type: "BUY_N_GET_M", value: 1, minQty: 2, scope: "ALL" };
+    orders.promotionsService = { activeForCatalog: async () => [promo] };
+    const of = row.box ? "box" : "can";
+    const start = async () => {
+      await wipe();
+      await raw.product.update({ where: { id: ids.can }, data: { pricePerUnit: 10 } });
+      const id = await open({ items: row.open }, of, staff.customer);
+      const lines = await raw.orderItem.findMany({
+        where: { orderId: id },
+        orderBy: { position: "asc" },
+      });
+      if (row.agreed != null) {
+        const { id: lineId, qty } = lines[row.agreed];
+        const own = { unitPrice: 8, priceType: "DISCOUNTED" as const, originalPrice: 10 };
+        const data = { ...own, overriddenBy: staff.staff.sub, promoFreeUnits: null };
+        const subtotal = 8 * Number(qty);
+        await raw.orderItem.update({ where: { id: lineId }, data: { ...data, subtotal } });
+      }
+      if (row.list)
+        await raw.product.update({ where: { id: ids.can }, data: { pricePerUnit: row.list } });
+      return { id, first: lines[0] };
+    };
+    const price = row.at != null && { unitPrice: row.at };
+
+    const { id, first } = await start();
+    const split = row.box && { boxes: first.boxes! + 1, pieces: first.pieces };
+    const qty = Number(first.qty) + (row.box ? 12 : 1);
+    const change = { id: first.id, action: "UPDATE", qty, ...split, ...price };
+    await as(() => orders.updateOrderItems(id, { items: [change] }, staff.staff));
+    const page = Number((await kept()).total);
+
+    await start();
+    await merge(body(row.box ? boxes(1, 0, row.at) : one(1, row.at), of));
+    const saved = Number((await kept()).total);
+    await saveAgain();
+    const again = Number((await kept()).total);
+    expect({ page, saved, again }).toEqual({
+      page: row.page ?? row.total,
+      saved: row.total,
+      again: row.total,
+    });
+  });
+
   it("a discounted line the new order doesn't touch keeps its price", async () => {
     await open(one(2, 8));
     await merge(body(one(1, undefined), "box"));
@@ -400,6 +483,61 @@ describeDb("W-3487: staff's Merge keeps price, fee, notes and urgent, real Postg
     const o = await kept();
     expect([o.status, o.notes?.startsWith("A\nB")]).toEqual(["PENDING", true]);
     expect(o.notes!.length).toBeGreaterThan("A\nB".length);
+  });
+
+  /** Staff's Merge while a colleague works: `first` runs just before its nth call of `method` (1 is the first). */
+  async function mergeBeside(dto: object, method: string, first: (n: number) => Promise<unknown>) {
+    let calls = 0;
+    const beside = async (...args: unknown[]) => {
+      await first(++calls);
+      return orders[method](...args);
+    };
+    const ordersService = Object.assign(Object.create(orders), { [method]: beside });
+    const own = Object.assign(door(OrdersController.prototype), { ordersService });
+    await as(() => own.create({ mergeChoice: "merge", ...dto }, staff.staff));
+    return calls;
+  }
+  const colleague = async (of: string, change: object) => {
+    const { id, lineItems } = await kept();
+    const line = lineItems.find((l) => l.productId === ids[of])!;
+    const items = [{ id: line.id, qty: Number(line.qty), ...change }];
+    await as(() => orders.updateOrderItems(id, { items }, staff.staff));
+  };
+
+  it("a colleague's price saved while the Merge runs is the newest: it counts for the whole line", async () => {
+    await open(one(2, 8));
+    await raw.product.update({ where: { id: ids.can }, data: { pricePerUnit: 5 } });
+    const calls = await mergeBeside(body(one(1)), "updateOrderItems", async (n) => {
+      if (n === 1) await colleague("can", { unitPrice: 12, overrideReason: "x" });
+    });
+    expect([calls, Number((await kept()).total)]).toEqual([2, 36]);
+    await saveAgain();
+    expect(Number((await kept()).total)).toBe(36);
+  });
+
+  it("a colleague saves before every try: the Merge still saves, on the fourth", async () => {
+    await open({ items: [{ qty: 10 }, { of: "plum", qty: 1 }] });
+    const calls = await mergeBeside(body(one(1)), "updateOrderItems", (n) =>
+      colleague("plum", { qty: 1 + n }),
+    );
+    expect([calls, Number((await kept()).total)]).toEqual([4, 126]); // 11 x 10.00 + 4 x 4.00
+    await saveAgain();
+    expect(Number((await kept()).total)).toBe(126);
+  });
+
+  it.each([
+    ["no other order is open: a new one", false, 10],
+    ["another order is open: it joins that one", true, 18],
+  ])("the open order is gone once the Merge has its turn, %s", async (_case, another, total) => {
+    const id = await open(one(10));
+    const calls = await mergeBeside(body(one(1)), "findActiveOrder", async (n) => {
+      if (n !== 2) return;
+      await raw.orderRevision.deleteMany({ where: { orderId: id } });
+      await raw.orderItem.deleteMany({ where: { orderId: id } });
+      await raw.order.delete({ where: { id } });
+      if (another) await open(plums(2));
+    });
+    expect([calls, Number((await kept()).total)]).toEqual([another ? 3 : 2, total]);
   });
 
   it("the question and its refusal carry the open order's fee, mark and prices", async () => {

@@ -40,13 +40,13 @@ describe("orderCreatedToast", () => {
   });
 
   it.each([
-    [[{ name: "Cola", unitPrice: 10 }], "The price of Cola stayed $10.00"],
+    [[{ name: "Cola", unitPrice: 10 }], "The price of Cola is $10.00"],
     [
       [
         { name: "Cola", unitPrice: 10 },
         { name: "Peach", unitPrice: 4.5 },
       ],
-      "The price of Cola stayed $10.00 and of Peach $4.50",
+      "The price of Cola is $10.00 and of Peach $4.50",
     ],
   ])(
     "W-3487: a price that stayed because of credit is said once, after the save",
@@ -61,7 +61,7 @@ describe("orderCreatedToast", () => {
   it("W-3487: POS mode's own message says it too, and nothing else when no price stayed", () => {
     const stayed = { ...created, pricesStayed: [{ name: "Cola", unitPrice: 10 }] };
     expect(posFinishToast(stayed).description).toBe(
-      "The price of Cola stayed $10.00, because credit was already given on that invoice.",
+      "The price of Cola is $10.00, because credit was already given on that invoice.",
     );
     const onViewOrder = jest.fn();
     const plain = posFinishToast(created, onViewOrder);

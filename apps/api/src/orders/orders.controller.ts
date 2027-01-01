@@ -61,6 +61,8 @@ import { foldTarget } from "./fold-target";
 import { joinedHeader, pricesStayed } from "./merge-header";
 import { changeOrderDates, OrderDatesDto } from "./order-dates-edit";
 import { foldMergeItems, type FoldMergeOptions } from "./merge-items";
+import { mergeRounds, type MergeRound } from "./merge-rounds";
+import { latestEditRevisionNumber } from "./order-revisions";
 import { assertNoUnitAwareLines } from "./unit-aware-guard";
 import { mergeRequestHash } from "./merge-idempotency";
 import { assertBuyerCreateItemsWithinCap } from "./buyer-line-cap";
@@ -265,7 +267,7 @@ export class OrdersController {
             user,
             "OrdersController.create merge",
           );
-          let joining = "";
+          let joining = activeOrder.id;
           let merged:
             | {
                 kind: "merged";
@@ -285,8 +287,17 @@ export class OrdersController {
               // consolidation below passes `{ lockMode: "try" }` and never waits — only the
               // sweep/force paths (no client attached) take the service's 20s wait.
               { family: "order-merge", key: dto.customerId, mode: "wait", waitMs: 10_000 },
-              async () => {
-                const current = await this.ordersService.findActiveOrder(dto.customerId!, search);
+              mergeRounds(async ({ prices, check }) => {
+                // The revision first: a change saved between the two reads is then seen as one (`mergeRounds`).
+                const revisionOf = (id: string) =>
+                  latestEditRevisionNumber(this.ordersService.prisma.forTenant(), id);
+                let seen = await revisionOf(joining);
+                let current = await this.ordersService.findActiveOrder(dto.customerId!, search);
+                while (current && current.id !== joining) {
+                  joining = current.id;
+                  seen = await revisionOf(joining);
+                  current = await this.ordersService.findActiveOrder(dto.customerId!, search);
+                }
                 // The in-lock re-read is AUTHORITATIVE. A null here means the pre-lock snapshot
                 // is stale — the request that held this lock before us merged that order away or
                 // deleted it — so there is nothing to fold into. Folding into `activeOrder`
@@ -295,7 +306,6 @@ export class OrdersController {
                 // back instead and let the caller take the create path, exactly as it would have
                 // had the PRE-lock read returned null.
                 if (!current) return { kind: "stale" as const };
-                joining = current.id;
                 // W-762: the open order took a discount while this request queued: keep the new order separate.
                 if (mergeBlockedByDiscount([current])) return { kind: "discounted" as const };
                 // F30/R8 (B196): this branch returns without ever reaching
@@ -363,10 +373,10 @@ export class OrdersController {
                 const incomingIds = (dto.items ?? [])
                   .map((i) => i.productId)
                   .filter(Boolean) as string[];
-                const fold = (withPrices: boolean) =>
+                const fold = (as: MergeRound["prices"]) =>
                   foldMergeItems(current.lineItems ?? [], dto.items ?? [], {
                     ...foldOpts,
-                    mayPrice: withPrices,
+                    ...(as === "typed" ? { mayPrice } : { open: as }),
                   });
                 const foldOpts: FoldMergeOptions = {
                   // B297 row 340 (foldTarget): the rate trio a NEW sale of each incoming product takes today —
@@ -384,7 +394,7 @@ export class OrdersController {
                   // REG-B199: a bare staff scan qty is loose pieces
                   bare: "pieces",
                 };
-                const foldResult = fold(mayPrice);
+                const foldResult = fold(prices);
                 if (foldResult.livePackFallbackProductIds.length > 0) {
                   this.logger.warn(
                     `foldMergeItems: order ${current.id} product(s) [${foldResult.livePackFallbackProductIds.join(", ")}] had box data but no resolvable pack of their own — deferred to the live product pack in updateOrderItems (B776/SA-124)`,
@@ -392,6 +402,8 @@ export class OrdersController {
                 }
                 const header = joinedHeader(current, dto);
                 const foldDto = {
+                  items: foldResult.items,
+                  expectedRevisionNumber: check ? seen : undefined,
                   // W-3487: the larger fee, once. Sent only when it is the new order's.
                   ...(header.shippingFee > Number(current.shippingFee ?? 0)
                     ? { shippingFee: header.shippingFee }
@@ -422,29 +434,19 @@ export class OrdersController {
                 // guard here, exactly as separate create (no merge at all) already does. This
                 // is an internal flag threaded from THIS call site only, never inferred from
                 // the request body or the order's own state.
-                const save = (items: typeof foldResult.items) =>
-                  this.ordersService.updateOrderItems(current.id, { ...foldDto, items }, user, {
-                    isCreateMerge: true,
-                    header: {
-                      requestedDeliveryDate: typedDay,
-                      notes: dto.notes ? header.notes : undefined,
-                      urgent: dto.urgent ? header.urgent : undefined,
-                    },
-                    ...(idempotencyKey
-                      ? { idempotency: { key: idempotencyKey, responseHash: requestHash! } }
-                      : {}),
-                  });
-                let typed: typeof foldResult.items | undefined;
-                try {
-                  await save(foldResult.items);
-                } catch (e) {
-                  // W-3487: credit already given on its invoice refuses a lower price (nothing is written): the open
-                  // order's prices stay, as before, and the answer says so.
-                  if (!mayPrice || refusalCode(e) !== API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT)
-                    throw e;
-                  await save(fold(false).items);
-                  typed = foldResult.items;
-                }
+                await this.ordersService.updateOrderItems(current.id, foldDto, user, {
+                  isCreateMerge: true,
+                  header: {
+                    requestedDeliveryDate: typedDay,
+                    notes: dto.notes ? header.notes : undefined,
+                    urgent: dto.urgent ? header.urgent : undefined,
+                  },
+                  ...(idempotencyKey
+                    ? { idempotency: { key: idempotencyKey, responseHash: requestHash! } }
+                    : {}),
+                });
+                // W-3487: a later round saved: the answer says which typed prices gave way.
+                const typed = prices !== "typed" && mayPrice ? fold("typed").items : undefined;
                 // Recorded only after the fold actually landed: a merge that threw
                 // is retryable, and a retry must re-run rather than replay a write
                 // that never happened.
@@ -462,7 +464,7 @@ export class OrdersController {
                   }
                 }
                 return { kind: "merged" as const, orderId: current.id, replayed: false, typed };
-              },
+              }),
             );
             // `wait` mode either acquires or throws, so this is defensive only. Carries the
             // same coded body as mapLockError's 503 so downstream `isMergeContention` callers
@@ -789,10 +791,13 @@ export class OrdersController {
       shippingFee: Number(order.shippingFee ?? 0),
       urgent: order.urgent,
       lines: order.lineItems.flatMap((li) => {
-        const { productId, qty, unitPrice, unitsPerBox } = li;
+        const { productId, qty, unitPrice, unitsPerBox, promoFreeUnits } = li;
         const sells = productId && live.get(productId);
         if (!productId || (sells && foldTarget(li, sells) !== "ADD")) return [];
-        return [{ productId, qty: Number(qty), unitPrice: Number(unitPrice), unitsPerBox }];
+        const freeUnits = promoFreeUnits ?? 0;
+        return [
+          { productId, qty: Number(qty), unitPrice: Number(unitPrice), unitsPerBox, freeUnits },
+        ];
       }),
     };
   }

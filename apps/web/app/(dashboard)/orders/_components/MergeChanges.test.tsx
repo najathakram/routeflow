@@ -36,6 +36,14 @@ it.each<[string, Props, string[]]>([
     { lines: [{ ...can, discountedPrice: 15 }] },
     ["Peach: all 2 at $15.00 (was $13.00)."],
   ],
+  [
+    "a price on a line with free units: they end",
+    {
+      open: { ...open, lines: [{ ...open.lines![0], freeUnits: 2 }] },
+      lines: [{ ...can, discountedPrice: 9 }],
+    },
+    ["Peach: all 2 at $9.00 (was $13.00). It no longer gets free units."],
+  ],
   ["the same price", { lines: [{ ...can, discountedPrice: 13 }] }, []],
   [
     "a price on one of two open lines of the product: the other keeps its own",
