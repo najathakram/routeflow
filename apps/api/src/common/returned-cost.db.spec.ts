@@ -529,18 +529,19 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
 
   const SPLIT = { qty: 24, unitPrice: 2, boxes: 2, pieces: 0, unitsPerBox: 12 };
   it.each([
-    ["Boxes, old 12.00 a box", 12, ["box"], { qty: 2 }, 24],
-    ["Boxes, cost for a piece", 2, ["box", "piece"], { qty: 10 }, 240],
-    ["Pieces, cost for a box", 12, ["piece", "box"], { qty: 24 }, 24],
+    ["Boxes, old 12.00 a box", 12, ["box"], { qty: 2 }, 24, 24],
+    ["Boxes, cost for a piece", 2, ["box", "piece"], { qty: 10 }, 120, 240],
+    ["Pieces, cost for a box", 12, ["piece", "box"], { qty: 24 }, 24, 24],
   ] as const)(
     "W-1999: %s: a line from before the answer, and 2 boxes sold the day after it",
-    async (_case, cost, [reading, costAnswer], line, charged) => {
+    async (_case, cost, [reading, costAnswer], line, back, charged) => {
       const b = await business({ cost });
       await b.costFrom("2026-01-01", cost);
       const s = await b.sale("2026-03-05", line);
       await b.answerPack(reading, 12, costAnswer);
       expect((await b.profit()).cogs).toBe(charged);
-      await b.standard(s.orderId, line.qty);
+      // by pieces: the Returns screen parks the stock of an old line with no split, so it gives no cost back (W-2826)
+      await b.withProducts(s.orderId, back, { anySale: true });
       expect(await b.profit()).toMatchObject({ cogs: 0, returned: charged });
       expect(await b.margin()).toMatchObject({ cogs: 0, returned: charged });
       const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);

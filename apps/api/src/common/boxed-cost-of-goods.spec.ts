@@ -29,7 +29,7 @@ const answer = (reading: string, costAnswer?: string, to = 12, when = ANSWERED) 
 });
 
 interface Row {
-  line: Record<string, unknown>;
+  line: { qty: number } & Record<string, unknown>;
   made?: Date;
   /** The sale's own date in March. */
   day?: string;

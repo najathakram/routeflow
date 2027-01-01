@@ -564,9 +564,7 @@ describe("cost index", () => {
 
 describe("resolveUnitCost fallback ladder", () => {
   const at = new Date("2026-06-05");
-  const index = buildCostIndex([
-    { productId: "p1", ...on("2026-06-01"), avgCostAfter: D(2) },
-  ]);
+  const index = buildCostIndex([{ productId: "p1", ...on("2026-06-01"), avgCostAfter: D(2) }]);
 
   it("a point-in-time snapshot wins even for STANDARD products", () => {
     const facts = { costingMethod: "STANDARD", standardCost: D(9), averageCost: D(5) };
@@ -707,9 +705,7 @@ describe("small helpers", () => {
 describe("knownPieceCostAt (W-1498 T3: no current-average fallback)", () => {
   const at = new Date("2026-06-05");
   const snap = (cost: number) =>
-    buildCostIndex([
-      { productId: "p1", ...on("2026-06-01"), avgCostAfter: D(cost) },
-    ]);
+    buildCostIndex([{ productId: "p1", ...on("2026-06-01"), avgCostAfter: D(cost) }]);
   const none = buildCostIndex([]);
 
   it("a snapshot at or before the day wins", () => {
