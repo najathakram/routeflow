@@ -593,6 +593,7 @@ export class ProductFamiliesService {
 
     // S4: one cached flag read, before the transaction opens.
     const unitsV2 = await this.unitsPricesV2.isOn(this.entitlements, tenantId);
+    const txOptions = { timeout: 60_000 }; // up to 200 rows, each with writes of its own, as a flavor rename has
     const run = () =>
       this.prisma.tenantTransaction(async (tx: CatalogTx) => {
         // House order (Opus #2881 B4): the family row FIRST (an add must not race propagateFamilyPrice), then every code
@@ -895,7 +896,7 @@ export class ProductFamiliesService {
           actor: priceActor(actorId, opts?.impersonatedBy),
         });
         return { added, updated: update.map((u) => u.id), deactivated: deactivate };
-      });
+      }, txOptions);
 
     let result;
     try {

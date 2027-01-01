@@ -42,7 +42,7 @@ async function boxInUse(tx: any, productId: string, size: number): Promise<boole
 /**
  * W-3965: the row of a changed box size, so a price remembered from before can tell which box it was for. `piece` is what the
  * answer "for one piece" adds; without it the prices were for a box, or nobody was asked. No row when the size isn't sent or
- * stays. In the caller's transaction, under the product's lock.
+ * stays. In the caller's transaction; `from` was read under the product's row lock.
  */
 export async function recordBoxSize(
   tx: any,

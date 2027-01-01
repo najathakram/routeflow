@@ -1426,8 +1426,8 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
         expect(await marks(s)).toEqual([[...row, s.staff.sub]]);
       });
 
-      it("the variants table and Import's Finish setup: one row each, and none for the same size again", async () => {
-        const s = await shop({ size: 24, price: 12 });
+      /** The product as a flavor of a family, with the two doors that hold other locks than the product page does. */
+      const flavor = async (s: Awaited<ReturnType<typeof shop>>) => {
         const family = await h.prisma.product.create({
           data: {
             tenantId: s.tenantId,
@@ -1458,6 +1458,12 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
           );
         const finish = (unitsPerBox: number) =>
           s.as(() => setup.completeSetup(s.product.id, { unitsPerBox }));
+        return { table, finish };
+      };
+
+      it("the variants table and Import's Finish setup: one row each, and none for the same size again", async () => {
+        const s = await shop({ size: 24, price: 12 });
+        const { table, finish } = await flavor(s);
         await table(12);
         await table(12);
         await finish(6);
@@ -1466,6 +1472,138 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
           mark(24, 12, false),
           mark(12, 6, false),
         ]);
+      });
+
+      const sizes = async (s: { product: { id: string } }) => {
+        const row = await h.prisma.product.findUniqueOrThrow({ where: { id: s.product.id } });
+        return { size: row.unitsPerBox, rows: (await marks(s)).map((r) => r[1]) };
+      };
+      const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+      const step = (from: number, to: number) => ({ from, to, inUse: false });
+      type Shop = Awaited<ReturnType<typeof shop>>;
+      type Doors = Awaited<ReturnType<typeof flavor>>;
+
+      it.each<[string, (s: Shop, d: Doors) => Promise<unknown>, number, object[]]>([
+        ["the page sets 6", (s) => s.save({ unitsPerBox: 6 }), 6, [step(24, 12), step(12, 6)]],
+        [
+          "the page sets 6, for a box",
+          (s) => s.save({ unitsPerBox: 6, priceAnswer: "box" }),
+          6,
+          [step(24, 12), step(12, 6)],
+        ],
+        ["the page sets 12 too", (s) => s.save({ unitsPerBox: 12 }), 12, [step(24, 12)]],
+        [
+          "the page saves another field and sends its old 24 back",
+          (s) => s.save({ unitsPerBox: 24, description: "Cold" }),
+          24,
+          [step(24, 12), step(12, 24)],
+        ],
+        ["Finish setup sets 6", (_s, d) => d.finish(6), 6, [step(24, 12), step(12, 6)]],
+        ["Finish setup sets 12 too", (_s, d) => d.finish(12), 12, [step(24, 12)]],
+        [
+          "Finish setup sends its old 24 back",
+          (_s, d) => d.finish(24),
+          24,
+          [step(24, 12), step(12, 24)],
+        ],
+      ])(
+        "while the variants table is setting 12, %s: each row starts at the size it replaced",
+        async (_name, other, size, rows) => {
+          const s = await shop({ size: 24, price: 12 });
+          const doors = await flavor(s);
+          let written = () => undefined as void;
+          const wrote = new Promise<void>((done) => (written = done));
+          const spy = rightAfter("product", "update", async () => {
+            written();
+            await pause(400); // the other save reads its size meanwhile, and then waits for this one
+          });
+          const first = doors.table(12);
+          await wrote;
+          const second = other(s, doors);
+          await Promise.all([first, second]);
+          spy.mockRestore();
+          expect(await sizes(s)).toEqual({ size, rows });
+        },
+      );
+
+      it("a variants table that takes longer than 5 seconds is still saved", async () => {
+        const s = await shop({ size: 24, price: 12 });
+        const { table } = await flavor(s);
+        const spy = rightAfter("product", "update", () => pause(5500));
+        await table(12);
+        spy.mockRestore();
+        expect(await sizes(s)).toEqual({ size: 12, rows: [step(24, 12)] });
+      }, 20_000);
+
+      it("five saves at once on one product: the rows are one chain, from 24 to the size it has", async () => {
+        for (let round = 0; round < 8; round += 1) {
+          const s = await shop({ size: 24, price: 12 });
+          const { table, finish } = await flavor(s);
+          await Promise.all([
+            table(12),
+            s.save({ unitsPerBox: 6 }),
+            finish(4),
+            table(10),
+            s.save({ unitsPerBox: 8, priceAnswer: "box" }),
+          ]);
+          const { size, rows } = await sizes(s);
+          const steps = rows as Array<{ from: number; to: number }>;
+          expect(steps).toHaveLength(5);
+          expect(steps.map((r) => r.from)).toEqual([24, ...steps.slice(0, -1).map((r) => r.to)]);
+          expect(steps[4].to).toBe(size);
+        }
+      });
+
+      it.each<[string, (s: Shop, d: Doors) => Promise<unknown>]>([
+        [
+          "the page, which sends its old 24 back",
+          (s) => s.save({ unitsPerBox: 24, description: "Cold" }),
+        ],
+        ["Finish setup", (_s, d) => d.finish(24)],
+      ])("a sale that is still open does not hold back %s", async (_name, save) => {
+        const s = await shop({ size: 24, price: 12 });
+        const doors = await flavor(s);
+        const { order } = await s.generate((await s.standing([{ qty: 1 }])).id);
+        const line = { tenantId: s.tenantId, productId: s.product.id, qty: 1, unitPrice: 12 };
+        await h.prisma.$transaction(
+          async (sale) => {
+            await sale.orderItem.create({ data: { ...line, orderId: order.id, subtotal: 12 } });
+            const saved = save(s, doors).then(() => "saved");
+            expect(await Promise.race([saved, pause(3000).then(() => "waiting")])).toBe("saved");
+            await sale.product.update({
+              where: { id: s.product.id },
+              data: { currentStock: { decrement: 24 } },
+            });
+          },
+          { timeout: 20_000 },
+        );
+        expect(await s.taken()).toBe(48);
+      });
+
+      it("sales, price saves and size saves at once: all are saved, none is refused or deadlocks", async () => {
+        const s = await shop({ size: 24, price: 12 });
+        const { table, finish } = await flavor(s);
+        const lists = [await s.standing([{ qty: 1 }]), await s.standing([{ qty: 2 }])];
+        for (const [a, b, c] of [
+          [12, 6, 4],
+          [24, 10, 8],
+          [12, 6, 4],
+        ]) {
+          const done = await Promise.allSettled([
+            s.generate(lists[0].id),
+            s.save({ unitsPerBox: a }),
+            s.save({ pricePerUnit: "11.00" }),
+            table(b),
+            s.generate(lists[1].id),
+            s.save({ pricePerUnit: "12.00", unitsPerBox: a + 1 }),
+            finish(c),
+          ]);
+          expect(done.filter((r) => r.status === "rejected")).toEqual([]);
+        }
+        const { size, rows } = await sizes(s);
+        const steps = rows as Array<{ from: number; to: number }>;
+        expect(steps.map((r) => r.from)).toEqual([24, ...steps.slice(0, -1).map((r) => r.to)]);
+        expect(steps[steps.length - 1].to).toBe(size);
       });
 
       it.each([

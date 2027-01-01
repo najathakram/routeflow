@@ -92,6 +92,7 @@ import { isPackIntroduction, type PackReading } from "./pack-intro";
 import { applyPiecePrices, priceReadingOf, recordBoxSize } from "./price-reading";
 import { applyPackIntroduction } from "./pack-intro-apply";
 import { isMsrpBelowWholesale, wholesalePerPiece } from "../common/msrp";
+import { lockProductsForStock } from "../common/product-locks";
 import { TOBACCO_CATEGORY_NAME, isTobaccoCategoryName } from "../common/tobacco-category";
 import {
   assertBarcodeAvailable,
@@ -1935,18 +1936,17 @@ export class ProductsService {
           impersonatedBy: options?.impersonatedBy,
         });
       }
-      if (priceReading) {
-        const actor = priceActor(options?.actorId, options?.impersonatedBy);
-        const product = { tenantId: tenantId as string, productId: id, readAt };
-        if (priceReading === "piece") await applyPiecePrices(tx, product, size, data, actor);
-        else await recordBoxSize(tx, { ...product, ...size }, actor);
-      }
+      const product = { tenantId: tenantId as string, productId: id, readAt };
+      const sizeActor = priceActor(options?.actorId, options?.impersonatedBy);
+      if (priceReading === "piece") await applyPiecePrices(tx, product, size, data, sizeActor);
       // W-1504 R9: a cost write takes this row's lock first (the UPDATE right after would take it anyway), so the cost it
       // replaces is read under the lock.
       const costWrite = data.standardCost !== undefined;
       // W-2963: a price write reads the prices it replaces under the same lock; so do a family's rename and an Undo (W-3743).
       if (costWrite || hasPriceColumns(data) || flavors.length > 0 || options.link?.back) {
         await lockProductRow(tx, tenantId, id);
+      } else if (size.to !== undefined) {
+        await lockProductsForStock(tx, tenantId, [id]); // W-3965: the size too, and this lock doesn't wait for an open sale
       }
       // W-2207: a cost typed per a unit is read at the pack this save leaves, under the row lock (so a pack
       // change in the same save counts), or at `expectedFactor`, the pieces the person saw, when it is sent.
@@ -1978,10 +1978,14 @@ export class ProductsService {
           category: true,
           ...LINK_STATE_SELECT,
           standardCost: true,
+          unitsPerBox: true,
           ...PRICE_SELECT,
         },
       });
       assertAsLinked(before, options.link);
+      // W-3965: never from `packBefore`, nor only when the size moved from it: the variants table may have changed it since.
+      const replaced = { ...product, from: before?.unitsPerBox, to: size.to };
+      if (priceReading !== "piece") await recordBoxSize(tx, replaced, sizeActor);
       let row;
       try {
         row = await tx.product.update({ where: { id }, data });
