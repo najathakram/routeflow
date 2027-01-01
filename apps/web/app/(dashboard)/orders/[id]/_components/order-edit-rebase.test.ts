@@ -180,6 +180,19 @@ describe("order edit rebase (row 372 MF3)", () => {
     expect(r.items[0].priceEdited).toBe(true);
   });
 
+  it("W-3965: the same price typed again survives a colleague's count; over a colleague's price it doesn't", () => {
+    const typed = (unitPrice: number, theirs: object) => {
+      const edits = seedAll(base);
+      edits[0] = { ...edits[0], unitPrice, priceEdited: true };
+      return rebaseEditItems(edits, base, [line("a", 9, theirs), line("b", 3)], deps).items[0];
+    };
+    const was = seedAll(base)[0].unitPrice;
+    expect(typed(was, {})).toMatchObject({ qty: 9, unitPrice: was, priceEdited: true });
+    expect(typed(was, { unitPrice: 12.5 })).toMatchObject({ unitPrice: 12.5 });
+    expect(typed(was, { unitPrice: 12.5 }).priceEdited).toBeFalsy();
+    expect(typed(was + 1, { unitPrice: 12.5 }).priceEdited).toBe(false);
+  });
+
   it("M2: a catalog-only change (unitCost) is not 'someone else changed the line'", () => {
     const edits = seedAll(base);
     edits[0] = { ...edits[0], qty: 7 };
