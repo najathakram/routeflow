@@ -1,4 +1,5 @@
 import type { API_ERROR_CODES } from "./error-codes";
+import type { InvoiceAddressSnapshot } from "./invoice-address";
 import type { ExcessHold } from "./order-edit-invoice-out-of-step";
 import type { MovedPrice } from "./moved-prices";
 
@@ -455,6 +456,12 @@ export interface InvoiceRevisionEntry {
   /** Null on a row written before IF-2b by the order-edit writer (totals only). */
   before: InvoiceRevisionFigures | null;
   after: InvoiceRevisionFigures | null;
+  /** W-3914: the customer's name and the invoice's addresses on the day of this save; absent on a row written before it. */
+  billedTo?: {
+    name: string | null;
+    billTo: InvoiceAddressSnapshot | null;
+    shipTo: InvoiceAddressSnapshot | null;
+  };
 }
 
 /** W-2590: `GET /invoices/lowered-after-payment`, the admin's line for today. */

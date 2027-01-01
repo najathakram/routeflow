@@ -144,6 +144,48 @@ describe("an invoice's earlier versions (W-3738): each entry opens its own store
   });
 });
 
+describe("the customer and addresses of that day (W-3914)", () => {
+  const OFFICE = { line1: "5 Office Ave", line2: null, city: "Austin", state: "TX", zip: "78702" };
+  const DOCK = { line1: "9 Dock Rd", line2: "Gate 2", city: "Waco", state: "TX", zip: "76701" };
+  const OLD = "Addresses are not kept with earlier versions.";
+  const open = (billedTo: object, name = "first version") => {
+    mockRevisions = [entry(1, figures(100), figures(90), { billedTo })];
+    show();
+    return openVersion(name);
+  };
+
+  it.each(["first version", "revision 1"])("%s: its name and both addresses", (name) => {
+    const w = open({ name: "Acme Deli", billTo: OFFICE, shipTo: DOCK }, name);
+    const bill = within(w).getByText("Bill to: 5 Office Ave, Austin, TX 78702");
+    expect(bill.parentElement).toHaveClass("break-words"); // a long address wraps on a phone
+    expect(within(w).getByText("Ship to: 9 Dock Rd, Gate 2, Waco, TX 76701")).toBeVisible();
+    expect(within(w).getByText("Acme Deli")).toBeVisible();
+    expect(w).not.toHaveTextContent(/Customer now|No address/);
+    expect(w).not.toHaveTextContent(OLD);
+  });
+
+  it.each([
+    ["the same ship-to", { ...OFFICE }],
+    ["no ship-to", null],
+  ])("%s: one address", (_name, shipTo) => {
+    const w = open({ name: "Acme Deli", billTo: OFFICE, shipTo });
+    expect(w).toHaveTextContent("Bill to: 5 Office Ave, Austin, TX 78702");
+    expect(w).not.toHaveTextContent("Ship to");
+  });
+
+  it("no address that day says so", () => {
+    const w = open({ name: "Acme Deli", billTo: null, shipTo: null });
+    expect(w).toHaveTextContent("No address on this invoice that day.");
+    expect(w).not.toHaveTextContent(OLD);
+  });
+
+  it("a customer renamed since: that day's name, and the name now", () => {
+    const w = open({ name: "Acme Corner", billTo: OFFICE, shipTo: null });
+    expect(within(w).getByText("Acme Corner")).toBeVisible();
+    expect(within(w).getByText("Customer now: Acme Deli")).toBeVisible();
+  });
+});
+
 describe("a line prints what was stored (W-3738)", () => {
   it.each([
     ["a description", {}, ["Acme Cola", "3 × $11.00", "$33.00"]],

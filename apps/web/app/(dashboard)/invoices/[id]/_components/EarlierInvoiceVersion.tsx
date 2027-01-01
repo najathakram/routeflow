@@ -2,10 +2,11 @@
 
 import {
   displayProductName,
+  type InvoiceRevisionEntry,
   type InvoiceRevisionFigures,
   type InvoiceRevisionLine,
 } from "@routeflow/types";
-import { invoiceLineQtyText } from "@routeflow/pricing";
+import { addressText, invoiceLineQtyText } from "@routeflow/pricing";
 import { Button, Modal, TAP_TARGET } from "@routeflow/ui/web";
 import { LineNote } from "@/components/LineNote";
 import { useInvoice } from "@/lib/api/invoices";
@@ -17,13 +18,15 @@ export interface InvoiceVersion {
   figures: InvoiceRevisionFigures;
   /** Which version, and the save it comes from. Never "now": a terms or draft edit leaves no revision. */
   saved: string;
+  /** The customer and addresses of that day; absent on a version saved before W-3914. */
+  billedTo?: InvoiceRevisionEntry["billedTo"];
   opener: HTMLElement;
 }
 
 /** W-3738: one stored version of an invoice, to read and print. Every amount is the stored one; nothing is worked out. */
 export function EarlierInvoiceVersion({
   invoiceId,
-  version: { figures: f, saved, opener },
+  version: { figures: f, saved, billedTo, opener },
   onClose,
 }: {
   invoiceId: string;
@@ -42,6 +45,9 @@ export function EarlierInvoiceVersion({
       ? "Name not loaded"
       : "Product removed";
   };
+  const nameNow = invoice?.customer?.businessName;
+  const billTo = addressText(billedTo?.billTo);
+  const shipTo = addressText(billedTo?.shipTo);
   const facts: Array<[string, string | null]> = [
     ["Discount", f.discount ? fmt(-f.discount) : null],
     ["Shipping", f.shippingFee ? fmt(f.shippingFee) : null],
@@ -79,10 +85,20 @@ export function EarlierInvoiceVersion({
         </p>
         {invoice?.status === "VOID" && <p className="font-semibold">This invoice is Void</p>}
         <p>{saved}</p>
-        <p>
-          Customer now: {invoice?.customer?.businessName ?? "—"}
-          <span className="block">Addresses are not kept with earlier versions.</span>
-        </p>
+        {billedTo ? (
+          <div className="break-words">
+            {billedTo.name && <p className="font-medium">{billedTo.name}</p>}
+            {billTo && <p>Bill to: {billTo}</p>}
+            {shipTo && shipTo !== billTo && <p>Ship to: {shipTo}</p>}
+            {!billTo && !shipTo && <p>No address on this invoice that day.</p>}
+            {nameNow && nameNow !== billedTo.name && <p>Customer now: {nameNow}</p>}
+          </div>
+        ) : (
+          <p>
+            Customer now: {nameNow ?? "—"}
+            <span className="block">Addresses are not kept with earlier versions.</span>
+          </p>
+        )}
         <ul className="divide-y divide-surface-border border-y border-surface-border">
           {f.lines.map((l) => (
             <li key={l.id} className="flex break-inside-avoid justify-between gap-3 py-2">

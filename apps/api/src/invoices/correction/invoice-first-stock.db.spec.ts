@@ -1263,6 +1263,8 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
           total: 40,
         }),
         stock: [{ productId: s.pA.id, pieces: 2 }],
+        // W-3914: whom and where it was billed to that day
+        billedTo: { name: expect.any(String), billTo: null, shipTo: null },
       }),
     );
   }, 90_000);
