@@ -17,6 +17,7 @@ import { FeatureConfigService } from "../billing/feature-config.service";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { PrismaService } from "../prisma/prisma.service";
 import { writeCostChanged } from "./cost-audit";
+import { recordKeptPack } from "./pack-intro-apply";
 import { priceActor, writePriceLines, type PriceChange } from "./price-audit";
 import {
   codeTakenBy,
@@ -759,6 +760,17 @@ export class ProductFamiliesService {
               ])
             : [],
         );
+        const packEdits = update.filter((u) => u.unitsPerBox !== undefined).map((u) => u.id);
+        const oldPacks = new Map<string, number | null>(
+          packEdits.length > 0
+            ? (
+                await tx.product.findMany({
+                  where: { tenantId, id: { in: packEdits } },
+                  select: { id: true, unitsPerBox: true },
+                })
+              ).map((p: { id: string; unitsPerBox: number | null }) => [p.id, p.unitsPerBox])
+            : [],
+        );
         const priceEdits = update.filter((u) => u.pricePerUnit !== undefined).map((u) => u.id);
         const oldPrices = new Map<string, Record<FamilyPriceColumn, Prisma.Decimal | null>>(
           priceEdits.length > 0
@@ -806,6 +818,13 @@ export class ProductFamiliesService {
                   })
                 : {}),
             },
+          });
+          // eslint-disable-next-line no-await-in-loop -- one row per variant that got its first pack, same tx
+          await recordKeptPack(tx, {
+            tenantId,
+            productId: u.id,
+            from: oldPacks.get(u.id),
+            to: u.unitsPerBox,
           });
           const old = oldPrices.get(u.id);
           if (old) priceChanges.push({ productId: u.id, before: old, after: written ?? {} });

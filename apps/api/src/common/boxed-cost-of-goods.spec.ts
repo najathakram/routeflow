@@ -418,15 +418,34 @@ const TABLE: Record<string, Row> = {
     pieces: 120,
     cost: 240,
   },
-  "20 loose at pack 1, after a pack of 20 (Pieces) was set back to 1": {
-    line: { qty: 20, unitsPerBox: 1, subtotal: 30 },
+  "20 loose at pack 1, sold for 300.00, after a pack of 20 (Boxes) was set back to 1": {
+    line: { qty: 20, unitsPerBox: 1 },
     made: LATER,
     day: "12",
     pack: 1,
-    costs: [OLD(1)],
-    answers: [answer("piece", undefined, 20)],
+    costs: [OLD(20), OWN(1)],
+    answers: [answer("box", undefined, 20)],
     pieces: 20,
     cost: 20,
+  },
+  "24 loose on an open order, pack 4 set on the variants table, sold for 84.00": {
+    line: { qty: 24, unitsPerBox: 4, subtotal: 84, ...ORDERED },
+    made: LATER,
+    day: "12",
+    pack: 4,
+    costs: [OLD(1)],
+    answers: [answer("kept", undefined, 4)],
+    pieces: 24,
+    cost: 24,
+  },
+  "recurring 2 boxes of 12, set up before Boxes, pack emptied, then Pieces, next bill": {
+    line: { ...SPLIT, invoice: { recurringInvoice: { createdAt: SOLD } } },
+    made: LATER,
+    day: "12",
+    costs: [OLD(12), OWN(1)],
+    answers: [answer("box"), answer("piece", undefined, 12, at("11T09:00"))],
+    pieces: 24,
+    cost: 24,
   },
 };
 

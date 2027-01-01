@@ -77,6 +77,44 @@ describe("updateVariants: cost rows (W-1504 R9)", () => {
   });
 });
 
+describe("updateVariants: a first pack (W-1999)", () => {
+  it.each([
+    ["no pack yet, 4 typed", null, 4, {}, 1],
+    [
+      "4 typed with a new price and cost in the same save",
+      1,
+      4,
+      { pricePerUnit: "3.00", standardCost: "2.75" },
+      1,
+    ],
+    ["12 to 24", 12, 24, {}, 0],
+    ["12 sent again", 12, 12, {}, 0],
+    ["12 emptied", 12, null, {}, 0],
+  ])(
+    "%s: %s to %s writes the answer row only for a first pack",
+    async (_case, from, to, more, rows) => {
+      const variant = {
+        ...(kid("k1", "2.5000") as object),
+        pricePerUnit: "2.00",
+        unitsPerBox: from,
+      };
+      const { service, tx } = build({ products: [fam(), variant as never] });
+      Object.assign(tx.auditLog, { createMany: jest.fn().mockResolvedValue({ count: 1 }) });
+      await service.updateVariants(
+        "fam",
+        { update: [{ id: "k1", unitsPerBox: to, ...more }] } as never,
+        ACTOR,
+      );
+      const packs = tx.audits
+        .map((a) => a.data)
+        .filter((d) => d.action === "product.pack_introduced");
+      expect(packs.map((d) => [d.tenantId, d.entityId, d.meta])).toEqual(
+        rows ? [[T, "k1", { from, to, reading: "kept" }]] : [],
+      );
+    },
+  );
+});
+
 describe("updateVariants: price lines (W-2963)", () => {
   it("two variants re-priced: a History row each and ONE Activity line with the count", async () => {
     const priced = (id: string) =>

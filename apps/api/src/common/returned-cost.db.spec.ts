@@ -13,9 +13,11 @@ import { BookkeepingService } from "../bookkeeping/bookkeeping.service";
 import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { NumberingService } from "../import/numbering.service";
+import { InvoicesService } from "../invoices/invoices.service";
 import { PrismaService } from "../prisma/prisma.service";
 import type { PackReading } from "../products/pack-intro";
 import { applyPackIntroduction } from "../products/pack-intro-apply";
+import { ProductFamiliesService } from "../products/product-families.service";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { InlineReturnsQuoteService } from "../returns/inline-returns-quote.service";
 import { InlineReturnsService } from "../returns/inline-returns.service";
@@ -53,6 +55,8 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
   let inline: any;
   let books: BookkeepingService;
   let analytics: AnalyticsService;
+  let families: ProductFamiliesService;
+  let invoices: InvoicesService;
   let excludeTobacco = false;
   const tenantIds: string[] = [];
   let seq = 0;
@@ -104,6 +108,19 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
       { get: async () => "true" } as any,
       unused,
     );
+    const pages = await Test.createTestingModule({
+      providers: [
+        ProductFamiliesService,
+        InvoicesService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: NumberingService, useValue: numbering },
+        { provide: SystemConfigService, useValue: systemConfig },
+      ],
+    })
+      .useMocker(() => anyMethod)
+      .compile();
+    families = pages.get(ProductFamiliesService);
+    invoices = pages.get(InvoicesService);
   }, 120_000);
 
   afterAll(async () => {
@@ -551,6 +568,57 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
     },
     60_000,
   );
+
+  it("W-1999: 24 loose on an open order, pack 4 typed on the variants table, then billed: 24.00", async () => {
+    const b = await business({ cost: 1 });
+    const family = await b.db.product.create({
+      data: {
+        tenantId: b.tenantId,
+        name: `Family ${b.productId}`,
+        kind: "FAMILY",
+        unit: "each",
+        pricePerUnit: 3.5,
+      },
+    });
+    await b.db.product.update({
+      where: { id: b.productId },
+      data: { kind: "VARIANT", parentProductId: family.id, variantName: "Mint" },
+    });
+    const order = await b.db.order.create({
+      data: {
+        tenantId: b.tenantId,
+        customerId: b.customerId,
+        orderNumber: `ORD-W2565-${RUN}-${++seq}`,
+        subtotal: 84,
+        total: 84,
+        status: "CONFIRMED",
+      },
+    });
+    await b.db.orderItem.create({
+      data: {
+        tenantId: b.tenantId,
+        orderId: order.id,
+        productId: b.productId,
+        name: "Widget",
+        qty: 24,
+        unitPrice: 3.5,
+        subtotal: 84,
+      },
+    });
+    await b.run(() =>
+      families.updateVariants(
+        family.id,
+        { update: [{ id: b.productId, unitsPerBox: 4 }] } as any,
+        null,
+      ),
+    );
+    const [bill] = (await b.run(() => invoices.createInvoiceFromOrder(order.id))) as any[];
+    const line = await b.db.invoiceItem.findFirstOrThrow({ where: { invoiceId: bill.id } });
+    expect([Number(line.qty), line.unitsPerBox, line.boxes]).toEqual([24, 4, null]);
+    await b.db.invoice.update({ where: { id: bill.id }, data: { status: "SENT" } });
+    expect(await b.profit(THIS)).toEqual(figures(84, 24, 0, 60));
+    expect(await b.margin(THIS)).toEqual(figures(84, 24, 0, 60));
+  }, 60_000);
 
   it("goods sold over 90 days ago cost what their sale cost, not the newest order's: 6.00", async () => {
     const b = await business();

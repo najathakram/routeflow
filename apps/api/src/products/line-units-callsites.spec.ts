@@ -159,6 +159,9 @@ const NON_WRITERS = new Set([
   // it is about to WRITE moved, and to check it against the product's levels (assertPackKeepsLevelsValid)
   // under the product's units lock. It builds no line and derives no factor, quantity or price.
   "import/variant-resolution.service.ts",
+  // W-1999: the variants save reads the pack it REPLACES, under the row lock, ONLY to tell a first pack (recordKeptPack). It
+  // builds no line and derives no factor, quantity or price.
+  "products/product-families.service.ts",
   // "Usually buys" / "Order again" (staff New Order): read-only. Passes the product's CURRENT catalog columns
   // (incl. unitsPerBox) through to the order builder, which prices every added line through its own add-line
   // path; a past line's own snapshot (unitsPerBox/unitLabel) is returned as ordered. Writes no line.

@@ -51,7 +51,7 @@ export function answersForCost(
  * W-1999: a sold line in today's pieces. Its own unit or a split: its qty. Its own pack: qty x pack. No pack stored: the
  * `barePack`, unless a pack answer came after the line, then its qty as written (never a guess, B786). A Boxes answer after
  * the line changed what a piece is. Once a product was answered, a stored pack of 1 says no more than none.
- * Billing copies today's pack onto a loose order or template line, so such a line counts as its source did. An estimate or an
+ * Billing copies today's pack onto a loose order or template line, so such a line counts as its source did (a split has its own pack). An estimate or an
  * invoice leaves no source on its copy: once a Pieces answer is on record, a copy with no pack (or 1) stays at its qty.
  */
 export function salePieces(
@@ -67,7 +67,11 @@ export function salePieces(
   const inPieces = answers.filter((a) => a.reading !== "box");
   const stored = Number(line.unitsPerBox) || null;
   const lent =
-    source && !(Number(line.orderItem?.unitsPerBox) > 1) && inPieces.some((a) => a.at > createdAt);
+    source &&
+    line.boxes == null &&
+    line.pieces == null &&
+    !(Number(line.orderItem?.unitsPerBox) > 1) &&
+    inPieces.some((a) => a.at > createdAt);
   const unitsPerBox = lent || (answers.length > 0 && stored === 1) ? null : stored;
   const asWritten =
     answers.some((a) => a.at > createdAt) ||
