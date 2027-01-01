@@ -105,7 +105,7 @@ function attachRecovery(s: Socket, readToken: () => string | null, recovery: Soc
     }
     // After a server kick or refusal socket.io does not retry, so reconnect by hand; the auth getter
     // reads the fresh token. While socket.io is still retrying by itself this does nothing.
-    if (!s.connected) s.connect();
+    if (!s.connected && sameUser(sentToken, readToken())) s.connect();
   };
 
   s.on("connect", () => {

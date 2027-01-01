@@ -196,6 +196,31 @@ describe("#2167 expiry recovery", () => {
     expect(recovery.onSessionExpired).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["while the renewal had no answer yet", -5, 3600, "buyer-2", 0],
+    ["and their token has run out too", -5, -5, "buyer-2", 0],
+    ["nobody else: the same person in the other tab", -5, 3600, "buyer-1", 1],
+  ])(
+    "W-3695: someone else signed in in another tab, %s: live updates reconnect only for the same sign-in",
+    async (_n, mine, theirs, who, connects) => {
+      let token = jwtWithExp(nowSec() + mine);
+      let answer = (_ok: boolean) => undefined as void;
+      const refresh = jest.fn(() => new Promise<boolean>((resolve) => (answer = resolve)));
+      const onSessionExpired = jest.fn();
+      const socket = connectSocket(() => token, { refresh, onSessionExpired });
+      mockIo.mock.calls.at(-1)![1].auth(() => undefined);
+      if (theirs < 0) token = jwtWithExp(nowSec() + theirs, who); // there before the kick
+      (socket as unknown as FakeSocket).emit("disconnect", "io server disconnect");
+      await flush();
+      token = jwtWithExp(nowSec() + 3600, who); // signed in, or renewed by this tab
+      answer(true);
+      await flush();
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(socket.connect).toHaveBeenCalledTimes(connects);
+      expect(onSessionExpired).not.toHaveBeenCalled();
+    },
+  );
+
   it("a network drop is left to socket.io's own reconnection", async () => {
     const { socket, refresh } = setup(true, jwtWithExp(nowSec() - 5));
     socket.emit("disconnect", "transport close");
