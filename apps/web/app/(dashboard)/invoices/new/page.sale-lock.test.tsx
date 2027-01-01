@@ -305,6 +305,23 @@ describe("row 485 — an unknown New sale outcome locks the cart", () => {
     expect(keyOf(1)).not.toBe(keyOf(0));
   });
 
+  it("W-3624: a sale dated in a filed month says so and what to do; the line stays", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<NewInvoicePage />);
+    await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
+    await user.click(screen.getByPlaceholderText(/search customers/i));
+    await user.click(await screen.findByText("Acme Co"));
+    capturedOnScan!("012345678905");
+    await screen.findByDisplayValue("Widget");
+    await submit(user);
+    await waitFor(() => expect(mockCreateSale).toHaveBeenCalledTimes(1));
+    const data = { code: "ORDER_DATE_PERIOD_LOCKED", periodKey: "2026-11", message: "raw" };
+    act(() => callOpts(0).onError({ response: { status: 409, data } }));
+    const said = "November 2026 is filed and locked. Pick a date in an open month, or use today.";
+    await waitFor(() => expect(JSON.stringify(mockToast.mock.calls)).toContain(said));
+    expect(screen.getByDisplayValue("Widget")).toBeEnabled();
+  });
+
   it("control: a definitive refusal with no committed sale does NOT lock", async () => {
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);

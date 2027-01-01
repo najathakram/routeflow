@@ -3,6 +3,8 @@ import type { RestrictionAck } from "@routeflow/types";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { LeaderCron } from "../common/cron-lock";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { IdempotencyService } from "../common/idempotency.service";
+import { keyedCreate, unkeyed } from "../common/keyed-create";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
@@ -17,12 +19,14 @@ import { calcNextRunAt, lastTickAtOrBefore } from "./recurring-schedule";
 import { NotificationsService } from "../notifications/notifications.service";
 import { CreateRecurringInvoiceDto } from "./dto/create-recurring-invoice.dto";
 import { UpdateRecurringInvoiceDto } from "./dto/update-recurring-invoice.dto";
-import { RecurringFrequency } from "@prisma/client";
-import { isPartialBoxLine, recurringLineSplit } from "./recurring-line-split";
+import { Prisma, RecurringFrequency } from "@prisma/client";
+import { isPartialBoxLine, recurringLineSplit, runUnitPrice } from "./recurring-line-split";
 import { runRecurringSale, withSaleShape, withSaleShapes } from "./recurring-sale";
+import { loadLiveUnitsPerBoxByProduct } from "../orders/live-pack-map";
 import { OrdersService } from "../orders/orders.service";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { assertNsfLinesUntaxed, nsfSafeTaxRate } from "../invoices/nsf-line-tax-guard";
+import { linesAsStored, lockProductsForList } from "../products/price-reading";
 import { assertSellableLines } from "../products/sellable-lines";
 import { pieceMark, roundMoney } from "@routeflow/pricing";
 import { priceEditAllowedFor } from "../auth/permissions/price-edit";
@@ -88,6 +92,12 @@ const periodChanged = (nextRunAt: Date) =>
     nextRunAt: nextRunAt.toISOString(),
   });
 
+/** The answer of POST /recurring-invoices. */
+const CREATED_INCLUDE = {
+  customer: { select: { id: true, businessName: true } },
+  items: true,
+} as const;
+
 @Injectable()
 export class RecurringInvoicesService {
   private readonly logger = new Logger(RecurringInvoicesService.name);
@@ -103,6 +113,7 @@ export class RecurringInvoicesService {
     @Optional() private readonly featureConfig?: FeatureConfigService,
     // IF-1S.R PR 3: the order engine of the recurring sale; absent only in a spec's module (recurring-sale.ts throws for an invoice-led tenant)
     @Optional() private readonly orders?: OrdersService,
+    @Optional() private readonly idempotency?: IdempotencyService,
   ) {}
 
   // ─── Next run calculation ──────────────────────────────────────────────────
@@ -124,7 +135,25 @@ export class RecurringInvoicesService {
 
   // ─── CRUD ─────────────────────────────────────────────────────────────────
 
-  async create(dto: CreateRecurringInvoiceDto, actor: JwtPayload) {
+  /** `key` (W-3715): a repeat of the same create answers the first template. */
+  createOnce(dto: CreateRecurringInvoiceDto, actor: JwtPayload, key?: string) {
+    return keyedCreate({
+      prisma: this.prisma,
+      idempotency: this.idempotency,
+      key,
+      scope: "recurringInvoiceCreate",
+      body: dto,
+      what: "repeating invoice",
+      idField: "savedRecurringInvoiceId",
+      load: (id) =>
+        this.prisma
+          .forTenant()
+          .recurringInvoice.findUnique({ where: { id }, include: CREATED_INCLUDE }),
+      make: (keyed) => this.create(dto, actor, keyed),
+    });
+  }
+
+  async create(dto: CreateRecurringInvoiceDto, actor: JwtPayload, keyed = unkeyed) {
     assertNsfLinesUntaxed(dto.items ?? []); // #2656: a template's NSF-described line is never taxed
     // 681 (R5-5): the template stores its customer and each item's productId; prove both in this tenant first.
     await assertRefsInTenant(this.prisma, {
@@ -147,33 +176,36 @@ export class RecurringInvoicesService {
       "RecurringInvoicesService.create",
     );
 
-    return this.prisma.forTenant().recurringInvoice.create({
-      data: {
-        customerId: dto.customerId,
-        frequency: dto.frequency,
-        dayOfWeek: dto.dayOfWeek,
-        dayOfMonth: dto.dayOfMonth,
-        autoSend: dto.autoSend ?? false,
-        notes: dto.notes,
-        terms: dto.terms,
-        discount: dto.discount ?? 0,
-        shippingFee: dto.shippingFee ?? 0,
-        nextRunAt: new Date(dto.nextRunAt),
-        items: {
-          create: dto.items.map((i) => ({
-            description: i.description,
-            productId: i.productId,
-            qty: i.qty,
-            unitPrice: i.unitPrice,
-            discount: i.discount ?? 0,
-            taxRate: i.taxRate ?? 0,
-            ...pieceMark(i), // W-3898
-            tenantId: this.prisma.getTenantId(), // nested creates bypass forTenant() extension
-          })),
+    const write = keyed((tx) =>
+      tx.recurringInvoice.create({
+        data: {
+          customerId: dto.customerId,
+          frequency: dto.frequency,
+          dayOfWeek: dto.dayOfWeek,
+          dayOfMonth: dto.dayOfMonth,
+          autoSend: dto.autoSend ?? false,
+          notes: dto.notes,
+          terms: dto.terms,
+          discount: dto.discount ?? 0,
+          shippingFee: dto.shippingFee ?? 0,
+          nextRunAt: new Date(dto.nextRunAt),
+          items: {
+            create: dto.items.map((i) => ({
+              description: i.description,
+              productId: i.productId,
+              qty: i.qty,
+              unitPrice: i.unitPrice,
+              discount: i.discount ?? 0,
+              taxRate: i.taxRate ?? 0,
+              ...pieceMark(i), // W-3898
+              tenantId: this.prisma.getTenantId(), // nested creates bypass forTenant() extension
+            })),
+          },
         },
-      },
-      include: { customer: { select: { id: true, businessName: true } }, items: true },
-    });
+        include: CREATED_INCLUDE,
+      }),
+    );
+    return this.prisma.tenantTransaction(write);
   }
 
   /**
@@ -326,6 +358,11 @@ export class RecurringInvoicesService {
       "RecurringInvoicesService.update",
     );
     return this.prisma.tenantTransaction(async (tx) => {
+      await lockProductsForList(
+        tx,
+        tenantId as string,
+        items.map((i) => i.productId),
+      );
       await tx.recurringInvoiceItem.deleteMany({ where: { recurringInvoiceId: id } });
       return tx.recurringInvoice.update({
         where: { id },
@@ -616,21 +653,23 @@ export class RecurringInvoicesService {
 
     let invoice: any;
     try {
-      // IF-1S.R PR 3: an invoice-led template that takes stock runs as a sale (null: today's path below, unchanged)
-      const sale = await runRecurringSale(this.saleDeps(), ri, claimedAt, run);
-      if (sale) return sale.invoice;
       // B646: the LIVE pack at generation time (generation is the sale), to store a boxed line's boxes.
       // Read INSIDE the try, after the claim: a failed read records FAILED and gives the cycle back.
-      const packRows: any[] =
-        templateProductIds.length > 0
-          ? await this.prisma.forTenant().product.findMany({
-              where: { id: { in: templateProductIds } },
-              select: { id: true, unitsPerBox: true },
-            })
-          : [];
-      const packByProduct = new Map<string, number | null>(
-        (packRows ?? []).map((p: any) => [p.id, p.unitsPerBox ?? null]),
+      // W-3898: the lines again, in ONE snapshot with the packs: a box size answered since the list was loaded has changed
+      // the line, its own price and the pack together.
+      const packByProduct = await this.prisma.tenantTransaction(
+        async (tx) => {
+          const stored = await tx.recurringInvoiceItem.findMany({
+            where: { recurringInvoiceId: ri.id },
+          });
+          ri = { ...ri, items: linesAsStored(ri.items, stored) };
+          return loadLiveUnitsPerBoxByProduct(tx, templateProductIds);
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
       );
+      // IF-1S.R PR 3: an invoice-led template that takes stock runs as a sale (null: today's path below, unchanged)
+      const sale = await runRecurringSale(this.saleDeps(), ri, claimedAt, run, packByProduct);
+      if (sale) return sale.invoice;
       invoice = await this.invoicesService.create(
         {
           customerId: ri.customerId,
@@ -646,7 +685,7 @@ export class RecurringInvoicesService {
             description: item.description,
             productId: item.productId,
             qty: Number(item.qty),
-            unitPrice: Number(item.unitPrice),
+            unitPrice: runUnitPrice(item, packByProduct.get(item.productId)),
             discount: Number(item.discount),
             taxRate: unattended ? this.runLineTaxRate(ri, item) : Number(item.taxRate),
             // B646: a boxed pack count carries its split, so qty is stored in PIECES (boxes x pack), and

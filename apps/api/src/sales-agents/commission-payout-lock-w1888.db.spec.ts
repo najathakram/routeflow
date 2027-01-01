@@ -11,6 +11,7 @@
 
 import { randomUUID } from "crypto";
 import { Client } from "pg";
+import { IdempotencyService } from "../common/idempotency.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { CommissionStatementsService } from "./commission-statements.service";
@@ -211,6 +212,31 @@ describeDb(
         paid: 1000,
         status: "APPROVED",
       });
+    });
+
+    it("W-3715: one key pressed twice at once pays once, and both presses answer the same payout", async () => {
+      const { tenantId, statementId } = await fixture("APPROVED", 1200);
+      const keyed = new CommissionStatementsService(prisma, new IdempotencyService());
+      const dto = { amount: 500, method: "CASH" } as any;
+      const pay = (key: string) =>
+        inTenant(tenantId, () => keyed.recordPayoutOnce(statementId, dto, key));
+      const key = randomUUID();
+      await side.query("BEGIN");
+      await side.query(`LOCK TABLE "Expense" IN SHARE MODE`);
+      const presses = [pay(key), pay(key)];
+      try {
+        await waitForWaiters(2);
+      } finally {
+        await side.query("COMMIT");
+      }
+      const answers = await Promise.all(presses);
+      expect(answers[0].id).toBe(answers[1].id);
+      expect(answers.filter((p) => p.replayed)).toHaveLength(1);
+      expect(await prisma.commissionPayout.count({ where: { statementId } })).toBe(1);
+      expect(await prisma.expense.count({ where: { tenantId } })).toBe(1);
+
+      expect((await pay(randomUUID())).replayed).toBeUndefined(); // the same amount again, on purpose
+      expect(await prisma.commissionPayout.count({ where: { statementId } })).toBe(2);
     });
 
     it("a void that starts while an approve of the same statement is uncommitted gets 409 once the approve commits", async () => {

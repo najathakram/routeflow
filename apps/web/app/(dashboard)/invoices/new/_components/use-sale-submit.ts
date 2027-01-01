@@ -9,7 +9,7 @@ import { isSaleVoided, type UnknownSale } from "@routeflow/types/sale-attempt";
 import { roundMoney } from "@routeflow/pricing";
 import { keepHeldSale, readHeldSale, type InvoiceDraftSnapshot } from "@/lib/invoice-draft-storage";
 import { buildSaleDto } from "@/lib/sale-dto";
-import { codedToastCopy, LONG_TOAST_MS } from "@/lib/generic-toast-copy";
+import { genericToastCopy, LONG_TOAST_MS } from "@/lib/generic-toast-copy";
 import { saleLineStaffPriced } from "@/lib/sale-line-pricing";
 import { priceRightsRefusalCopy } from "@/lib/price-rights-copy";
 import { useInvoiceCreateAnswer } from "../invoice-create-answer";
@@ -355,8 +355,7 @@ export function useSaleSubmit({
             description:
               priceRightsRefusalCopy(err) ??
               unitRefusal(err, saleLines) ??
-              codedToastCopy(err) ??
-              "Please check your inputs and try again.",
+              genericToastCopy(err, "Please check your inputs and try again."),
             variant: "error",
           });
         },

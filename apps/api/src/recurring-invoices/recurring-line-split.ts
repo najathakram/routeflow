@@ -1,4 +1,9 @@
-import { countsPieces, normalizeBoxesPieces, pieceCountSplit } from "@routeflow/pricing";
+import {
+  countsPieces,
+  normalizeBoxesPieces,
+  pieceCountSplit,
+  roundMoney,
+} from "@routeflow/pricing";
 
 /**
  * B646 — a recurring template line is a PACK COUNT (A0: `unitLabel` null = the pack): the operator types
@@ -53,4 +58,18 @@ export function isPartialBoxLine(
     Number(livePack ?? 0) > 1 &&
     Number(line.qty) > 0
   );
+}
+
+/**
+ * W-3898: a run's price for one of the line's `qty`. 2.5 marked pieces have no split into boxes and pieces, so they bill at
+ * the price of a piece: 2.5 at 12.00 for 24 is 1.25, never 2.5 boxes.
+ */
+export function runUnitPrice(
+  line: { productId: string | null; qty: unknown; unitLabel?: string | null; unitPrice: unknown },
+  livePack: number | null | undefined,
+): number {
+  const price = Number(line.unitPrice);
+  return countsPieces(line) && isPartialBoxLine(line, livePack)
+    ? roundMoney(price / Number(livePack))
+    : price;
 }

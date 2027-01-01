@@ -349,26 +349,16 @@ export default function OrderDetailPage() {
   const { cardRef: linesCardRef, markSaved: markLinesSaved } = useScrollAfterSave(isEditing);
   const overpay = useOrderOverpayGuard(order, isEditing, () => handleSaveItems()); // B1659 C2
   const stale = useOrderStaleRevision(order, isEditing, (fresh, base) => {
-    const n = rebaseOnReload(
-      {
-        editItems,
-        editShippingFee,
-        editCredits,
-        creditsTouched,
-        deps: { seed: buildEditItemFromLine },
-        setEditItems,
-        setPendingDeletes,
-        setEditShippingFee,
-        setEditCredits,
-        setCreditsTouched,
-      },
-      fresh,
-      base,
-    );
-    if (n > 0) toast({ title: "Someone else changed this order — re-check it", variant: "error" });
+    const edit = { editItems, editShippingFee, editCredits, creditsTouched };
+    const set = { setEditItems, setPendingDeletes, setEditShippingFee, setEditCredits };
+    const deps = { seed: buildEditItemFromLine };
+    const title = rebaseOnReload({ ...edit, ...set, setCreditsTouched, deps }, fresh, base);
+    for (const id of undoToastIds.current.splice(0)) dismiss(id); // their rows are from before
+    if (title) toast({ title, variant: "error" });
   });
   const updateItems = useUpdateOrderItems({
     localErrorToast: (e) => overpay.ownsToast(e) || stale.ownsToast(e) || sentEdit.ownsToast(e),
+    lineDeliveredToast: localStatus !== "DELIVERED", // W-3624: there the DeliveredLineRefusal note says it
   });
   const savingItems = updateItems.isPending;
   const sentEdit = useSentInvoiceEditConfirm(order?.editRevertsSentInvoices, isEditing); // B1372 K2
@@ -422,7 +412,9 @@ export default function OrderDetailPage() {
       : null;
   // a return alone is saved too, at today's tax rate
   const asked = useOrderEditTotal(
-    edit && (edit.changed || returnTyped) ? edit.body : null,
+    edit && (edit.changed || returnTyped)
+      ? { ...edit.body, ...(returnTyped && { previewReturn: true as const }) } // W-3803
+      : null,
     askOrderEditTotal,
     savingItems,
   );
@@ -489,7 +481,7 @@ export default function OrderDetailPage() {
     );
   }
 
-  if (isError || !order) {
+  if (!order || (isError && !isEditing)) {
     return (
       <div className="flex flex-col items-center gap-4 p-12 text-center">
         <p className="text-base font-medium text-navy">Order not found.</p>
@@ -699,7 +691,8 @@ export default function OrderDetailPage() {
       setEditCredits([]);
       setCreditsTouched(false);
       returnSave.onSuccess();
-      toast(orderEditSavedToast(savedTitle(order!, editItems, pendingDeletes), res, router, order)); // r4 F16 toast; B1659 N3 warns when the invoice stayed as it was
+      const title = savedTitle(order!, editItems, pendingDeletes);
+      toast(orderEditSavedToast(title, res, router, order, inlineReturn && editItems)); // r4 F16 toast; B1659 N3 warns when the invoice stayed as it was
     };
     updateItems.mutate(
       rw.attach({
@@ -714,7 +707,8 @@ export default function OrderDetailPage() {
         },
         onSuccess: onSaved,
         onError: (err) => {
-          setDeliveredRefused(deliveredRefusalOf(err, order!.lineItems, updates));
+          const refused = deliveredRefusalOf(err, order!.lineItems, updates);
+          setDeliveredRefused(stale.ownsToast(err) ? null : refused);
           const fail = returnSave.chainError(
             inlineReturn,
             guardError(() => handleSaveItems()),
@@ -878,6 +872,7 @@ export default function OrderDetailPage() {
       {
         onSuccess: () => {
           setLocalStatus(demoteTarget);
+          stale.adopt(true); // W-3624: an open editor gets the reopened lines, as Reload gives them
           setDemoteTarget(null);
           setDeliveredRefused(null);
         },
@@ -1368,13 +1363,7 @@ export default function OrderDetailPage() {
             </>
           )}
 
-          {/* DELIVERED actions — owner reversed policy 2026-08-25: reopening a
-              delivered order is now a legal staff-only reasoned demotion
-              (DELIVERED → CONFIRMED), wired through the same DemoteReasonModal
-              as every other one-step-back transition. A route-delivered order
-              (routeRunStopId on a COMPLETED stop) 409s server-side — that
-              surfaces via the standard error toast (app/providers.tsx), no
-              special-cased UI needed here. */}
+          {/* DELIVERED: the rules are on ReopenDeliveredTier. */}
           {access.staff && localStatus === "DELIVERED" && (
             <>
               <ReopenDeliveredTier
@@ -1483,6 +1472,7 @@ export default function OrderDetailPage() {
                 {deliveredRefused && localStatus === "DELIVERED" && (
                   <DeliveredLineRefusal
                     refusal={deliveredRefused}
+                    order={access.staff ? order : undefined}
                     onReopen={() => setDemoteTarget("CONFIRMED")}
                   />
                 )}

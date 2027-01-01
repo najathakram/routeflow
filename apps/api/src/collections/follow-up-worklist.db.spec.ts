@@ -123,6 +123,21 @@ describeDb(
       return inv.id;
     }
 
+    /** One statement: through createMany, C1's 50,000 rows took nearly all of its time. `amount` and `due` may read n. */
+    const fillInvoices = (
+      s: { tenantId: string; customerId: string },
+      key: string,
+      count: number,
+      status: "SENT" | "PAID",
+      amount: Prisma.Sql,
+      due: Prisma.Sql,
+    ) =>
+      prisma.$executeRaw(Prisma.sql`
+        INSERT INTO "Invoice" ("id", "tenantId", "customerId", "invoiceNumber", "status", "subtotal", "total", "dueDate", "updatedAt")
+        SELECT gen_random_uuid()::text, ${s.tenantId}, ${s.customerId}, ${`INV-W1490-${RUN}-${key}-`} || n,
+               ${status}::"InvoiceStatus", ${amount}, ${amount}, ${due}, now()
+        FROM generate_series(0, ${count - 1}::int) AS n`);
+
     it("rows carry confirmed balance and server overdue days", async () => {
       const s = await seedTenant("balance");
       const id = await seedInvoice(s, { key: "part", total: 100, paid: 40, due: "2026-11-25" });
@@ -213,29 +228,12 @@ describeDb(
 
     it("C1: the worklist read at 5,000 open invoices on a qa tenant (plan recorded, page bounded)", async () => {
       const s = await seedTenant("scale");
-      const rows = Array.from({ length: 5000 }, (_, n) => ({
-        tenantId: s.tenantId,
-        customerId: s.customerId,
-        invoiceNumber: `INV-W1490-${RUN}-scale-${n}`,
-        status: "SENT" as const,
-        subtotal: 100 + (n % 50),
-        total: 100 + (n % 50),
-        dueDate: new Date(Date.UTC(2026, 11, 4) - (n % 200) * 86_400_000),
-      }));
-      await prisma.invoice.createMany({ data: rows });
+      const dueDate = Prisma.sql`timestamp '2026-12-04' - (n % 200) * interval '1 day'`;
+      await fillInvoices(s, "scale", 5000, "SENT", Prisma.sql`100 + n % 50`, dueDate);
       // Other tenants' paid rows, so this tenant is a real minority of the table and the tenantId index is selective
       const noise = await seedTenant("noise");
-      await prisma.invoice.createMany({
-        data: Array.from({ length: 45_000 }, (_, n) => ({
-          tenantId: noise.tenantId,
-          customerId: noise.customerId,
-          invoiceNumber: `INV-W1490-${RUN}-noise-${n}`,
-          status: "PAID" as const,
-          subtotal: 10,
-          total: 10,
-          dueDate: new Date(Date.UTC(2026, 10, 1)),
-        })),
-      });
+      const paidDue = Prisma.sql`timestamp '2026-11-01'`;
+      await fillInvoices(noise, "noise", 45_000, "PAID", Prisma.sql`10`, paidDue);
       await prisma.$executeRaw`ANALYZE "Invoice", "Customer", "InvoicePayment"`;
       // The plan of the ONE receivables statement the worklist reads through (recorded in the CI log)
       const plan = (await prisma.$queryRaw(

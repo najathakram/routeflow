@@ -18,10 +18,13 @@ export interface OrderReturnsPanelProps {
   orderId: string;
 }
 
+/** The order page's one returns list. #2406: "ALL" so a captured INLINE return (every return this panel is meant to show)
+ * is included alongside any STANDARD (post-delivery RMA) return on this order. */
+export const orderReturnsParams = (orderId?: string) =>
+  ({ orderId, kind: "ALL", limit: 50 }) as const;
+
 export function OrderReturnsPanel({ orderId }: OrderReturnsPanelProps) {
-  // #2406: "ALL" so a captured INLINE return (every return this panel is meant to show) is
-  // included alongside any STANDARD (post-delivery RMA) return on this order.
-  const { data } = useReturns({ orderId, kind: "ALL", limit: 50 });
+  const { data } = useReturns(orderReturnsParams(orderId));
   const returns = data?.data ?? [];
 
   if (returns.length === 0) return null;
