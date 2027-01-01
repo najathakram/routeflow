@@ -107,7 +107,7 @@ const withFigures: Answer = (row, who) => {
 export const invoicePage = page(withFigures);
 export const customerPage = page(customer);
 /** W-3599: what the edit page reads beside the open fields, with the switch only. */
-const editFields = only("issuedEditOn creditedLineIds", {
+const editFields = only("issuedEditOn creditedLineIds feeForPaymentId", {
   editBlocked: only("reason orderId orderNumber draft"),
   movedPrices: only("id was reason price back left unread"), // W-3621
 });
@@ -137,12 +137,14 @@ const creditMoved = (rows: Row[]) =>
   rows.some((r) => r.creditCreated || r.creditReturned || r.creditUsed || r.memoUsed)
     ? { creditMoved: true }
     : {};
+const goodsInvoice = only("", { goodsInvoice: only("id invoiceNumber total") }); // W-3415
 /** A save's answer. With the switch also each line's reason, which Undo puts back, and if credit moved on any invoice of the sale. */
 export const savedInvoice: Answer = (row, who) =>
   who.mayEdit
     ? {
         ...withReasons(invoice(row), row),
         ...stayed(row),
+        ...goodsInvoice(row),
         ...creditMoved((row.invoicesRestated ?? []) as Row[]),
       }
     : invoice(row);
@@ -179,6 +181,7 @@ export const editPreview = only(
   `${FIGURES} orderId periodKey stockOwner statusBefore totalBefore taxBefore paid`,
   {
     refusal: only("reason"),
+    goodsInvoice: only("total owed"),
     resyncs: only("commission ledger"),
     stockEffect: only("productId description qtyBefore qtyAfter change applied"),
     reductionLines: only("sourceLineId productId description qty boxes pieces unitsPerBox"),

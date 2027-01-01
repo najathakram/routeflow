@@ -584,6 +584,40 @@ describeDb("W-3164: a line's discount on a sale's invoice, real Postgres", () =>
   );
 
   it(
+    "W-3965: a discount leaves the time a price was chosen; a new price beside it is chosen now",
+    async () => {
+      const w = await at("SENT", { lines: [GOODS, { ...GOODS, less: 5 }] });
+      const old = new Date("2026-06-01T00:00:00.000Z");
+      const own = { tenantId: w.tenantId };
+      await w.p.orderItem.updateMany({ where: own, data: { pricedAt: old } });
+      await w.p.invoiceItem.updateMany({ where: { invoice: own }, data: { pricedAt: old } });
+      // B's discount is only on the invoice: the order follows it
+      const b = { ...own, productId: w.products[1].id };
+      await w.p.orderItem.updateMany({ where: b, data: { subtotal: 50, lineDiscount: null } });
+      await w.p.order.updateMany({ where: own, data: { subtotal: 100, total: 100 } });
+      const chosen = async () =>
+        [(await w.order()).lineItems, (await w.inv()).items].map((rows: any[]) =>
+          ["A", "B"].map((name) => +rows.find((r) => w.nameOf(r) === name).pricedAt === +old),
+        );
+      for (const typed of [8, 0]) {
+        expect(await saves(w, less(typed))).toMatchObject(
+          both(`${95 - typed}: ${50 - typed} less ${typed}, 45 less 5`),
+        );
+        expect(await chosen()).toEqual([
+          [true, true],
+          [true, true],
+        ]);
+      }
+      await saves(w, less(8, { unitPrice: 4 }));
+      expect(await chosen()).toEqual([
+        [false, true],
+        [false, true],
+      ]);
+    },
+    T,
+  );
+
+  it(
     "row 9: a void invoice behind the line: 8.00 instead of 5.00, then 10 to 8",
     async () => {
       const w = await at("SENT", DISCOUNTED);

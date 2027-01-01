@@ -1,7 +1,8 @@
 /**
  * IF-3c PR 23b: the census of every non-spec file that reads `Invoice` money (prisma findMany / findFirst / aggregate /
  * groupBy / count, or raw SQL FROM/JOIN "Invoice", in a file that names a money field). Each reader declares what an
- * opening-balance invoice (marker `legacyDocumentId`) means to it:
+ * opening-balance invoice (marker `legacyDocumentId`) means to it. A paid-back charge (W-3415, `PAID_BACK_CHARGE_PREFIX`) is
+ * the same question with the same answer (owed, never a sale), so the one predicate covers both:
  *   I    include: the customer owes it (receivables, statements, aging, the account block, lists, open balances).
  *   X    exclude: it is not a sale (sales, tax, commission, analytics): EVERY read in the file spreads
  *        EXCLUDE_OPENING_INVOICES(_SQL) inside its own call expression (an import alone does not pass).

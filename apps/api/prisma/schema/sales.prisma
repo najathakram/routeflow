@@ -876,7 +876,7 @@ model OrderItem {
   priceType                  PriceType               @default(STANDARD)
   originalPrice              Decimal?                @db.Decimal(10, 2)
   // W-3965: when this price was chosen: by another price on this line, or carried by a copy of it. Null = as old as the line
-  // (createdAt). No writer or reader yet.
+  // (createdAt): orders/priced-at.ts.
   pricedAt                   DateTime?
   overrideReason             String?
   overriddenBy               String?

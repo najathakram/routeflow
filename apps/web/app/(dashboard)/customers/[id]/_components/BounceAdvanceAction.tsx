@@ -6,6 +6,7 @@
 import * as React from "react";
 import { roundMoney } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "@routeflow/types";
+import { paidBackCreditCopy, paidBackDoneCopy } from "@routeflow/types/payment-void-reason-copy";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
 import {
   useAdvanceBounceImpact,
@@ -91,6 +92,9 @@ export function BounceAdvanceAction({
           const n = result.reopenedInvoiceCount; // what the bounce did, never the earlier read
           toast({
             title: `Check marked bounced.${n > 0 ? ` ${n} ${plural(n, "invoice", "invoices")} reopened.` : ""}`,
+            ...(result.paidBack && {
+              description: paidBackDoneCopy(fmt(result.paidBack.amount), result.paidBack.invoice),
+            }),
             variant: "success",
           });
           close();
@@ -166,10 +170,7 @@ export function BounceAdvanceAction({
               </p>
             )}
             {data.paidOut ? (
-              <p>
-                {fmt(data.paidOut)} of this credit was already paid back to the customer. That money
-                is not recovered.
-              </p>
+              <p>{paidBackCreditCopy(fmt(data.paidOut), data.paidOutBillable)}</p>
             ) : null}
             {writtenOff > 0 && (
               <p>

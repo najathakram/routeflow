@@ -7,6 +7,7 @@ import {
 import { Prisma } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import type {
+  PaidBackCredit,
   PaymentVoidImpact,
   PaymentVoidImpactLeg,
   PaymentVoidImpactUse,
@@ -20,8 +21,14 @@ import {
   reverseAdvanceBalanceInTx,
 } from "../customers/advance-balance-write";
 import type { PrismaService } from "../prisma/prisma.service";
-import { paidRefundIdsOfAdvances } from "../refunds/refund-reader";
+import {
+  paidRefundIdsOfAdvances,
+  paidRefundsOfAdvances,
+  payoutTotal,
+  type PaidBackRefund,
+} from "../refunds/refund-reader";
 import { counterPay, type CounterPaymentScope, type TillUser } from "./counter-payment-guard";
+import { BILLABLE_CUSTOMER_SELECT, isBillableCustomer } from "./invoice-customer-move";
 import * as payAudit from "./payment-audit";
 import type { WrittenOffDoor } from "./written-off-rule";
 
@@ -36,8 +43,10 @@ import type { WrittenOffDoor } from "./written-off-rule";
  *     (SOURCE_BOUNCED or SOURCE_VOIDED), so the invoices they paid reopen; a use on a WRITTEN_OFF invoice is left in place
  *     and listed (A6);
  *  3. the freeze: the advance is reversed by the one reversal writer (balance 0, `:REVERSED`). Reversed IS frozen: no new
- *     state. The balance is reconciled against `amount - uses`: a bounce reports it and goes on (a bank fact stands, A4);
- *     a staff void refuses first (the caller reads `readKeptCreditFacts`, KEPT_CREDIT_UNRECONCILED).
+ *     state. The balance is reconciled against `amount - uses - paid refunds`: a bounce reports it and goes on (a bank fact
+ *     stands, A4); a staff void refuses first (the caller reads `readKeptCreditFacts`, KEPT_CREDIT_UNRECONCILED);
+ *  4. the charge (W-3415): what was paid back out of that credit is owed again, on its own invoice
+ *     (`kept-credit-paid-out.ts`). A customer who can't be billed gets none and the amount is reported.
  *
  * Lock order (SA-893, the same as the advance apply): advisory order-merge on the customer around the transaction, then
  * every till scope's counter-close lock (A1), then every Invoice of the set FOR UPDATE in one id-sorted statement, then the
@@ -294,9 +303,27 @@ function sumLive(rows: Array<{ amount?: unknown }>): number {
   return rows.reduce((s, r) => roundMoney(s + Number(r.amount ?? 0)), 0);
 }
 
-/** `amount - Σ live uses` against the balance found: the one reconciliation, for the undo and the impact read. */
-function reconcile(ap: { amount: unknown; balance: unknown }, uses: Array<{ amount?: unknown }>) {
-  const expected = roundMoney(Number(ap.amount) - sumLive(uses));
+/** The PAID refunds of these advances. The set (re-read under the locks) already knows whether there are any. */
+async function paidRefundsIn(
+  db: any,
+  set: KeptCreditSet,
+  advances: Array<{ id: string; tenantId: string }>,
+): Promise<PaidBackRefund[]> {
+  if (!set.refundIds.length || !advances.length) return [];
+  return paidRefundsOfAdvances(
+    db,
+    advances[0].tenantId,
+    advances.map((a) => a.id),
+  );
+}
+
+/** `amount - Σ live uses - paid refunds` against the balance found: the one reconciliation, for the undo and the impact read. */
+function reconcile(
+  ap: { amount: unknown; balance: unknown },
+  uses: Array<{ amount?: unknown }>,
+  paidOut: number,
+) {
+  const expected = roundMoney(Number(ap.amount) - sumLive(uses) - paidOut);
   const actual = roundMoney(Number(ap.balance));
   return { expected, actual, reconciled: expected === actual };
 }
@@ -312,13 +339,19 @@ export interface KeptCreditDeps {
     why: payAudit.PaymentVoidWhy,
     door: WrittenOffDoor,
   ): Promise<unknown>;
+  /** Bills what was paid back out of the credit (`kept-credit-paid-out.ts`); `rootId` is the clicked payment or advance. */
+  billPaidBackInTx(
+    tx: any,
+    after: AfterCommit,
+    of: { tenantId: string; customerId: string; rootId: string; refunds: PaidBackRefund[] },
+  ): Promise<PaidBackCredit>;
 }
 
 export interface AdvanceFreeze {
   advanceId: string;
   /** Already reversed before this undo: nothing undone, nothing written. */
   alreadyFrozen: boolean;
-  /** `amount - Σ live uses` against the balance found (A4: reported; a staff void refused it first). */
+  /** `amount - Σ live uses - paid refunds` against the balance found (A4: reported; a staff void refused it first). */
   reconciled: boolean;
   expected: number;
   actual: number;
@@ -329,6 +362,8 @@ export interface KeptCreditUndoResult {
   /** Uses on a WRITTEN_OFF invoice: left in place (A6). */
   skippedUseIds: string[];
   advances: AdvanceFreeze[];
+  /** What was paid back out of this credit and is owed again; absent when nothing was. */
+  paidBack?: PaidBackCredit;
 }
 
 /** What the caller says about the undo: who, when, why, which door, and the words of the note line on the advance. */
@@ -359,6 +394,8 @@ export async function undoKeptCreditInTx(
   const advances: AdvanceFreeze[] = [];
   const voidedUseIds: string[] = [];
   const skippedUseIds: string[] = [];
+  const paidBackRefunds: PaidBackRefund[] = [];
+  let tenantId = "";
   for (const advanceId of plan.set.advanceIds) {
     const ap = await tx.advancePayment.findUnique({ where: { id: advanceId } });
     if (isReversedAdvance(ap)) {
@@ -370,10 +407,13 @@ export async function undoKeptCreditInTx(
       select: ROW_SELECT,
       orderBy: [{ paidAt: "desc" }, { id: "desc" }],
     });
-    const { expected, actual, reconciled } = reconcile(ap, uses);
+    const refunds = await paidRefundsIn(tx, plan.set, [ap]);
+    const { expected, actual, reconciled } = reconcile(ap, uses, payoutTotal(refunds));
+    paidBackRefunds.push(...refunds);
+    tenantId = ap.tenantId;
     if (!reconciled)
       log.warn(
-        `kept credit undo: advance ${advanceId} balance does not reconcile to its live uses (payment ${plan.set.clickedId})`,
+        `kept credit undo: advance ${advanceId} balance does not reconcile to its live uses and refunds (payment ${plan.set.clickedId})`,
       );
     const why: payAudit.PaymentVoidWhy = { ...payAudit.staffVoid(ctx.by), reason: ctx.reason };
     for (const use of uses) {
@@ -414,15 +454,32 @@ export async function undoKeptCreditInTx(
     });
     advances.push({ advanceId, alreadyFrozen: false, reconciled, expected, actual });
   }
-  return { voidedUseIds, skippedUseIds, advances };
+  if (!paidBackRefunds.length) return { voidedUseIds, skippedUseIds, advances };
+  const paidBack = await deps.billPaidBackInTx(tx, after, {
+    tenantId,
+    customerId: plan.set.customerId,
+    rootId: plan.set.clickedId,
+    refunds: paidBackRefunds,
+  });
+  return { voidedUseIds, skippedUseIds, advances, paidBack };
 }
 
 /** The kept credit of one receipt as the database holds it now: advances, live uses, and the receipt's legs. */
 export interface KeptCreditFacts {
-  advances: Array<{ id: string; amount: number; balance: number; reversed: boolean; uses: number }>;
+  advances: Array<{
+    id: string;
+    amount: number;
+    balance: number;
+    reversed: boolean;
+    uses: number;
+    /** Σ its PAID refunds: the rows themselves, never what is left over (W-2330: a drifted balance is not a refund). */
+    paidOut: number;
+  }>;
   uses: PaymentVoidImpactUse[];
   legs: PaymentVoidImpactLeg[];
   reconciled: boolean;
+  /** False when credit was paid back to a customer who can't be billed for it. */
+  canBill: boolean;
 }
 
 /** One row of the impact read: the payment, its invoice and amount. */
@@ -441,10 +498,19 @@ export async function readKeptCreditFacts(db: any, set: KeptCreditSet): Promise<
   const advances: any[] = set.advanceIds.length
     ? await db.advancePayment.findMany({
         where: { id: { in: set.advanceIds } },
-        select: { id: true, amount: true, balance: true, reference: true },
+        select: { id: true, tenantId: true, amount: true, balance: true, reference: true },
         orderBy: { id: "asc" },
       })
     : [];
+  const refunds = await paidRefundsIn(db, set, advances);
+  const canBill =
+    !refunds.length ||
+    isBillableCustomer(
+      await db.customer.findFirst({
+        where: { id: set.customerId },
+        select: BILLABLE_CUSTOMER_SELECT,
+      }),
+    );
   const live: any[] = set.useIds.length
     ? await db.invoicePayment.findMany({
         where: { id: { in: set.useIds } },
@@ -480,13 +546,15 @@ export async function readKeptCreditFacts(db: any, set: KeptCreditSet): Promise<
   const kept = advances.map((a) => {
     const mine = live.filter((u) => u.advancePaymentId === a.id);
     const reversed = isReversedAdvance(a);
-    if (!reversed && !reconcile(a, mine).reconciled) reconciled = false;
+    const paidOut = payoutTotal(refunds.filter((r) => r.advancePaymentId === a.id));
+    if (!reversed && !reconcile(a, mine, paidOut).reconciled) reconciled = false;
     return {
       id: a.id as string,
       amount: roundMoney(Number(a.amount)),
       balance: roundMoney(Number(a.balance)),
       reversed,
       uses: mine.length,
+      paidOut,
     };
   });
   const keptIds = new Set(kept.filter((a) => !a.reversed).map((a) => a.id));
@@ -497,6 +565,7 @@ export async function readKeptCreditFacts(db: any, set: KeptCreditSet): Promise<
       .map((u) => ({ ...impactLeg(u), writtenOff: u.invoice?.status === "WRITTEN_OFF" })),
     legs: legRows.map(impactLeg),
     reconciled,
+    canBill,
   };
 }
 
@@ -506,9 +575,7 @@ export function keptCreditImpact(facts: KeptCreditFacts, status: string): Paymen
   const reopening = facts.uses.filter((u) => !u.writtenOff);
   const credit = kept.reduce((s, a) => roundMoney(s + a.amount), 0);
   const unspent = kept.reduce((s, a) => roundMoney(s + a.balance), 0);
-  // W-1649: what left the credit some other way (a cash refund): credit less its uses less what is still unspent.
-  const used = facts.uses.reduce((s, u) => roundMoney(s + u.amount), 0);
-  const paidOut = roundMoney(credit - used - unspent);
+  const paidOut = kept.reduce((s, a) => roundMoney(s + a.paidOut), 0);
   return {
     reasonRequired: status === "PAID" && kept.length > 0,
     useCount: facts.uses.length,
@@ -516,7 +583,7 @@ export function keptCreditImpact(facts: KeptCreditFacts, status: string): Paymen
     uses: facts.uses,
     credit,
     unspent,
-    ...(paidOut > 0 && { paidOut }),
+    ...(paidOut > 0 && { paidOut, paidOutBillable: facts.canBill }),
     receiptLegs: facts.legs,
     tooWide: facts.uses.length > KEPT_CREDIT_UNDO_MAX_USES,
     reconciled: facts.reconciled,

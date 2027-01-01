@@ -13,7 +13,7 @@ const CHILD_TIMEOUT_MS = 20000;
 const TEST_TIMEOUT_MS = 30000;
 const API_DIR = path.join(__dirname, "..", "..");
 
-// The child: the real template and the real renderer in plain node (ts-node, transpile only). argv: template path, footer JSON.
+// The child: the real template and the real renderer in plain node (ts-node, transpile only). argv: template path, footer JSON, invoice fields JSON.
 const CHILD = `
 const React = require("react");
 const { renderToBuffer } = require("@react-pdf/renderer");
@@ -23,14 +23,14 @@ const invoice = {
   id: "inv-1", invoiceNumber: "INV-4001", status: "SENT", issueDate: at, dueDate: at, createdAt: at,
   paymentTermsLabel: "Net 30", subtotal: 50, taxAmount: 0, discount: 0, shippingFee: 0, total: 50,
   customer: { businessName: "Acme Buyer", addresses: [] }, items: [], payments: [], order: null,
-  tenantZone: "UTC", generatedAt: at, footerText: JSON.parse(process.argv[2]),
+  tenantZone: "UTC", generatedAt: at, footerText: JSON.parse(process.argv[2]), ...JSON.parse(process.argv[3]),
 };
 renderToBuffer(React.createElement(InvoicePdfTemplate, { invoice })).then((buf) => {
   console.log(JSON.stringify({ bytes: buf.length, header: buf.subarray(0, 5).toString("latin1") }));
 });
 `;
 
-function renderWith(footerText: string) {
+function renderWith(footerText: string, over: object) {
   const run = spawnSync(
     process.execPath,
     [
@@ -40,6 +40,7 @@ function renderWith(footerText: string) {
       CHILD,
       path.join(__dirname, "invoice-pdf-template.tsx"),
       JSON.stringify(footerText),
+      JSON.stringify(over),
     ],
     {
       cwd: API_DIR,
@@ -53,8 +54,8 @@ function renderWith(footerText: string) {
   return { timedOut, status: run.status, out: run.stdout, err: run.stderr };
 }
 
-function expectRendered(footerText: string) {
-  const r = renderWith(footerText);
+function expectRendered(footerText: string, over: object = {}) {
+  const r = renderWith(footerText, over);
   expect({ timedOut: r.timedOut, status: r.status, err: r.err }).toEqual({
     timedOut: false,
     status: 0,
@@ -88,6 +89,16 @@ describe("invoice PDF footer worst case: renders, never hangs", () => {
     "500 wide capitals (the most lines a single line can wrap to) render",
     () => {
       expectRendered("W".repeat(INVOICE_FOOTER_TEXT_MAX));
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+describe("W-3415: an invoice with a shipping fee and no lines", () => {
+  it(
+    "renders",
+    () => {
+      expectRendered("", { subtotal: 0, shippingFee: 10, total: 10 });
     },
     TEST_TIMEOUT_MS,
   );

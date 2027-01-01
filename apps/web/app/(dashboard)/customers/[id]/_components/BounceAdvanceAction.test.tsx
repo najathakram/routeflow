@@ -96,12 +96,34 @@ describe("BounceAdvanceAction", () => {
     expect(mutate).not.toHaveBeenCalled();
   });
 
-  it("a partly refunded advance says the refunded amount is not recovered", () => {
-    impact = { data: { ...IMPACT, paidOut: 200 } };
+  it("a partly refunded advance says the customer owes the refunded amount again", () => {
+    impact = { data: { ...IMPACT, paidOut: 200, paidOutBillable: true } };
     renderWithProviders(<BounceAdvanceAction customerId="c-1" advance={row()} />);
     fireEvent.click(screen.getByRole("button", { name: /mark check 1234 bounced/i }));
     expect(screen.getByText(/\$200\.00 of this credit was already paid back/)).toBeInTheDocument();
-    expect(screen.getByText(/not recovered/)).toBeInTheDocument();
+    expect(screen.getByText(/owe it again, on a new invoice/)).toBeInTheDocument();
+    expect(screen.queryByText(/not recovered/)).not.toBeInTheDocument();
+  });
+
+  it("a customer who can't be billed: the dialog says no invoice is made", () => {
+    impact = { data: { ...IMPACT, paidOut: 200, paidOutBillable: false } };
+    renderWithProviders(<BounceAdvanceAction customerId="c-1" advance={row()} />);
+    fireEvent.click(screen.getByRole("button", { name: /mark check 1234 bounced/i }));
+    expect(screen.getByText(/can't be billed, so no invoice is made/)).toBeInTheDocument();
+  });
+
+  it.each([
+    [{ id: "i9", invoiceNumber: "INV-9" }, "$200.00 that was paid back is owed again on INV-9."],
+    [null, "$200.00 that was paid back is not billed: this customer can't be billed."],
+  ])("the toast says where the refunded money is now (%j)", (invoice, description) => {
+    renderWithProviders(<BounceAdvanceAction customerId="c-1" advance={row()} />);
+    fireEvent.click(screen.getByRole("button", { name: /mark check 1234 bounced/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Mark bounced" }));
+    mutate.mock.calls[0][1].onSuccess({
+      reopenedInvoiceCount: 0,
+      paidBack: { amount: 200, invoice },
+    });
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ description }));
   });
 
   it("an already-bounced refusal (409 ADVANCE_REVERSED) toasts fixed copy, not the server text", () => {
