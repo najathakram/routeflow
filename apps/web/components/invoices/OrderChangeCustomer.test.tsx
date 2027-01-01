@@ -108,7 +108,7 @@ describe("OrderChangeCustomer (W-1854)", () => {
     renderWithProviders(<OrderChangeCustomer order={order()} />);
     fireEvent.click(screen.getByRole("button", { name: "Change customer" }));
     fireEvent.change(screen.getByLabelText("Search customers"), { target: { value: "Acme" } });
-    fireEvent.click(await screen.findByRole("button", { name: "Acme New" }, { timeout: 2000 }));
+    fireEvent.click(await screen.findByRole("button", { name: "Acme New" }));
     fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
     expect(screen.getByRole("alert")).toHaveTextContent(
       "This order went out on a route, so its customer can't change here. Open the invoice to void it and bill the right customer.",

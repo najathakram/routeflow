@@ -79,7 +79,7 @@ function open() {
 
 async function pickNew() {
   fireEvent.change(screen.getByLabelText("Search customers"), { target: { value: "Acme" } });
-  fireEvent.click(await screen.findByRole("button", { name: "Acme New" }, { timeout: 2000 }));
+  fireEvent.click(await screen.findByRole("button", { name: "Acme New" }));
 }
 
 const warning409 = {
@@ -981,8 +981,6 @@ describe("W-1909 PR-2: refusal sentences with a next step", () => {
       expect(
         await screen.findByText(
           "Acme Dormant is inactive. Reactivate them in Customers to move this invoice to them.",
-          undefined,
-          { timeout: 2000 },
         ),
       ).toBeInTheDocument();
       expect(screen.queryByText("No customers found.")).toBeNull();
