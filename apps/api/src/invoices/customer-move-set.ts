@@ -17,10 +17,7 @@ export const changedMeanwhile = () =>
 /** `ids`: the pressed invoice, then the others by id. `whole`: the person saw the list, or takes their own move back. */
 export type MoveSet = { ids: string[]; order: boolean; whole: boolean };
 
-/**
- * W-3910: a sale has one customer, so its live invoices move together; those already at the new one are left alone. Void
- * ones stay, except the one pressed and those an Undo takes back. A list that isn't the sale as it is now: 409.
- */
+/** W-3910: a sale has one customer, so its live invoices move together; a void one only when pressed, or taken back by Undo. */
 export async function readMoveSet(
   db: any,
   tenantId: string,

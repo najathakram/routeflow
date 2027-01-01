@@ -31,6 +31,10 @@ jest.mock("@/lib/api/invoices", () => ({
     isPending: false,
   }),
 }));
+jest.mock("@/lib/api/orders", () => ({
+  ...jest.requireActual("@/lib/api/orders"),
+  useOrder: () => ({ isFetching: false }),
+}));
 jest.mock("@/lib/api/customers", () => ({
   useCustomers: () => ({ data: { data: [{ id: "c-new", businessName: "Acme New" }] } }),
 }));
@@ -65,20 +69,18 @@ describe("OrderChangeCustomer (W-1854)", () => {
   it.each([
     ["a sent invoice", order({ invoices: [{ id: "inv-1", status: "SENT" }] })],
     ["no invoice", order({ invoices: [] })],
-    [
-      "two live invoices",
-      order({
-        invoices: [
-          { id: "a", status: "DRAFT" },
-          { id: "b", status: "SENT" },
-        ],
-      }),
-    ],
-    ["a part-delivered order", order({ status: "PARTIALLY_DELIVERED" })],
     ["a counter sale", order({ counterSale: true })],
   ])("is hidden for %s", (_label, o) => {
     renderWithProviders(<OrderChangeCustomer order={o} />);
     expect(screen.queryByRole("button", { name: "Change customer" })).toBeNull();
+  });
+
+  it("W-3910: is shown for a part-delivered order, and for several invoices when one is a draft", () => {
+    const invoices = [
+      { id: "b", status: "SENT" },
+      { id: "a", status: "DRAFT" },
+    ];
+    expect(movableDraftOf(order({ status: "PARTIALLY_DELIVERED", invoices }))).toBe("a");
   });
 
   it("a VOID sibling does not count; staff without FINANCE never see it", () => {

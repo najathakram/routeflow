@@ -696,6 +696,11 @@ export function useChangeInvoiceCustomer() {
     meta: { localErrorToast: true },
     mutationFn: ({ id, ...dto }) =>
       apiClient.post(`/invoices/${id}/change-customer`, dto).then((r) => r.data),
+    // W-3910: someone changed the sale meanwhile: read it again, so the next press sends what is on the screen.
+    onError: (e, { id }) => {
+      if ((e as any)?.response?.data?.code === API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY)
+        invalidateInvoiceMoney(qc, id);
+    },
     onSuccess: (_, { id }) => {
       invalidateInvoiceMoney(qc, id);
       qc.invalidateQueries({ queryKey: ["customers"] });

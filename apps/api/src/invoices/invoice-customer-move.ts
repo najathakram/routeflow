@@ -311,10 +311,7 @@ export const MOVE_AT_STOP_MESSAGE = "The driver is at this stop now. Try again w
 const goodsToGo = (o: MoveOrderFacts | null): boolean =>
   o != null && o.status !== "DRAFT" && !TERMINAL_ORDER_STATUSES.some((t) => t === o.status);
 
-/**
- * The order keeps its run and stop: delivered, or (W-3910) delivered in part on a stop that is finished or gone. Off the
- * run, the cash taken at its door would leave the driver's count.
- */
+/** The order keeps its run and stop: off the run, the cash taken at its door would leave the driver's count (W-3910). */
 const keepsStop = (o: MoveOrderFacts): boolean =>
   o.status === "DELIVERED" ||
   (o.status === "PARTIALLY_DELIVERED" &&
@@ -362,7 +359,7 @@ export function orderRefusalDetail(
 export const orderAdmits = (o: MoveOrderFacts, targetExempt: boolean): boolean =>
   orderRefusalDetail(o, targetExempt) === null;
 
-/** W-3910: pinned equal to the shared `invoiceCustomerMoveOtherStays` by the parity spec. */
+/** W-3910: pinned equal to the shared `invoiceCustomerMoveOtherStays` by the order-admission spec. */
 export const moveOtherStaysMessage = (number: string): string =>
   `${number} can't move yet, so nothing moved.`;
 
@@ -1032,7 +1029,7 @@ async function readMoveFacts(
 type MoveFacts = Awaited<ReturnType<typeof readMoveFacts>>;
 type MovingSale = { set: MoveSet; all: MoveFacts[] };
 
-/** W-3910: every invoice of the set with its own facts, the pressed one first. On an Undo each takes back its own row of that press. */
+/** W-3910: every invoice of the set with its own facts; on an Undo each takes back its own row of that press. */
 async function readMovingSale(
   db: any,
   tenantId: string,
