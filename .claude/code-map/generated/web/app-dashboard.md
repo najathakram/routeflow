@@ -340,6 +340,7 @@
 - `apps/web/app/(dashboard)/orders/[id]/_components/InvoicedEditNotice.tsx`: `interface InvoicedEditNoticeInvoice`, `liveInvoices(invoices?)`, `InvoicedEditNotice({…})`, `EditItemsLockedNote({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/InvoicesNeedReviewBadge.tsx`: `newestDraftId(invoices?)`, `flaggedAtStopLine(review?)`, `InvoicesNeedReviewBadge({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderDateLine.tsx`: `OrderDateHeader(props)`, `OrderDateRow(props)`
+- `apps/web/app/(dashboard)/orders/[id]/_components/OrderEditTotalBox.tsx`: `Figure({…})`, `OrderEditTotalBox({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderEditTotals.tsx`: `OrderEditTotals({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderInvoiceStatusLine.tsx`: `OrderInvoiceStatusLine({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderInvoiceSyncNotice.tsx`: `useOrderInvoiceSyncGuard(order, editing, resave?)`
@@ -367,7 +368,7 @@
 - `apps/web/app/(dashboard)/orders/[id]/_components/line-far-from-list.ts`: `lineFarFromListReference(it)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/line-status.ts`: `displayLineStatus(li, orderStatus, fulfillPath?)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/order-edit-rebase.ts`: `interface RebaseDeps`, `rebaseEditItems(items, base, fresh, deps)`, `rebasePendingDeletes(ids, fresh, base)`, `interface ReloadSnapshot`, `rebaseOnReload(s, fresh, base)`
-- `apps/web/app/(dashboard)/orders/[id]/_components/order-line-edit.tsx`: `type ApiOrderStatus`, `interface EditItemState`, `addedLineStartPrice(hist, base, list, contractedTier, productUnitsPerBox?)`, `priceWrite(it, price)`, `offersReason(it)`, `buildEditItemFromLine(li)`, `buildItemUpdates(items, original, priceEditAllowed)`, `editLineFreeUnits(it)`, `editLineSubtotal(it)`, `CommissionEditModal({…})`, `endRefusalOnPriceWrite(patch)`, `refusedAmountOffTitle(items)`, `EditableLineItems({…})`
+- `apps/web/app/(dashboard)/orders/[id]/_components/order-line-edit.tsx`: `type ApiOrderStatus`, `interface EditItemState`, `addedLineStartPrice(hist, base, list, contractedTier, productUnitsPerBox?)`, `priceWrite(it, price)`, `offersReason(it)`, `buildEditItemFromLine(li)`, `buildItemUpdates(items, original, priceEditAllowed, allLeft)`, `editLineFreeUnits(it)`, `editLineSubtotal(it)`, `CommissionEditModal({…})`, `endRefusalOnPriceWrite(patch)`, `refusedAmountOffTitle(items)`, `EditableLineItems({…}, figuresPending)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/own-replay.ts`: `type SentLine`, `interface ServerOrder`, `interface Baseline`, `serverHoldsWhatWasSent(sentLines, server, base, opts)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/phone-action-items.ts`: `interface PhoneActionContext`, `phoneActionItems(c)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/unit-line-lock.tsx`: `{unitLineCount} from @routeflow/pricing`, `LockedUnitLineError`, `interface LockableEditLine`, `findLockedUnitLineEdit(items, original)`, `isEmptyUnitLineSplit(li)`, `interface LockedUnitLineDisplay`, `lockedUnitLineDisplay(li)`, `lockedUnitLineRefusal(name, display?)`, `LockedUnitLineBadge({…})`, `interface CountedEditLine`, `deliveredQtyText(item)`, `QtyWords({…})`, `PACK_LOCKED_COPY`, `PackLockedBadge()`
@@ -661,4 +662,3 @@
 - `apps/web/app/(dashboard)/settings/_components/InvoiceStartModeCard.tsx`: `InvoiceStartModeCard()`
 - `apps/web/app/(dashboard)/settings/_components/InvoicingPolicyCards.tsx`: `InvoicingPolicyCards({…})`
 - `apps/web/app/(dashboard)/settings/_components/ListDefaultPageSizeCard.tsx`: `ListDefaultPageSizeCard()`
-- `apps/web/app/(dashboard)/settings/_components/LowStockDigestToggle.tsx`: `LowStockDigestToggle()`
