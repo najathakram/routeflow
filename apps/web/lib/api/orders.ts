@@ -123,6 +123,7 @@ export interface Order {
     invoiceNumber: string;
     status: string;
     total: number;
+    updatedAt: string;
     /** The server's default PDF stage for this invoice: "final" once issued or settled at shipment. */
     pdfVariant?: "draft" | "final";
     /** Each line's STORED tax rate (a fraction) and nothing else of the line: the edit panel names a rate only from these. */
@@ -320,10 +321,13 @@ export function useOrders(
   });
 }
 
+export const fetchOrder = (id: string): Promise<Order> =>
+  apiClient.get(`/orders/${id}`).then((r) => r.data);
+
 export function useOrder(id: string) {
   return useQuery<Order>({
     queryKey: ["orders", id],
-    queryFn: () => apiClient.get(`/orders/${id}`).then((r) => r.data),
+    queryFn: () => fetchOrder(id),
     enabled: !!id,
   });
 }
