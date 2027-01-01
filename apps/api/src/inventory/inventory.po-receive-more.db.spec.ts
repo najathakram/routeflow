@@ -373,6 +373,53 @@ describeDb("W-3632: receive more than ordered, or on a draft (real Postgres)", (
       await staysAtOrder(po);
     });
 
+    /** The whole order as the edit form sends it: a line without a pack goes at the product's box of 24. */
+    const save = async (id: string, change: object, retyped: Record<string, object>) => {
+      const { items } = await row(id);
+      const sent = items.map((i) => ({
+        ...{ id: i.id, productId: i.productId, packSize: 24, cases: 0 },
+        ...{ loosePieces: Number(i.qtyOrdered), caseCost: Number(i.unitCost) * 24 },
+        ...retyped[i.productId],
+      }));
+      await run(() =>
+        inventory.updatePurchaseOrder(id, { ...change, items: sent } as never, userId),
+      );
+    };
+
+    it("an edit of only the other line leaves it as it was: 120 refused, stock unmoved", async () => {
+      const other = await order({ product: boxed });
+      const po = await order({
+        lines: [...perBox, { productId: other.productId, qty: 5, unitCost: 2 }],
+      });
+      await prisma.product.update({ where: { id: po.productId }, data: boxed });
+      await save(po.id, {}, { [other.productId]: { loosePieces: 6 } });
+      const { items } = await row(po.id);
+      expect(items.map((i) => Number(i.qtyOrdered))).toEqual([10, 6]);
+      expect(items[0]).toMatchObject({ packSize: null });
+      expect([Number(items[0].unitCost), Number(items[0].totalCost)]).toEqual([48, 480]);
+      await expect(receive(po.id, 120, { over: true })).rejects.toThrow(/only 10 outstanding/);
+      expect((await stock(po.productId)).onHand).toBe(0);
+    });
+
+    it("only the supplier of a received order is changed: 110 more refused", async () => {
+      const po = await order({ lines: perBox });
+      await receive(po.id, 10);
+      await prisma.product.update({ where: { id: po.productId }, data: boxed });
+      const to = await prisma.supplier.create({ data: { name: "Acme Two", tenantId } });
+      await save(po.id, { supplierId: to.id, reapplyInventory: true }, {});
+      expect((await row(po.id)).supplierId).toBe(to.id);
+      await expect(receive(po.id, 110, { over: true })).rejects.toThrow(/only 0 outstanding/);
+      expect(await stock(po.productId)).toMatchObject({ onHand: 10, average: 48 });
+    });
+
+    it("its cost retyped as 10 boxes at 48.00: it stores the pack and takes 264 pieces at 2.00", async () => {
+      const po = await order({ lines: perBox, product: boxed });
+      await save(po.id, {}, { [po.productId]: { caseCost: 48, cases: 10, loosePieces: 0 } });
+      expect((await row(po.id)).items[0]).toMatchObject({ packSize: 24 });
+      await receive(po.id, 264, { over: true });
+      expect(await stock(po.productId)).toMatchObject({ onHand: 264, average: 2 });
+    });
+
     it("takes more: typed in boxes on the form, or raised from a bill line that names its unit", async () => {
       const form = await order({
         lines: [{ packSize: 24, caseCost: 48, cases: 10 }],

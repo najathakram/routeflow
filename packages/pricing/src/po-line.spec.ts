@@ -273,6 +273,26 @@ describe("buildEditedPOLine: the one kept-line rule for the server save and the 
       caseCost: 9.9975,
     });
   });
+  it.each([null, 1])(
+    "a row that stored pack %s keeps it, at any quantity, until its cost is typed",
+    (packSize) => {
+      // 10 at 48.00: pieces or boxes, nobody said; the form shows it at the product's box of 24
+      const unstated = { unitCost: 48, packSize, totalCost: 480, qtyOrdered: 10 };
+      const asShown = { packSize: 24, caseCost: 1152, cases: 0 };
+      expect(buildEditedPOLine({ ...asShown, loosePieces: 10 }, unstated)).toMatchObject(unstated);
+      expect(buildEditedPOLine({ ...asShown, loosePieces: 12 }, unstated)).toMatchObject({
+        ...unstated,
+        ...{ qtyOrdered: 12, totalCost: 576 },
+      });
+      expect(buildEditedPOLine({ packSize: 24, caseCost: 48, cases: 10 }, unstated)).toMatchObject({
+        packSize: 24,
+        unitCost: 2,
+        totalCost: 480,
+        qtyOrdered: 240,
+      });
+    },
+  );
+
   it("no stored row, or a typed case cost, is built as entered", () => {
     expect(buildEditedPOLine(sent(1001, 0), null).totalCost).toBe(10007.5);
     expect(buildEditedPOLine(sent(1, 1, 12), row)).toMatchObject({ unitCost: 4, totalCost: 16 });

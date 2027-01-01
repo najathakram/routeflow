@@ -233,6 +233,9 @@ describe("ReceivePurchaseOrder", () => {
     show();
     expect(screen.getByText("This order is already fully received.")).toBeInTheDocument();
     expect(screen.queryByText(/added on top/)).toBeNull();
+    expect(
+      screen.getByText("These lines take no more than was ordered. Put the rest on a new order."),
+    ).toBeInTheDocument();
   });
 
   it("scan: the first scan of an untouched prefilled line counts from 0, then adds 1", () => {

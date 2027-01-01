@@ -335,9 +335,11 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
         {po.status === "RECEIVED" && (
           <p role="status" className="mt-1 text-sm font-medium text-navy">
             This order is already fully received.{" "}
-            {lines.some((l) => !l.unitUnknown) && (
-              <span className="font-normal">Anything you confirm here is added on top.</span>
-            )}
+            <span className="font-normal">
+              {lines.every((l) => l.unitUnknown)
+                ? "These lines take no more than was ordered. Put the rest on a new order."
+                : "Anything you confirm here is added on top."}
+            </span>
           </p>
         )}
       </div>

@@ -139,7 +139,7 @@ export function keepsStoredCost(
   sent: { packSize: number; caseCost: number },
 ): boolean {
   // a row with no stored pack is read back at the pack the form used (the product's live pack, B699): the sent one
-  const pack = stored.packSize == null ? Number(sent.packSize) : Number(stored.packSize);
+  const pack = Number(stored.packSize) > 1 ? Number(stored.packSize) : Number(sent.packSize);
   if (!Number.isInteger(pack) || pack <= 1) return false;
   if (Number(sent.packSize) !== pack) return false;
   const caseCost = Number(sent.caseCost);
@@ -182,7 +182,8 @@ export interface StoredPOLineRow {
  * caller passes null then). When the sent case cost is just that row read back (`keepsStoredCost`), its stored
  * per-piece cost is kept: with the quantity unchanged the stored total too; with a changed quantity the total is built at
  * `keptCaseCost`, never from the read-back figure. Otherwise the line is built as entered. `caseCost` is always the
- * figure entered, so a client sends it back unchanged.
+ * figure entered, so a client sends it back unchanged. W-3632: a kept line also keeps its stored pack: a form shows a
+ * row that stored none at the product's live box, and nobody stated that box until they type a cost for it.
  */
 export function buildEditedPOLine(
   input: POCaseLineInput,
@@ -192,13 +193,14 @@ export function buildEditedPOLine(
   if (!stored) return built;
   if (!keepsStoredCost(stored, { packSize: built.packSize!, caseCost: built.caseCost! }))
     return built;
+  const { unitCost, packSize } = stored;
   if (built.qtyOrdered === stored.qtyOrdered)
-    return { ...built, unitCost: stored.unitCost, totalCost: stored.totalCost ?? built.totalCost };
+    return { ...built, unitCost, packSize, totalCost: stored.totalCost ?? built.totalCost };
   const atK = buildPOLine({
     ...input,
     caseCost: keptCaseCost({ ...stored, packSize: built.packSize }),
   });
-  return { ...atK, unitCost: stored.unitCost, caseCost: built.caseCost };
+  return { ...atK, unitCost, packSize, caseCost: built.caseCost };
 }
 
 export interface POLineValueInput {

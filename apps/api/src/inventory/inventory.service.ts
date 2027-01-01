@@ -2901,7 +2901,8 @@ export class InventoryService {
 
       // ── Resolve the edited line set ──
       // Every line through the one pricing builder: a case line (caseCost) totals from the ENTERED figures and
-      // stores its pack; a per-piece line keeps qtyOrdered/unitCost (and whatever packSize it sent, as before).
+      // stores its pack (a kept line its stored one, W-3632); a per-piece line keeps qtyOrdered/unitCost (and whatever
+      // packSize it sent, as before).
       const items = dto.items!.map((l) => {
         // R-2388: the stored row is the same line id AND the same product; a swapped product is a new line's figures
         const amounts = poLineFromInput(
@@ -2919,7 +2920,7 @@ export class InventoryService {
           qtyOrdered: amounts.qtyOrdered,
           unitCost: amounts.unitCost,
           totalCost: amounts.totalCost,
-          packSize: amounts.packSize !== null ? amounts.packSize : l.packSize,
+          packSize: l.caseCost != null ? amounts.packSize : l.packSize,
         };
       });
       const existingById = new Map<string, (typeof po.items)[number]>(
