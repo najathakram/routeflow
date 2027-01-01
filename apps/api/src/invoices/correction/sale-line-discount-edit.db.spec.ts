@@ -251,6 +251,18 @@ describeDb("W-3164: a line's discount on a sale's invoice, real Postgres", () =>
     T,
   );
 
+  it(
+    "row 4: free units, 10.00 off, then a note and a shipping fee: the invoice still says 10.00, and it clears",
+    async () => {
+      const w = await withFree();
+      expect((await saves(w, { A: { notes: "gate 4" } })).invoices).toEqual(["340: 340 less 10"]);
+      const shipped = await saves(w, {}, { shippingFee: 7.5 });
+      expect(shipped.invoices).toEqual(["347.5: 340 less 10"]);
+      expect(await saves(w, less(0))).toMatchObject(both("357.5: 350 less 0"));
+    },
+    T,
+  );
+
   it.each<[string, number, object, string]>([
     ["cleared", 0, {}, "350: 350 less 0"],
     ["now 5.00", 5, {}, "345: 345 less 5"],

@@ -117,11 +117,12 @@ export function billShare(
     goods,
     less: (part: number) => {
       if (kept == null) {
-        // the whole line billed again after a void bill: the box shows the discount its amount lacks, in full at 0.00
+        // the whole line billed again after a void bill, or rebuilt: the box shows the discount its amount lacks, in full at
+        // 0.00
         const bills = line.invoiceItems ?? [];
         const again = bills.some((r: any) => r.invoice?.status === "VOID");
         const was = bills
-          .filter((r: any) => again && same(r.qty, line.qty))
+          .filter((r: any) => (again || r === own) && same(r.qty, line.qty))
           .map((r: any) => Number(r.lineDiscount ?? r.discount ?? 0));
         const had = Number(line.lineDiscount ?? was.findLast((n: number) => n > 0) ?? 0);
         const off = same(qty, line.qty) ? takenDiscount(line, had) : 0;
