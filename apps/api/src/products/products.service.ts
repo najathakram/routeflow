@@ -89,7 +89,7 @@ import {
   type PackPrecondition,
 } from "./pack-precondition";
 import { isPackIntroduction, type PackReading } from "./pack-intro";
-import { applyPiecePrices, priceReadingOf } from "./price-reading";
+import { applyPiecePrices, priceReadingOf, recordBoxSize } from "./price-reading";
 import { applyPackIntroduction } from "./pack-intro-apply";
 import { isMsrpBelowWholesale, wholesalePerPiece } from "../common/msrp";
 import { TOBACCO_CATEGORY_NAME, isTobaccoCategoryName } from "../common/tobacco-category";
@@ -1935,11 +1935,9 @@ export class ProductsService {
           impersonatedBy: options?.impersonatedBy,
         });
       }
-      if (priceReading === "piece") {
-        const actor = priceActor(options?.actorId, options?.impersonatedBy);
-        const product = { tenantId: tenantId as string, productId: id, readAt };
-        await applyPiecePrices(tx, product, size, data, actor);
-      }
+      const product = { tenantId: tenantId as string, productId: id, readAt };
+      const sizeActor = priceActor(options?.actorId, options?.impersonatedBy);
+      if (priceReading === "piece") await applyPiecePrices(tx, product, size, data, sizeActor);
       // W-1504 R9: a cost write takes this row's lock first (the UPDATE right after would take it anyway), so the cost it
       // replaces is read under the lock.
       const costWrite = data.standardCost !== undefined;
@@ -1981,9 +1979,13 @@ export class ProductsService {
         },
       });
       assertAsLinked(before, options.link);
+      // W-3965: the size is written last. This UPDATE takes the lock its own columns need, with none held before it (a changed
+      // code needs a stronger one than a size), and returns the size really replaced: `packBefore` can be older than that.
+      const first =
+        size.to === undefined ? data : { updatedAt: new Date(), ...data, unitsPerBox: undefined };
       let row;
       try {
-        row = await tx.product.update({ where: { id }, data });
+        row = await tx.product.update({ where: { id }, data: first });
       } catch (e) {
         try {
           mapBarcodeUniqueViolation(e, effectiveBarcode ?? "");
@@ -1991,6 +1993,14 @@ export class ProductsService {
           const label = stripParentPrefix(shownName, familyName);
           mapNameUniqueViolation(mapped, label, !!nameParentId);
         }
+      }
+      if (size.to !== undefined && row.unitsPerBox !== size.to) {
+        const replaced = { ...product, from: row.unitsPerBox, to: size.to };
+        if (priceReading !== "piece") await recordBoxSize(tx, replaced, sizeActor);
+        row = await tx.product.update({
+          where: { id },
+          data: { unitsPerBox: size.to, updatedAt: row.updatedAt },
+        });
       }
       // W-1504 R9: one product.cost-changed row when the cost really moved (4 dp), in this transaction.
       if (costWrite && costChanged(before?.standardCost, row.standardCost)) {

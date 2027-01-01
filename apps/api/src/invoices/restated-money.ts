@@ -12,6 +12,7 @@ import {
   type MovedMoney,
 } from "./excess-to-credit";
 import { useOwnCreditInTx } from "./own-credit";
+import { correctsPayment } from "./paid-cut-choice";
 import { SYSTEM_RECORDER } from "./payment-row-writer";
 
 /** The two writers this step borrows; `OrdersService` holds both. */
@@ -75,9 +76,11 @@ export async function settleRestatedMoneyInTx(
     if ([...held.values()].some((h) => h.credit > 0 && h.over)) await settle(held);
   }
 
+  const noCredit = await correctsPayment(tx, c.excess); // W-3353
   for (const move of c.excess.pending.splice(0)) {
-    const done = await moveInvoiceExcessToCreditInTx(tx, await ctx(), move);
+    const done = await moveInvoiceExcessToCreditInTx(tx, await ctx(), move, { noCredit });
     note(move.invoiceId, done.status, { creditCreated: done.credit });
+    if (noCredit) await c.deps.commissionEngine?.syncInvoiceCommissionSafe(move.invoiceId, tx);
   }
 
   // The same people whose cut makes credit (`judgeTail`): signed-in staff, never a driver, a buyer or a job.
@@ -113,8 +116,9 @@ export async function settleLeftOverInTx(
   live: ReadonlyArray<{ id: string; status: string; total: unknown }>,
   c: Omit<Parameters<typeof settleRestatedMoneyInTx>[1], "rebuilt" | "sale">,
 ): Promise<void> {
-  const { pending } = c.excess;
+  const { pending, answer } = c.excess;
   if (!isOffice(c.user) || pending.length > 0) return; // a move left over from the judge refuses the save
+  if (answer?.answer === "PAYMENT") return; // W-3353: never credit for a payment they say was typed wrong
   const rebuilt = live.filter((i) => i.status !== InvoiceStatus.DRAFT);
   for (const { id: invoiceId, total } of rebuilt) {
     const rows = await outsideRows(tx, invoiceId);
