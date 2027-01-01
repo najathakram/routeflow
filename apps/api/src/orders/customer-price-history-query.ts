@@ -1,5 +1,6 @@
 import { OrderStatus, PriceType } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
+import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { collectedDayOf } from "../common/calendar-date";
 import { REAL_INVOICE_STATUSES } from "../common/invoiced-sales";
 import { resolveZone } from "../common/tenant-time-zone";
@@ -175,6 +176,7 @@ export async function loadCustomerPriceHistory(
     if (!held || newer(r, held)) newest.set(r.l.productId, r);
   }
 
+  const packs = await packsBeforePieceAnswers(db, [...newest.values()]);
   return Object.fromEntries(
     [...newest.values()].flatMap(({ l: item, day }) =>
       // STANDARD: a line put back to its list price (W-3621). It ends an older price and gives none itself.
@@ -188,13 +190,45 @@ export async function loadCustomerPriceHistory(
                   item.priceType === PriceType.MANUAL ? roundMoney(Number(item.unitPrice)) : null,
                 listPriceAtTime: roundMoney(Number(item.originalPrice)),
                 lastDay: day || null,
-                lastUnitsPerBox: item.unitsPerBox ?? null,
+                lastUnitsPerBox: item.unitsPerBox ?? packs.get(item.productId) ?? null,
               },
             ] as const,
           ]
         : [],
     ),
   );
+}
+
+/**
+ * W-3898: a line sold in whole boxes stores no pack, so its price (12.60 for 24) would outlive a box size whose prices were
+ * answered "for one piece" (6.00 for 12). Sold before that answer, it was for the pack the answer replaced.
+ */
+async function packsBeforePieceAnswers(
+  db: PriceHistoryDb,
+  rows: Array<{ l: { productId: string | null; unitsPerBox: number | null }; at: number }>,
+): Promise<Map<string, number>> {
+  const loose = new Map(
+    rows.flatMap(({ l, at }) => (l.productId && l.unitsPerBox == null ? [[l.productId, at]] : [])),
+  );
+  const packs = new Map<string, number>();
+  if (loose.size === 0) return packs;
+  // a client without the model (a test double) has no answers; production always has it
+  const answers = await db.auditLog?.findMany({
+    where: {
+      entityType: "Product",
+      entityId: { in: [...loose.keys()] },
+      action: AUDIT_ACTIONS.PRODUCT_PRICES_PER_PIECE,
+    },
+    orderBy: { createdAt: "desc" },
+    select: { entityId: true, createdAt: true, meta: true },
+  });
+  // newest first, so the first answer after the sale is the one left standing
+  for (const a of answers ?? []) {
+    const id = a.entityId as string;
+    if (a.createdAt.getTime() > (loose.get(id) ?? Infinity))
+      packs.set(id, Number((a.meta as { from?: unknown } | null)?.from));
+  }
+  return packs;
 }
 
 /** The tenant's zone, read through the customer's tenant (UTC when it has none), so callers keep their shape. */
