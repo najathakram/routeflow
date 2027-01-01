@@ -66,7 +66,6 @@ export async function loadCustomerPriceHistory(
     pricedAt: true,
     createdAt: true,
   } as const;
-  const invoiceItems = { where: { unitsPerBox: { gt: 1 } }, select: { id: true } } as const;
   const order = { select: { orderDate: true, createdAt: true } } as const;
   // Which sale is the newest is settled by ONE comparator below, on the tenant's sale DAY. A read ordered by a raw date
   // column cannot do that (an invoice's `issueDate` is a day stamp OR a real instant, an order's `orderDate` may be null or
@@ -103,7 +102,7 @@ export async function loadCustomerPriceHistory(
       where: { order: orderParent, ...line },
       orderBy: [{ order: { createdAt: "desc" } }, { id: "desc" }],
       distinct: ["productId"],
-      select: { ...select, invoiceItems, order },
+      select: { ...select, order },
     }),
     db.invoiceItem.findMany({
       where: { invoice: invoiceParent, ...line },
@@ -145,7 +144,7 @@ export async function loadCustomerPriceHistory(
               order: { createdAt: { gte: w.from } },
             })),
           },
-          select: { ...select, invoiceItems, order },
+          select: { ...select, order },
         })
       : [],
     invoiceWindows.length
@@ -207,8 +206,8 @@ export async function loadCustomerPriceHistory(
   );
 }
 
-/** usedAt: the newest price time on a line that stored `to` already; null: none did; not there: not known. */
-type SizeMeta = { from: number; to: number; usedAt?: string | null };
+/** usedAt: the newest price time on a line that stored `to` already; null: none did; not there: not known. list: the new box's price. */
+type SizeMeta = { from: number; to: number; usedAt?: string | null; list?: number };
 type SizeChange = { action: string; createdAt: Date; meta: SizeMeta };
 const { PRODUCT_PRICES_PER_PIECE, PRODUCT_BOX_SIZE_CHANGED } = AUDIT_ACTIONS;
 
@@ -232,11 +231,14 @@ export function boxOfPrice(l: PricedLine, changes: SizeChange[]): number | null 
     !(box === own && createdAt > came!.createdAt)
       ? meta.to
       : box;
-  // made (a copy: perhaps made) while the product had no box: loose pieces, unless a change since was "for a box"
+  // made (a copy: perhaps made) while the product had no box: loose pieces, unless a change since was "for a box", or the
+  // price is nearer the box's list than one piece's: 12.60 typed where a box of 24 is 12.00
+  const list = before.reduce<unknown>((was, c) => c.meta.list ?? was, l.originalPrice);
   const loose =
     (at < made ? before : before.slice(0, 1)).some((c) => c.meta.from === 1) &&
-    before.reduce(follow, 1) === 1;
-  const pieces = loose && own == null && at >= made && !l.invoiceItems?.length;
+    before.reduce(follow, 1) === 1 &&
+    Number(l.unitPrice) ** 2 * before.at(-1)!.meta.to <= Number(list) ** 2;
+  const pieces = loose && own == null && at >= made;
   const start = pieces ? 1 : later[0]?.meta.from;
   if (start === undefined || (loose && later.reduce(follow, 1) === last.to)) return own;
   const box = later.reduce(follow, start);

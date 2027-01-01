@@ -142,6 +142,7 @@ export async function applyPiecePrices(
   }
   await recordBoxSize(tx, { tenantId, productId, ...size }, actor, {
     readAt: readAt.toISOString(),
+    list: data.pricePerUnit,
     customerPrices: moves.length,
     standingLines: standing.count,
     recurringLines: recurring.length,

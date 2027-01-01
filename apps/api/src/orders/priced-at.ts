@@ -4,11 +4,10 @@ import { roundMoney } from "@routeflow/pricing";
 export interface PricedLine {
   productId?: string | null;
   unitPrice?: unknown;
+  originalPrice?: unknown;
   pricedAt?: Date | null;
   createdAt?: Date;
   unitsPerBox?: number | null;
-  /** an order line's bills that store a box: it isn't sold as loose pieces */
-  invoiceItems?: readonly unknown[];
 }
 
 /** W-3965: when a line's price was chosen. Empty: it is as old as the line. */

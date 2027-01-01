@@ -270,12 +270,12 @@ describeDb(
         /** straight to the table, as a change from before the marks */
         unmarked: (data: object) => p.product.update({ where: { id: soda }, data }),
         /** sold one by one at a list price of 3.50, and 24 of them ordered */
-        loose: async () => {
+        loose: async (unitPrice = 3.4) => {
           await p.product.update({
             where: { id: soda },
             data: { unitsPerBox: null, pricePerUnit: 3.5 },
           });
-          return order(buyer, { qty: 24, unitPrice: 3.4 });
+          return order(buyer, { qty: 24, unitPrice });
         },
         storedBox: async (orderId: string) =>
           (await p.orderItem.findFirstOrThrow({ where: { orderId } })).unitsPerBox,
@@ -1203,6 +1203,52 @@ describeDb(
           await s.answer(null);
           await s.save({ unitsPerBox: 12, priceAnswer: "box" });
           await savedAsTwoBoxes(s, id);
+          return s.buyer;
+        },
+      ],
+      // 14.40 and 13.30 are nearer the box's 14.00 than one piece's 3.50: typed for the box
+      ...([14.4, 13.3] as const).map((price): Row => [
+        `a first box of 4 for one piece, then ${price} typed for the box`,
+        price,
+        async (s) => {
+          const { id } = await s.loose();
+          await s.answer(4);
+          await typeOnLoose(s, id, price);
+          return s.buyer;
+        },
+      ]),
+      [
+        "a first box of 4 for one piece, 14.40 typed for the box, then no box again",
+        3.5,
+        async (s) => {
+          const { id } = await s.loose();
+          await s.answer(4);
+          await typeOnLoose(s, id, 14.4);
+          await s.answer(null);
+          return s.buyer;
+        },
+      ],
+      [
+        "sold at 3.60, a first box of 4 for one piece, 3.60 typed again",
+        14,
+        async (s) => {
+          const { id } = await s.loose(3.6);
+          await s.answer(4);
+          await typeOnLoose(s, id, 3.6);
+          return s.buyer;
+        },
+      ],
+      [
+        "a first box of 4 for one piece, a saved invoice stores it, then 3.60 typed",
+        14,
+        async (s) => {
+          const { id } = await s.loose();
+          await s.status(id, "DELIVERED");
+          await s.answer(4);
+          await s.patchInvoice((await s.bill(id)).id, { qty: 28 });
+          expect(await s.storedBox(id)).toBe(4);
+          await s.patchOrder(id, { qty: 28, unitPrice: 3.6 });
+          expect(await s.storedBox(id)).toBeNull();
           return s.buyer;
         },
       ],
