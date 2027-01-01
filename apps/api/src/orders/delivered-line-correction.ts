@@ -1,6 +1,6 @@
 import { ConflictException, HttpException } from "@nestjs/common";
 import { InvoiceStatus, OrderStatus, UserRole, type OrderItem } from "@prisma/client";
-import { computeLineSubtotal, roundMoney, sumSignedMoney } from "@routeflow/pricing";
+import { roundMoney, sumSignedMoney } from "@routeflow/pricing";
 import type { CorrectionBasis } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { AfterCommit } from "../common/after-commit";
@@ -122,7 +122,13 @@ import { asIfBilled, noteOwed } from "./invoice-owed";
 import { shouldSkipInPlaceResync, type HeldCounts } from "./merge-idempotency";
 import { heldWithCounts } from "./old-delivered-count";
 import { correctedDeliveredFor, heldDeliveredFor } from "./corrected-delivered";
-import { endCorrection, voidDraftInTx, type CorrectionInput } from "./correction-void-draft";
+import {
+  endCorrection,
+  voidDraftInTx,
+  type CorrectionEditOpts,
+  type CorrectionInput,
+} from "./correction-void-draft";
+import { keepLineDiscount } from "./line-discounts";
 import { OFFICE_MARKED_NOTE } from "./office-evidence-completion";
 import { handSplitDrafts } from "../invoices/split-draft-reconcile";
 import { unbilledDiscount } from "../invoices/order-discount-share";
@@ -316,6 +322,13 @@ export function inCorrectionLockClass(
   return master || [...(preModes?.values() ?? [])].some((d) => d.mode === "CORRECT");
 }
 
+/** What the fourth argument of `updateOrderItems` says to this module (no transaction is ever passed). */
+export const ofOpts = (opts?: CorrectionEditOpts) => ({
+  sale: opts?.sale,
+  correction: opts?.correction,
+  beside: opts?.askOnly?.besideReturn,
+});
+
 export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit {
   const tenantId = i.prisma.getTenantId();
   const noted = notesAlone(i.dto as UpdateOrderItemsDto); // read before the save, which rewrites its entries
@@ -451,7 +464,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   let saleBefore: Map<string, number> | undefined; // IF-1S PR 3: the sale's SALE rows before this attempt's settle
   const after = new AfterCommit();
   const sent = i.dto.items;
-  const named = sent ?? []; // W-1726 PR1b: the one line a runner's cut names (null when the edit names more)
+  let named = sent ?? []; // W-1726 PR1b: the one line a runner's cut names (null when the edit names more)
   const cutLine = named.length === 1 ? (named[0].id ?? named[0].orderItemId ?? null) : null;
   const assertWith = (held: DeliveredModeInput["held"], status: string, modes: DeliveredModes) =>
     assertDeliveredLinesUntouched(
@@ -723,7 +736,9 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       after.flush();
     },
     async lockFirst(tx, inlineRet, customerId, creditLock) {
-      i.dto.items = sent; // W-3803: every attempt, one after a lock conflict too, starts from what was sent: `reduce` rewrites it
+      // W-3803: every attempt, one after a lock conflict too, starts from what was sent: `reduce` and a split line rewrite it
+      named = (sent ?? []).map((e) => ({ ...e }));
+      i.dto.items = sent && named;
       letIn = []; // the attempt can be refused before `reduce`: then it let nothing in
       if (inLockClass) {
         await lockReturnCustomersOf(tx, [i.order.id]);
@@ -818,7 +833,11 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         // a CORRECT line's price was taken, or refused, before this rule too
         if (taken !== e && !inPlace && modes.get(line.id)?.mode !== "CORRECT") {
           const at = (price: unknown) =>
-            computeLineSubtotal({ ...line, unitPrice: Number(price), qty: Number(line.qty) });
+            keepLineDiscount(line as any, {
+              ...line,
+              unitPrice: Number(price),
+              qty: Number(line.qty),
+            }).subtotal;
           letIn.push({ id: line.id, moves: at(e.unitPrice) - at(line.unitPrice) });
         }
         return taken;

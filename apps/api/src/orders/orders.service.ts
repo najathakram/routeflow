@@ -127,7 +127,7 @@ import {
   entryTouchesLine,
   ORDER_HAS_NO_LIVE_DELIVERED_LINE,
 } from "./delivered-line-lock";
-import { confirmedEditReverts, deliveredLineEdit } from "./delivered-line-correction";
+import { confirmedEditReverts, deliveredLineEdit, ofOpts } from "./delivered-line-correction";
 import { lockEditedOrder, editGuards, assertStatusUnchanged } from "./replace-after-delivery";
 import { assertPartKeepsALine, readPartLines } from "../invoices/assert-part-keeps-a-line";
 import { unbilledDiscount } from "../invoices/order-discount-share";
@@ -2085,9 +2085,7 @@ export class OrdersService implements OnApplicationBootstrap {
       user,
       isDiffPayload,
       prisma: this.prisma,
-      sale: opts?.sale, // IF-1S PR 3: the invoice translator's token and reason (no transaction is ever passed)
-      correction: opts?.correction, // W-1726 PR1b
-      beside: opts?.askOnly?.besideReturn,
+      ...ofOpts(opts), // the invoice translator's `sale`, the runner's `correction`, an ask's typed return
       mergesCart: opts?.isCreateMerge || (user?.role === UserRole.CUSTOMER && !opts?.buyerLineIds),
     });
     await dl.assertPre(); // B1234: before any side effect (SA-1506: the decider's CORRECT / LOCKED)

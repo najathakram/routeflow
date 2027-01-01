@@ -1850,6 +1850,56 @@ describeDb(
           },
           120_000,
         );
+        it("a full list that raises a line sold at an older excise rate, after a lock conflict: all of it is saved", async () => {
+          const list = async (conflict: boolean) => {
+            const { f, lineY } = await sale3803(`w3803-split-${++seq}`, { typed: 50, right: "" });
+            await raw.invoiceItem.deleteMany({ where: { invoiceId: f.invoiceId } });
+            await raw.invoice.delete({ where: { id: f.invoiceId } });
+            const kind = { taxType: "EXCISE_PER_UNIT" as const, rate: 0.08 };
+            const category = { tenantId, name: `Acme Excise ${run} ${++seq}`, ...kind };
+            const { id } = await raw.trackedCategory.create({ data: category });
+            await raw.product.update({ where: { id: f.x }, data: { trackedCategoryId: id } });
+            const older = {
+              ...{ trackedCategoryId: id, categoryTaxType: kind.taxType },
+              ...{ categoryTaxRate: 0.05, categoryPriceIncludesTax: false },
+            };
+            // nothing is delivered or billed yet: a full list is refused after that
+            const open = { deliveredQty: 0, invoicedQty: 0 };
+            await raw.orderItem.update({ where: { id: f.lineX }, data: { ...open, ...older } });
+            await raw.orderItem.update({ where: { id: lineY }, data: open });
+            await raw.order.update({ where: { id: f.orderId }, data: { status: "CONFIRMED" } });
+            const real = prisma.tenantTransaction.bind(prisma) as any;
+            let hit = !conflict;
+            (prisma as any).tenantTransaction = (fn: any, opts: any) =>
+              real(async (tx: any) => {
+                const done = await fn(tx);
+                if (hit || ![15_000, 20_000].includes(opts?.timeout)) return done;
+                hit = true;
+                throw Object.assign(new Error("lock timeout"), { code: "55P03" });
+              }, opts);
+            const items = [
+              { id: f.lineX, productId: f.x, qty: 15, unitPrice: 50 },
+              { id: lineY, productId: f.y, qty: 5, unitPrice: 10 },
+            ];
+            try {
+              const said = await save(f, { items, replaceAll: true }).then(
+                () => "saved",
+                (e: Error) => e.message,
+              );
+              expect([conflict, said]).toEqual([conflict, "saved"]);
+            } finally {
+              delete (prisma as any).tenantTransaction;
+            }
+            expect(hit).toBe(true);
+            const where = { orderId: f.orderId, productId: f.x };
+            const lines = await raw.orderItem.findMany({ where, orderBy: { qty: "desc" } });
+            const { total } = await raw.order.findUniqueOrThrow({ where: { id: f.orderId } });
+            return { qty: lines.map((l) => Number(l.qty)), total: Number(total) };
+          };
+          const plain = await list(false);
+          expect(plain.qty).toEqual([10, 5]);
+          expect(await list(true)).toEqual(plain);
+        }, 120_000);
         it.each([
           ["with one key", ["one", "one"]],
           ["from two tabs", ["one", "two"]],
