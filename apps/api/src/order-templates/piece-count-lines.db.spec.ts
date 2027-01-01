@@ -20,7 +20,9 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { RegulatedVisibilityService } from "../buyer/regulated-visibility.service";
+import { readAuditHistory } from "../audit/audit-history-query";
 import { describeDb } from "../common/testing/db-spec";
+import { VariantResolutionService } from "../import/variant-resolution.service";
 import {
   buildInvoiceLedHarness,
   deleteTestTenants,
@@ -31,6 +33,7 @@ import { NotificationsService } from "../notifications/notifications.service";
 import { OrdersService } from "../orders/orders.service";
 import { PolicyService } from "../policy/policy.service";
 import { PrismaService } from "../prisma/prisma.service";
+import { ProductFamiliesService } from "../products/product-families.service";
 import { ProductsService } from "../products/products.service";
 import { RecurringInvoicesService } from "../recurring-invoices/recurring-invoices.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
@@ -929,5 +932,172 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
         expect(await s.lists()).toEqual({ standing: [[240, MARK]], recurring: [[240, MARK, 6]] });
       },
     );
+
+    /** W-3965: every other change of the size leaves a row of its own, so a remembered price can tell its box. */
+    describe("the mark of a size that changed without that answer", () => {
+      const marks = async (s: { product: { id: string } }) =>
+        (
+          await h.prisma.auditLog.findMany({
+            where: {
+              entityId: s.product.id,
+              action: { in: ["product.box-size-changed", "product.prices-per-piece"] },
+            },
+            orderBy: { createdAt: "asc" },
+          })
+        ).map((r) => {
+          const { from, to, inUse } = r.meta as Record<string, unknown>;
+          return [r.action, { from, to, inUse }, r.userId];
+        });
+      const mark = (from: number, to: number, inUse: boolean) => [
+        "product.box-size-changed",
+        { from, to, inUse },
+      ];
+
+      it.each([
+        ["nobody was asked", 24, 12, {}, mark(24, 12, false)],
+        ["for a box", 24, 12, { priceAnswer: "box" }, mark(24, 12, false)],
+        ["a first size", null, 24, {}, mark(1, 24, false)],
+        ["the size is taken away", 24, null, {}, mark(24, 1, false)],
+        [
+          "for one piece: that answer's own row, and no mark",
+          24,
+          12,
+          { priceAnswer: "piece" },
+          ["product.prices-per-piece", { from: 24, to: 12, inUse: false }],
+        ],
+      ] as const)("the product page, %s: one row", async (_name, size, next, answer, row) => {
+        const s = await shop({ size, price: 12 });
+        await s.save({ unitsPerBox: next, ...answer });
+        expect(await marks(s)).toEqual([[...row, s.staff.sub]]);
+      });
+
+      it("the variants table and Import's Finish setup: one row each, and none for the same size again", async () => {
+        const s = await shop({ size: 24, price: 12 });
+        const family = await h.prisma.product.create({
+          data: {
+            tenantId: s.tenantId,
+            name: `Acme Family ${s.tenantId}`,
+            unit: "bottle",
+            pricePerUnit: 12,
+            kind: "FAMILY",
+          },
+        });
+        await h.prisma.product.update({
+          where: { id: s.product.id },
+          data: { kind: "VARIANT", parentProductId: family.id, variantName: "Lime" },
+        });
+        const families = new ProductFamiliesService(
+          h.prisma as never,
+          { emitProductUpdated: () => undefined } as never,
+          { log: async () => undefined } as never,
+          { getEffectiveMode: async () => "off" } as never,
+        );
+        const setup = new VariantResolutionService(h.prisma, products, {} as never);
+        const table = (unitsPerBox: number) =>
+          s.as(() =>
+            families.updateVariants(
+              family.id,
+              { update: [{ id: s.product.id, unitsPerBox }] } as never,
+              s.staff.sub,
+            ),
+          );
+        const finish = (unitsPerBox: number) =>
+          s.as(() => setup.completeSetup(s.product.id, { unitsPerBox }));
+        await table(12);
+        await table(12);
+        await finish(6);
+        await finish(6);
+        expect((await marks(s)).map((r) => r.slice(0, 2))).toEqual([
+          mark(24, 12, false),
+          mark(12, 6, false),
+        ]);
+      });
+
+      it.each([
+        ["an order line that stores 12", "order", { unitsPerBox: 12 }, true],
+        ["an invoice line that stores 12", "invoice", { unitsPerBox: 12 }, true],
+        ["an order line that stores 24", "order", { unitsPerBox: 24 }, false],
+        [
+          "a line in its own unit",
+          "order",
+          { unitsPerBox: 12, unitLabel: "Dozen", boxes: 1 },
+          false,
+        ],
+      ] as const)("inUse, %s: 24 to 12", async (_name, kind, data, inUse) => {
+        for (const answer of ["box", "piece"]) {
+          const s = await shop({ size: 24, price: 12 });
+          const other = await shop({ size: 24, price: 12 });
+          if (kind === "order") {
+            const { order } = await s.generate((await s.standing([{ qty: 1 }])).id);
+            await h.prisma.orderItem.updateMany({ where: { orderId: order.id }, data });
+          } else {
+            const { invoice } = await s.bill((await s.schedule([{ qty: 1 }])).id);
+            await h.prisma.invoiceItem.updateMany({ where: { invoiceId: invoice.id }, data });
+          }
+          await s.save({ unitsPerBox: 12, priceAnswer: answer });
+          await other.save({ unitsPerBox: 12, priceAnswer: answer });
+          expect((await marks(s)).map((r) => r[1])).toEqual([{ from: 24, to: 12, inUse }]);
+          expect((await marks(other)).map((r) => r[1])).toEqual([
+            { from: 24, to: 12, inUse: false },
+          ]);
+        }
+      });
+
+      it.each([
+        ["the same size again", 24, { unitsPerBox: 24 }],
+        ["no box, and a box of 1", null, { unitsPerBox: 1 }],
+        ["another field", 24, { description: "Cold" }],
+      ])("no row: %s", async (_name, size, dto) => {
+        const s = await shop({ size, price: 12 });
+        await s.save(dto);
+        expect(await marks(s)).toEqual([]);
+      });
+
+      it("no row when the save fails after it", async () => {
+        const s = await shop({ size: 24, price: 12 });
+        const spy = rightAfter("auditLog", "create", async () => {
+          throw new Error("stopped");
+        });
+        await expect(s.save({ unitsPerBox: 12 })).rejects.toThrow("stopped");
+        spy.mockRestore();
+        expect(await marks(s)).toEqual([]);
+        await s.save({ unitsPerBox: 12 });
+        expect(await marks(s)).toHaveLength(1);
+      });
+
+      it("no amount moves: the special price typed for 24 bills as on master, 12.60", async () => {
+        const s = await shop({ size: 24, price: 12 });
+        const sold = await s.generate((await s.standing([{ qty: 1 }])).id);
+        await h.prisma.orderItem.updateMany({
+          where: { orderId: sold.order.id },
+          data: { unitPrice: 12.6, originalPrice: 12, priceType: "MANUAL", subtotal: 12.6 },
+        });
+        await h.prisma.order.update({
+          where: { id: sold.order.id },
+          data: { status: "DELIVERED" },
+        });
+        await s.save({ unitsPerBox: 12, pricePerUnit: "6.00" });
+        expect((await s.generate((await s.standing([{ qty: 1 }])).id)).total).toBe(12.6);
+        expect(await marks(s)).toHaveLength(1);
+      });
+
+      it("the product's History says both sizes; Activity leaves the line out", async () => {
+        const s = await shop({ size: 24, price: 12 });
+        await s.save({ unitsPerBox: 12 });
+        const read = (scope: object) =>
+          readAuditHistory(h.prisma as never, {
+            tenantId: s.tenantId,
+            tenantContext: null,
+            costVisible: false,
+            ...scope,
+          });
+        const said = async (scope: object) =>
+          (await read(scope)).entries.map((e) => [e.label, e.before, e.after]);
+        expect(await said({ entity: { type: "Product", id: s.product.id } })).toEqual([
+          ["Box size changed from 24 to 12", null, null],
+        ]);
+        expect(await said({ area: "PRICES" })).toEqual([]);
+      });
+    });
   });
 });

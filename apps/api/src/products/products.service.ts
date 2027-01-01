@@ -89,7 +89,7 @@ import {
   type PackPrecondition,
 } from "./pack-precondition";
 import { isPackIntroduction, type PackReading } from "./pack-intro";
-import { applyPiecePrices, priceReadingOf } from "./price-reading";
+import { applyPiecePrices, priceReadingOf, recordBoxSize } from "./price-reading";
 import { applyPackIntroduction } from "./pack-intro-apply";
 import { isMsrpBelowWholesale, wholesalePerPiece } from "../common/msrp";
 import { TOBACCO_CATEGORY_NAME, isTobaccoCategoryName } from "../common/tobacco-category";
@@ -1935,10 +1935,11 @@ export class ProductsService {
           impersonatedBy: options?.impersonatedBy,
         });
       }
-      if (priceReading === "piece") {
+      if (priceReading) {
         const actor = priceActor(options?.actorId, options?.impersonatedBy);
         const product = { tenantId: tenantId as string, productId: id, readAt };
-        await applyPiecePrices(tx, product, size, data, actor);
+        if (priceReading === "piece") await applyPiecePrices(tx, product, size, data, actor);
+        else await recordBoxSize(tx, { ...product, ...size }, actor);
       }
       // W-1504 R9: a cost write takes this row's lock first (the UPDATE right after would take it anyway), so the cost it
       // replaces is read under the lock.
