@@ -391,6 +391,43 @@ const TABLE: Record<string, Row> = {
     pieces: 120,
     cost: 20,
   },
+  "10 boxes of a quote from before Boxes at 12, billed after it, product now at 24": {
+    line: { qty: 10, subtotal: 400 },
+    made: LATER,
+    day: "12",
+    pack: 24,
+    costs: [OLD(2)],
+    answers: [answer("box", "piece")],
+    pieces: 120,
+    cost: 240,
+  },
+  "split line at pack 12 sold for 10.00, pack emptied, 12 again, Boxes, then the line saved": {
+    line: { ...SPLIT, updatedAt: LATER, subtotal: 10 },
+    costs: [OLD(1)],
+    answers: [answer("box")],
+    pieces: 24,
+    cost: 24,
+  },
+  "the same quote, which stored a pack of 1": {
+    line: { qty: 10, unitsPerBox: 1, subtotal: 400 },
+    made: LATER,
+    day: "12",
+    pack: 24,
+    costs: [OLD(2)],
+    answers: [answer("box", "piece")],
+    pieces: 120,
+    cost: 240,
+  },
+  "20 loose at pack 1, after a pack of 20 (Pieces) was set back to 1": {
+    line: { qty: 20, unitsPerBox: 1, subtotal: 30 },
+    made: LATER,
+    day: "12",
+    pack: 1,
+    costs: [OLD(1)],
+    answers: [answer("piece", undefined, 20)],
+    pieces: 20,
+    cost: 20,
+  },
 };
 
 /** The row as both services read it; `shelf` pieces of it came back on 20 March. */

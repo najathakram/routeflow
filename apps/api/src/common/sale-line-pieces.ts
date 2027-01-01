@@ -59,6 +59,9 @@ export function salePieces(
   answers: readonly PackIntroRow[] = [],
   barePack = line.product?.unitsPerBox,
 ): number {
+  // No pack on the line, made after an answer: a copy from before it, so it counts the answer's boxes, not today's.
+  const copied = !(Number(line.unitsPerBox) > 1) && Number(barePack) > 1;
+  const pack = (copied && Number(answers.at(-1)?.to)) || barePack;
   const source = line.orderItem ?? line.invoice?.recurringInvoice;
   const createdAt = source && source.createdAt < line.createdAt ? source.createdAt : line.createdAt;
   const inPieces = answers.filter((a) => a.reading !== "box");
@@ -74,7 +77,5 @@ export function salePieces(
     { createdAt, unitsPerBox },
     line.product?.unitsPerBox,
   );
-  return (
-    toPieces({ ...line, unitsPerBox }, line.qty, asWritten ? null : barePack) * packFactor(boxes)
-  );
+  return toPieces({ ...line, unitsPerBox }, line.qty, asWritten ? null : pack) * packFactor(boxes);
 }

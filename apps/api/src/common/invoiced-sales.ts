@@ -950,7 +950,8 @@ export function lineCost(
     return off(cost) < off(asStored) ? cost : asStored;
   }
   // Any other line at over twice what it sold for got its pack in a later edit: the answers up to that edit count too.
-  return sale > 0 && cost > 2 * sale ? Math.min(cost, costSince(sold.updatedAt)) : cost;
+  const later = costSince(sold.updatedAt);
+  return cost > 2 * sale && later <= sale && 2 * later > sale ? later : cost;
 }
 
 /**
