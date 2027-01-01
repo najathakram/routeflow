@@ -937,9 +937,10 @@ export async function applyBulkPriceAdjustment<T extends BulkTarget>(
       // A busy 503 says "Nothing was saved": true for this invoice, not for the run once another one is saved.
       const why =
         applied.length > 0 && e instanceof ServiceUnavailableException
-          ? new ConflictException(
-              "Another change was in progress, so this invoice was not updated.",
-            )
+          ? new ConflictException({
+              code: API_ERROR_CODES.PRICE_ADJUSTMENT_REFUSED,
+              message: "Another change was in progress, so this invoice was not updated.",
+            })
           : e;
       if (!isBulkRefusal(why)) {
         if (applied.length > 0) logPartial("fault", applied, inv.id, e);
@@ -1057,6 +1058,7 @@ export async function lockInvoiceForPriceAdjustment(tx: any, inv: any): Promise<
  */
 export async function bringDraftInStep(invoices: InvoicesService, tx: any, inv: any) {
   const { id, orderId, updatedAt } = inv;
+  // scan-ok: draft-payment-not-void — this is the INVOICES' own status, no payment is read.
   const order = { include: { invoices: { where: { status: { not: "VOID" } } } } };
   const edit = await tx.orderRevision.findFirst({
     where: { orderId, source: "EDIT", createdAt: { gt: updatedAt } },
