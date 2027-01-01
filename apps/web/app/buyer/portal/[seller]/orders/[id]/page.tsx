@@ -648,6 +648,7 @@ export default function BuyerOrderDetailPage() {
   // Row 380: the revision the editor LOADED when edit mode opened; a background refetch never moves it.
   const openedRevision = React.useRef<number | undefined>(undefined);
   const openedItems = React.useRef("");
+  const openedOrder = React.useRef<BuyerOrder | undefined>(undefined);
   const [stale, setStale] = React.useState(false);
   // B1395: the row whose count just hit the limit, so its limit line shows under the stepper.
   const [limitKey, setLimitKey] = React.useState<string | null>(null);
@@ -740,6 +741,7 @@ export default function BuyerOrderDetailPage() {
     setActionError(null);
     setStale(false);
     openedRevision.current = order.revisionNumber;
+    openedOrder.current = order;
     const opened = active.map((li) => ({
       orderItemId: li.id,
       productId: li.productId!,
@@ -880,7 +882,8 @@ export default function BuyerOrderDetailPage() {
     discount: Number(order.discountAmount) || 0,
     total: Number(order.total),
     shippingFee: Number(order.shippingFee) || 0,
-    lines: order.lineItems
+    // the rows keep the counts Edit was opened with, so their amounts are from then too
+    lines: ((editMode && openedOrder.current) || order).lineItems
       .filter((li) => li.status !== "CANCELLED")
       .map((li) => ({
         ...{ id: li.id, productId: li.productId, qty: Number(li.qty) },
@@ -890,6 +893,7 @@ export default function BuyerOrderDetailPage() {
   };
   const figures = asked.figures === undefined ? stored : asked.figures;
   if (figures) lastShown.current = figures;
+  const charges = figures ?? lastShown.current ?? stored;
   const rows = editItems.map((i) => ({ ...i, id: editRowKey(i) }));
   // For the eye only: an answered price never goes back into the edit.
   const shownRows = rows.map((row) => {
@@ -1001,13 +1005,11 @@ export default function BuyerOrderDetailPage() {
           { label: "Subtotal", value: figures?.subtotal },
           { label: "Tax", value: figures?.tax },
           // SA-1172 K9 (S-3): the regulated levy is part of the total, so it is a row, or the figures do not add up.
-          ...((figures ?? stored).categoryTax > 0
+          ...(charges.categoryTax > 0
             ? [{ label: "Other taxes and fees", value: figures?.categoryTax }]
             : []),
           { label: "Discount", value: figures?.discount && -figures.discount },
-          ...((figures ?? stored).shippingFee > 0
-            ? [{ label: "Shipping", value: figures?.shippingFee }]
-            : []),
+          ...(charges.shippingFee > 0 ? [{ label: "Shipping", value: figures?.shippingFee }] : []),
           { label: "Total", value: figures?.total, bold: true },
         ].map((c) => (
           <div key={c.label}>

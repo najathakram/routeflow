@@ -386,6 +386,27 @@ it("the order is read again while Edit is open: the edit, its answer and its rev
   expect(patch.mock.calls[0][1].expectedRevisionNumber).toBe(3);
 });
 
+it("the order is read again while an edit is untouched: a row's amount stays that of its count", async () => {
+  mockOrder = order([line("A", "p-1", 3, 60)]);
+  const { rerender } = renderWithProviders(<BuyerOrderDetailPage />);
+  edit();
+  mockOrder = { ...order([line("A", "p-1", 5, 70, 1)]), revisionNumber: 4 };
+  rerender(<BuyerOrderDetailPage />);
+  // the tiles follow the order; the row is still the one Edit was opened with
+  expect(shown()).toEqual(["$280.00", "$180.00"]);
+  expect(cells(0)[2]).toHaveTextContent("$60.00");
+  qty(0, "4");
+  await asked(1);
+  await reply(0, answer(["p-1", 4, 240]));
+  expect(shown()).toEqual(["$245.00", "$240.00"]);
+  qty(0, "3");
+  expect(shown()).toEqual(["$280.00", "$180.00"]);
+  press(/discard changes/i);
+  edit();
+  expect(screen.getByRole("spinbutton")).toHaveValue(5);
+  expect(shown()).toEqual(["$280.00", "$280.00 1 free"]);
+});
+
 it("the tiles show the answer; a discount of 0 reads $0.00", async () => {
   open(line("A", "p-1", 3, 60));
   expect(tiles()).toEqual(["$180.00", "$0.00", "$0.00", "$180.00"]);
@@ -424,6 +445,24 @@ it("Shipping has a tile; the tiles add up to the total before and during an edit
   await reply(0, { ...answer(["p-1", 4, 240]), ...more });
   expect(labels()).toEqual(all);
   expect([sum(), total().textContent]).toEqual([245.5, "$245.50"]);
+});
+
+it("a tile only the last answer had stays after a failure, with a dash", async () => {
+  open(line("A", "p-1", 3, 60));
+  await addSoda();
+  await asked(1);
+  const more = { categoryTax: 3, shippingFee: 7.5, total: 265.5 };
+  await reply(0, { ...answer(["p-1", 3, 180], ["p-9", 1, 70]), ...more });
+  const labels = () => [...summary().querySelectorAll("dt")].map((dt) => dt.textContent);
+  const all = ["Subtotal", "Tax", "Other taxes and fees", "Discount", "Shipping", "Total"];
+  expect(labels()).toEqual(all);
+  qty(0, "4");
+  await asked(2);
+  await act(async () => waiting[1].reject(new Error("off")));
+  expect(labels()).toEqual(all);
+  expect(all.map((t) => tile(t).textContent)).toEqual(all.map(() => "—"));
+  press(/discard changes/i);
+  expect(labels()).toEqual(["Subtotal", "Tax", "Discount", "Total"]);
 });
 
 it.each([
