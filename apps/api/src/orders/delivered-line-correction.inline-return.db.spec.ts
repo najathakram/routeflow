@@ -15,6 +15,7 @@ import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { ConflictException, Logger } from "@nestjs/common";
+import { roundMoney } from "@routeflow/pricing";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
@@ -30,6 +31,7 @@ import { InvoicesService } from "../invoices/invoices.service";
 import { UpdateFromOrderService } from "../invoices/update-from-order";
 import { EditDryRun } from "./edit-dry-run";
 import { pricesMoved } from "./edit-return-price";
+import { askEditTotal } from "./order-edit-total";
 import { OrdersService } from "./orders.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 
@@ -356,6 +358,11 @@ describeDb(
       await raw.user.deleteMany({ where: { id: { in: userIds } } });
       await raw.product.deleteMany({ where: { id: { in: productIds } } });
       await raw.systemConfig.deleteMany({ where: { tenantId } });
+      await raw.routeRun.deleteMany({ where: { tenantId } });
+      await raw.regulatedFiling.deleteMany({ where: { tenantId } });
+      await raw.regulatedSalesLedger.deleteMany({ where: { tenantId } });
+      await raw.trackedCategory.deleteMany({ where: { tenantId } });
+      await raw.route.deleteMany({ where: { tenantId } });
       await raw.tenant.deleteMany({ where: { id: tenantId } });
       await prisma?.$disconnect();
       await raw?.$disconnect();
@@ -1136,6 +1143,13 @@ describeDb(
         kept?: number; // paid past the new total, kept as the customer's credit
         billedAt?: number; // the price the invoice keeps, when it doesn't follow
         aloneIsDropped?: true; // the price saved alone is dropped here, as on master: two saves can't be compared
+        by?: "check" | "run" | "till" | "walk-in"; // how `paid` came in: a check not cleared yet, cash on the run or at the till, a walk-in customer
+        limit?: number; // the customer's credit limit, in block mode; 20.00 is owed elsewhere
+        more?: true; // a third line, 1 at 60.00, that no invoice bills
+        creditOnY?: true; // a credit memo of 20.00 for 2 of Y
+        closed?: "written off" | "filed month"; // the invoice, or the tax month the line was sold in
+        each?: number; // the credit typed for each piece that comes back
+        y?: { typed: number; stays?: true }; // Y's new price, beside X's
       };
       const ROWS_3803: Array<[string, Row3803]> = [
         ["whole, down", { typed: 45, right: [500, 500, 90, 1002] }],
@@ -1402,6 +1416,83 @@ describeDb(
           "switch off, paid, down: refused as the price alone",
           { led: false, paid: 550, typed: 45, right: "ORDER_EDIT_WOULD_OVERPAY" },
         ],
+        // a refusal only the new price meets: the return is saved as before this rule, and the price stays
+        ...(
+          [
+            ["a check not cleared, down", { by: "check" }],
+            ["run cash, down", { by: "run" }],
+            ["till cash, down", { by: "till" }],
+
+            ["a check not cleared, reopened, down", { by: "check", status: "CONFIRMED" }],
+            ["a check not cleared, down, all of it back", { by: "check", back: 10 }],
+            [
+              "a check not cleared, 6 of 10 billed, down",
+              { by: "check", bill: "short", paid: 300, typed: 20 },
+            ],
+            ["over the credit limit, up", { limit: 580 }],
+            ["over the credit limit, reopened, up", { limit: 580, status: "CONFIRMED" }],
+            ["over the credit limit, up, all of it back", { limit: 580, back: 10 }],
+            ["over the credit limit, 6 of 10 billed, up", { limit: 580, bill: "short" }],
+          ] as Array<[string, Partial<Row3803>]>
+        ).map(([name, r]): [string, Row3803] => {
+          const typed = r.limit ? 55 : 40;
+          const paid = r.by ? 500 : undefined;
+          const back = r.back ?? 2;
+          const billed = r.bill === "short" ? 300 : 500;
+          const right: Row3803["right"] = [550, billed, back * 50, 1000 + back];
+          return [`part, ${name}`, { bill: "part", typed, paid, stays: true, right, ...r }];
+        }),
+        [
+          "part, an earlier credit on another billed line, paid, down",
+          { more: true, creditOnY: true, paid: 550, typed: 40, stays: true, right: [610, 550, 120, 1002] }, // prettier-ignore
+        ],
+        // the lower price caps the credit typed by hand: no refusal
+        [
+          "part, all of it back at a typed 50.00, down",
+          {
+            bill: "part",
+            back: 10,
+            each: 50,
+            typed: 40,
+            aloneIsDropped: true,
+            right: [450, 400, 400, 1010],
+          },
+        ],
+        // a paid walk-in sale is refused before anything is read, on master too
+        [
+          "part, a walk-in customer's paid sale, down",
+          { bill: "part", by: "walk-in", paid: 500, typed: 40, right: "WALK_IN_SALE_PAID" },
+        ],
+        // what else a new price can meet: as on master
+        [
+          "part, written off, down",
+          { bill: "part", closed: "written off", typed: 45, right: "INVOICE_ALREADY_WRITTEN_OFF" },
+        ],
+        [
+          "part, in a filed tax month, down",
+          { bill: "part", closed: "filed month", typed: 45, right: "FILED_PERIOD_LOCKED" },
+        ],
+        // X and Y are billed, a third line isn't: only the price in the way stays
+        [
+          "two prices, paid by check: X down stays, Y up is kept",
+          { more: true, by: "check", paid: 550, typed: 40, stays: true, y: { typed: 12 }, right: [620, 560, 100, 1002] }, // prettier-ignore
+        ],
+        [
+          "two prices, paid by check, both down: the larger stays, the smaller is kept",
+          { more: true, by: "check", paid: 520, typed: 40, stays: true, y: { typed: 9 }, right: [605, 545, 100, 1002] }, // prettier-ignore
+        ],
+        [
+          "two prices, a credit limit that holds neither: both stay",
+          { more: true, limit: 630, typed: 55, stays: true, y: { typed: 11, stays: true }, right: [610, 550, 100, 1002] }, // prettier-ignore
+        ],
+        [
+          "two prices, a credit limit: X up stays, Y up is kept",
+          { more: true, limit: 640, typed: 55, stays: true, y: { typed: 11 }, right: [615, 555, 100, 1002] }, // prettier-ignore
+        ],
+        [
+          "two prices, an earlier credit memo for X, both down: X stays, Y is kept",
+          { more: true, before: "memo", typed: 45, stays: true, y: { typed: 9 }, right: [605, 545, 250, 1002] }, // prettier-ignore
+        ],
       ];
       /** The switch `invoice_edit_moves_stock` while `run` runs. */
       async function invoiceLed<T>(led: boolean, run: () => Promise<T>): Promise<T> {
@@ -1460,6 +1551,26 @@ describeDb(
         if (bill === "each half")
           await other(f.orderId, { orderItemId: f.lineX, productId: f.x, qty: 4, unitPrice: 50, subtotal: 200 }); // prettier-ignore
         await count(bill === "short" ? 6 : 10, bill === "whole" || bill === "two" ? 5 : 0);
+        if (r.more) {
+          const z = (await Z(f)).z;
+          const line = { tenantId, orderId: f.orderId, productId: z, qty: 1, unitPrice: 60 };
+          await raw.orderItem.create({ data: { ...line, subtotal: 60, deliveredQty: 1 } });
+          await raw.order.update({ where: { id: f.orderId }, data: { subtotal: 610, total: 610 } });
+        }
+        if (r.limit || r.by === "walk-in") {
+          const data = { creditLimit: r.limit, isWalkIn: r.by === "walk-in" };
+          await raw.customer.update({ where: { id: f.customerId }, data });
+        }
+        if (r.by === "till")
+          await raw.order.update({ where: { id: f.orderId }, data: { counterSale: true } });
+        if (r.by === "run") {
+          const route = await raw.route.create({ data: { name: `r ${run} ${++seq}`, tenantId } });
+          const day = { scheduledDate: new Date(), status: "COMPLETED" as const };
+          const { id } = await raw.routeRun.create({
+            data: { tenantId, routeId: route.id, ...day },
+          });
+          await raw.order.update({ where: { id: f.orderId }, data: { routeRunId: id } });
+        }
         let product = r.of === "y" ? f.y : f.x;
         if (r.of === "older") {
           product = (await Z(f)).z;
@@ -1476,25 +1587,55 @@ describeDb(
         if (r.paid) {
           const { total } = await raw.invoice.findUniqueOrThrow({ where: { id: f.invoiceId } });
           const paid = { tenantId, invoiceId: f.invoiceId, amount: r.paid, method: "CASH" };
-          await raw.invoicePayment.create({ data: { ...paid, status: "PAID" } as any });
+          const check = { method: "CHECK", status: "PENDING", checkStatus: "RECORDED" };
+          const how = r.by === "check" ? check : { status: "PAID" };
+          await raw.invoicePayment.create({ data: { ...paid, ...how } as any });
           const paidUp = r.paid === Number(total) ? "PAID" : "PARTIAL";
           await raw.invoice.update({ where: { id: f.invoiceId }, data: { status: paidUp } });
         }
         if (r.before === "refund") await earlier(f, tag, 250);
-        if (r.before === "memo" || r.before === "loose memo") {
-          const where = { invoiceId: f.invoiceId, orderItemId: f.lineX };
+        /** An issued credit memo of the invoice for `qty` of one line. */
+        const memo = async (orderItemId: string, qty: number, amount: number, named = true) => {
+          const where = { invoiceId: f.invoiceId, orderItemId };
           const billed = await raw.invoiceItem.findFirstOrThrow({ where });
-          const items = { create: [{ tenantId, invoiceItemId: billed.id, qty: 3, amount: 150 }] };
+          const items = { create: [{ tenantId, invoiceItemId: billed.id, qty, amount }] };
           const own = { tenantId, customerId: f.customerId, invoiceId: f.invoiceId };
-          const memo = { creditNoteNumber: `CN-M-${run}-${++seq}`, amount: 150, status: "ISSUED" };
-          const named = r.before === "memo" ? { items } : {};
-          await raw.creditNote.create({ data: { ...own, ...memo, ...named } as any });
-        }
+          const note = { creditNoteNumber: `CN-M-${run}-${++seq}`, amount, status: "ISSUED" };
+          await raw.creditNote.create({
+            data: { ...own, ...note, ...(named && { items }) } as any,
+          });
+        };
+        if (r.creditOnY) await memo(lineY, 2, 20);
+        if (r.before === "memo" || r.before === "loose memo")
+          await memo(f.lineX, 3, 150, r.before === "memo");
         if (r.before === "return") {
           const items = [{ productId: f.x, boxes: 0, pieces: 3 }];
           await save(f, { items: [], inlineReturn: { items, returnKey: `b-${f.orderId}` } });
         }
-        return { f, back: [{ productId: product, boxes: 0, pieces: r.back ?? 2 }] };
+        if (r.closed === "written off")
+          await raw.invoice.update({ where: { id: f.invoiceId }, data: { status: "WRITTEN_OFF" } });
+        if (r.closed === "filed month") {
+          const category = { tenantId, name: `Acme Tobacco ${run}` };
+          const { id } = await raw.trackedCategory.create({ data: category });
+          const own = { tenantId, trackedCategoryId: id };
+          const sold = { orderId: f.orderId, orderItemId: f.lineX, qty: "10", netSales: "500.00" };
+          const month = { soldAt: new Date(Date.UTC(2026, 0, 15)), periodBucket: "2026-01" };
+          const entry = { ...own, ...sold, ...month, entryType: "SALE" };
+          await raw.regulatedSalesLedger.create({ data: entry as any });
+          const period = {
+            ...{ reportTemplate: "GENERIC", cadence: "MONTHLY", periodKey: "2026-01", rows: [] },
+            periodStart: new Date(Date.UTC(2026, 0, 1)),
+            periodEnd: new Date(Date.UTC(2026, 1, 1)),
+          };
+          const locked = { status: "LOCKED", lockedAt: new Date(), lockReason: "test" };
+          await raw.regulatedFiling.create({ data: { ...own, ...period, ...locked } as any });
+        }
+        const typed = r.each ? { creditUnitPrice: r.each, overrideReason: "as sold" } : {};
+        return {
+          f,
+          lineY,
+          back: [{ productId: product, boxes: 0, pieces: r.back ?? 2, ...typed }],
+        };
       }
       /** Order, its invoices, credit memos, X on the shelf, the price on the line and what was kept as credit. */
       const state3803 = async (f: F) => {
@@ -1506,6 +1647,13 @@ describeDb(
           money: [order, invoiced, credit, shelf].map((n) => Math.round(n * 100) / 100),
           owes: Math.round(owes * 100) / 100,
           price: Number(line.unitPrice),
+          priceY: Number(
+            (
+              await raw.orderItem.findFirstOrThrow({
+                where: { orderId: f.orderId, productId: f.y },
+              })
+            ).unitPrice,
+          ),
           billedAt: rows.map((i) => Number(i.unitPrice)),
           kept: kept.reduce((sum, a: any) => sum + Number(a.amount), 0),
         };
@@ -1515,11 +1663,25 @@ describeDb(
           "%s",
           async (name, r) => {
             const go = async (steps: "one" | "two") => {
-              const { f, back } = await sale3803(`w3803-${steps}-${++seq}`, r);
-              const items = () => [{ id: f.lineX, unitPrice: r.typed }];
+              const { f, back, lineY } = await sale3803(`w3803-${steps}-${++seq}`, r);
+              const items = () => [
+                { id: f.lineX, unitPrice: r.typed },
+                ...(r.y ? [{ id: lineY, unitPrice: r.y.typed }] : []),
+              ];
               const inlineReturn = { items: back, returnKey: `w3803-${f.orderId}` };
               const before = await state3803(f);
               const said: string[] = [];
+              const shown = steps === "one" ? await box(f, items(), back) : undefined;
+              const asked = { items: items(), replaceAll: false, previewReturn: true };
+              const total =
+                steps === "one" &&
+                (await tenantCtx.run(tenantId, () =>
+                  askEditTotal(orders, f.orderId, asked as any, admin() as any).then(
+                    (t) => t.total,
+                    (e) => e?.getResponse?.()?.code,
+                  ),
+                ));
+              if (steps === "one") expect(await state3803(f)).toEqual(before);
               if (steps === "two") {
                 said.push(await codeOf(save(f, { items: items() })));
                 said.push(await codeOf(save(f, { items: [], inlineReturn })));
@@ -1529,15 +1691,23 @@ describeDb(
                 // the same key again: nothing moves
                 await codeOf(save(f, { items: items(), inlineReturn }));
                 expect(await state3803(f)).toEqual(after);
+                // the box showed the credit that was given
+                expect(shown.total ?? shown).toBe(roundMoney(after.money[2] - before.money[2]));
+                // and the page's total was the order's
+                expect(total).toBe(after.money[0]);
+                // and a later save with only a note moves nothing
+                expect(await codeOf(save(f, { items: [], orderNotes: "later" }))).toBe("saved");
+                expect(await state3803(f)).toEqual(after);
               }
-              return { said, before, after };
+              return { said, before, after, shown: shown?.total ?? shown, total };
             };
+            if (r.limit) orders.resolveCreditMode = async () => ({ mode: "block" });
             await atRate(r.now ?? r.rate ?? 0, () =>
               invoiceLed(r.led ?? true, async () => {
                 const one = await go("one");
-                const { said, before, after } = one;
+                const { said, before, after, shown, total } = one;
                 if (process.env.W3803_OUT)
-                  require("fs").appendFileSync(process.env.W3803_OUT, `${JSON.stringify({ name, said, before, after })}\n`); // prettier-ignore
+                  require("fs").appendFileSync(process.env.W3803_OUT, `${JSON.stringify({ name, said, before, after, shown, total })}\n`); // prettier-ignore
                 if (typeof r.right === "string") {
                   expect({ said, after }).toEqual({ said: [r.right], after: before });
                   return;
@@ -1546,12 +1716,13 @@ describeDb(
                   said: ["saved"],
                   money: r.right,
                   price: r.stays ? 50 : r.typed,
+                  priceY: r.y && !r.y.stays ? r.y.typed : 10,
                   billedAt: [r.billedAt ?? (r.stays ? 50 : r.typed)],
                   kept: r.kept ?? 0,
                 });
                 if (!r.aloneIsDropped && !r.stays) expect(after).toEqual((await go("two")).after);
               }),
-            );
+            ).finally(() => delete orders.resolveCreditMode);
           },
           120_000,
         );

@@ -422,7 +422,9 @@ export default function OrderDetailPage() {
       : null;
   // a return alone is saved too, at today's tax rate
   const asked = useOrderEditTotal(
-    edit && (edit.changed || returnTyped) ? edit.body : null,
+    edit && (edit.changed || returnTyped)
+      ? { ...edit.body, ...(returnTyped && { previewReturn: true as const }) } // W-3803
+      : null,
     askOrderEditTotal,
     savingItems,
   );
