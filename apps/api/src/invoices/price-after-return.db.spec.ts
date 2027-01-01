@@ -106,7 +106,7 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
       logger: new Logger("price-after-return"),
     });
     policies = new PolicyService(prisma);
-    Object.assign(h.invoicesService, { creditNotes, policies });
+    Object.assign(h.invoicesService, { creditNotes, policies, numbering });
     Object.assign(h.orders, { creditNotes, inlineReturns: inline, systemConfig });
   }, 120_000);
 
@@ -858,6 +858,24 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     expect((await (await run(BOOKS, [adjust(price), back(2)])).w.books()).ledgerNet).toBe(net);
   });
 
+  // prettier-ignore
+  const DRAFTS: Array<[string, Step[], number]> = [
+    ["45.00", [adjust(45)], 360],
+    ["55.00", [adjust(55)], 440],
+    ["45.00, then 40.00", [adjust(45), adjust(40)], 320],
+    ["45.00, then 50.00 again", [adjust(45), adjust(50)], 400],
+  ];
+
+  it.each(DRAFTS)(
+    "draft invoice, %s: the tax ledger, also once it is sent",
+    async (_n, list, net) => {
+      const { w } = await run({ ...BOOKS, status: "DRAFT" }, [back(2), ...list]);
+      expect((await w.books()).ledgerNet).toBe(net);
+      await w.inTenant(() => h.invoicesService.send(w.invoices[0]));
+      expect((await w.books()).ledgerNet).toBe(net);
+    },
+  );
+
   it.each([45, 55])(
     "%d.00, then the return undone: the tax ledger holds the sale",
     async (price) => {
@@ -942,11 +960,11 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
       where: { tenantId: w.tenantId, method: "CHECK" },
     });
     await w.inTenant(() =>
-      h.invoicesService.setCheckStatus(
+      h.invoicesService.updatePayment(
         w.invoices[0],
         check.id,
-        { status: "CLEARED" } as any,
-        w.admin as any,
+        { status: "PAID", amount: 500, method: "CHECK" } as any,
+        { user: w.admin } as any,
       ),
     );
     expect(await w.figures()).toMatchObject({ owes: 0, memo: 90, open: 90 });
@@ -1032,8 +1050,8 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
       where: { tenantId: w.tenantId, entityType: "CreditNote" },
     });
     const of = (id: string) => rows.filter((r) => r.entityId === id).map((r) => r.action);
-    expect(of(old.id)).toContain("credit-note.superseded");
-    expect(of(fresh.id)).toContain("credit-note.reissued");
+    expect(of(old.id)).toContain("SUPERSEDED");
+    expect(of(fresh.id)).toContain("REISSUED");
   });
 
   it("a fault after the old memo is void: nothing is changed", async () => {

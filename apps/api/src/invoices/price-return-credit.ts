@@ -1,0 +1,302 @@
+import { HttpException } from "@nestjs/common";
+import { Prisma } from "@prisma/client";
+import { packFromOwnSplit, refundableInvoiceOf, roundMoney } from "@routeflow/pricing";
+import type { PriceAdjustmentKeptMemo, PriceAdjustmentMemo } from "@routeflow/types";
+import { API_ERROR_CODES } from "../common/api-error-codes";
+import { type AfterCommit, withAfterCommit } from "../common/after-commit";
+import { TX_CONFLICT_MAX_ATTEMPTS, retryOnTxConflict } from "../common/tx-retry";
+import { snapshotCreditNoteInTx, writeCreditNoteEventInTx } from "../credit-notes/credit-audit";
+import { lockCreditNotes } from "../credit-notes/credit-note-locks";
+import type { CreditNotesService } from "../credit-notes/credit-notes.service";
+import type { PrismaService } from "../prisma/prisma.service";
+import { lockLedgerDocumentRows } from "../regulated/ledger-locks";
+import { candidateLineOf, priceMatchedChunk } from "../returns/inline-returns-pricing";
+import { mintReturnCreditInTx } from "../returns/inline-return-credit.util";
+import { DEAD_RETURN_STATUSES } from "../returns/return-statuses";
+import { projectedTotals } from "./price-adjustment-ledger";
+
+/**
+ * W-3907: a price change after a return gives what "price first, return after" gives. The return's credit memo is
+ * replaced (void and mint, never changed in place) in the price's own transaction, when it still is what the return
+ * step worked out. Any other memo stays, the price is saved, and the answer names it.
+ */
+type Swap = { ret: any; rows: any[]; changed: any[]; amount: number };
+export type ReturnCreditPlan = { swaps: Swap[]; kept: PriceAdjustmentKeptMemo[] };
+
+const total = (rows: any[], field: string): number =>
+  rows.reduce((t, r) => roundMoney(t + Number(r[field] ?? 0)), 0);
+const sumOf = (rows: any[]) => ({
+  net: total(rows, "subtotal"),
+  tax: total(rows, "taxAmount"),
+  categoryTax: total(rows, "categoryTax"),
+});
+const creditOf = (rows: any[]): number => {
+  const { net, tax, categoryTax } = sumOf(rows);
+  return roundMoney(net + tax + categoryTax);
+};
+const sameAmounts = (a: any, b: any): boolean =>
+  ["subtotal", "taxAmount", "categoryTax"].every((f) => total([a], f) === total([b], f));
+
+/** The live returns of an order invoice's goods, in the order they came back, each with its memo. */
+export async function returnCreditsOf(db: any, inv: any): Promise<any[]> {
+  if (!inv.orderId) return [];
+  const returns: any[] = await db.return.findMany({
+    where: {
+      kind: "INLINE",
+      status: { notIn: DEAD_RETURN_STATUSES },
+      items: { some: { sourceInvoiceItemId: { in: inv.items.map((i: any) => i.id) } } },
+    },
+    include: { items: true },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+  if (returns.length === 0) return [];
+  const memos: any[] = await db.creditNote.findMany({
+    where: { id: { in: returns.flatMap((r) => r.creditNoteId ?? []) } },
+    include: {
+      orderLinks: true,
+      // scan-ok: draft-payment-not-void — a memo's payments are written CONFIRMED (see cancelStandaloneInTx)
+      invoicePayments: {
+        where: { status: { not: "VOID" } },
+        include: { invoice: true },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      },
+    },
+  });
+  return returns.map((r) => ({ ...r, memo: memos.find((m) => m.id === r.creditNoteId) }));
+}
+
+/** Return, Order, Invoice, CreditNote, as the return's undo. */
+export async function lockReturnCredits(
+  tx: any,
+  tenantId: string | null,
+  inv: any,
+  lastTry: boolean,
+): Promise<any[]> {
+  const key = (rows: any[]) =>
+    rows
+      .flatMap((r) => [r.id, r.memo?.id, ...(r.memo?.invoicePayments ?? []).map((p: any) => p.id)])
+      .join();
+  for (let seen = await returnCreditsOf(tx, inv); ;) {
+    const pays = seen.flatMap((r) => r.memo?.invoicePayments ?? []);
+    if (seen.length > 0)
+      await tx.$executeRaw`SELECT id FROM "Return" WHERE id IN (${Prisma.join(seen.map((r) => r.id))}) ORDER BY id FOR UPDATE`;
+    const orders = [inv, ...seen, ...pays.map((p) => p.invoice)].flatMap((d) => d.orderId ?? []);
+    // No return: the order keeps one from coming in, and the price change locks the invoice itself.
+    const invoiceIds = seen.length > 0 ? [inv.id, ...pays.map((p) => p.invoiceId)] : [];
+    await lockLedgerDocumentRows(tx, tenantId, { orderIds: orders, invoiceIds });
+    const noteIds = seen.map((r) => r.creditNoteId);
+    await lockCreditNotes(tx, tenantId, noteIds);
+    const now = await returnCreditsOf(tx, inv);
+    if (key(now) === key(seen)) return now;
+    if (!lastTry)
+      throw Object.assign(new Error("The invoice's returns changed"), { code: "P2034" });
+    // The last try never refuses: with the order held, one more round locks what came in before it.
+    seen = now;
+  }
+}
+
+/** A returned slice at the invoice's prices, after what earlier slices took; null when the line doesn't hold its goods. */
+function worthOf(inv: any, slice: any, earlier: any[], isTaxExempt: boolean) {
+  const li = inv.items.find((i: any) => i.id === slice.sourceInvoiceItemId);
+  const own = earlier.filter((e) => e.sourceInvoiceItemId === li.id);
+  const split = { qty: Number(li.qty), boxes: li.boxes, pieces: li.pieces };
+  const pack = li.unitsPerBox ?? packFromOwnSplit(split) ?? slice.unitsPerBox ?? null;
+  const line = {
+    ...candidateLineOf(inv, li, pack, refundableInvoiceOf(inv), sumOf(earlier)),
+    priorPieces: total(own, "qty"),
+    priorAmounts: sumOf(own),
+  };
+  try {
+    const c = priceMatchedChunk(line, Number(slice.qty), isTaxExempt);
+    const { unitPrice, subtotal, taxAmount, categoryTax } = c;
+    return { ...slice, unitPrice, subtotal, taxAmount, categoryTax };
+  } catch (e) {
+    const code = e instanceof HttpException && (e.getResponse() as { code?: string }).code;
+    if (code === API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM) return null;
+    throw e;
+  }
+}
+
+/** Why a return's whole credit keeps its amount, if it does. */
+function staysWhole({ memo, items, ...ret }: any): PriceAdjustmentKeptMemo["reason"] | undefined {
+  const stored = creditOf(items);
+  if (!memo)
+    return ret.refundMethod || Number(ret.heldAmount ?? stored) !== stored ? "OTHER" : undefined;
+  if (Number(memo.amount) !== stored) return "APPROVED_LOWER";
+  const own = memo.invoicePayments.filter(
+    ({ invoice }: any) =>
+      invoice.status !== "WRITTEN_OFF" &&
+      items.some((i: any) => i.sourceOrderId === invoice.orderId),
+  );
+  if (memo.status === "VOID" || Number(memo.amountUsed) !== total(own, "amount")) return "USED";
+}
+
+/** Before any write: a slice follows its line when the old price gives back exactly the stored amounts. */
+export function planReturnCredits(before: any, after: any, credits: any[], isTaxExempt: boolean) {
+  const plan: ReturnCreditPlan = { swaps: [], kept: [] };
+  const byRow = (a: any, b: any) =>
+    Number(a.createdAt) - Number(b.createdAt) || (a.id < b.id ? -1 : 1);
+  const [was, now] = [before, after].map((d) => ({ ...d, items: [...d.items].sort(byRow) }));
+  const [tookWas, tookNow]: any[][] = [[], []];
+  for (const ret of credits) {
+    const whole = staysWhole(ret);
+    const slices = ret.items.map((i: any) => {
+      if (!was.items.some((li: any) => li.id === i.sourceInvoiceItemId)) return [i, i, i];
+      const old = worthOf(was, i, tookWas, isTaxExempt);
+      const fresh = worthOf(now, i, tookNow, isTaxExempt) ?? i;
+      const follows = !whole && old && sameAmounts(old, i) && i.priceSource !== "MANUAL";
+      const next = follows ? fresh : i;
+      tookWas.push(i);
+      tookNow.push(next);
+      return [next, old ?? i, fresh];
+    });
+    const [rows, atOld, atNew] = [0, 1, 2].map((n) => slices.map((s: any) => s[n]));
+    const changed = rows.filter((r: any, n: number) => !sameAmounts(r, ret.items[n]));
+    if (changed.length > 0) plan.swaps.push({ ret, rows, changed, amount: creditOf(rows) });
+    // scan-ok: draft-payment-not-void — the memo's own status, no payment
+    else if (ret.memo && ret.memo.status !== "VOID" && creditOf(atOld) !== creditOf(atNew)) {
+      const typed = ret.items.some((i: any) => i.priceSource === "MANUAL") ? "TYPED" : "OTHER";
+      const { creditNoteNumber: number, amount } = ret.memo;
+      const atNewPrice = creditOf(atNew);
+      plan.kept.push({ number, amount: Number(amount), atNewPrice, reason: whole ?? typed });
+    }
+  }
+  return plan;
+}
+
+/** What the new total is judged against: the payments without those of the memos about to be replaced. */
+export const paymentsWithout = (payments: any, { swaps }: ReturnCreditPlan): any[] =>
+  (payments ?? []).filter(
+    (p: any) => !swaps.some((s) => s.ret.memo && s.ret.memo.id === p.creditNoteId),
+  );
+
+/** All old memos void, then each return's new amounts and new memo, back where the old one sat. */
+export async function swapReturnCreditsInTx(
+  tx: any,
+  deps: { creditNotes: CreditNotesService },
+  tenantId: string | null,
+  inv: { id: string },
+  swaps: Swap[],
+) {
+  const { creditNotes } = deps;
+  const done = { memos: [] as PriceAdjustmentMemo[], voided: [] as any[], minted: [] as any[] };
+  for (const { ret } of swaps)
+    if (ret.memo)
+      done.voided.push((await creditNotes.cancelStandaloneInTx(tx, ret.memo.id)).voided);
+  for (const { ret, rows, changed, amount } of swaps) {
+    for (const { id, unitPrice, subtotal, taxAmount, categoryTax } of changed)
+      await tx.returnItem.update({
+        where: { id },
+        data: { unitPrice, subtotal, taxAmount, categoryTax },
+      });
+    const { net: creditSubtotal, tax: creditTax, categoryTax: creditCategoryTax } = sumOf(rows);
+    // Worth something and no memo yet: it waits for approval. Else received and without a memo, as a return worth 0.00.
+    const waits = !ret.memo && creditOf(ret.items) > 0;
+    const state = waits
+      ? { heldAmount: ret.heldAmount && amount }
+      : { status: "RECEIVED", creditNoteId: null, refundMethod: null, refundAmount: null };
+    await tx.return.update({
+      where: { id: ret.id },
+      data: { creditSubtotal, creditTax, creditCategoryTax, ...state },
+    });
+    if (waits) continue;
+    // Read after the void, which clears an expiry that has passed.
+    const old = ret.memo && (await tx.creditNote.findUnique({ where: { id: ret.memo.id } }));
+    const from = Number(old?.amount ?? 0);
+    const named = { old: old?.creditNoteNumber, new: null, from, to: amount };
+    if (old) done.memos.push(named);
+    if (!(amount > 0)) {
+      await tx.orderCreditNote.deleteMany({ where: { creditNoteId: old.id } });
+      await tx.return.update({ where: { id: ret.id }, data: { refundedAt: null } });
+      continue;
+    }
+    const link = { refundedAt: ret.refundedAt ?? ret.createdAt };
+    const memo = await mintReturnCreditInTx(tx, deps, ret, amount, tenantId, { old, link });
+    const { id: creditNoteId, creditNoteNumber, customerId } = memo;
+    done.minted.push({ creditNoteId, creditNoteNumber, customerId, amount });
+    const sat = old ? ret.memo.invoicePayments.map((p: any) => p.invoiceId) : [inv.id];
+    if (!old)
+      await tx.orderCreditNote.create({ data: { orderId: ret.orderId, creditNoteId, amount } });
+    for (const { id, amount: part } of ret.memo?.orderLinks ?? []) {
+      const follows = Number(part) < from ? Math.min(Number(part), amount) : amount;
+      const data = { creditNoteId, amount: part && follows };
+      await tx.orderCreditNote.update({ where: { id }, data });
+    }
+    if (old) {
+      named.new = creditNoteNumber;
+      const blocks = { where: { creditNoteId: old.id }, data: { creditNoteId } };
+      await tx.creditNoteApplyBlock.updateMany(blocks);
+      await writeCreditNoteEventInTx(tx, {
+        action: "credit-note.superseded",
+        noteId: old.id,
+        before: await snapshotCreditNoteInTx(tx, old.id),
+        refs: [{ type: "CreditNote", id: creditNoteId }],
+        extra: { replacedById: creditNoteId, replacedByNumber: creditNoteNumber },
+      });
+      await writeCreditNoteEventInTx(tx, {
+        action: "credit-note.reissued",
+        noteId: creditNoteId,
+        before: null,
+        refs: [{ type: "CreditNote", id: old.id }],
+        extra: { replaces: old.id, replacesNumber: old.creditNoteNumber },
+      });
+    }
+    await creditNotes.applyReturnCreditInTx(tx, creditNoteId, sat, tenantId);
+  }
+  return done;
+}
+
+/** One price change, over one invoice or more: each its own transaction, started again when its returns changed. */
+export class ReturnCreditSwaps {
+  readonly said = { memos: [] as PriceAdjustmentMemo[], kept: [] as PriceAdjustmentKeptMemo[] };
+  private readonly deps: { prisma: PrismaService; creditNotes: CreditNotesService; gateway: any };
+  private tries = 0;
+  private credits: any[] = [];
+  private changes: ReturnCreditPlan = { swaps: [], kept: [] };
+
+  constructor(service: unknown) {
+    this.deps = service as typeof this.deps;
+  }
+
+  async run(body: (tx: any, after: AfterCommit) => Promise<void>): Promise<void> {
+    this.tries = 0;
+    await retryOnTxConflict("price adjustment", () => withAfterCommit(this.deps.prisma, body));
+  }
+
+  async lock(tx: any, inv: any): Promise<void> {
+    const lastTry = ++this.tries >= TX_CONFLICT_MAX_ATTEMPTS;
+    this.credits = await lockReturnCredits(tx, this.deps.prisma.getTenantId(), inv, lastTry);
+  }
+
+  /** The invoice as the price change is to judge it. */
+  plan(live: any, updates: any[], isTaxExempt: boolean, flatRate?: number | null) {
+    const after = projectedTotals(live, updates, isTaxExempt, flatRate ?? undefined);
+    this.changes = planReturnCredits(live, { ...live, ...after }, this.credits, isTaxExempt);
+    const payments = paymentsWithout(live.payments, this.changes);
+    return { ...live, payments, hasReturns: this.credits.length > 0 };
+  }
+
+  async commit(tx: any, after: AfterCommit, inv: { id: string }): Promise<void> {
+    const { prisma, gateway } = this.deps;
+    const { swaps, kept } = this.changes;
+    const tenantId = prisma.getTenantId();
+    const { memos, voided, minted } = await swapReturnCreditsInTx(
+      tx,
+      this.deps,
+      tenantId,
+      inv,
+      swaps,
+    );
+    after.push(() => {
+      for (const note of voided) if (note) gateway.emitCreditNoteVoided(tenantId, note);
+      for (const note of minted) gateway.emitCreditNoteCreated(tenantId, note);
+      this.said.kept.push(...kept);
+      // A return from two invoices changes twice: the first old memo and the last new one are named.
+      for (const memo of memos) {
+        const earlier = this.said.memos.find((m) => m.new === memo.old);
+        if (earlier) Object.assign(earlier, { new: memo.new, to: memo.to });
+        else this.said.memos.push(memo);
+      }
+    });
+  }
+}

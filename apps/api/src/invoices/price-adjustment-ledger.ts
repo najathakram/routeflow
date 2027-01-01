@@ -35,6 +35,7 @@ import {
   tenantPreferredRate,
   type TaxStateVerdict,
 } from "./stored-tax-state";
+import { paymentsWithout, planReturnCredits, returnCreditsOf } from "./price-return-credit";
 import { sumConfirmed, type ConfirmablePaymentRow } from "./payment-predicates";
 import { creditModeOf, type CreditCheck } from "../orders/credit-sites";
 import { assertIssuedRaiseCredit, judgeInvoiceRaise } from "./invoice-credit-gate";
@@ -78,7 +79,7 @@ export async function syncLedgerAfterPriceChange(
     ledger: Pick<RegulatedLedgerService, "correctSaleForPriceChange">;
     resync: (invoiceId: string, orderId: string | null, items: any[], db: any) => Promise<void>;
   },
-  inv: { id: string; status: string; orderId?: string | null },
+  inv: { id: string; status: string; orderId?: string | null; hasReturns?: boolean },
   items: any[],
   adjustedItemIds: Set<string>,
   tx: any,
@@ -87,7 +88,8 @@ export async function syncLedgerAfterPriceChange(
     if (items.some((li) => li.trackedCategoryId)) {
       await deps.resync(inv.id, inv.orderId ?? null, items, tx);
     }
-    return;
+    // W-3907: the re-sync books the whole line and leaves a return at its old price; the correction below evens that out
+    if (!inv.hasReturns) return;
   }
   const lines = items
     .filter((li) => li.trackedCategoryId && adjustedItemIds.has(li.id))
@@ -389,20 +391,20 @@ export function totalsFromLines(
  * which the tx stamps on every non-NSF line still at taxRate 0 BEFORE it totals; pass it only where the
  * projection must equal the stored total (the overpay judgment).
  */
-function projectedTotals(
+export function projectedTotals(
   inv: InvoiceTotalsFacts,
   updates: ReadonlyArray<{ id: string; data: Record<string, any> }>,
   isTaxExempt: boolean,
   flatRate?: number,
-): { discount: number; subtotal: number; total: number } {
+): { discount: number; subtotal: number; taxAmount: number; total: number; items: any[] } {
   const byId = new Map(updates.map((u) => [u.id, u.data]));
-  const lines = inv.items.map((li) => {
+  const items = inv.items.map((li) => {
     const line = byId.has(li.id) ? { ...li, ...byId.get(li.id) } : li;
     return flatRate != null && Number(line.taxRate ?? 0) === 0 && !isNsfLine(line)
       ? { ...line, taxRate: flatRate }
       : line;
   });
-  return totalsFromLines(lines, inv, isTaxExempt, discountModeOf(inv));
+  return { ...totalsFromLines(items, inv, isTaxExempt, discountModeOf(inv)), items };
 }
 
 /**
@@ -633,9 +635,13 @@ export async function preflightBulkPriceAdjustment(
         isTaxExempt,
         await tenantPreferredRate(db),
       );
-      const newTotal = projectedTotals(inv, updates, isTaxExempt, restampRate ?? undefined).total;
+      const after = projectedTotals(inv, updates, isTaxExempt, restampRate ?? undefined);
+      const newTotal = after.total;
       projected.set(inv.id, newTotal);
-      const entry = overpaidEntry(inv, sumConfirmed(inv.payments), newTotal);
+      // W-3907: a memo that will follow the price is judged at its new amount, by its own apply step
+      const credits = await returnCreditsOf(db, inv);
+      const plan = planReturnCredits(inv, { ...inv, ...after }, credits, isTaxExempt);
+      const entry = overpaidEntry(inv, sumConfirmed(paymentsWithout(inv.payments, plan)), newTotal);
       if (entry) {
         cannotAdd(inv, API_ERROR_CODES.PRICE_ADJUSTMENT_OVERPAYS, entry.overpaidBy);
         if (!leaveOut.has(inv.id)) overpaid.push(entry);

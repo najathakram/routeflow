@@ -32,7 +32,6 @@ import { ACCRUAL_REVENUE_STATUSES, REAL_INVOICE_STATUSES } from "../common/invoi
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { quoteExcludedInvoiceIds } from "../invoices/order-edit-revert-set";
 import { currentTaxRate } from "../common/tax-rate";
-import { finiteStoredLevy } from "../common/money-invariants.util";
 import {
   getTierPrice,
   isWholeCents,
@@ -68,6 +67,7 @@ import {
   applyCreditOverride,
   lastPaidCapOf,
   noteChunkTaken,
+  candidateLineOf,
   priceMatchedChunk,
   priceUnreferencedChunk,
   resolveReturnPackFactor,
@@ -1338,7 +1338,7 @@ export class InlineReturnsQuoteService {
       for (const item of inv.items) {
         if (!item.productId || !productIds.includes(item.productId)) continue;
         const qty = Number(item.qty);
-        // §3.1/Opus fix-round: piecesQty is the TRUE piece count, computed once here — a
+        // §3.1/Opus fix-round: piecesQty is the TRUE piece count, computed once (candidateLineOf) — a
         // box-split line's qty is already pieces; a selling-unit line's qty is boxes, so it
         // must be multiplied by unitsPerBox. Pooling/capping uses ONLY piecesQty; qty stays
         // the line's own axis for proration inside priceMatchedChunk. A DRAFT invoice's
@@ -1367,36 +1367,9 @@ export class InlineReturnsQuoteService {
             );
           } else if (livePack > 1) packUnknown = true;
         }
-        const upbNum = Number(upb) || 0;
-        // B661-sweep: a box-unaware multiply — follow-up PR converts this to
-        // @routeflow/pricing's regulatedUnitBasis; see no-second-legacy-line-pieces.spec.ts's allowlist.
-        const piecesQty = item.boxes != null ? qty : upbNum > 1 ? qty * upbNum : qty;
         lines.push({
-          sourceOrderId: inv.orderId,
-          sourceInvoiceItemId: item.id,
-          sourceOrderItemId: item.orderItemId ?? null,
-          invoiceId: inv.id,
-          productId: item.productId,
-          qty,
-          piecesQty,
-          unitPrice: Number(item.unitPrice),
-          subtotal: Number(item.subtotal),
-          boxes: item.boxes,
-          pieces: item.pieces,
-          unitsPerBox: upb,
+          ...candidateLineOf(inv, item, upb, view, invoiceTaken),
           ...(packUnknown ? { packUnknown: true } : {}),
-          promoFreeUnits: item.promoFreeUnits,
-          taxRate: Number(item.taxRate),
-          // §4/§5: the QUOTE's category-tax figure is a pro-rated preview of this
-          // snapshot; the actual capped-at-the-ledger-booking credit is computed at
-          // capture time (PR-1c), which is the only place a mismatch can be caught.
-          // SA-816: a stored non-finite levy is refused (400), never read as "no levy" (NaN || null).
-          categoryTax: finiteStoredLevy(item, `Invoice line ${item.id} category tax`) || null,
-          invoiceSubtotal: Number(inv.subtotal),
-          invoiceDiscount: Number(inv.discount),
-          invoiceTaxAmount: Number(inv.taxAmount),
-          invoice: view,
-          invoiceTaken,
         });
       }
     }

@@ -60,6 +60,23 @@ export interface PriceAdjustmentCannotChange {
   overpaidBy?: number;
 }
 
+/** W-3907: a return's credit memo that was replaced because the price of the returned goods changed. */
+export interface PriceAdjustmentMemo {
+  old: string;
+  /** Null: at the new price the goods are worth nothing, so no new memo was made. */
+  new: string | null;
+  from: number;
+  to: number;
+}
+
+/** W-3907: a memo that kept its amount, what the goods are worth at the new price, and why it stayed. */
+export interface PriceAdjustmentKeptMemo {
+  number: string;
+  amount: number;
+  atNewPrice: number;
+  reason: "TYPED" | "APPROVED_LOWER" | "USED" | "OTHER";
+}
+
 export interface PriceAdjustmentCannotChangeFields {
   cannotChange: PriceAdjustmentCannotChange[];
   canChange: number;

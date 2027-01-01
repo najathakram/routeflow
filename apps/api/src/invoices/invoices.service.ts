@@ -140,7 +140,6 @@ import { EmailService } from "../email/email.service";
 import { billedMeanwhile } from "./billed-meanwhile";
 import { isTxTimeout, splitInvoiceRetry } from "./split-invoice-retry";
 import { InvoicePdfService } from "./invoice-pdf.service";
-import { invoiceItemQtyFields } from "./invoice-pdf-item";
 import { buildInvoiceEmailAttachment, InvoiceEmailAttachment } from "./invoice-attachment";
 import { SystemConfigService } from "../system-config/system-config.service";
 import {
@@ -159,6 +158,7 @@ import {
   preflightBulkPriceAdjustment,
   priceAdjustmentTaxState,
 } from "./price-adjustment-ledger";
+import { ReturnCreditSwaps } from "./price-return-credit";
 import type { PriceAdjustmentInput } from "./dto/price-adjustment.dto";
 import { countOrdersInvoices, tenantPreferredRate } from "./stored-tax-state";
 import { buildInvoiceEmailPayload } from "./invoice-email-payload";
@@ -4011,8 +4011,6 @@ export class InvoicesService {
     return exportPayments(this.paymentListDeps(), params);
   }
 
-  // ─── Cron ─────────────────────────────────────────────────────────────────
-
   // ─── Retroactive Price Adjustment ─────────────────────────────────────────
 
   async applyPriceAdjustment(id: string, dto: PriceAdjustmentInput) {
@@ -4057,6 +4055,7 @@ export class InvoicesService {
     const creditOn = await credit.issuedEditCreditCheck(() => this.creditDeps(), "ISSUED"); // C-2b
 
     const priceMap = new Map(dto.items.map((i) => [i.itemId, i.newUnitPrice]));
+    const credits = new ReturnCreditSwaps(this); // W-3907: a return's credit follows the price
 
     // Helper: update items on a single invoice and recalculate totals
     const applyToInvoice = async (
@@ -4078,11 +4077,11 @@ export class InvoicesService {
       // SAME transaction as the re-price below (B662: item writes, totals and ledger commit together).
       // B662 (N-1/N-2): the status guard, the lines and the payments are all re-read UNDER the Invoice
       // lock (lockInvoiceForPriceAdjustment), and the writes are built from THOSE lines.
-      // B662: item writes, invoice totals and the regulated-ledger sync commit or fail TOGETHER.
-      await this.prisma.tenantTransaction(async (tx: any) => {
+      await credits.run(async (tx, after) => {
         // W-2009: customer-credit before the Invoice row lock (Block with a limit only), re-checked under it
         const creditFor = await lockRaiseCredit(tx, creditOn, iGate.tenantId(this.prisma), inv);
-        const live = await lockInvoiceForPriceAdjustment(tx, inv); // Invoice FIRST, then its rows
+        await credits.lock(tx, inv);
+        const live = await lockInvoiceForPriceAdjustment(tx, inv); // the Invoice, then its rows
         assertRaiseKeyCurrent(creditFor, live.customerId);
         const tenantRate = await tenantPreferredRate(tx); // the tenant rate wins the inference when it reproduces the tax
         const { restampRate } = priceAdjustmentTaxState(live, isTaxExempt, tenantRate); // SA-814 R5-2 (409 if unverifiable)
@@ -4102,6 +4101,7 @@ export class InvoicesService {
         });
         if (itemUpdates.length === 0 && onCommitted) return; // W-2012: a bulk repeat finds it already priced: no audit row
         assertAdjustedTotalsSane(live, itemUpdates, isTaxExempt); // B1031: totals stay sane, before any write
+        const judged = credits.plan(live, itemUpdates, isTaxExempt, restampRate);
         if (restampRate != null) {
           await tx.invoiceItem.updateMany({
             where: { invoiceId: inv.id, taxRate: 0, AND: [notNsfLineWhere] }, // #2243: NSF stays 0
@@ -4111,7 +4111,7 @@ export class InvoicesService {
         for (const u of itemUpdates)
           await tx.invoiceItem.update({ where: { id: u.id }, data: u.data });
         await commitPriceAdjustment({
-          inv: live,
+          inv: judged,
           itemUpdates,
           auditLine,
           tx,
@@ -4123,6 +4123,7 @@ export class InvoicesService {
           },
           creditCheck: creditOn,
         });
+        await credits.commit(tx, after, live);
       });
       onCommitted?.();
       // Sales agents & commissions: still OUTSIDE the transaction above on purpose (B662 wrapped only
@@ -4209,6 +4210,6 @@ export class InvoicesService {
       include: { items: true, customer: { select: { id: true, businessName: true } } },
     });
     // W-2012: the "from" date left this invoice out while others matched; the panel says so.
-    return sourceInScope ? result : { ...result, bulkSourceNotChanged: true };
+    return { ...result, ...credits.said, ...(!sourceInScope && { bulkSourceNotChanged: true }) };
   }
 }

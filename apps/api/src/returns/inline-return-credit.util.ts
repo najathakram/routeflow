@@ -6,7 +6,12 @@
  * InlineReturnsService.capture()'s cap check, and credit-notes.service.ts's sweep
  * exclusion all import this file).
  */
+import { ConflictException } from "@nestjs/common";
 import { roundMoney } from "@routeflow/pricing";
+import { API_ERROR_CODES } from "../common/api-error-codes";
+import { numberYear } from "../common/number-year";
+import type { CreditNotesService } from "../credit-notes/credit-notes.service";
+import type { NumberingService } from "../import/numbering.service";
 
 /** Minimal shape `sumInlineReturnCredit` needs from a transaction/prisma client. */
 export interface InlineReturnCreditTx {
@@ -53,4 +58,81 @@ export async function sumInlineReturnCredit(
       0,
     ),
   );
+}
+
+/** The return's own credit memo and its guarded link, for the issue and (W-3907) the replacement after a price change. */
+export async function mintReturnCreditInTx(
+  tx: any,
+  deps: unknown,
+  ret: { id: string; customerId: string; returnNumber: string | null },
+  amount: number,
+  tenantId: string | null,
+  opts: {
+    creditNoteNumber?: string;
+    /** More of the Return's own columns, in the same guarded write. */
+    link?: Record<string, unknown>;
+    /** W-3907: what the new memo takes over from the one it replaces. */
+    old?: { creditNoteNumber: string; createdAt: Date } & Record<string, any>;
+  } = {},
+): Promise<any> {
+  const { numbering, creditNotes } = deps as {
+    numbering: NumberingService;
+    creditNotes: CreditNotesService;
+  };
+  const { old } = opts;
+  const creditNoteNumber =
+    opts.creditNoteNumber ??
+    (await numbering.reserveNext("CREDIT_NOTE", {
+      year: await numberYear(tx, tenantId),
+      tenantId: tenantId ?? undefined,
+      tx,
+    }));
+  const reason = `Inline return ${ret.returnNumber ?? ret.id.slice(0, 8)}`;
+  const minted = await creditNotes.mintStandaloneInTx(
+    tx,
+    {
+      customerId: ret.customerId,
+      amount,
+      reason: old ? `Replaces ${old.creditNoteNumber} — ${reason}` : reason,
+      ...(old && {
+        createdAt: old.createdAt,
+        expiresAt: old.expiresAt,
+        autoApplyExcluded: old.autoApplyExcluded,
+      }),
+    },
+    creditNoteNumber,
+    tenantId,
+    [{ type: "Return", id: ret.id }], // W-1504 PR-3b
+  );
+
+  // N-1 guarded link: under the row lock the caller already holds this can only ever match
+  // 0 rows if `ret` was stale — a miss throws and rolls the mint back too, rather than
+  // ever leaving an orphaned CN with no return pointing at it.
+  const linked = await tx.return.updateMany({
+    where: {
+      id: ret.id,
+      kind: "INLINE",
+      status: "RECEIVED",
+      creditNoteId: null,
+      refundMethod: null, // SA-727a: a return captured for a refund is never turned into store credit
+    },
+    data: {
+      creditNoteId: minted.id,
+      status: "REFUNDED",
+      refundMethod: "CREDIT_NOTE",
+      refundAmount: amount,
+      refundedAt: new Date(),
+      holdReason: null,
+      heldAmount: null,
+      ...opts.link,
+    },
+  });
+  if (linked.count === 0) {
+    // B765: the message stays byte for byte (the mobile queue still matches its suffix); the code is the new machine key.
+    throw new ConflictException({
+      code: API_ERROR_CODES.INLINE_RETURN_STATE_RACE_RETRY,
+      message: "Return changed state during credit issue — retry",
+    });
+  }
+  return minted;
 }

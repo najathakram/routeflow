@@ -3,7 +3,11 @@ import { DEAD_RETURN_STATUSES } from "../returns/return-statuses";
 import { LIVE_RETURN_STATUS_WHERE, returnBackingNoteWhere } from "./return-backed-note";
 import { computeCreditNoteSummary } from "./credit-note-summary";
 import { numberYear } from "../common/number-year";
-import { createPaymentRowInTx, type PaymentRecorder } from "../invoices/payment-row-writer";
+import {
+  createPaymentRowInTx,
+  SYSTEM_RECORDER,
+  type PaymentRecorder,
+} from "../invoices/payment-row-writer";
 import { isSettleAdjustedPayment } from "../invoices/settle-adjusted-payment";
 import {
   BadRequestException,
@@ -520,7 +524,15 @@ export class CreditNotesService {
    */
   async mintStandaloneInTx(
     tx: any,
-    dto: { customerId: string; amount: number; reason?: string; expiresAt?: Date | null },
+    dto: {
+      customerId: string;
+      amount: number;
+      reason?: string;
+      expiresAt?: Date | null;
+      /** W-3907: a replacement keeps the old memo's date and its place out of the sweep. */
+      createdAt?: Date;
+      autoApplyExcluded?: boolean;
+    },
     creditNoteNumber: string,
     tenantId: string | null,
     refs: AuditRef[], // W-1504 PR-3b: the return it refunds
@@ -546,6 +558,8 @@ export class CreditNotesService {
         reason: dto.reason,
         status: "ISSUED",
         expiresAt: dto.expiresAt ?? null,
+        createdAt: dto.createdAt,
+        autoApplyExcluded: dto.autoApplyExcluded,
       },
     });
     await cnAudit.writeCreditNoteEventInTx(tx, {
@@ -555,6 +569,27 @@ export class CreditNotesService {
       refs,
     });
     return { ...row, customer };
+  }
+
+  /** W-3907: a replaced return memo goes back on the invoices the old one sat on, by the settle's own apply step. */
+  async applyReturnCreditInTx(
+    tx: any,
+    creditNoteId: string,
+    invoiceIds: string[],
+    tenantId: string | null,
+  ): Promise<void> {
+    const tz = await tenantTimeZone(tx, { tenantId });
+    for (const id of invoiceIds) {
+      const cn = await tx.creditNote.findUniqueOrThrow({ where: { id: creditNoteId } });
+      const inv = await tx.invoice.findUniqueOrThrow({
+        where: { id },
+        include: { payments: true },
+      });
+      await this.applyCreditInTx(tx, tz, cn, inv, SYSTEM_RECORDER, undefined, {
+        tenantId,
+        skipWhenUnreviewed: true,
+      });
+    }
   }
 
   // SA-998: "is an inline return's carrying order met" lives in auto-apply-candidates (isCarryingOrderMet), read by sweepableCredits.

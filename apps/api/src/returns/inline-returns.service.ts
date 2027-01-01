@@ -82,7 +82,7 @@ import { inlineRestockFactors } from "../products/pack-intro-undo";
 import { withAfterCommit } from "../common/after-commit";
 import { alreadyUndone, billCashLeftInTx, shownCash, type CashInvoice } from "./cash-left";
 import type { UndoReturnDto } from "./dto/undo-return.dto";
-import { sumInlineReturnCredit } from "./inline-return-credit.util";
+import { mintReturnCreditInTx, sumInlineReturnCredit } from "./inline-return-credit.util";
 import { InlineReturnsQuoteService, type SaleAsTyped } from "./inline-returns-quote.service";
 import { holdCredit } from "@routeflow/pricing";
 import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
@@ -1397,61 +1397,17 @@ export class InlineReturnsService {
   ): Promise<any> {
     if (!(amount > 0.001)) return null;
 
-    const year = await numberYear(tx, tenantId);
-    // #2094: an order create reserves the number ONCE before its P2002 retry loop and reuses it
-    // across attempts; every other caller reserves here, on its own tx.
-    const creditNoteNumber =
-      extra?.creditNoteNumber ??
-      (await this.numbering.reserveNext("CREDIT_NOTE", {
-        year,
-        tenantId: tenantId ?? undefined,
-        tx,
-      }));
-
-    const minted = await this.creditNotes.mintStandaloneInTx(
-      tx,
-      {
-        customerId: fresh.customerId,
-        amount,
-        reason: `Inline return ${fresh.returnNumber ?? fresh.id.slice(0, 8)}`,
-      },
-      creditNoteNumber,
-      tenantId,
-      [{ type: "Return", id: fresh.id }], // W-1504 PR-3b
-    );
-
-    // N-1 guarded link: under the row lock the caller already holds this can only ever match
-    // 0 rows if `fresh` was stale — a miss throws and rolls the mint back too, rather than
-    // ever leaving an orphaned CN with no return pointing at it.
-    const linked = await tx.return.updateMany({
-      where: {
-        id: fresh.id,
-        kind: "INLINE",
-        status: "RECEIVED",
-        creditNoteId: null,
-        refundMethod: null, // SA-727a: a return captured for a refund is never turned into store credit
-      },
-      data: {
-        creditNoteId: minted.id,
-        status: "REFUNDED",
-        refundMethod: "CREDIT_NOTE",
-        refundAmount: amount,
-        refundedAt: new Date(),
-        holdReason: null,
-        heldAmount: null,
+    const minted = await mintReturnCreditInTx(tx, this, fresh, amount, tenantId, {
+      // #2094: an order create reserves the number ONCE before its P2002 retry loop and reuses it
+      // across attempts; every other caller reserves here, on its own tx.
+      creditNoteNumber: extra?.creditNoteNumber,
+      link: {
         ...(extra?.refrozenSplit ?? {}),
         ...(extra?.approvedById
           ? { approvedById: extra.approvedById, approvedAt: new Date() }
           : {}),
       },
     });
-    if (linked.count === 0) {
-      // B765: the message stays byte for byte (the mobile queue still matches its suffix); the code is the new machine key.
-      throw new ConflictException({
-        code: API_ERROR_CODES.INLINE_RETURN_STATE_RACE_RETRY,
-        message: "Return changed state during credit issue — retry",
-      });
-    }
 
     // §2.1/§6.3: the one explicit, SYSTEM-OWNED intent on the carrying order.
     // #2094 (SA-221 change 3): inside an order create/edit the intent is capped at the order's

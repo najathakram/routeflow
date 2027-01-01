@@ -14,6 +14,7 @@
  */
 import { ConflictException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { finiteStoredLevy } from "../common/money-invariants.util";
 import {
   computeLineSubtotal,
   normalizeBoxesPieces,
@@ -342,6 +343,46 @@ export function invoiceViewOf(line: CandidateInvoiceLine): RefundableInvoice {
         ? [{ id: "~rest", subtotal: rest, qty: 1, taxRate: line.taxRate, isNsf: false }]
         : []),
     ],
+  };
+}
+
+/** One stored invoice line (any Prisma read of it) as a candidate; `upb` is the pack it counts in, resolved by the caller. */
+export function candidateLineOf(
+  inv: any,
+  item: any,
+  upb: number | null,
+  invoice: RefundableInvoice,
+  invoiceTaken: TakenAmounts,
+): CandidateInvoiceLine {
+  const qty = Number(item.qty);
+  const pack = Number(upb) || 0;
+  return {
+    sourceOrderId: inv.orderId,
+    sourceInvoiceItemId: item.id,
+    sourceOrderItemId: item.orderItemId ?? null,
+    invoiceId: inv.id,
+    productId: item.productId,
+    qty,
+    // B661-sweep: a box-unaware multiply — follow-up PR converts this to
+    // @routeflow/pricing's regulatedUnitBasis; see no-second-legacy-line-pieces.spec.ts's allowlist.
+    piecesQty: item.boxes == null && pack > 1 ? qty * pack : qty,
+    unitPrice: Number(item.unitPrice),
+    subtotal: Number(item.subtotal),
+    boxes: item.boxes,
+    pieces: item.pieces,
+    unitsPerBox: upb,
+    promoFreeUnits: item.promoFreeUnits,
+    taxRate: Number(item.taxRate),
+    // §4/§5: the QUOTE's category-tax figure is a pro-rated preview of this
+    // snapshot; the actual capped-at-the-ledger-booking credit is computed at
+    // capture time (PR-1c), which is the only place a mismatch can be caught.
+    // SA-816: a stored non-finite levy is refused (400), never read as "no levy" (NaN || null).
+    categoryTax: finiteStoredLevy(item, `Invoice line ${item.id} category tax`) || null,
+    invoiceSubtotal: Number(inv.subtotal),
+    invoiceDiscount: Number(inv.discount),
+    invoiceTaxAmount: Number(inv.taxAmount),
+    invoice,
+    invoiceTaken,
   };
 }
 

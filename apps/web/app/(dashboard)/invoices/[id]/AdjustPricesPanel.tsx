@@ -10,6 +10,7 @@ import {
   packFromOwnSplit,
   roundMoney,
 } from "@routeflow/pricing";
+import type { PriceAdjustmentKeptMemo, PriceAdjustmentMemo } from "@routeflow/types";
 import { Button, Card, useToast } from "@routeflow/ui/web";
 import { useAdjustInvoicePrices, type Invoice } from "@/lib/api/invoices";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
@@ -59,6 +60,32 @@ function subCentPrice(raw: string | undefined): number | null {
   if (raw == null || raw.trim() === "") return null;
   const n = Number(raw);
   return Number.isFinite(n) && !isWholeCents(n) ? n : null;
+}
+
+const KEPT_BECAUSE: Record<PriceAdjustmentKeptMemo["reason"], string> = {
+  TYPED: " because its amount was set by hand",
+  APPROVED_LOWER: " because a lower amount was approved",
+  USED: " because it was used on another invoice or paid out",
+  OTHER: "",
+};
+
+/** W-3907: what became of the credit memos of goods that came back, one sentence pair each. */
+function memoLines(answer: unknown): string[] {
+  const { memos = [], kept = [] } = (answer ?? {}) as {
+    memos?: PriceAdjustmentMemo[];
+    kept?: PriceAdjustmentKeptMemo[];
+  };
+  return [
+    ...memos.map((m) =>
+      m.new
+        ? `${m.old} was replaced by ${m.new}: ${fmt(m.to)} instead of ${fmt(m.from)}. If the customer has ${m.old}, send ${m.new}.`
+        : `${m.old} was voided: at the new price the returned goods are worth ${fmt(m.to)}.`,
+    ),
+    ...kept.map(
+      (k) =>
+        `${k.number} stays at ${fmt(k.amount)}${KEPT_BECAUSE[k.reason]}. At the new price the returned goods are worth ${fmt(k.atNewPrice)}.`,
+    ),
+  ];
 }
 
 /** W-3064: a month before the business's today, the bulk scope's first "from" date. */
@@ -215,7 +242,7 @@ export function AdjustPricesPanel({
       onSuccess: (updated) => {
         toast({
           title: "Prices updated",
-          description:
+          description: [
             scope === "SINGLE"
               ? "Invoice prices have been adjusted."
               : leaveOutInvoiceIds?.includes(invoice.id)
@@ -225,6 +252,8 @@ export function AdjustPricesPanel({
                   : leaveOutInvoiceIds
                     ? "Prices updated on the other invoices."
                     : "Prices updated across matching invoices.",
+            ...memoLines(updated),
+          ].join(" "),
           variant: "success",
         });
         onClose();
@@ -261,6 +290,11 @@ export function AdjustPricesPanel({
         Override unit prices on this invoice. Totals will be recalculated and an audit note
         appended.
       </p>
+      {!!invoice.creditedLineIds?.length && (
+        <p className="mb-4 text-sm text-navy">
+          Goods came back on this invoice. The credit memo changes with the price.
+        </p>
+      )}
 
       {/* Per-item price inputs */}
       <div className="mb-5 divide-y divide-surface-border rounded-lg border border-surface-border">
