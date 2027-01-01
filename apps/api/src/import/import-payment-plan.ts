@@ -13,6 +13,7 @@ export const paymentRefKey = (ref?: string | null): string => {
 };
 
 export type PlanPayment = {
+  id: string;
   amount: unknown;
   method: string;
   reference: string | null;
@@ -33,7 +34,7 @@ export type PlanRow = {
   other: boolean;
   /** An earlier press finished this row: it holds its payment and writes nothing. */
   settled: boolean;
-  /** The answers of this file: undefined = never asked, "" = asked and still open. */
+  /** The answers of this file: undefined = never asked, "" = asked and still open. `payment` has its question's `known`. */
   payment?: string;
   payer?: string;
 };
@@ -42,7 +43,8 @@ export type RowPlan<P> =
   | { is: "same"; here: P | null }
   /** The file has this source ID in an earlier row. */
   | { is: "twice"; row: number }
-  | { is: "ask"; here: P[] }
+  /** The answer "another" is sent as `another:${known}`: all payments by hand that fit the row. */
+  | { is: "ask"; here: P[]; known: string }
   | { is: "new" };
 
 // How a row and a payment fit. OVER: two imported payments with two numbers are two payments, unless the invoice is then overpaid.
@@ -124,17 +126,32 @@ export function planPayments<P extends PlanPayment>(
     here.map((p, j) => (plan[i] ? NO : fit(r, p, ref[i], refs[j], day(r.createdAt), day))),
   );
   const names = (i: number, j: number) => refs[j].includes(ref[i]);
+  const named = here.map((_, j) => rows.some((_r, i) => fits[i][j] && names(i, j)));
+  // a payment by hand that an answer did not know is only asked about; a row once asked takes none without an answer
+  const looks = fits.map((f) => here.filter((p, j) => f[j] && p.recordedVia !== "IMPORT"));
+  const known = rows.map((r) => r.payment?.split(":")[1]?.split(","));
+  const late = looks.map((l, i) => l.filter((p) => known[i] && !known[i].includes(p.id)));
+  const said = rows.map(({ payment }, i) =>
+    late[i].length && payment?.startsWith("another") ? "" : payment?.split(":")[0],
+  );
+  const since = new Set(late.flat());
+  rows.forEach((r, i) => {
+    const ask = (p: P) => since.has(p) || (r.payment != null && looks[i].includes(p));
+    fits[i] = fits[i].map((f, j) => (f < ID && ask(here[j]) ? Math.min(f, ASK) : f));
+  });
 
   // who has a payment of his own here already: finished rows, then recorded ones, then open ones, "same" last
-  const rank = (r: PlanRow) => {
-    const said = [r.payer, r.payment].filter((a) => a !== undefined);
-    if (said.includes("skip")) return 4;
-    if (said.includes("same")) return 3;
-    if (r.settled) return 0;
-    if (said.includes("")) return 2;
-    return said.length ? 1 : r.other ? 2 : 0;
+  const rank = (i: number) => {
+    const all = [rows[i].payer, said[i]].filter((a) => a !== undefined);
+    if (all.includes("skip")) return 4;
+    if (all.includes("same")) return 3;
+    if (rows[i].settled) return 0;
+    if (all.includes("")) return 2;
+    return all.length ? 1 : rows[i].other ? 2 : 0;
   };
-  const turn = [...rows.keys()].sort((a, b) => rank(rows[a]) - rank(rows[b]) || a - b);
+  // between equals the row's own cells decide: the order of the file changes nothing
+  const key = rows.map((r, i) => `${rank(i)}|${r.createdAt.toISOString()}|${r.id}|${r.ref}`);
+  const turn = [...rows.keys()].sort((a, b) => (key[a] < key[b] ? -1 : +(key[a] > key[b])));
   const holder = here.map(() => -1);
   /** Gives row i a payment that fits at least `least`; rows that hold one may move to another (Kuhn's matching). */
   const pair = (i: number, least: number, tried = new Set<number>()): boolean => {
@@ -152,43 +169,51 @@ export function planPayments<P extends PlanPayment>(
   };
 
   // 1. beyond question: the source's ID, then the same number (or none on both sides), its own day first
-  for (const least of [ID, EXACT, NEAR]) settle(least, (i) => rank(rows[i]) < 4);
-  // what is left: no payment that is taken, and none that another row names
+  for (const least of [ID, EXACT, NEAR]) settle(least, (i) => rank(i) < 4);
   const left = [...rows.keys()].filter((i) => !plan[i]);
-  const taken = holder.map((i) => i >= 0);
-  const named = here.map((_, j) => rows.some((_r, i) => fits[i][j] && names(i, j)));
+  const sure = [...holder];
+  // which of several equal payments a sure row holds says nothing: each that it can do without stays open to the rest
+  for (const i of sure)
+    if (i >= 0)
+      fits[i] = fits[i].map((f) => (f < NEAR || (f < ID && fits[i].includes(ID)) ? NO : f));
+  const spare = new Set([...here.keys()].filter((j) => sure[j] < 0));
+  for (const k of spare) sure.forEach((i, j) => i >= 0 && fits[i][k] && spare.add(j));
+  // what is left: no payment that is taken, and none that another row names
   for (const i of left)
-    fits[i] = fits[i].map((f, j) => (taken[j] || (named[j] && !names(i, j)) ? NO : f));
+    fits[i] = fits[i].map((f, j) => (!spare.has(j) || (named[j] && !names(i, j)) ? NO : f));
 
   // 2. two numbers of two imports: only asked about when all rows together would overpay the invoice
   let sum = 0;
-  for (const i of left) if (!pair(i, LOOSE)) sum += rows[i].amount;
-  holder.forEach((_, j) => taken[j] || (holder[j] = -1)); // that was only to count
+  for (const i of left) if (said[i] !== undefined || !pair(i, LOOSE)) sum += rows[i].amount;
+  holder.splice(0, here.length, ...sure); // that was only to count
   if (sum <= owed + 0.005)
     for (const i of left) fits[i] = fits[i].map((f) => (f === OVER ? NO : f));
 
-  // 3. a number on one side only is the same payment, unless another row may be it: then both are asked
+  // 3. a number on one side only is the same payment, unless another row may be it or its equal: then both are asked
   const choices = new Map(left.map((i) => [i, here.filter((_, j) => fits[i][j])]));
   const unsure = (i: number) => fits[i].some((f) => f === OVER || f === ASK);
+  const like = here.map((_, j) => turn.find((i) => plan[i] && fits[i][j]) ?? -1 - j);
+  const touch = rows.map((_, i) => new Set(like.filter((_g, j) => !plan[i] && fits[i][j])));
   for (let more = true; more;) {
     more = false;
     here.forEach((_, j) => {
-      const who = left.filter((i) => fits[i][j]);
+      const who = left.filter((i) => touch[i].has(like[j]));
       if (who.length < 2 || !who.some(unsure)) return;
       for (const i of who) if (fits[i][j] === LOOSE) [fits[i][j], more] = [ASK, true];
     });
   }
-  settle(LOOSE, (i) => rows[i].payment === undefined && rank(rows[i]) < 4);
+  settle(LOOSE, (i) => said[i] === undefined && rank(i) < 4);
 
   // 4. the answers
-  settle(OVER, (i) => rows[i].payment === "same");
-  return rows.map((r, i): RowPlan<P> => {
+  settle(OVER, (i) => said[i] === "same");
+  return rows.map((_, i): RowPlan<P> => {
     if (plan[i]) return plan[i];
-    if (r.payment === "same") return { is: "same", here: null };
+    if (said[i] === "same") return { is: "same", here: null };
     // equal rows share a payment: the first is the same and the others are new; a row that was asked stays asked
-    const open = r.payment === "" || unsure(i);
-    return r.payment !== "another" && open && choices.get(i)!.length
-      ? { is: "ask", here: choices.get(i)! }
+    const shown = choices.get(i)!;
+    const open = said[i] === "" || (said[i] === undefined && unsure(i));
+    return open && shown.length
+      ? { is: "ask", here: shown, known: looks[i].map((p) => p.id).join() }
       : { is: "new" };
   });
 }

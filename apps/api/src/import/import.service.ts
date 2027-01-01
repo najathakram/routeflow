@@ -1967,7 +1967,7 @@ export class ImportService {
           run.ask(
             `payment:${r.row}`,
             `${r.text} looks like a payment that is already here: ${plan.here.map((p) => paymentText(p, zone)).join(" or ")}. Is it the same one? Nothing was written yet.`,
-            { same: "The same payment", another: "Another payment" },
+            { same: "The same payment", [`another:${plan.known}`]: "Another payment" },
           );
         if (payer !== "invoice" || plan.is === "ask") return void skipped++;
 

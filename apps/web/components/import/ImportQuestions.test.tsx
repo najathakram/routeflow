@@ -149,6 +149,36 @@ describe("W-3478: the questions of an import", () => {
     expect(card.getAllByText(/INV-7: record a payment/)).toHaveLength(1);
   });
 
+  it("a long value of a choice goes back as it came, also in the next press", async () => {
+    const known = Array.from(
+      { length: 300 },
+      (_, n) => `00000000-0000-4000-8000-${`${n}`.padStart(12, "0")}`,
+    );
+    const value = `another:${known.join()}`;
+    const payment = {
+      key: "payment:1",
+      text: "Row 1: $50.00 on INV-1 looks like a payment that is already here. Is it the same one?",
+      choices: [
+        { value: "same", label: "The same payment" },
+        { value, label: "Another payment" },
+      ],
+    };
+    post
+      .mockResolvedValueOnce(answer({ questions: [payment, two[0]] }))
+      .mockResolvedValueOnce(answer({ questions: [two[0]] }))
+      .mockResolvedValueOnce(answer({}));
+    const card = await upload();
+    await userEvent.click(card.getByRole("radio", { name: "Another payment" }));
+    await userEvent.click(card.getByRole("button", { name: "Finish import" }));
+    await waitFor(() => expect(card.queryByText(payment.text)).toBeNull());
+    await userEvent.click(card.getByRole("radio", { name: "Leave out" }));
+    await userEvent.click(card.getByRole("button", { name: "Finish import" }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
+    expect(sent(1).answers.choices["payment:1"]).toBe(value);
+    expect(sent(2).answers.earlier["payment:1"]).toBe(value);
+    expect(card.queryByText(/another:/)).toBeNull();
+  });
+
   it("another file: the kept answers and the lines of the first file are gone", async () => {
     post
       .mockResolvedValueOnce(firstRun)

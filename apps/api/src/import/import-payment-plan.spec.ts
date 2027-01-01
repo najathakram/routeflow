@@ -17,12 +17,21 @@ type Pay = PlanPayment & { amount: number; status: string };
 type Row = Pick<PlanRow, "amount" | "method" | "createdAt" | "ref" | "id" | "other">;
 type World = { total: number; here: Pay[]; rows: Row[]; zone?: string };
 type Answers = Record<string, string>;
-type Sent = { plan: RowPlan<Pay>[]; asked: string[]; wrote: number; file: string };
+type Sent = {
+  plan: RowPlan<Pay>[];
+  asked: string[];
+  /** The value the page sends back for "Another payment", by question. */
+  another: Answers;
+  wrote: number;
+  file: string;
+};
 
 const day = (n: number) => new Date(Date.UTC(2026, 8, n));
 const SEP15 = day(15);
+let made = 0;
 /** Recorded on a screen, on its day. */
 const h = (reference: string | null, over: Partial<Pay> = {}): Pay => ({
+  id: `pay-${++made}`,
   amount: 50,
   method: "CHECK",
   reference,
@@ -72,16 +81,19 @@ function upload(w: World, answers?: object, rows = w.rows): Sent {
     w.zone ?? null,
   );
   let wrote = 0;
+  const another: Answers = {};
   plan.forEach((p, k) => {
     if (settled[k] || p.is === "same" || p.is === "twice") return;
     const r = rows[k];
     const payer = r.other ? run.ask(keys[k][0], "", { invoice: "", skip: "" }) : "invoice";
-    if (p.is === "ask" && payer !== "skip") run.ask(keys[k][1], "", { same: "", another: "" });
+    if (p.is === "ask" && payer !== "skip")
+      run.ask(keys[k][1], "", { same: "", [(another[keys[k][1]] = `another:${p.known}`)]: "" });
     if (p.is !== "new" || payer !== "invoice") return;
     w.here.push(i(r.ref, { amount: r.amount, method: r.method, createdAt: r.createdAt }, r.id));
     wrote++;
   });
-  return { plan, asked: run.result.questions.map((q) => q.key), wrote, file: run.result.file };
+  const asked = run.result.questions.map((q) => q.key);
+  return { plan, asked, another, wrote, file: run.result.file };
 }
 
 /** "Finish import" as the page sends it: every open question with its choice or "", and all earlier answers. */
@@ -94,7 +106,8 @@ class Page {
     return (this.last = upload(this.w));
   }
   press(choose: Answers, again = true): Sent[] {
-    const choices = Object.fromEntries(this.last.asked.map((k) => [k, choose[k] ?? ""]));
+    const value = (k: string) => (choose[k] === "another" ? this.last.another[k] : choose[k]);
+    const choices = Object.fromEntries(this.last.asked.map((k) => [k, value(k) ?? ""]));
     const answered = Object.entries(choices).filter(([, v]) => v);
     this.earlier = { ...this.earlier, ...Object.fromEntries(answered) };
     const answers = { file: this.last.file, choices, earlier: this.earlier };
@@ -104,12 +117,19 @@ class Page {
 
 type Step = "send" | Answers | ((w: World) => void);
 /** What is here, the file, what the person does, and the truth: questions after each step, and the sum at the end. */
-type Case = [string, Pay[], Row[], Step[], number[], number, { total?: number; zone?: string }?];
+type Case = [string, Pay[], Row[], Step[], number[], number, Over?];
+/** `first`: what the first upload says about each row. */
+type Over = { total?: number; zone?: string; first?: string };
 const one = (payment: string) => ({ "payment:1": payment });
 const both = (a: string, b: string) => ({ "payment:1": a, "payment:2": b });
 const voidAll = (w: World) => w.here.forEach((p) => (p.status = "VOID"));
 const OCT16 = day(46);
 const NY = { zone: "America/New_York" };
+// rows 88, 77 and 77 with a payment ID; an import's payment of the day after, and one by hand that was typed later
+const b1Here = [i(null, { createdAt: day(16) }), h(null, { createdAt: day(20) })];
+const b1Rows = [row("88", { createdAt: day(16) }), row("77"), row("77", { id: "Z2" })];
+const colleague77 = (w: World) => void w.here.push(h("77"));
+const rest = (two: string, three: string) => ({ "payment:2": two, "payment:3": three });
 const ninePm = new Date("2026-09-16T01:00:00Z"); // Sep 15, 9 pm in New York
 
 const CASES: Case[] = [
@@ -277,11 +297,11 @@ const CASES: Case[] = [
     0,
   ],
   [
-    "A a colleague records 77 in between, then another: found",
+    "B3 a colleague records 77 in between, then another: asked once more; same",
     [h("1042")],
     [row("77")],
-    ["send", (w) => w.here.push(h("77")), one("another")],
-    [1, 0],
+    ["send", (w) => w.here.push(h("77")), one("another"), one("same")],
+    [1, 1, 0],
     100,
   ],
   [
@@ -551,16 +571,113 @@ const CASES: Case[] = [
     [1],
     50,
   ],
+  // round 7: the order changes nothing, and an answer counts for the payments its question knew
+  [
+    "A1 two by hand, one typed later; two blank rows, one of that day: the second asked; another",
+    [h(null), h(null, { createdAt: day(22) })],
+    [row(), row("", { createdAt: day(22) })],
+    ["send", { "payment:2": "another" }],
+    [1, 0],
+    150,
+    { total: 1000, first: "same ask" },
+  ],
+  [
+    "A2 one by hand and one imported with ID Z9; a blank row, and one with ID Z1: asked; same",
+    [h(null), i(null, {}, "Z9")],
+    [row(), row("", { id: "Z1" })],
+    ["send", { "payment:2": "same" }],
+    [1, 0],
+    100,
+    { total: 1000, first: "same ask" },
+  ],
+  [
+    "B1 a colleague records 77 in between: the old answer doesn't count for it; both the same",
+    b1Here,
+    b1Rows,
+    ["send", one("same"), colleague77, { "payment:3": "another" }, rest("same", "same")],
+    [3, 2, 2, 0],
+    150,
+    { total: 1000, first: "ask ask ask" },
+  ],
+  [
+    "B2 and the third row is another payment, also than 77",
+    b1Here,
+    b1Rows,
+    ["send", one("same"), colleague77, { "payment:3": "another" }, rest("same", "another")],
+    [3, 2, 2, 0],
+    200,
+    { total: 1000, first: "ask ask ask" },
+  ],
+  ...[
+    [row("1042"), row("77", { id: "Z1" })],
+    [row("77", { id: "Z1" }), row("1042")],
+  ].map((rows, k): Case => [
+    `77 by hand and an import with ID Z1: the row with that ID, number ${2 - k} in the file, holds it, and 1042 is written`,
+    [h("77"), i(null, {}, "Z1")],
+    rows,
+    ["send", "send"],
+    [0, 0],
+    150,
+    { first: k ? "same new" : "new same" },
+  ]),
+  [
+    "Ca two by hand, one typed today, and one blank row: already here",
+    [h(null, { createdAt: OCT16 }), h(null)],
+    [row()],
+    ["send"],
+    [0],
+    100,
+    { total: 1000, first: "same" },
+  ],
+  [
+    "Cb three by hand and two blank rows: already here",
+    [h(null), h(null), h(null)],
+    [row(), row()],
+    ["send"],
+    [0],
+    150,
+    { total: 1000, first: "same same" },
+  ],
+  ...(["same", "another"] as const).flatMap((say): Case[] => [
+    [
+      `Cc 1042 by hand, typed a week later, and a blank row: asked; ${say}`,
+      [h("1042", { createdAt: day(22) })],
+      [row()],
+      ["send", one(say)],
+      [1, 0],
+      say === "same" ? 50 : 100,
+      { total: 1000, first: "ask" },
+    ],
+  ]),
+  [
+    "Cd typed today for Sep 15, and a blank row of today: asked; another",
+    [h(null, { createdAt: OCT16 })],
+    [row("", { createdAt: OCT16 })],
+    ["send", one("another")],
+    [1, 0],
+    100,
+    { total: 1000, first: "ask" },
+  ],
 ];
 
 describe("planPayments: the cases", () => {
-  it.each(CASES)("%s", (_name, here, rows, steps, asked, sum, over = {}) => {
-    const page = new Page({ total: 200, here: here.map((p) => ({ ...p })), rows, ...over });
+  // every case with the payments as they stand, and the other way round
+  const turned = CASES.filter(([, here]) => here.length > 1).map(([name, here, ...more]): Case => [
+    `${name}; turned round`,
+    [...here].reverse(),
+    ...more,
+  ]);
+  it.each([...CASES, ...turned])("%s", (_name, here, rows, steps, asked, sum, over = {}) => {
+    const { first: kinds, ...world } = over;
+    const page = new Page({ total: 200, here: here.map((p) => ({ ...p })), rows, ...world });
     const got: number[] = [];
     for (const step of steps) {
       if (typeof step === "function") step(page.w);
-      else if (step === "send") got.push(page.send().asked.length);
-      else {
+      else if (step === "send") {
+        got.push(page.send().asked.length);
+        if (kinds && got.length === 1)
+          expect(page.last.plan.map((p) => p.is).join(" ")).toBe(kinds);
+      } else {
         const [first, again] = page.press(step);
         expect([again.wrote, again.asked]).toEqual([0, first.asked]);
         got.push(first.asked.length);
@@ -652,7 +769,11 @@ function judge(w: World, here: Pay[], first: Sent): Map<number, number[]> {
   expect(sure.length).toBe(most(rows, (k) => pick(k, ...SURE)));
   expect(most(sure, (k) => pick(k, "id", "exact"))).toBe(most(rows, (k) => pick(k, "id", "exact")));
   const left = rows.filter((k) => !sure.includes(k));
-  const taken = sure.map((k) => mine.get(k)!);
+  // a sure row holds one of several equal payments: each that the sure rows can do without stays open to the others
+  // but never one that it has by the source's ID
+  const own = (k: number) => (pick(k, "id").length ? pick(k, "id") : pick(k, ...SURE));
+  const held = [...ways(sure, own)].filter((way) => !way.includes(-1));
+  const taken = here.map((_, j) => j).filter((j) => held.every((way) => way.includes(j)));
   const names = (k: number, j: number) => {
     const key = paymentRefKey(w.rows[k].ref);
     const p = here[j];
@@ -676,12 +797,17 @@ function judge(w: World, here: Pay[], first: Sent): Map<number, number[]> {
   if (sum <= confirmedBalance(w.total, here as never))
     for (const k of left) level[k] = level[k].map((l) => (l === "over" ? null : l));
   const offered = new Map(left.map((k) => [k, pick(k, "loose", "ask", "over")]));
-  // a number on one side only is no question, unless somebody else may be that payment
+  // payments are equal when one sure row may be either of them
+  const equals = (j: number) =>
+    here
+      .map((_, x) => x)
+      .filter((x) => x === j || sure.some((k) => [x, j].every((y) => own(k).includes(y))));
+  // a number on one side only is no question, unless somebody else may be that payment or its equal
   const unsure = (k: number) => pick(k, "ask", "over").length > 0;
   for (let again = true; again;) {
     again = false;
     here.forEach((_, j) => {
-      const who = left.filter((k) => level[k][j]);
+      const who = left.filter((k) => equals(j).some((x) => level[k][x]));
       if (who.length > 1 && who.some(unsure))
         for (const k of who) if (level[k][j] === "loose") [level[k][j], again] = ["ask", true];
     });
@@ -726,6 +852,48 @@ const dice = (seed: number) => () => {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 };
 
+/** One small file: an invoice, its payments and the rows. */
+function draw(rnd: () => number): World {
+  const some = <T>(...of: T[]): T => of[Math.floor(rnd() * of.length)];
+  const date = () => day(some(15, 15, 15, 16, 20, 46));
+  const number = () => some(null, null, "77", "88", "1042");
+  const amount = () => some(50, 50, 50, 50, 20);
+  const here = Array.from({ length: some(0, 1, 1, 2, 2, 3) }, () => {
+    const at = date();
+    const typed = some(at, at, date());
+    const about = {
+      amount: amount(),
+      method: some("CHECK", "CHECK", "CHECK", "CREDIT_CARD", "CREDIT_NOTE"),
+    };
+    return some(
+      () =>
+        h(number(), {
+          ...about,
+          paidAt: at,
+          createdAt: typed,
+          checkDate: some(null, null, date()),
+        }),
+      () => i(number(), { ...about, createdAt: at, paidAt: typed }, some("", "", "Z1", "Z2")),
+      () =>
+        i(
+          number(),
+          { ...about, createdAt: at, paidAt: typed, recordedVia: null },
+          some("", "", "Z1"),
+        ),
+    )();
+  });
+  const rows = Array.from({ length: some(1, 1, 2, 2, 3, 3, 4) }, () =>
+    row(number() ?? "", {
+      amount: amount(),
+      method: some("CHECK", "CHECK", "CHECK", "OTHER"),
+      createdAt: date(),
+      id: some("", "", "", "Z1", "Z2"),
+      other: rnd() < 0.2,
+    }),
+  );
+  return { total: some(50, 100, 150, 200, 400), here, rows };
+}
+
 describe("planPayments: random files against the truth", () => {
   const FILES = Number(process.env.W3478_FILES ?? 3000);
   it(`${FILES} files, answered by the truth, every press sent twice`, () => {
@@ -734,43 +902,8 @@ describe("planPayments: random files against the truth", () => {
     let truths = 0;
     const broken: string[] = [];
     for (let file = 0; file < FILES; file++) {
-      const date = () => day(some(15, 15, 15, 16, 20, 46));
-      const number = () => some(null, null, "77", "88", "1042");
-      const amount = () => some(50, 50, 50, 50, 20);
-      const here = Array.from({ length: some(0, 1, 1, 2, 2, 3) }, () => {
-        const at = date();
-        const typed = some(at, at, date());
-        const about = {
-          amount: amount(),
-          method: some("CHECK", "CHECK", "CHECK", "CREDIT_CARD", "CREDIT_NOTE"),
-        };
-        return some(
-          () =>
-            h(number(), {
-              ...about,
-              paidAt: at,
-              createdAt: typed,
-              checkDate: some(null, null, date()),
-            }),
-          () => i(number(), { ...about, createdAt: at, paidAt: typed }, some("", "", "Z1", "Z2")),
-          () =>
-            i(
-              number(),
-              { ...about, createdAt: at, paidAt: typed, recordedVia: null },
-              some("", "", "Z1"),
-            ),
-        )();
-      });
-      const rows = Array.from({ length: some(1, 1, 2, 2, 3, 3, 4) }, () =>
-        row(number() ?? "", {
-          amount: amount(),
-          method: some("CHECK", "CHECK", "CHECK", "OTHER"),
-          createdAt: date(),
-          id: some("", "", "", "Z1", "Z2"),
-          other: rnd() < 0.2,
-        }),
-      );
-      const start: World = { total: some(50, 100, 150, 200, 400), here, rows };
+      const start = draw(rnd);
+      const { here, rows } = start;
       const fresh = (): Page => new Page({ ...start, here: here.map((p) => ({ ...p })) });
       let choices = new Map<number, number[]>();
       const look = fresh();
@@ -789,8 +922,14 @@ describe("planPayments: random files against the truth", () => {
         const say: Answers = {};
         rows.forEach((_, k) => {
           say[`payer:${k + 1}`] = some("invoice", "invoice", "skip");
-          say[`payment:${k + 1}`] = (truth.get(k) ?? -1) < 0 ? "another" : "same";
         });
+        // which payment here a row really is; a colleague's entry below can change it
+        const real = new Map(asked.map((k) => [k, now[truth.get(k)!]]));
+        /** What a person who sees the question says. */
+        const sayPayment = (k: number) => {
+          const p = page.last.plan[k];
+          return p.is === "ask" && p.here.includes(real.get(k)!) ? "same" : "another";
+        };
         // the truth of the books: what was here, and every real new row once (I6)
         let right = paid(start);
         page.last.plan.forEach((p, k) => {
@@ -807,15 +946,11 @@ describe("planPayments: random files against the truth", () => {
         let voided = false;
         if (event < 0.15 && fixed.length) {
           // a colleague records one of the real new rows by hand
-          const r = rows[some(...fixed)];
-          page.w.here.push(
-            h(r.ref, {
-              amount: r.amount,
-              method: r.method,
-              createdAt: r.createdAt,
-              paidAt: r.createdAt,
-            }),
-          );
+          const k = some(...fixed);
+          const { ref, amount, method, createdAt } = rows[k];
+          const typed = h(ref, { amount, method, createdAt, paidAt: createdAt });
+          page.w.here.push(typed);
+          real.set(k, typed);
         } else if (event < 0.3 && same.length) {
           const p = now[truth.get(some(...same))!];
           p.status = "VOID";
@@ -829,7 +964,11 @@ describe("planPayments: random files against the truth", () => {
             const now = atOnce
               ? open
               : open.filter((_, n) => n === press % open.length || rnd() < 0.3);
-            const [sent, again] = page.press(Object.fromEntries(now.map((k) => [k, say[k]])));
+            const answers = now.map((q) => [
+              q,
+              q.startsWith("payer") ? say[q] : sayPayment(Number(q.split(":")[1]) - 1),
+            ]);
+            const [sent, again] = page.press(Object.fromEntries(answers));
             // I5: the same answers again write nothing
             expect([again.wrote, again.asked]).toEqual([0, sent.asked]);
             // I4: a question stays until it is answered, or its row is left out or found
@@ -860,5 +999,87 @@ describe("planPayments: random files against the truth", () => {
     }
     expect(broken.slice(0, 3)).toEqual([]);
     expect(truths).toBeGreaterThan(FILES);
+  });
+});
+
+describe("planPayments: the order of the payments and of the rows", () => {
+  /** What the plan says, without places: each row with its kind, and for a question the payments it may be. */
+  const told = (w: World, rows: Row[], here: Pay[]) =>
+    planPayments(
+      confirmedBalance(w.total, here as never),
+      here,
+      rows.map((r) => ({ ...r, settled: false })),
+      null,
+    )
+      .map((x, k) =>
+        JSON.stringify([rows[k], x.is, x.is === "ask" ? x.here.map((p) => p.id).sort() : 0]),
+      )
+      .sort()
+      .join();
+  const mixer = (rnd: () => number) => {
+    const shuffle = <T>(of: T[]): T[] =>
+      of
+        .map((x) => [rnd(), x] as const)
+        .sort(([a], [b]) => a - b)
+        .map(([, x]) => x);
+    /** Three times in another order, and what differs. */
+    return (w: World) =>
+      [1, 2, 3].flatMap(() => {
+        const [first, mixed] = [told(w, w.rows, w.here), told(w, shuffle(w.rows), shuffle(w.here))];
+        return first === mixed
+          ? []
+          : [{ total: w.total, here: w.here, rows: w.rows, first, mixed }];
+      });
+  };
+  /** The first row with a source ID wins, so its place counts. */
+  const twiceAnId = ({ rows }: World) => {
+    const ids = rows.map((r) => r.id).filter(Boolean);
+    return new Set(ids).size < ids.length;
+  };
+
+  const FILES = Number(process.env.W3478_FILES ?? 3000);
+  it(`${FILES} files in three other orders: the same plan`, () => {
+    const [rnd, differs] = [dice(3478), mixer(dice(3479))];
+    const broken: object[] = [];
+    let files = 0;
+    for (let file = 0; file < FILES; file++) {
+      const w = draw(rnd);
+      if (twiceAnId(w)) continue;
+      files++;
+      const [found] = differs(w);
+      if (found) broken.push({ file, ...found });
+    }
+    expect({ broken: broken.length, first: broken.slice(0, 3) }).toEqual({ broken: 0, first: [] });
+    expect(files).toBeGreaterThan(FILES / 2);
+  });
+
+  // two files that the first version of the function planned by their order; the second has one source ID on two payments
+  it.each<[string, World]>([
+    [
+      "7273",
+      {
+        total: 150,
+        here: [
+          i(null, {}, "Z2"),
+          h(null, { createdAt: day(16), paidAt: day(16), checkDate: SEP15 }),
+        ],
+        rows: [row("88", { id: "Z1" }), row()],
+      },
+    ],
+    [
+      "21802",
+      {
+        total: 150,
+        here: [
+          i("88", { createdAt: day(16), paidAt: day(16), recordedVia: null }, "Z1"),
+          i(null, {}, "Z1"),
+          h(null),
+        ],
+        rows: [row("88", { id: "Z2" }), row(), row("", { createdAt: day(20) }), row("88")],
+      },
+    ],
+  ])("file %s", (_file, w) => {
+    const differs = mixer(dice(1));
+    for (let n = 0; n < 20; n++) expect(differs(w)).toEqual([]);
   });
 });
