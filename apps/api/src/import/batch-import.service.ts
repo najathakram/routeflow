@@ -546,6 +546,7 @@ export class BatchImportService {
     await this.getBatchOrThrow(id, tenantId);
     const clean = await this.prisma.forTenant().importQueueItem.findMany({
       where: { batchId: id, tenantId, status: "CLEAN" },
+      orderBy: { createdAt: "asc" },
     });
 
     let posted = 0;

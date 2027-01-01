@@ -248,16 +248,13 @@ describeDb("W-3478 scanned bills: the tax, and one refused bill", () => {
         (await prisma.importBatch.create({ data: { tenantId, kind: "BATCH_BILLS" } })).id,
       /** A paper of 100 and 8 of tax through the real scan check; `printed` is what this reading differs in. */
       scan: async (into: string, printed: Record<string, unknown>) => {
-        jest.spyOn(bills, "scanInvoice").mockResolvedValueOnce({
+        const read = {
           ...{ supplier: "Acme Foods", invoiceDate: "2026-03-10", tax: 8, total: 108 },
-          items: [
-            {
-              ...{ extractedName: "Acme Cola", matchedProductId: goods.id },
-              ...{ confidence: "high", qty: 10, unitCost: 10 },
-            },
-          ],
+          items: [{ extractedName: "Acme Cola", confidence: "high", qty: 10, unitCost: 10 }],
           ...printed,
-        } as never);
+        };
+        const items = read.items.map((line) => ({ ...line, matchedProductId: goods.id }));
+        jest.spyOn(bills, "scanInvoice").mockResolvedValueOnce({ ...read, items } as never);
         return run(() =>
           batches.scanAndRecord(into, [{ buffer: Buffer.from(""), mimeType: "image/jpeg" }]),
         );
@@ -500,6 +497,109 @@ describeDb("W-3478 scanned bills: the tax, and one refused bill", () => {
       for (const into of two) expect(await w.scan(into, {})).toMatchObject({ status: "CLEAN" });
       for (const into of two) await expect(w.post(into)).resolves.toMatchObject({ posted: 1 });
       expect((await w.bills()).map((b) => Number(b.totalOwed))).toEqual([108, 108]);
+    });
+  });
+
+  describe("two photos of one paper in one drop, the same number, no supplier read", () => {
+    const paper = { supplier: null, invoiceNumber: "A-88" };
+    const noTotal = { total: null, tax: null };
+    const line = (qty: number, unitCost: number) => ({
+      ...{ extractedName: "Acme Cola", confidence: "high", qty, unitCost },
+    });
+    const handMade = (w: Awaited<ReturnType<typeof world>>, taxAmount: number) =>
+      w.run(() =>
+        bills.create({
+          ...{ requireSupplier: false, allowDuplicate: true, supplierInvoiceNumber: "A-88" },
+          ...{ taxAmount, billDate: new Date("2026-03-10") },
+          items: [{ name: "Acme Cola", productId: w.goods.id, qty: 10, unitCost: 10 }],
+        }),
+      );
+    const cents = eighty(1.26).map(([qty, unitCost]) => line(qty, unitCost));
+    it.each<[string, Record<string, unknown>, Record<string, unknown>, number[]]>([
+      ["only the first has the tax: one bill", {}, { tax: null }, [108]],
+      ["only the second has the tax: one bill, as on master", { tax: null }, {}, [100]],
+      ["no total on the second: one bill, as on master", {}, noTotal, [108]],
+      [
+        "freight, only the first has the tax: one bill, as on master",
+        { total: 113 },
+        { total: 113, tax: null },
+        [108],
+      ],
+      [
+        "no total on both, no lines on the first: two bills, as on master",
+        { ...noTotal, items: [] },
+        noTotal,
+        [0, 100],
+      ],
+      [
+        "80 lines a cent a line above the paper, only the first has the tax: one bill, as on master",
+        { items: cents },
+        { items: cents, tax: null },
+        [108.8],
+      ],
+      [
+        "other lines, the same printed total: two bills, as on master",
+        {},
+        { items: [line(10, 9)], tax: null },
+        [90, 108],
+      ],
+    ])("%s", async (_name, one, two, owed) => {
+      const w = await world();
+      const into = await w.newBatch();
+      for (const read of [one, two])
+        expect(await w.scan(into, { ...paper, ...read })).toMatchObject({ status: "CLEAN" });
+      const posted = owed.length;
+      await expect(w.post(into)).resolves.toMatchObject({ posted, adopted: 2 - posted, failed: 0 });
+      const made = (await w.bills()).map((b) => Number(b.totalOwed));
+      expect(made.sort((a, b) => a - b)).toEqual(owed);
+      // The goods came in once for each bill with lines.
+      const restocked = new Set((await w.lots()).map((l) => l.reference));
+      expect(restocked.size).toBe(owed.filter(Boolean).length);
+    });
+
+    it("one photo in each of two batches, both read before either is posted: one bill, as on master", async () => {
+      const w = await world();
+      const two = [await w.newBatch(), await w.newBatch()];
+      await w.scan(two[0], paper);
+      await w.scan(two[1], { ...paper, tax: null });
+      await expect(w.post(two[0])).resolves.toMatchObject({ posted: 1, adopted: 0 });
+      await expect(w.post(two[1])).resolves.toMatchObject({ posted: 0, adopted: 1 });
+      expect((await w.bills()).map((b) => Number(b.totalOwed))).toEqual([108]);
+      expect(await w.lots()).toHaveLength(1);
+    });
+
+    it("a freed row is its own bill, or linked to a third bill of its number and total, as on master", async () => {
+      const w = await world();
+      const [first, next] = [await w.newBatch(), await w.newBatch()];
+      await w.scan(first, paper);
+      await w.post(first);
+      const { id } = await w.scan(next, paper);
+      await w.run(() => batches.resolveItem(id));
+      await handMade(w, 8);
+      await expect(w.post(next)).resolves.toMatchObject({ posted: 0, adopted: 1 });
+      expect(await w.bills()).toHaveLength(2);
+    });
+
+    it("a taxed bill made by hand with the same number and lines: the row is linked to it", async () => {
+      const w = await world();
+      const into = await w.newBatch();
+      await w.scan(into, { ...paper, tax: null });
+      await handMade(w, 8);
+      await expect(w.post(into)).resolves.toMatchObject({ posted: 0, adopted: 1 });
+      expect((await w.bills()).map((b) => Number(b.totalOwed))).toEqual([108]);
+    });
+
+    it("a bill made by hand or from the scan page isn't compared with the printed total", async () => {
+      const w = await world();
+      const into = await w.newBatch();
+      await w.scan(into, paper);
+      await w.post(into);
+      const items = [{ name: "Acme Cola", productId: w.goods.id, qty: 10, unitCost: 10 }];
+      const byHand = { supplierInvoiceNumber: "A-88", totalOwed: 108, items };
+      await w.run(() =>
+        bills.create({ ...byHand, requireSupplier: false, billDate: new Date("2026-03-10") }),
+      );
+      expect(await w.bills()).toHaveLength(2);
     });
   });
 

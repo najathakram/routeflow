@@ -166,6 +166,8 @@ export function usePostBatch() {
     { id: string }
   >({
     mutationFn: ({ id }) => apiClient.post(`/import/batch/${id}/post`).then((r) => r.data),
+    // The page says why itself.
+    meta: { localErrorToast: true },
     // Also after a refusal: its reason is on the row by then.
     onSettled: (_d, _e, { id }) => {
       qc.invalidateQueries({ queryKey: [...KEY, id] });

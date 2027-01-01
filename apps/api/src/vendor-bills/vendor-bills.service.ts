@@ -735,6 +735,7 @@ export class VendorBillsService {
             supplierId,
             number: supplierInvoiceNumber,
             total,
+            linesTotal: notDuplicateOf && preTaxOwed,
             issueDate,
             excludeId: notDuplicateOf,
           });
