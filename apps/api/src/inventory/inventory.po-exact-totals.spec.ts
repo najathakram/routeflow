@@ -173,7 +173,16 @@ describe("purchase order line money: exact totals from the entered case cost", (
       await service.updatePurchaseOrder(
         "po-1",
         {
-          items: [{ id: "poi-1", productId: "prod-1", packSize: 12, caseCost: 11, cases: 1000 }],
+          items: [
+            {
+              id: "poi-1",
+              productId: "prod-1",
+              packSize: 12,
+              caseCost: 11,
+              cases: 1000,
+              packStated: true,
+            },
+          ],
         } as any,
         "u1",
       );

@@ -327,7 +327,8 @@ test.describe.serial("Purchase order receiving money (W-2356)", () => {
     expect(Number(po.items[0].qtyReceived)).toBe(ORDER_QTY);
     expect(Number(po.totalAmount)).toBe(f.lineTotal);
     await expect(page.getByTestId("po-total")).toHaveText(usd(f.lineTotal));
-    await expect(page.getByRole("button", { name: "Receive", exact: true })).toHaveCount(0);
+    // W-3632: more can still arrive, so Receive stays.
+    await expect(page.getByRole("button", { name: "Receive", exact: true })).toBeVisible();
   });
 
   test("a second receive of a fully received order is refused and stock does not double", async ({
@@ -340,14 +341,14 @@ test.describe.serial("Purchase order receiving money (W-2356)", () => {
     const before = await readStock(request, f);
     expect(before.stock).toBe(START_STOCK + ORDER_QTY);
 
-    // The page offers nothing to receive.
+    // The page says nothing is left, and Confirm waits for a figure (W-3632).
     await page.goto(`/purchase-orders/${f.poId}/receive`);
     await expect(page.getByText("This order is already fully received.")).toBeVisible({
       timeout: 15_000,
     });
-    await expect(page.getByRole("button", { name: "Confirm receipt" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Confirm receipt" })).toBeDisabled();
 
-    // The API refuses a forced second receive, even under a fresh Idempotency-Key.
+    // Without the "more than ordered" flag the API refuses a second receive, even under a fresh Idempotency-Key.
     const res = await request.post(`${f.api}/api/v1/inventory/purchase-orders/${f.poId}/receive`, {
       headers: { ...f.headers, "Idempotency-Key": `e2e-po-money-${RUN}-again` },
       data: { items: [{ id: f.lineId, receivedQty: ORDER_QTY }] },

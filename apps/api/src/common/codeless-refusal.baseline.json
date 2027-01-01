@@ -86,7 +86,7 @@
   "apps/api/src/inventory/adjustment-idempotency.ts": 1,
   "apps/api/src/inventory/cost-unit.ts": 2,
   "apps/api/src/inventory/inventory-movements-export.service.ts": 1,
-  "apps/api/src/inventory/inventory.service.ts": 60,
+  "apps/api/src/inventory/inventory.service.ts": 59,
   "apps/api/src/inventory/landed-cost-posting.ts": 2,
   "apps/api/src/inventory/po-charge-replay.ts": 1,
   "apps/api/src/inventory/po-charge-writer.ts": 13,

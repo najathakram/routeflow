@@ -206,7 +206,7 @@ import { NotificationsService } from "../notifications/notifications.service";
 import { InvoicesService } from "../invoices/invoices.service";
 import { dueStamp } from "../invoices/invoice-due-dates";
 import { assertSaleLinesNotReturnedCheck } from "../invoices/nsf-line-tax-guard";
-import { editRevertRules } from "../invoices/order-edit-revert-set"; // B1372 N2, W-3647
+import { editRevertRules, sentRevertNeedsAck } from "../invoices/order-edit-revert-set"; // B1372 N2, W-3647
 import { assertDoorReachesInvoices } from "../invoices/invoice-order-match"; // B1659
 import {
   decrementStockForSale,
@@ -222,7 +222,7 @@ import { recomputeLineCategoryTaxes } from "./recompute-line-category-taxes";
 import { loadLiveTrioByProduct } from "./fold-target";
 import { carriedLineFor } from "./carry-line-category";
 import { assertLockedEditLines, assertRevisionCurrent, heldLineOf } from "./locked-edit-guards";
-import { saveNotesAlone, type NotesEdit } from "./note-alone";
+import { changesOnlyNotes, saveNotesAlone, type NotesEdit } from "./note-alone";
 import { denominationGate, guardBuyerEditLineIds, pairEditLines } from "./buyer-edit-lines";
 import * as keep from "./buyer-replace-keep"; // row 497 / 496
 import type { SplitPromoGroup } from "./split-promo-group";
@@ -1990,6 +1990,7 @@ export class OrdersService implements OnApplicationBootstrap {
       },
     });
     if (!order) throw new NotFoundException("Order not found");
+    const ackOf = opts?.keepSent && changesOnlyNotes(dto, order.lineItems) ? {} : dto; // W-3887
     // SA-1034: the price-edit capability, read once here, before the edit transaction opens; each line decision below
     // still happens inside the lock against the held lines.
     const priceEditAllowed = await priceEditAllowedFor(
@@ -2113,14 +2114,12 @@ export class OrdersService implements OnApplicationBootstrap {
     // SA-812a G-1: a failed customer-prices read (503) must surface BEFORE the un-tx'd invoice revert below commits.
     await unitEdit.preflightCustomerPrices(this, order, dto, user, unitCtx);
 
-    // R1: a POST-DELIVERY edit (order already OUT_FOR_DELIVERY / PARTIALLY_DELIVERED /
-    // DELIVERED) re-syncs its finalized / paid / delivery-batch invoice(s) IN PLACE
-    // after the mutation (resyncOrderInvoicesForEdit) — keeping payments and surfacing
-    // the new balance, never blocking. So skip the pre-mutation revert here (which
-    // throws when a SENT invoice has payments). Undelivered edits keep the auto-revert:
-    // a SENT pending-mirror flips to DRAFT so the reconcile below re-syncs into it, and
-    // a paid one throws cleanly before any mutation so money never detaches from a sent
-    // document. No-op when there's no such invoice.
+    // R1: a POST-DELIVERY edit (order already OUT_FOR_DELIVERY / PARTIALLY_DELIVERED / DELIVERED) re-syncs its finalized
+    // / paid / delivery-batch invoice(s) IN PLACE after the mutation (resyncOrderInvoicesForEdit) — keeping payments and
+    // surfacing the new balance, never blocking. So skip the pre-mutation revert here (which throws when a SENT invoice
+    // has payments). Undelivered edits keep the auto-revert: a SENT pending-mirror flips to DRAFT so the reconcile below
+    // re-syncs into it, and a paid one throws cleanly before any mutation so money never detaches from a sent document.
+    // No-op when there's no such invoice.
     await inlineReturn.preflightInlineReturn(inlineRet, order, user, !postDeliveryEdit); // #2178
     const revertRules = editRevertRules(user, dto, opts, order);
     if (!postDeliveryEdit && !carrier.billsShip && !opts?.sale) {
@@ -2284,7 +2283,8 @@ export class OrdersService implements OnApplicationBootstrap {
         // delivered-line lock, unit checks): refuse first, write after. Lock order Order -> Invoice, NOWAIT on the
         // invoice rows (409 INVOICE_BUSY, retryable); the paid-mirror refusal is re-counted under that lock, because
         // the pre-tx preflight is advisory. Any later refusal in this tx rolls the revert back with the edit.
-        const revertOpts = { ...revertRules, lockRows: true };
+        const requireAck = sentRevertNeedsAck(user, ackOf, opts);
+        const revertOpts = { ...revertRules, lockRows: true, requireAck };
         const carrierLocked = await carrierGuard.carrierRevertUnderLock(
           tx,
           orderId,
