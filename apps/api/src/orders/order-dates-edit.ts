@@ -97,22 +97,15 @@ export async function changeOrderDates(
               code: API_ERROR_CODES.INVOICE_SALE_DETAIL_REFUSED,
               message,
             });
-          const { invoiceNumber, issueDate, dueDate } = await saveSaleHeaderInTx(
-            tx,
-            inv,
-            change,
-            header,
-            tenantId,
-          );
+          const after = await saveSaleHeaderInTx(tx, inv, change, header, tenantId);
+          const { invoiceNumber, issueDate, dueDate } = after;
           invoices.push({ invoiceNumber, issueDate, dueDate });
         }
       }
       if (delivery !== undefined && dayOf(delivery) !== dayOf(now.requestedDeliveryDate)) {
         data.requestedDeliveryDate = delivery;
-        meta.requestedDeliveryDate = {
-          from: dayOf(now.requestedDeliveryDate) || null,
-          to: dayOf(delivery) || null,
-        };
+        const [from, to] = [dayOf(now.requestedDeliveryDate) || null, dayOf(delivery) || null];
+        meta.requestedDeliveryDate = { from, to };
       }
       if (Object.keys(data).length > 0) {
         await tx.order.update({ where: { id }, data });

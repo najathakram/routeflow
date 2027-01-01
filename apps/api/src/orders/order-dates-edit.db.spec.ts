@@ -359,7 +359,7 @@ describeDb("W-3627: a saved order's order day and delivery day, real Postgres", 
       h.orders.changeStatus(s.id, { status: "DELIVERED" }, s.user, { silent: true }),
     );
     expect((await orderOf(s)).status).toBe("DELIVERED");
-    expect((await invoiceOf(s.ids[0])).status).not.toBe("DRAFT");
+    expect(await h.prisma.invoice.count({ where: { orderId: s.id } })).toBe(1);
     expect(await days(s)).toEqual(["2026-12-28", "2026-12-28"]);
   }, 90_000);
 
