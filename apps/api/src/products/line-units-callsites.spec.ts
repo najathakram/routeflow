@@ -159,6 +159,9 @@ const NON_WRITERS = new Set([
   // it is about to WRITE moved, and to check it against the product's levels (assertPackKeepsLevelsValid)
   // under the product's units lock. It builds no line and derives no factor, quantity or price.
   "import/variant-resolution.service.ts",
+  // W-1999: the variants save reads the pack it REPLACES, under the row lock, ONLY to tell a first pack (recordKeptPack). It
+  // builds no line and derives no factor, quantity or price.
+  "products/product-families.service.ts",
   // "Usually buys" / "Order again" (staff New Order): read-only. Passes the product's CURRENT catalog columns
   // (incl. unitsPerBox) through to the order builder, which prices every added line through its own add-line
   // path; a past line's own snapshot (unitsPerBox/unitLabel) is returned as ordered. Writes no line.
@@ -203,9 +206,9 @@ const NON_WRITERS = new Set([
   // W-2719 / W-2776: hands the live product's pack on to the "Items" count wording (`formatInvoiceLineCounts`),
   // which reads it only to tell an unclear bare line: no line factor, no amount, no write.
   "invoices/invoice-pdf-item.ts",
-  // W-2565: the returned-cost read takes the live pack only as the `toPieces` fallback for a stored invoice line
-  // with no own snapshot. Read-only figure for the profit reports: no line, no write.
-  "common/returned-cost.ts",
+  // W-1999 (moved out of common/returned-cost.ts): a sold line's pieces for the profit reports' cost take the live pack only
+  // as the `toPieces` fallback for a stored invoice line with no own snapshot. Read-only figure: no line, no write.
+  "common/sale-line-pieces.ts",
   // W-3300: the nightly check takes the live pack only as the `toPieces` fallback for a stored order line with no own
   // snapshot. Read-only piece count: no line, no write.
   "invoices/nightly-checks.ts",
