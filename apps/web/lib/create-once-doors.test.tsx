@@ -231,6 +231,19 @@ it("split: the order read again, the second press sends the same quantities and 
   expect(saved()).toHaveLength(1);
 });
 
+it("split: answer lost, nothing left to bill, a wrong custom term: the button waits for the term", async () => {
+  const { rerender } = renderWithProviders(split(8));
+  await press("Create invoice", true);
+  rerender(split(0));
+  expect(button("Create invoice")).toBeEnabled();
+  type(screen.getByLabelText("Terms"), "__custom__");
+  const days = screen.getByLabelText("Number of days");
+  type(days, "0");
+  act(() => days.focus());
+  act(() => days.blur());
+  expect(button("Create invoice")).toBeDisabled();
+});
+
 it("two different splits in a row: two invoices", async () => {
   const { rerender } = renderWithProviders(split(5));
   await press("Create invoice");
