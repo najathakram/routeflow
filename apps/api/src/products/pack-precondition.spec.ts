@@ -58,6 +58,17 @@ describe("pack precondition (SA-797)", () => {
     ).rejects.toMatchObject({ response: { code: "PRODUCT_PACK_STALE" } });
   });
 
+  it("another box size is refused, and the answer names the size the product has now (W-3898: Undo says it)", async () => {
+    await expect(
+      assertPackUnchanged(
+        db(null),
+        "t1",
+        { unit: "Box", unitsPerBox: 12 },
+        { expectedUnitsPerBox: 24 },
+      ),
+    ).rejects.toMatchObject({ response: { code: "PRODUCT_PACK_STALE", unitsPerBox: 12 } });
+  });
+
   it("the word compare is exact: a case-only rename (box -> Box) is a change the form did not read", async () => {
     await expect(
       assertPackUnchanged(

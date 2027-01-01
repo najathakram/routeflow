@@ -115,6 +115,7 @@ export async function assertPackUnchanged(
     throw new ConflictException({
       code: API_ERROR_CODES.PRODUCT_PACK_STALE,
       message: PRODUCT_PACK_STALE_MESSAGE,
+      unitsPerBox: locked.unitsPerBox,
     });
   }
 }

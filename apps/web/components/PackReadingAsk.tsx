@@ -61,6 +61,8 @@ export const packHeld = (
   return { stock: Number(p.currentStock ?? 0), cost: c > 0 ? c : null, product: p };
 };
 
+export const boxWords = (n: unknown) => (Number(n) > 1 ? `a box of ${n}` : "one piece");
+
 /** W-2159: the cost question names the figures (a box of n, one piece), and neither answer is pre-selected. */
 function costCopy(cost: number, n: number, step?: string, hideCost?: boolean) {
   const at = step ? `${step} · ` : "";
@@ -483,7 +485,7 @@ export function usePackReadingSave(mutation: Mutation, tierLabels?: Record<strin
       vars[f] !== undefined && (Number(vars[f]) || 0) !== (Number(row[f]) || 0);
     const stay = () =>
       toast({
-        title: `Prices stay as they are, now for ${to > 1 ? `a box of ${to}` : "one piece"}.`,
+        title: `Prices stay as they are, now for ${boxWords(to)}.`,
       });
     if (!mayCost)
       return { vars, held, after: has.length && !TIER_FIELDS.some(typed) ? stay : undefined };

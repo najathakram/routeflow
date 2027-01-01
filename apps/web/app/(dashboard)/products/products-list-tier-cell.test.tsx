@@ -128,7 +128,7 @@ describe("SA-1092: a cleared tier in Quick Edit", () => {
 
     await user.click(screen.getByTitle("Undo last change"));
     await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(2));
-    expect(saves()[1]).toEqual({ id: "p1", priceTier2: "22.00" });
+    expect(saves()[1]).toEqual({ id: "p1", priceTier2: "22.00", expectedUnitsPerBox: null });
 
     await user.click(await screen.findByTitle("Redo last undone change"));
     await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(3));

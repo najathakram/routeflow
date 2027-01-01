@@ -43,7 +43,7 @@ import { useUrlPage, useResetPageOnChange, useClampPage } from "@/lib/hooks/useU
 import { ListPager } from "@/components/list-kit/ListPager";
 import { useListPageSize } from "@/components/list-kit/useListPageSize";
 import { useSavedView } from "@/components/list-kit/useSavedView";
-import { PREF } from "@routeflow/types";
+import { API_ERROR_CODES, PREF } from "@routeflow/types";
 import {
   useProducts,
   useProductCategories,
@@ -75,8 +75,9 @@ import { RegulatedScopeTabs } from "@/components/RegulatedScopeTabs";
 import { SetCostModal } from "@/components/SetCostModal";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { QuickEditCell, type CellEdit, type EditRecord } from "./_components/QuickEditCell";
-import { isPriceField, pricesForBoxNow, quickPackEdit } from "@/lib/quick-edit-pack";
-import { packHeld, usePackReadingSave } from "@/components/PackReadingAsk";
+import { quickPackEdit } from "@/lib/quick-edit-pack";
+import { boxWords, packHeld, usePackReadingSave } from "@/components/PackReadingAsk";
+import { formatMoney } from "@/lib/format";
 import { CostPerBox } from "@/components/CostPerBox";
 import { Cost, CostEye } from "@/components/cost/CostDisplay";
 import { HiddenCost } from "@/components/HiddenCost";
@@ -119,6 +120,10 @@ import {
   stockFilterParams,
   type ProductStockFilter,
 } from "./_components/product-status";
+
+const isPriceField = (field: string) => field === "pricePerUnit" || field.startsWith("priceTier");
+/** W-3898: the product has another box size than this old price was for. Nothing was saved. */
+const isOtherBox = (e: any) => e?.response?.data?.code === API_ERROR_CODES.PRODUCT_PACK_STALE;
 
 const shownAvgCost = (p: { averageCost?: string; unitsPerBox?: number | null }) =>
   costPerSellingUnit(Number(p.averageCost ?? 0), p.unitsPerBox);
@@ -917,6 +922,7 @@ export default function ProductsPage() {
   const hasMsrpAddon = useHasAddon(MSRP_ADDON);
   const { data: tierLabels } = useTierLabels();
   const updateProduct = useUpdateProduct();
+  const putPriceBack = useUpdateProduct({ localErrorToast: isOtherBox });
   const packSave = usePackReadingSave(updateProduct, tierLabels);
   const bulkDelete = useBulkDeleteProducts();
 
@@ -974,15 +980,21 @@ export default function ProductsPage() {
         );
         if (!saved) return false;
         toast({ title: `${field} updated`, variant: "success" });
-        if (saved.moved) {
-          // W-3898: a price from before "same per piece" is for the old box: no Undo, Redo or open price box keeps it.
-          const fits = (r: EditRecord) =>
-            r.productId !== product.id || !(r.field === "unitsPerBox" || isPriceField(r.field));
-          setUndoStack((prev) => prev.filter(fits));
-          setRedoStack((prev) => prev.filter(fits));
-          setEditingPriceId((id) => (id === product.id ? null : id));
+        if (saved.answered || saved.moved) {
+          // W-3898: "same per piece" moved the prices, so this product's older price and size steps go. Else they fit the new box.
+          const fit = (r: EditRecord) => {
+            const mine =
+              r.productId === product.id && (r.field === "unitsPerBox" || isPriceField(r.field));
+            if (mine && saved.moved) return [];
+            return mine && r.size === product.unitsPerBox ? { ...r, size: Number(newVal) } : r;
+          };
+          setUndoStack((prev) => prev.flatMap(fit));
+          setRedoStack((prev) => prev.flatMap(fit));
+          // An open price box still shows the old box's price: it closes, unless a price was typed in it.
+          const untouched = Number(editPriceValue) === Number(product.pricePerUnit);
+          if (saved.moved && untouched && editingPriceId === product.id) setEditingPriceId(null);
+          return;
         }
-        if (saved.answered || saved.moved) return;
         setUndoStack((prev) => [
           ...prev.slice(-19),
           { ...record, kind: product.kind, oldValue: pack.undo, newValue: pack.redo },
@@ -1053,7 +1065,7 @@ export default function ProductsPage() {
       ]);
       setRedoStack([]);
     },
-    [updateProduct, toast, tierLabels, askFamily],
+    [updateProduct, toast, tierLabels, askFamily, editingPriceId, editPriceValue],
   );
 
   // Regulated section + subcategory save from the Section Quick-Edit cell — an
@@ -1123,24 +1135,42 @@ export default function ProductsPage() {
       ? (value as Record<string, unknown>)
       : { [field]: value };
 
+  /** W-3898: the step last told about, and the box it was told for: the next press saves it for that box. */
+  const told = React.useRef<{ step?: EditRecord; press?: string; size?: number | null }>({});
+
   /** SA-1082 A-5: Undo and Redo save a family's price like any other save, so they ask first. Null: nothing was saved. */
-  const replayEdit = async (
-    record: EditRecord,
-    value: EditRecord["oldValue"],
-    left: EditRecord["oldValue"],
-  ) => {
-    const { field } = record;
-    const patch = await pricesForBoxNow(record, asPatch(field, value), asPatch(field, left));
-    const answer = await askFamily({ id: record.productId, kind: record.kind }, patch);
+  const replayEdit = async (step: EditRecord, press: "Undo" | "Redo") => {
+    if (updateProduct.isPending || putPriceBack.isPending) return null; // a second fast press
+    const patch = asPatch(step.field, press === "Undo" ? step.oldValue : step.newValue);
+    const answer = await askFamily({ id: step.productId, kind: step.kind }, patch);
     if (!answer) return null;
-    const saved = await updateProduct.mutateAsync({ id: record.productId, ...patch, ...answer });
-    return familyMoveToast(answer, saved);
+    const vars = { id: step.productId, ...patch, ...answer };
+    const prices = Object.keys(patch).filter((f) => isPriceField(f) && Number(patch[f]));
+    if (prices.length === 0) return familyMoveToast(answer, await updateProduct.mutateAsync(vars));
+    const known = told.current.step === step && told.current.press === press ? told.current : step;
+    try {
+      const expectedUnitsPerBox = known.size ?? null;
+      const saved = await putPriceBack.mutateAsync({ ...vars, expectedUnitsPerBox });
+      return familyMoveToast(answer, saved);
+    } catch (e: any) {
+      if (!isOtherBox(e)) throw e;
+      told.current = { step, press, size: e.response.data.unitsPerBox };
+      void productsQuery.refetch();
+      const now = boxWords(told.current.size);
+      const was = prices.map((f) => formatMoney(patch[f] as string)).join(", ");
+      toast({
+        title: `Nothing saved. ${step.productName} is now priced for ${now}.`,
+        description: `It was ${was} for ${boxWords(step.size)}. To save that for ${now}, press ${press} again.`,
+        variant: "warning",
+      });
+      return null;
+    }
   };
 
   const handleUndo = async () => {
     const record = undoStack[undoStack.length - 1];
     if (!record) return;
-    const note = await replayEdit(record, record.oldValue, record.newValue);
+    const note = await replayEdit(record, "Undo");
     if (!note) return;
     toast({
       title: `Undone: ${record.productName} · ${record.field}`,
@@ -1154,7 +1184,7 @@ export default function ProductsPage() {
   const handleRedo = async () => {
     const record = redoStack[redoStack.length - 1];
     if (!record) return;
-    const note = await replayEdit(record, record.newValue, record.oldValue);
+    const note = await replayEdit(record, "Redo");
     if (!note) return;
     toast({
       title: `Redone: ${record.productName} · ${record.field}`,

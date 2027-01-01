@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
+import { fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import { setWideViewport } from "@/test-utils/viewport";
 import ProductsPage from "./page";
 
@@ -13,6 +13,8 @@ setWideViewport();
 type Row = Record<string, unknown> & { id: string };
 let mockRows: Row[];
 let mockSaves: Record<string, unknown>[];
+/** The server answers after this. */
+let mockSlow: Promise<void> | undefined;
 const mockMove = (row: Row, by: number) => {
   for (const k of ["pricePerUnit", "priceTier2"]) row[k] = (Number(row[k]) * by).toFixed(2);
 };
@@ -51,10 +53,14 @@ jest.mock("@/lib/api-client", () => {
                 : (mockRows.find((r) => url === `/products/${r.id}`) ?? {}),
     });
   actual.apiClient.patch = async (url: string, body: Record<string, unknown>) => {
+    await mockSlow;
     const id = url.split("/").pop();
     const row = { ...mockRows.find((r) => r.id === id)! };
-    const { expectedUnitsPerBox: _held, priceAnswer, packReading, ...written } = body;
-    if (written.unitsPerBox && Number(row.currentStock) && !packReading)
+    const { expectedUnitsPerBox: held, priceAnswer, packReading, ...written } = body;
+    const unitsPerBox = row.unitsPerBox ?? null;
+    if (held !== undefined && held !== unitsPerBox)
+      throw { response: { status: 409, data: { code: "PRODUCT_PACK_STALE", unitsPerBox } } };
+    if (written.unitsPerBox && !unitsPerBox && Number(row.currentStock) && !packReading)
       throw { response: { status: 409, data: { code: "PACK_READING_REQUIRED" } } };
     mockSaves.push(written);
     const by = Number(written.unitsPerBox) / Number(row.unitsPerBox);
@@ -113,6 +119,7 @@ const open = async () => {
 
 beforeEach(() => {
   mockSaves = [];
+  mockSlow = undefined;
   const base = { kind: "STANDARD", unit: "case", isActive: true, currentStock: 0, unitsPerBox: 24 };
   const low = { priceTier3: "1.00", priceTier4: "1.00", priceTier5: "1.00" };
   const prices = { pricePerUnit: "12.00", priceTier2: "10.00", ...low };
@@ -154,29 +161,17 @@ it("a price box that was open over the answer closes: 12.00 isn't saved for the 
   expect(await within(row(/Cola/)).findByText("$6.00")).toBeInTheDocument();
 });
 
-it("answered in another window: Undo and Redo save the price for the box as it is now, 5.00 and 4.50", async () => {
-  const user = await open();
-  await tier2(user, /Cola/, "9");
-  mockRows[0] = { ...mockRows[0], unitsPerBox: 12 };
-  mockMove(mockRows[0], 0.5);
-  await user.click(screen.getByTitle("Undo last change"));
-  await waitFor(() => expect(mockSaves.at(-1)).toEqual({ priceTier2: "5.00" }));
-  await user.click(await screen.findByTitle("Redo last undone change"));
-  await waitFor(() => expect(mockSaves.at(-1)).toEqual({ priceTier2: "4.50" }));
-});
-
-it("only the size changed in another window: Undo puts back 10.00, as it did", async () => {
-  const user = await open();
-  await tier2(user, /Cola/, "9");
-  mockRows[0] = { ...mockRows[0], unitsPerBox: 12 };
-  await user.click(screen.getByTitle("Undo last change"));
-  await waitFor(() => expect(mockSaves.at(-1)).toEqual({ priceTier2: "10.00" }));
-});
-
-it("only the stock was asked about: the price stays 9.00, and its Undo stays", async () => {
-  mockRows[0] = { ...mockRows[0], unitsPerBox: null, currentStock: 5 };
-  const user = await open();
-  await tier2(user, /Cola/, "9");
+/** Another window changes the box size; `by`: what its answer did to the prices. */
+const elsewhere = (size: number, by: number) => {
+  mockRows[0] = { ...mockRows[0], unitsPerBox: size };
+  mockMove(mockRows[0], by);
+};
+const clearTier2 = async (user: User) => {
+  await type(user, /Cola/, "priceTier2", "10.00", "");
+  await waitFor(() => expect(mockSaves).toEqual([{ priceTier2: "0" }]));
+};
+/** The first box size of a product with stock: the price is for a box, the stock is counted in pieces. */
+const firstBoxOf12 = async (user: User) => {
   await user.click(within(row(/Cola/)).getByTitle("Add unitsPerBox"));
   await user.type(within(row(/Cola/)).getByRole("spinbutton"), "12{Enter}");
   await user.click(await screen.findByRole("button", { name: "A box" }));
@@ -184,6 +179,120 @@ it("only the stock was asked about: the price stays 9.00, and its Undo stays", a
   await waitFor(() => expect(pieces).toBeEnabled());
   await user.click(pieces);
   await waitFor(() => expect(mockRows[0].unitsPerBox).toBe(12));
+};
+
+it.each([
+  ["same per piece", 12, 0.5],
+  ["the new size", 12, 1],
+  ["same per piece, twice", 6, 0.25],
+])(
+  "a new box size from another window (%s): Undo and Redo save nothing, say so, and save the old price on the next press",
+  async (_answer, size, by) => {
+    const user = await open();
+    await tier2(user, /Cola/, "9");
+    elsewhere(size, by);
+    const saves = mockSaves.length;
+    await user.click(screen.getByTitle("Undo last change"));
+    await screen.findByText(`Nothing saved. Acme Cola is now priced for a box of ${size}.`);
+    const copy = `It was $10.00 for a box of 24. To save that for a box of ${size}, press Undo again.`;
+    expect(screen.getByText(copy)).toBeInTheDocument();
+    expect(mockSaves).toHaveLength(saves);
+    await user.click(screen.getByTitle("Undo last change"));
+    await waitFor(() => expect(mockSaves.at(-1)).toEqual({ priceTier2: "10.00" }));
+    await user.click(await screen.findByTitle("Redo last undone change"));
+    await screen.findByText(
+      `It was $9.00 for a box of 24. To save that for a box of ${size}, press Redo again.`,
+    );
+    expect(mockRows[0].priceTier2).toBe("10.00");
+  },
+);
+
+it("a cleared price comes back as 10.00 after a first box size for a box (120.00 was saved)", async () => {
+  mockRows[0] = { ...mockRows[0], unitsPerBox: null, currentStock: 5 };
+  const user = await open();
+  await clearTier2(user);
+  await firstBoxOf12(user);
+  await user.click(await screen.findByTitle("Undo last change"));
+  await waitFor(() => expect(mockSaves.at(-1)).toEqual({ priceTier2: "10.00" }));
+});
+
+it("a price typed into an empty cell and undone: Redo after a first box size saves 9.00 (108.00 was saved)", async () => {
+  mockRows[0] = { ...mockRows[0], unitsPerBox: null, currentStock: 5, priceTier2: null };
+  const user = await open();
+  await user.click(within(row(/Cola/)).getByTitle("Add priceTier2"));
+  await user.type(within(row(/Cola/)).getByRole("textbox"), "9{Enter}");
+  await user.click(await screen.findByTitle("Undo last change"));
+  await screen.findByTitle("Redo last undone change");
+  await firstBoxOf12(user);
+  await user.click(screen.getByTitle("Redo last undone change"));
+  await waitFor(() => expect(mockSaves.at(-1)).toMatchObject({ priceTier2: "9" }));
+});
+
+it("an empty price fits every box: clearing a price again needs one press after a size change elsewhere", async () => {
+  const user = await open();
+  await clearTier2(user);
+  await user.click(await screen.findByTitle("Undo last change"));
+  await screen.findByTitle("Redo last undone change");
+  elsewhere(12, 0.5);
+  await user.click(screen.getByTitle("Redo last undone change"));
+  await waitFor(() => expect(mockSaves.at(-1)).toEqual({ priceTier2: "0" }));
+});
+
+it("told about one product's 10.00, another product's 10.00 still goes back in one press", async () => {
+  const user = await open();
+  await tier2(user, /Cola/, "9");
+  elsewhere(12, 0.5);
+  await user.click(screen.getByTitle("Undo last change"));
+  await screen.findByText("Nothing saved. Acme Cola is now priced for a box of 12.");
+  await tier2(user, /Lime/, "8");
+  await user.click(screen.getByTitle("Undo last change"));
+  await waitFor(() => expect(mockRows[1].priceTier2).toBe("10.00"));
+});
+
+it("13.50 typed in the open price box: the box stays open with it after the answer", async () => {
+  const user = await open();
+  await user.click(within(row(/Cola/)).getByTitle("Edit price"));
+  // in one step: every key redraws the table, and this browser then puts the cursor first
+  fireEvent.change(within(row(/Cola/)).getByDisplayValue("12.00"), { target: { value: "13.50" } });
+  await type(user, /Cola/, "unitsPerBox", "24", "12");
+  await user.click(await screen.findByRole("button", { name: "Same per piece" }));
+  await screen.findByText("unitsPerBox updated");
+  expect(mockRows[0].unitsPerBox).toBe(12);
+  expect(within(row(/Cola/)).getByDisplayValue("13.50")).toBeInTheDocument();
+});
+
+it("'The new size', then 'Same per piece': no older size step is left in Undo", async () => {
+  const user = await open();
+  await type(user, /Cola/, "unitsPerBox", "24", "12");
+  await user.click(await screen.findByRole("button", { name: "The new size" }));
+  await screen.findByTitle("Undo last change");
+  await type(user, /Cola/, "unitsPerBox", "12", "6");
+  await user.click(await screen.findByRole("button", { name: "Same per piece" }));
+  await waitFor(() => expect(mockRows[0].unitsPerBox).toBe(6));
+  await waitFor(() => expect(screen.queryByTestId("undo-redo-bar")).toBeNull());
+});
+
+it("two fast presses of Undo take back one step, not two", async () => {
+  const user = await open();
+  await tier2(user, /Lime/, "8");
+  await tier2(user, /Cola/, "9");
+  let answer = () => {};
+  mockSlow = new Promise((done) => (answer = done));
+  await user.click(screen.getByTitle("Undo last change"));
+  await new Promise((done) => setTimeout(done, 50));
+  await user.click(screen.getByTitle("Undo last change"));
+  answer();
+  await screen.findByTitle("Redo last undone change");
+  expect(mockRows[0].priceTier2).toBe("10.00");
+  await user.click(await screen.findByTitle("Undo last change"));
+  await waitFor(() => expect(mockRows[1].priceTier2).toBe("10.00"));
+});
+
+it("only the stock was asked about: the price stays 9.00, and its Undo stays", async () => {
+  mockRows[0] = { ...mockRows[0], unitsPerBox: null, currentStock: 5 };
+  const user = await open();
+  await tier2(user, /Cola/, "9");
+  await firstBoxOf12(user);
   await user.click(await screen.findByTitle("Undo last change"));
   await waitFor(() => expect(mockSaves.at(-1)).toEqual({ priceTier2: "10.00" }));
 });
