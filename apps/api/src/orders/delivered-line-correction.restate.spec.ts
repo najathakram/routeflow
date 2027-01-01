@@ -201,13 +201,13 @@ describe("W-1726 projected pass: restateInvoices re-checks the written rows and 
           .fn()
           .mockResolvedValue({ status: "PAID", subtotal: 200, taxAmount: 0, total: 200 }),
       },
+      invoiceItem: { findMany: jest.fn().mockResolvedValue([]) }, // W-3802, W-3852: nothing differs
       ...(o.sale
         ? {
             orderItem: {
               findMany: jest.fn().mockResolvedValue(o.written),
               count: jest.fn().mockResolvedValue(1),
             },
-            invoiceItem: { findMany: jest.fn().mockResolvedValue([]) }, // W-3802: nothing differs
           }
         : {}),
     };
