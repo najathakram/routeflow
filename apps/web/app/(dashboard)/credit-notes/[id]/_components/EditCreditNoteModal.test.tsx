@@ -93,8 +93,8 @@ describe("EditCreditNoteModal (#2648 / SA-535(c))", () => {
     open(note());
     const dialog = within(await screen.findByRole("dialog"));
 
-    await user.clear(dialog.getByLabelText("Reason"));
-    await user.type(dialog.getByLabelText("Reason"), "Wrong item");
+    await user.clear(dialog.getByLabelText("Reason (optional)"));
+    await user.type(dialog.getByLabelText("Reason (optional)"), "Wrong item");
     await user.click(dialog.getByRole("button", { name: "Save" }));
 
     expect(updateMutate).toHaveBeenCalledWith(
@@ -146,20 +146,17 @@ describe("EditCreditNoteModal (#2648 / SA-535(c))", () => {
   const SECRET = "RAW SERVER TEXT cn=CN-2026-0042 cust=Acme Mart";
   const apiError = (code?: string) => ({ response: { data: { code, message: SECRET } } });
 
-  it("a reason can be changed but not blanked: Save is disabled with a 'required' hint; the box is bounded to 450", async () => {
+  it("W-3912: a reason that was set can be emptied and saved; the box is bounded to 450", async () => {
     const user = userEvent.setup();
     open(note());
     const dialog = within(await screen.findByRole("dialog"));
-    const box = dialog.getByLabelText("Reason");
+    const box = dialog.getByLabelText("Reason (optional)");
     expect(box).toHaveAttribute("maxlength", "450");
 
     await user.clear(box);
-    expect(dialog.getByTestId("cn-edit-reason-required")).toBeInTheDocument();
-    expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
-
-    await user.type(box, "Wrong item");
-    expect(dialog.queryByTestId("cn-edit-reason-required")).not.toBeInTheDocument();
-    expect(dialog.getByRole("button", { name: "Save" })).toBeEnabled();
+    expect(dialog.queryByText("A reason is required.")).not.toBeInTheDocument();
+    await user.click(dialog.getByRole("button", { name: "Save" }));
+    expect(updateMutate.mock.calls.at(-1)![0]).toEqual({ id: expect.any(String), reason: "" });
   });
 
   it("the expiry lock is not a trap: amount -> expiry -> amount back leaves the changed expiry editable", async () => {
@@ -208,19 +205,6 @@ describe("EditCreditNoteModal (#2648 / SA-535(c))", () => {
     expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
   });
 
-  it("the reason-required hint is announced (role=alert) and wired to the textarea", async () => {
-    const user = userEvent.setup();
-    open(note());
-    const dialog = within(await screen.findByRole("dialog"));
-    await user.clear(dialog.getByLabelText("Reason"));
-    expect(dialog.getByTestId("cn-edit-reason-required")).toHaveAttribute("role", "alert");
-    expect(dialog.getByLabelText("Reason")).toHaveAttribute("aria-invalid", "true");
-    expect(dialog.getByLabelText("Reason")).toHaveAttribute(
-      "aria-describedby",
-      "cn-edit-reason-hint",
-    );
-  });
-
   it("the reissue confirm is blocked while the void-preview failed to load", async () => {
     previewData = undefined;
     previewError = true;
@@ -235,12 +219,11 @@ describe("EditCreditNoteModal (#2648 / SA-535(c))", () => {
     previewError = false;
   });
 
-  it("a note that never had a reason can still be saved (only blanking a set reason is blocked)", async () => {
+  it("a note that never had a reason can still be saved", async () => {
     const user = userEvent.setup();
     open(note({ reason: null as unknown as string, status: "ISSUED" }));
     const dialog = within(await screen.findByRole("dialog"));
     await user.type(dialog.getByLabelText(/Expires/), "2999-01-01");
-    expect(dialog.queryByTestId("cn-edit-reason-required")).not.toBeInTheDocument();
     expect(dialog.getByRole("button", { name: "Save" })).toBeEnabled();
   });
 
@@ -316,8 +299,8 @@ describe("EditCreditNoteModal (#2648 / SA-535(c))", () => {
     const user = userEvent.setup();
     open(note());
     const dialog = within(await screen.findByRole("dialog"));
-    await user.clear(dialog.getByLabelText("Reason"));
-    await user.type(dialog.getByLabelText("Reason"), "Wrong item");
+    await user.clear(dialog.getByLabelText("Reason (optional)"));
+    await user.type(dialog.getByLabelText("Reason (optional)"), "Wrong item");
     await user.click(dialog.getByRole("button", { name: "Save" }));
 
     expect(

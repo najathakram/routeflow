@@ -51,7 +51,7 @@ export const invoice = only(
     items: only(
       `categoryTaxRate categoryPriceIncludesTax
       id productId description lineCode qty boxes pieces unitsPerBox unitLabel baseLabel packLabel unitPrice originalPrice
-      priceType discount taxRate subtotal promoFreeUnits notes position productCategoryLabel categoryTaxAmount
+      priceType discount lineDiscount taxRate subtotal promoFreeUnits notes position productCategoryLabel categoryTaxAmount
       categoryTaxType trackedCategoryId displayUnit perBaseUnit orderItemId systemKind`,
       {
         product: only(PRODUCT),

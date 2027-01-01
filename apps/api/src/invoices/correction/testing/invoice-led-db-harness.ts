@@ -205,6 +205,7 @@ export async function deleteTestTenants(prisma: any, tenantIds: readonly string[
         "stockMovement",
         "deliveryMutation",
         "invoicePayment",
+        "invoiceWriteOffEvent",
         "invoiceItem",
         "invoice",
         "orderRevision",

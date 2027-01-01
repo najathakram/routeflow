@@ -1962,6 +1962,14 @@ describe("W-1722 PR B: an opening amount, reason and one idempotency key", () =>
     );
   });
 
+  it("W-3912: an amount memo saves with the reason left empty", () => {
+    renderForm({ initialAmount: 3 });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(screen.queryByText("Reason is required.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Give credit" }));
+    expect(mockCnMutate.mock.calls[0][0].reason).toBeUndefined();
+  });
+
   it("without a key the create call carries no idempotencyKey field", () => {
     renderForm({ initialAmount: 3, initialReason: "Why" });
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));

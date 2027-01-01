@@ -889,6 +889,9 @@ model OrderItem {
   // leave, then changed only by the order's own edit, never by a bill. Null = not known (an old line): sized as before.
   // No writer or reader yet.
   packAtSale                 Int?
+  // W-3647: the line's whole discount, also when the line is too small to use all of it. 0 = none, null = not known (an
+  // old line). Each bill's own part of it is InvoiceItem.lineDiscount.
+  lineDiscount               Decimal?                @db.Decimal(10, 2)
   // BUY_N_GET_M sale-time snapshot: whole free selling units this line received,
   // floor(qtyUnits / (N+M)) * M (N=Promotion.minQty, M=Promotion.value). 0/null for
   // every non-BOGO line (PERCENT/FIXED/QTY_BREAK/no promo — unaffected). Recomputed

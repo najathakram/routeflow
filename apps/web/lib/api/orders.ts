@@ -123,6 +123,7 @@ export interface Order {
     invoiceNumber: string;
     status: string;
     total: number;
+    updatedAt: string;
     /** The server's default PDF stage for this invoice: "final" once issued or settled at shipment. */
     pdfVariant?: "draft" | "final";
     /** Each line's STORED tax rate (a fraction) and nothing else of the line: the edit panel names a rate only from these. */
@@ -256,6 +257,8 @@ export interface OrderItem extends Partial<OverrideStampView>, Partial<LineEditM
    *  boxed line). Any local re-pricing MUST subtract it — otherwise the line
    *  previews at full price while the server bills the reduced subtotal. */
   promoFreeUnits?: number | null;
+  /** W-3647: its discount in full, also while the line is too low for it. A raw answer carries text, or null: convert it. */
+  lineDiscount?: number | string | null;
   /** SA-714: pieces sold past stock (staff-only, display only). The API serialises a Decimal, so a string. */
   backorderedPieces?: number | string | null;
   /** Server-stored line subtotal (the agreed money). Prefer this over recomputing. */
@@ -274,6 +277,8 @@ export interface OrderItem extends Partial<OverrideStampView>, Partial<LineEditM
   invoicedQty?: number;
   /** What the server would bill now, on an order billed in part; absent: `qty - invoicedQty`. */
   toBill?: number;
+  /** W-3647: what the next bill has its part of, where that isn't the line's amount (the Split window). */
+  toShare?: number;
   /** #2717 M3: frozen components of a composed (mixed-pack) line; absent on a plain line. */
   components?: LineComponentView[];
   /** Cumulative qty actually delivered — advanced by the route completeStop flow. */
@@ -320,10 +325,13 @@ export function useOrders(
   });
 }
 
+export const fetchOrder = (id: string): Promise<Order> =>
+  apiClient.get(`/orders/${id}`).then((r) => r.data);
+
 export function useOrder(id: string) {
   return useQuery<Order>({
     queryKey: ["orders", id],
-    queryFn: () => apiClient.get(`/orders/${id}`).then((r) => r.data),
+    queryFn: () => fetchOrder(id),
     enabled: !!id,
   });
 }

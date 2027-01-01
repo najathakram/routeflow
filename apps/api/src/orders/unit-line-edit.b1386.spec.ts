@@ -29,6 +29,7 @@ const held = (pieces: number) => ({
   unitPrice: "220.00",
   priceType: "TIER",
   originalPrice: null,
+  invoiceItems: [],
 });
 
 function makeCtx(buyer: boolean | undefined, heldPieces: number) {

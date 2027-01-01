@@ -735,14 +735,18 @@ export class VendorBillsService {
     // otherwise every plausible bill would be blocked.
     if (!dto.allowDuplicate && (supplierInvoiceNumber || (supplierId && billDate))) {
       let match: VendorBillDuplicateMatch | null = null;
-      for (const issueDate of lookAround ?? [billDate]) {
-        match ??= await this.duplicateMatch.findVendorBillDuplicate({
-          supplierId,
-          number: supplierInvoiceNumber,
-          total: totalOwed,
-          issueDate,
-          excludeId: notDuplicateOf,
-        });
+      // W-3478: batch import once left the tax out, so its earlier bill can hold the lines alone.
+      for (const total of new Set([totalOwed, notDuplicateOf ? preTaxOwed : totalOwed])) {
+        for (const issueDate of lookAround ?? [billDate]) {
+          match ??= await this.duplicateMatch.findVendorBillDuplicate({
+            supplierId,
+            number: supplierInvoiceNumber,
+            total,
+            linesTotal: notDuplicateOf && preTaxOwed,
+            issueDate,
+            excludeId: notDuplicateOf,
+          });
+        }
       }
       // A number match is document identity; a fuzzy match (supplier + date +
       // total, no number) is only a hint for a human — two separate same-day
@@ -763,7 +767,9 @@ export class VendorBillsService {
     }
 
     if (!dto.allowDuplicate) {
-      await this.assertNoPostedLineMatch(dto, totalOwed, supplierId ?? null, notDuplicateOf);
+      // A batch row is compared without its tax, as before W-3478: a repeat order asks nothing new.
+      const compared = notDuplicateOf ? preTaxOwed : totalOwed;
+      await this.assertNoPostedLineMatch(dto, compared, supplierId ?? null, notDuplicateOf);
     }
 
     // Wrapped in a transaction (not the plain forTenant() write this used to

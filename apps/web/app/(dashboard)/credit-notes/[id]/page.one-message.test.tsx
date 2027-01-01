@@ -89,7 +89,7 @@ const SAVES: [string, string, () => Promise<() => void>][] = [
     async () => {
       const { unmount } = show(<EditCreditNoteModal open onClose={jest.fn()} note={mockNote} />);
       const d = await dialog();
-      fireEvent.change(d.getByLabelText("Reason"), { target: { value: "Wrong item" } });
+      fireEvent.change(d.getByLabelText("Reason (optional)"), { target: { value: "Wrong item" } });
       fireEvent.click(d.getByRole("button", { name: "Save" }));
       return unmount;
     },

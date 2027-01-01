@@ -32,6 +32,8 @@ import {
   readMoveMeta,
   type MoveMeta,
 } from "../invoices/invoice-moved-from";
+import { oldCostToday } from "../products/cost-put-back";
+import { packIntrosOf } from "../products/pack-intro-undo";
 import { DELIVERED_WITHOUT_ROW } from "../invoices/invoice-send-state";
 import type { PrismaService } from "../prisma/prisma.service";
 
@@ -51,6 +53,7 @@ import type { PrismaService } from "../prisma/prisma.service";
  *   inventory trail) and, when it holds an adjustment, one read of the actors behind it; then one read of the actors' names.
  * - W-3651: an invoice also reads one page of its delivered emails that wrote no row of their own (`DELIVERED_WITHOUT_ROW`).
  * - W-2963: a page holding a customer price line reads those customers' names once more.
+ * - W-3902: a page holding a cost line reads those products' pack answers once, to say the old cost in today's pieces.
  * - W-3020: the feed also reads each line's subjects, one query per record type on the page (`audit-subjects.ts`).
  * - Interceptor rows (`POST /api/...`) are request logs and never returned.
  * - W-3030: a customer's History returns registered actions only (its other stored rows are evidence, not History).
@@ -567,6 +570,10 @@ export async function readAuditHistory(
     tenantId,
     page.filter(isCustomerPrice).flatMap((l) => l.entry.refs.map((r) => r.id)),
   );
+  const costLines = page.filter((l) => l.entry.action === "product.cost-changed");
+  const packs = costLines.length
+    ? await packIntrosOf(db, { tenantId, entityId: { in: costLines.map((l) => l.entityId!) } })
+    : [];
   const subjects = scope.entity ? new Map() : await auditSubjects(db, tenantId, page);
   const entries: AuditHistoryEntry[] = page.map((l) => ({
     ...l.entry,
@@ -577,6 +584,9 @@ export async function readAuditHistory(
       ? { after: { ...l.entry.after, amount: totals.get(l.entry.id) } }
       : {}),
     ...(moves.has(l.entry.id) ? { customerMove: moves.get(l.entry.id) } : {}),
+    ...(costLines.includes(l)
+      ? { cost: oldCostToday({ ...l, createdAt: new Date(l.entry.at) }, packs) }
+      : {}),
     ...subjects.get(l),
     actor: l.support
       ? { id: null, name: AUDIT_SUPPORT_ACTOR_NAME }

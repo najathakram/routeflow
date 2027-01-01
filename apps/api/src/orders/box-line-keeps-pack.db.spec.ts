@@ -621,13 +621,13 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
       const x = await w.sell();
       await w.repack(x, 12);
       await w.cart(x, [{ productId: x.p, qty: 1 }]);
-      const [first] = await w.boxLines(x);
-      // the same row, stored again until a read with no order of its own returns it last
+      const [first, added] = await w.boxLines(x);
+      // both rows, stored again by one statement, the old line last; again if a full page parted them
       const readsLast = async () =>
         (await w.prisma.orderItem.findMany({ where: { orderId: x.id } })).at(-1)?.id === first.id;
       for (let n = 0; n < 50 && !(await readsLast()); n++) {
-        await w.prisma.orderItem.delete({ where: { id: first.id } });
-        await w.prisma.orderItem.createManyAndReturn({ data: [first] as any });
+        await w.prisma.orderItem.deleteMany({ where: { id: { in: [first.id, added.id] } } });
+        await w.prisma.orderItem.createManyAndReturn({ data: [added, first] as any });
       }
       expect(await readsLast()).toBe(true);
       await w.newOrder(x, [{ productId: x.p, qty: 12, boxes: 1, pieces: 0 }]);
