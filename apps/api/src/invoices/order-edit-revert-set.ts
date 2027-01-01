@@ -256,32 +256,26 @@ export function sentRevertNeedsAck(
 
 /**
  * W-3671: THE list of what an edit can change about an order's money; a new money field of the edit belongs here. A save of
- * notes, or of lines and a fee sent back as they are, changes none of it and never brings today's tax onto a paid invoice.
+ * notes or applied credit (a payment), or of lines and a fee sent back as they are, changes none of it and never brings
+ * today's tax onto a paid invoice.
  */
 function changesOrderMoney(
   dto: {
     items?: readonly DeliveredLockEntry[];
-    replaceAll?: boolean;
     shippingFee?: number;
-    appliedCreditNotes?: readonly unknown[];
   },
   order: {
     shippingFee?: unknown;
-    lineItems: ReadonlyArray<DeliveredLockLine & { status?: unknown }>;
+    lineItems: readonly DeliveredLockLine[];
   },
 ): boolean {
-  const items = dto.items ?? [];
-  const idOf = (e: DeliveredLockEntry) => e.id ?? e.orderItemId;
-  const touched = items.some((e) => {
-    const line = order.lineItems.find((l) => l.id === idOf(e));
+  const touched = (dto.items ?? []).some((e) => {
+    const line = order.lineItems.find((l) => l.id === (e.id ?? e.orderItemId));
     return !line || entryTouchesLine(e, line);
   });
-  const dropped =
-    !!dto.replaceAll &&
-    order.lineItems.some((l) => l.status !== "CANCELLED" && !items.some((e) => idOf(e) === l.id));
   const fee = roundMoney(Number(order.shippingFee ?? 0));
   const newFee = dto.shippingFee != null && roundMoney(dto.shippingFee) !== fee;
-  return touched || dropped || newFee || !!dto.appliedCreditNotes?.length;
+  return touched || newFee;
 }
 
 /**
