@@ -53,7 +53,7 @@ import { taxRateFractionFrom } from "../common/tax-rate";
 import { decrementStockForSale } from "../orders/order-stock";
 import { resolveOversellAllowed } from "../orders/oversell-policy";
 import { PolicyOversellReader } from "../orders/policy-oversell-reader";
-import { linesAsStored } from "../products/price-reading";
+import { linesAsStored, linesSinceRead } from "../products/price-reading";
 import { assertSellableLines } from "../products/sellable-lines";
 import { RegulatedVisibilityService } from "../buyer/regulated-visibility.service";
 import { assertBuyerMayListProducts } from "./buyer-template-products";
@@ -197,7 +197,7 @@ export class OrderTemplatesService {
       where: { ...(customerId ? { customerId } : {}) },
       include: {
         items: {
-          include: { product: { select: { id: true, name: true, unit: true } } },
+          include: { product: { select: { id: true, name: true, unit: true, updatedAt: true } } },
         },
         customer: { select: { id: true, businessName: true } },
       },
@@ -242,7 +242,7 @@ export class OrderTemplatesService {
       where: { id },
       include: {
         items: {
-          include: { product: { select: { id: true, name: true, unit: true } } },
+          include: { product: { select: { id: true, name: true, unit: true, updatedAt: true } } },
         },
         customer: { select: { id: true, businessName: true } },
       },
@@ -401,7 +401,9 @@ export class OrderTemplatesService {
     }
     assertSellableLines(products); // WS8: a standing order never lists a FAMILY
 
-    return this.prisma.forTenant().orderTemplate.create({
+    const db = this.prisma.forTenant();
+    const items = await linesSinceRead(db, this.prisma.getTenantId(), dto.items);
+    return db.orderTemplate.create({
       data: {
         customerId: dto.customerId,
         name: dto.name,
@@ -412,7 +414,7 @@ export class OrderTemplatesService {
         createdByUserId: creator?.userId ?? null,
         itemsEditedByRole: (creator?.role as UserRole | undefined) ?? null,
         items: {
-          create: dto.items.map((item) => ({
+          create: items.map((item) => ({
             productId: item.productId,
             qty: item.qty,
             notes: item.notes,
@@ -461,8 +463,8 @@ export class OrderTemplatesService {
     // productId must exist in this tenant (mirrors create()) BEFORE any write, and the
     // delete + re-create run in ONE transaction so a failure can never leave a template
     // with no items.
-    const items = dto.items;
-    const productIds = [...new Set(items.map((i) => i.productId))];
+    const sent = dto.items;
+    const productIds = [...new Set(sent.map((i) => i.productId))];
     const products = await this.prisma.forTenant().product.findMany({
       where: { id: { in: productIds } },
       select: { id: true, name: true, kind: true },
@@ -472,22 +474,23 @@ export class OrderTemplatesService {
     }
     assertSellableLines(products); // WS8
     const tenantId = this.prisma.getTenantId();
-    // F-05: a suspension survives an edit of the template unless THAT line's product or qty changed
-    // (a notes edit, or an edit of another line, must not launder a banned line back into the order).
-    const suspended: {
-      productId: string;
-      qty: number;
-      suspendedAt: Date | null;
-      suspendedReason: string | null;
-    }[] = await this.prisma.forTenant().orderTemplateItem.findMany({
-      where: { templateId: id, suspendedAt: { not: null } },
-      select: { productId: true, qty: true, suspendedAt: true, suspendedReason: true },
-    });
-    const carried = new Map(suspended.map((r) => [`${r.productId}:${r.qty}`, r]));
-    const lifted = suspended.filter(
-      (r) => !items.some((i) => i.productId === r.productId && i.qty === r.qty),
-    );
     return this.prisma.tenantTransaction(async (tx) => {
+      const items = await linesSinceRead(tx, tenantId, sent);
+      // F-05: a suspension survives an edit of the template unless THAT line's product or qty changed
+      // (a notes edit, or an edit of another line, must not launder a banned line back into the order).
+      const suspended: {
+        productId: string;
+        qty: number;
+        suspendedAt: Date | null;
+        suspendedReason: string | null;
+      }[] = await tx.orderTemplateItem.findMany({
+        where: { templateId: id, suspendedAt: { not: null } },
+        select: { productId: true, qty: true, suspendedAt: true, suspendedReason: true },
+      });
+      const carried = new Map(suspended.map((r) => [`${r.productId}:${r.qty}`, r]));
+      const lifted = suspended.filter(
+        (r) => !items.some((i) => i.productId === r.productId && i.qty === r.qty),
+      );
       await tx.orderTemplateItem.deleteMany({ where: { templateId: id } });
       // the lift and its audit row commit together (AuditService swallows errors: no silent lift)
       for (const r of lifted)

@@ -40,6 +40,7 @@ interface LineItem {
   qty: number;
   notes?: string;
   unitLabel?: string; // W-3898: "Piece" = this line counts pieces, until it is removed
+  productUpdatedAt?: string; // the product as this window read it
 }
 
 /**
@@ -127,6 +128,7 @@ export function StandingOrderModal({
             qty: item.qty,
             notes: item.notes,
             ...pieceMark(item),
+            productUpdatedAt: item.product?.updatedAt,
           })),
         );
       } else {
@@ -158,6 +160,7 @@ export function StandingOrderModal({
         productName: displayProductName(product),
         unit: product.unit ?? "each",
         qty: 1,
+        productUpdatedAt: product.updatedAt,
       },
     ]);
     setProductSearch("");
@@ -231,6 +234,7 @@ export function StandingOrderModal({
                   qty: li.qty,
                   notes: li.notes,
                   ...pieceMark(li),
+                  productUpdatedAt: li.productUpdatedAt,
                 })),
               }
             : {}),
@@ -249,7 +253,11 @@ export function StandingOrderModal({
           name: name.trim(),
           daysOfWeek: selectedDays,
           notes: notes.trim() || undefined,
-          items: lineItems.map((li) => ({ productId: li.productId, qty: li.qty })),
+          items: lineItems.map((li) => ({
+            productId: li.productId,
+            qty: li.qty,
+            productUpdatedAt: li.productUpdatedAt,
+          })),
         },
         {
           onSuccess: () => {

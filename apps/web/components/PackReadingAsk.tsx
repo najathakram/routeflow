@@ -2,13 +2,14 @@
 
 import { useCostDisplay } from "./cost/CostDisplay";
 import * as React from "react";
-import { API_ERROR_CODES } from "@routeflow/types";
-import { packPiecesSplit } from "@routeflow/pricing";
+import { API_ERROR_CODES, type PriceQuestion } from "@routeflow/types";
+import { computeLineSubtotal, packPiecesSplit, roundMoney, TIER_FIELDS } from "@routeflow/pricing";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
 import {
   CountAdjustModal,
   type CountTarget,
 } from "@/app/(dashboard)/products/[id]/CountAdjustModal";
+import { apiClient } from "@/lib/api-client";
 import { usePriceGridEditAllowed } from "@/lib/api/my-permissions";
 import { DIALOG_FIT, DIALOG_FOOTER_BUTTON } from "@/components/dialog-mobile-fit";
 
@@ -21,7 +22,13 @@ const pieces = (n: number) => `${count(n)} ${n === 1 ? "piece" : "pieces"}`;
 const dollars = (v: number) => `$${v.toFixed(2)}`;
 
 /** What a product holds that the pack question is about: stock (pieces) and the cost it is valued at (null: none, or hidden from this user). */
-export type PackHeld = { stock: number; cost: number | null; product?: CountProduct };
+export type PackHeld = {
+  stock: number;
+  cost: number | null;
+  product?: CountProduct;
+  /** W-3898: the price question came first, so this is the next step. */
+  priced?: boolean;
+};
 type CountProduct = Omit<CountTarget, "currentStock"> & { kind?: string | null };
 
 /** W-3356: what the bills say, when the server could tell: they already counted each case as pieces. */
@@ -142,6 +149,93 @@ export function boxSizeCopy(stock: number, old: number, n: number, cost: number 
   };
 }
 
+type Choice = { label: string; preview: string };
+type PriceCopy = { question: string; box: Choice; piece?: Choice; note?: string };
+
+/**
+ * W-3898: what the prices were for, when the box size goes `from` one `to` another (1: no box). `prices`: the product's own
+ * that this save doesn't type. With none left it asks about the list, or about a customer's own price. Null: nothing to ask.
+ */
+export function priceCopy(
+  prices: number[],
+  { perPiece, list, own, promotion }: PriceQuestion,
+  from: number,
+  to: number,
+): PriceCopy | null {
+  const price = prices[0] ?? (list ? undefined : own?.price);
+  if (!perPiece || (price === undefined && !list)) return null;
+  const next = (p: number) => roundMoney((p * to) / from);
+  const sized = (qty: number, size: number) =>
+    size > 1 ? `${boxes(qty)} of ${size}` : pieces(qty);
+  const each = (p: number) =>
+    to > 1
+      ? `${dollars(p)} a box of ${to}, ${dollars(roundMoney(p / to))} a piece.`
+      : `${dollars(p)} a piece.`;
+  const whose = (o: { customer: string; kind: string }) => `${o.customer}'s ${o.kind}`;
+  const asBoxes = list ? sized(list.qty, to) : "";
+  const asPieces = list ? pieces(Number((list.qty * from).toFixed(3))) : "";
+  const onList = (qty: string) => (list ? ` ${whose(list)}: ${qty}.` : "");
+  const agreed = (to: (p: number) => number) =>
+    own ? ` ${whose(own)}: ${each(to(own.price))}` : "";
+  const zero = [...prices, own?.price ?? 1].some((p) => next(p) === 0);
+  const unit = to > 1 ? "box" : "piece";
+  const note = [
+    zero ? "One piece isn't offered: a price would be $0.00." : "",
+    promotion && promotion.value > 0
+      ? `${promotion.name} takes ${dollars(promotion.value)} off each ${unit}. That doesn't change.`
+      : "",
+    promotion?.value === 0 ? `The numbers of ${promotion.name} stay as they are.` : "",
+  ].join(" ");
+  let copy: Required<Omit<PriceCopy, "note">>;
+  if (price === undefined) {
+    copy = {
+      question: `${list ? whose(list) : ""} has ${from > 1 ? sized(list?.qty ?? 0, from) : count(list?.qty ?? 0)}. Is that ${asPieces}, or ${asBoxes}?`,
+      box: {
+        label: asBoxes,
+        preview: `Every list of this product keeps its number.${agreed((p) => p)}`,
+      },
+      piece: {
+        label: asPieces,
+        preview: `Every list of this product keeps its pieces.${agreed(next)}`,
+      },
+    };
+  } else {
+    const split = to > 1 ? packPiecesSplit(to, from) : {};
+    const bills = computeLineSubtotal({
+      unitPrice: next(price),
+      qty: from,
+      unitsPerBox: to,
+      ...split,
+    });
+    const was = `${prices.length || !own ? "Your price" : `The price on ${whose(own)}`} is ${dollars(price)}`;
+    copy =
+      from > 1
+        ? {
+            question: `${was} for a box of ${from}. For the new size, or the same per piece?`,
+            box: { label: "The new size", preview: each(price) },
+            piece: {
+              label: "Same per piece",
+              preview: `${dollars(price)} for ${from} becomes ${dollars(next(price))} ${to > 1 ? `for ${to}` : "a piece"}, so ${from} pieces are ${dollars(bills)}.`,
+            },
+          }
+        : {
+            question: `${was}. For a box of ${to}, or for one piece?`,
+            box: { label: "A box", preview: each(price) },
+            piece: { label: "One piece", preview: each(next(price)) },
+          };
+    copy.box.preview += onList(asBoxes);
+    copy.piece.preview += onList(asPieces);
+  }
+  return { ...copy, piece: zero ? undefined : copy.piece, note: note.trim() };
+}
+
+/** The size before and after a save that changes it (1: no box). Not a family's: its flavors hold the lists. */
+const sizeChange = ({ product }: PackHeld, { unitsPerBox }: Vars) => {
+  const [from, to] = [product?.unitsPerBox, unitsPerBox].map((v) => Math.max(1, Number(v) || 1));
+  const moves = product && product.kind !== "FAMILY" && unitsPerBox !== undefined && from !== to;
+  return moves ? { from, to } : null;
+};
+
 const isPackReadingRequired = (e: unknown) =>
   (e as { response?: { data?: { code?: string } } })?.response?.data?.code ===
   API_ERROR_CODES.PACK_READING_REQUIRED;
@@ -158,6 +252,7 @@ export type PackAnswer = { packReading: PackReading; costAnswer?: PackReading };
 type Asked = PackHeld & {
   bills?: PackBills;
   size?: boolean;
+  price?: PriceCopy;
   n: number;
   answer: (a: PackAnswer | null) => void;
 };
@@ -179,18 +274,25 @@ function PackReadingQuestion({
     return () => cancelAnimationFrame(id);
   }, [ready]);
   React.useEffect(() => {
-    opener.current = setAsked;
+    opener.current = (next) => {
+      setAsked(next);
+      setReady(!next.priced);
+    };
     return () => {
       opener.current = null;
     };
   }, [opener]);
   if (!asked) return null;
-  const { stock: held, n, cost, size, product } = asked;
+  const { stock: held, n, cost, size, product, price } = asked;
   const full = packReadingCopy(held, n, size ? null : cost, !costShown);
+  const later = step === 2 || !!asked.priced;
   const stockCopy = step === 2 && "cost" in full ? full.cost : full;
-  const copy = size
+  const sized = size
     ? boxSizeCopy(held, Number(product?.unitsPerBox), n, costShown ? cost : null)
     : stockCopy;
+  const copy: PriceCopy = price ?? sized;
+  const at = "cost" in full ? `${step + 1} of 3 · ` : "2 of 2 · ";
+  const title = asked.priced ? at + copy.question.replace(/^. of 2 · /, "") : copy.question;
   const bills = step === 1 && asked.bills ? billsCopy(asked.bills, asked.n) : null;
   const finish = (a: PackAnswer | null) => {
     asked.answer(a);
@@ -202,24 +304,28 @@ function PackReadingQuestion({
   // A double-click or a held key on step 1 must not answer step 2 unread: step 2 remounts (key), its buttons stay off
   // for one frame, and a click that is the 2nd of a multi-click is ignored.
   const pick = (a: PackReading, e?: React.MouseEvent) => {
-    if (step === 2 && (e?.detail ?? 0) > 1) return;
-    if (step === 1 && "cost" in full) {
+    if (later && (e?.detail ?? 0) > 1) return;
+    if (step === 1 && !price && "cost" in full) {
       setStock(a);
       setStep(2);
       setReady(false);
     } else finish(step === 2 && stock ? { packReading: stock, costAnswer: a } : { packReading: a });
   };
-  const hold = step === 2 && !ready;
+  const hold = later && !ready;
+  const choices = (["box", "piece"] as const).flatMap((r) => {
+    const choice = copy[r];
+    return choice ? [[r, choice] as const] : [];
+  });
   return (
     <Modal
-      key={step}
+      key={`${step}${later}`}
       open
       onClose={() => finish(null)}
-      title={copy.question}
+      title={title}
       className={DIALOG_FIT}
-      // Step 2 starts on its heading, so a screen reader reads "2 of 2" and no button holds focus.
+      // A later step starts on its heading, so a screen reader reads "2 of 2" and no button holds focus.
       onOpenAutoFocus={
-        step === 2
+        later
           ? (ev) => {
               ev.preventDefault();
               (ev.currentTarget as HTMLElement | null)?.querySelector("h2")?.focus();
@@ -229,24 +335,18 @@ function PackReadingQuestion({
       footer={
         // Neither is the default: only the person saving knows what the number was counted in.
         <>
-          <Button
-            variant="secondary"
-            className={`${DIALOG_FOOTER_BUTTON} whitespace-normal`}
-            data-testid="pack-reading-box"
-            disabled={hold}
-            onClick={(e) => pick("box", e)}
-          >
-            {copy.box.label}
-          </Button>
-          <Button
-            variant="secondary"
-            className={`${DIALOG_FOOTER_BUTTON} whitespace-normal`}
-            data-testid="pack-reading-piece"
-            disabled={hold}
-            onClick={(e) => pick("piece", e)}
-          >
-            {copy.piece.label}
-          </Button>
+          {choices.map(([reading, choice]) => (
+            <Button
+              key={reading}
+              variant="secondary"
+              className={`${DIALOG_FOOTER_BUTTON} whitespace-normal`}
+              data-testid={`pack-reading-${reading}`}
+              disabled={hold}
+              onClick={(e) => pick(reading, e)}
+            >
+              {choice.label}
+            </Button>
+          ))}
         </>
       }
     >
@@ -257,15 +357,14 @@ function PackReadingQuestion({
         </p>
       )}
       <dl className="space-y-2 text-sm text-navy/70">
-        <div>
-          <dt className="font-medium text-navy">{copy.box.label}</dt>
-          <dd className="tabular-nums">{copy.box.preview}</dd>
-        </div>
-        <div>
-          <dt className="font-medium text-navy">{copy.piece.label}</dt>
-          <dd className="tabular-nums">{copy.piece.preview}</dd>
-        </div>
+        {choices.map(([reading, choice]) => (
+          <div key={reading}>
+            <dt className="font-medium text-navy">{choice.label}</dt>
+            <dd className="tabular-nums">{choice.preview}</dd>
+          </div>
+        ))}
       </dl>
+      {copy.note && <p className="mt-2 text-sm text-navy/70">{copy.note}</p>}
     </Modal>
   );
 }
@@ -287,7 +386,8 @@ export function usePackReadingSave(mutation: Mutation) {
   const { toast } = useToast();
   const [counting, setCounting] = React.useState<CountTarget | null>(null);
   const counted = React.useRef(false);
-  const ask = (held: PackHeld, vars: Vars, refusal: unknown, size?: boolean) =>
+  const asking = React.useRef(false);
+  const ask = (held: PackHeld, vars: Vars, refusal: unknown, size?: boolean, price?: PriceCopy) =>
     new Promise<PackAnswer | null>((answer) => {
       const open = opener.current;
       if (open)
@@ -296,6 +396,7 @@ export function usePackReadingSave(mutation: Mutation) {
           cost: mayCost ? held.cost : null,
           bills: billsIn(refusal),
           size,
+          price,
           n: Number(vars.unitsPerBox),
           answer,
         });
@@ -348,7 +449,52 @@ export function usePackReadingSave(mutation: Mutation) {
     };
   };
 
-  const mutate: typeof send = (vars, options, held) => {
+  /**
+   * W-3898: what the prices were for, asked before the save and before the stock question. Null = closed (or a second press
+   * while it asks): nothing is saved. `after` tells a person who may not set prices that they stay.
+   */
+  const askPrices = async (
+    held: PackHeld,
+    vars: Vars,
+    { from, to }: { from: number; to: number },
+  ) => {
+    const row = held.product as unknown as Record<string, unknown>;
+    const has = TIER_FIELDS.filter((f) => Number(row[f]) > 0);
+    const after = () =>
+      toast({
+        title: `Prices stay as they are, now for ${to > 1 ? `a box of ${to}` : "one piece"}.`,
+      });
+    if (!mayCost) return { vars, held, after: has.length ? after : undefined };
+    if (asking.current) return null;
+    asking.current = true;
+    try {
+      // not readable (offline, or a server from before): ask about the product's own prices alone
+      const facts = await apiClient.get<PriceQuestion>(`/products/${vars.id}/price-question`).then(
+        (res) => res.data,
+        (): PriceQuestion => ({ perPiece: true, list: null, own: null, promotion: null }),
+      );
+      const typed = (f: string) => vars[f] !== undefined && Number(vars[f]) !== Number(row[f]);
+      const prices = has.filter((f) => !typed(f)).map((f) => Number(row[f]));
+      const copy = priceCopy(prices, facts, from, to);
+      if (!copy) return { vars, held };
+      const stock = from === 1 && (held.stock !== 0 || !!held.cost);
+      const steps =
+        1 +
+        (changesBoxSize(held, to) || stock ? 1 : 0) +
+        (from === 1 && held.stock && held.cost ? 1 : 0);
+      if (steps > 1) copy.question = `1 of ${steps} · ${copy.question}`;
+      const answer = await ask(held, vars, null, false, copy);
+      if (!answer) return null;
+      return {
+        vars: { ...vars, priceAnswer: answer.packReading },
+        held: { ...held, priced: true },
+      };
+    } finally {
+      asking.current = false;
+    }
+  };
+
+  const sizedMutate: typeof send = (vars, options, held) => {
     if (!changesBoxSize(held, Number(vars.unitsPerBox))) return send(vars, options, held);
     void askSize(held, vars).then((after) => {
       const onSuccess = (...r: unknown[]) => (options.onSuccess?.(...r), after?.());
@@ -356,12 +502,31 @@ export function usePackReadingSave(mutation: Mutation) {
     });
   };
 
-  const mutateAsync: typeof sendAsync = async (vars, held) => {
+  const sizedAsync: typeof sendAsync = async (vars, held) => {
     if (!changesBoxSize(held, Number(vars.unitsPerBox))) return sendAsync(vars, held);
     const after = await askSize(held, vars);
     const saved = after && (await sendAsync(vars, held));
     if (saved) after();
     return saved;
+  };
+
+  const mutate: typeof send = (vars, options, held) => {
+    const size = sizeChange(held, vars);
+    if (!size) return sizedMutate(vars, options, held);
+    void askPrices(held, vars, size).then((p) => {
+      const onSuccess = (...r: unknown[]) => (options.onSuccess?.(...r), p?.after?.());
+      if (p) sizedMutate(p.vars, { ...options, onSuccess }, p.held);
+    });
+  };
+
+  const mutateAsync: typeof sendAsync = async (vars, held) => {
+    const size = sizeChange(held, vars);
+    const p = size ? await askPrices(held, vars, size) : { vars, held };
+    const saved = p && (await sizedAsync(p.vars, p.held));
+    if (!saved) return null;
+    if ("after" in p) p.after?.();
+    // converted prices can't be taken back by Undo either
+    return p.vars.priceAnswer === "piece" ? { answered: saved.answered ?? "piece" } : saved;
   };
 
   const closeCount = () => {

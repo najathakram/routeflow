@@ -71,6 +71,7 @@ import { lowStockProductIds } from "./low-stock-ids";
 import type {
   FamilyMovePreviewDto as FamilyMovePreviewResponse,
   FamilyRenameDto,
+  PriceQuestion,
   ProductIdsForFilterResponse,
 } from "@routeflow/types";
 import { roundMoney } from "@routeflow/pricing";
@@ -89,7 +90,8 @@ import {
   type PackPrecondition,
 } from "./pack-precondition";
 import { isPackIntroduction, type PackReading } from "./pack-intro";
-import { applyPiecePrices, priceReadingOf } from "./price-reading";
+import { applyPiecePrices, loadPriceQuestion, priceReadingOf } from "./price-reading";
+import { promotionsOn } from "../promotions/promotions-mode";
 import { applyPackIntroduction } from "./pack-intro-apply";
 import { isMsrpBelowWholesale, wholesalePerPiece } from "../common/msrp";
 import { TOBACCO_CATEGORY_NAME, isTobaccoCategoryName } from "../common/tobacco-category";
@@ -2159,6 +2161,15 @@ export class ProductsService {
       ...(familyRename ? { familyRename } : {}),
       ...(priceReading ? { priceReading } : {}),
     };
+  }
+
+  /** W-3898: GET /products/:id/price-question, read before the window asks what the prices were for. */
+  async priceQuestion(id: string): Promise<PriceQuestion> {
+    const product = await this.findOne(id);
+    const tenantId = product.tenantId as string; // found in this business
+    const family = (await readFamilyPriceMode(this.featureConfig, tenantId)) === "on";
+    const mode = await this.featureConfig?.getEffectiveMode(tenantId, "promotions");
+    return loadPriceQuestion(this.prisma.forTenant(), product, family, promotionsOn(mode));
   }
 
   /**

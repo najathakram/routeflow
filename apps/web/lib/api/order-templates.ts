@@ -47,7 +47,7 @@ export function useCreateOrderTemplate(options?: LocalErrorToastOption) {
       name: string;
       daysOfWeek: number[];
       notes?: string;
-      items: { productId: string; qty: number; notes?: string }[];
+      items: { productId: string; qty: number; notes?: string; productUpdatedAt?: string }[];
     }
   >({
     meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
@@ -70,7 +70,13 @@ export function useUpdateOrderTemplate(options?: LocalErrorToastOption) {
       daysOfWeek?: number[];
       isActive?: boolean;
       notes?: string;
-      items?: { productId: string; qty: number; notes?: string; unitLabel?: string }[];
+      items?: {
+        productId: string;
+        qty: number;
+        notes?: string;
+        unitLabel?: string;
+        productUpdatedAt?: string;
+      }[];
     }
   >({
     meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,

@@ -158,8 +158,15 @@ const rename = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.clear(name);
   await user.type(name, "Acme Widget 2");
 };
-const save = async (user: ReturnType<typeof userEvent.setup>) => {
+/** W-3898: a first box size asks about the price before anything is saved. */
+const priceIsForABox = async (user: ReturnType<typeof userEvent.setup>) => {
+  await screen.findByText(/Your price is \$10.00. For a box of/);
+  expect(patch).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "A box" }));
+};
+const save = async (user: ReturnType<typeof userEvent.setup>, asks = false) => {
   await user.click(screen.getAllByRole("button", { name: /save/i })[0]);
+  if (asks) await priceIsForABox(user);
   await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
   return patch.mock.calls[0][1] as Record<string, unknown>;
 };
@@ -181,8 +188,9 @@ describe("K12 O1: a pack size typed into the prompt is saved with the header Sav
       await edit(user);
       const box = await screen.findByRole("spinbutton", { name: /per (box|case)/i });
       await user.type(box, "12");
-      const body = await save(user);
+      const body = await save(user, true);
       expect(body.unitsPerBox).toBe(12);
+      expect(body.priceAnswer).toBe("box");
     },
   );
 
@@ -208,7 +216,9 @@ describe("SA-961 R1: a first pack on a product holding stock", () => {
     await user.type(await screen.findByRole("spinbutton", { name: /per (box|case)/i }), "24");
     await rename(user);
     await user.click(screen.getAllByRole("button", { name: /save/i })[0]);
-    await screen.findByText("Your stock shows 5. Is that 5 boxes or 5 pieces?");
+    await priceIsForABox(user);
+    await screen.findByText("2 of 2 · Your stock shows 5. Is that 5 boxes or 5 pieces?");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Boxes" })).toBeEnabled());
   }
 
   it("PI-W14: Boxes sends the same save with the answer, and the form closes", async () => {

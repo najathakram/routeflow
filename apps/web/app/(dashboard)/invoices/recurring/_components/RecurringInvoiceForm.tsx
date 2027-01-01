@@ -281,6 +281,7 @@ interface LineItemState {
   taxRate: number;
   discount: number;
   unitLabel?: string; // W-3898: "Piece" = this line counts pieces, until its product or words change
+  productUpdatedAt?: string; // the product as this window read it
 }
 
 function createEmptyItem(): LineItemState {
@@ -308,6 +309,7 @@ function itemsFromInitial(initial?: RecurringInvoice): LineItemState[] {
     taxRate: Number(it.taxRate ?? 0),
     discount: Number(it.discount ?? 0),
     ...pieceMark(it),
+    productUpdatedAt: it.product?.updatedAt,
   }));
 }
 
@@ -469,6 +471,7 @@ export function RecurringInvoiceForm({
         taxRate: Number(it.taxRate) || undefined,
         discount: Number(it.discount) || undefined,
         ...pieceMark(it),
+        productUpdatedAt: it.productUpdatedAt,
       })),
     };
 
@@ -613,6 +616,7 @@ export function RecurringInvoiceForm({
                       productId: undefined,
                       product: undefined,
                       unitLabel: undefined,
+                      productUpdatedAt: undefined,
                     })
                   }
                   onPick={(description, product) =>
@@ -621,6 +625,7 @@ export function RecurringInvoiceForm({
                       productId: product.id,
                       product,
                       unitLabel: undefined,
+                      productUpdatedAt: product.updatedAt as string | undefined,
                       unitPrice: suggestedPrice(product),
                       priceEdited: false,
                     })

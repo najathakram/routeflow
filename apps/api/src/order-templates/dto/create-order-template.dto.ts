@@ -2,6 +2,7 @@ import {
   IsArray,
   IsIn,
   IsInt,
+  IsISO8601,
   IsOptional,
   IsString,
   Min,
@@ -19,6 +20,8 @@ export class OrderTemplateItemDto {
   @IsOptional() @IsString() notes?: string;
   /** W-3898: "Piece" = `qty` counts pieces, as the window showed the line. Absent: selling units, as always. */
   @IsOptional() @IsIn([PIECE_LABEL]) unitLabel?: string;
+  /** W-3898: the product's `updatedAt` as the window read it; a "for one piece" answer since then moves this line too. */
+  @IsOptional() @IsISO8601() productUpdatedAt?: string;
 }
 
 export class CreateOrderTemplateDto {

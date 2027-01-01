@@ -44,7 +44,11 @@ import { BulkSetMsrpDto } from "./dto/bulk-set-msrp.dto";
 import { redactProductCost } from "../common/cost-fields";
 import { MB, uploadLimits } from "../common/upload-limits";
 
-import { RequirePermission, PermissionBase } from "../auth/permissions/permission.decorators";
+import {
+  RequireAllPermissions,
+  RequirePermission,
+  PermissionBase,
+} from "../auth/permissions/permission.decorators";
 @RequirePermission("CATALOG")
 @Controller("products")
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -119,6 +123,13 @@ export class ProductsController {
   @Roles(UserRole.OPERATOR)
   getOpenOrders(@Param("id") id: string, @Query("limit") limit?: string) {
     return this.openOrders.getOpenOrders(id, clampOpenOrdersLimit(limit));
+  }
+
+  @RequireAllPermissions("CATALOG", "PRICING")
+  @Get(":id/price-question")
+  @Roles(UserRole.OPERATOR)
+  getPriceQuestion(@Param("id") id: string) {
+    return this.productsService.priceQuestion(id);
   }
 
   @PermissionBase("cross-cutting lookup other areas need (spec-operator-permissions §4.3)")

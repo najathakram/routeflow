@@ -3,6 +3,7 @@ import { NotFoundException } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { OrderStatus, UserRole } from "@prisma/client";
 import { ROLES_KEY } from "../auth/decorators/roles.decorator";
+import { PERMISSION_ALL_KEY } from "../auth/permissions/permission.decorators";
 import { ACCRUAL_REVENUE_STATUSES } from "../common/invoiced-sales";
 import { OPEN_ORDER_STATUSES } from "../invoices/credit-exposure";
 import { openOrderLinesForProduct } from "../orders/open-order-lines";
@@ -35,6 +36,15 @@ describe("GET /products/:id/open-orders", () => {
     expect(svc.getOpenOrders.mock.calls.map((a) => a[1])).toEqual([200, 1, 500, 25, 200, 200]);
     expect(clampOpenOrdersLimit(undefined)).toBe(200);
     expect(clampOpenOrdersLimit("-5")).toBe(1);
+  });
+});
+
+describe("GET /products/:id/price-question (W-3898)", () => {
+  it("names customers' own prices: only for a person who holds products and prices both", () => {
+    const handler = ProductsController.prototype.getPriceQuestion;
+    expect(Reflect.getMetadata(ROLES_KEY, handler)).toEqual([UserRole.OPERATOR]);
+    expect(Reflect.getMetadata(PERMISSION_ALL_KEY, handler)).toEqual(["CATALOG", "PRICING"]);
+    expect(Reflect.getMetadata("path", handler)).toBe(":id/price-question");
   });
 });
 

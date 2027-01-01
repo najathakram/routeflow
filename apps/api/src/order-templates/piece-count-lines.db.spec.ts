@@ -111,6 +111,7 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
     await h.prisma.recurringInvoice.deleteMany(w);
     await h.prisma.numberingSequence.deleteMany(w);
     await h.prisma.customerUnitPrice.deleteMany(w);
+    await h.prisma.promotion.deleteMany(w);
     await deleteTestTenants(h.prisma, tenantIds);
     await h.prisma.$disconnect();
   }, 120_000);
@@ -746,6 +747,166 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
       });
       await s.piece(12);
       expect((await s.generate((await s.standing([{ qty: 1 }])).id)).total).toBe(6);
+    });
+
+    describe("a list window that read the product before the answer", () => {
+      const readAt = async (id: string) =>
+        (await h.prisma.product.findUniqueOrThrow({ where: { id } })).updatedAt.toISOString();
+      type Shop = Awaited<ReturnType<typeof shop>>;
+      const saveStanding = (s: Shop, id: string, lines: object[]) =>
+        s.as(() =>
+          templates.updateForUser(
+            id,
+            { items: lines.map((l) => ({ productId: s.product.id, ...l })) } as never,
+            s.staff,
+          ),
+        );
+      const saveRecurring = (s: Shop, id: string, lines: object[], who = s.admin) => {
+        const line = { productId: s.product.id, description: s.product.name };
+        const items = lines.map((l) => ({ ...line, ...l }));
+        return s.as(() => recurring.update(id, { items } as never, who));
+      };
+
+      it("standing order: 11 typed in the old window is 11 pieces, 5.50 and 11 off the shelf (it was 11 boxes, 132.00)", async () => {
+        const s = await shop();
+        const t = await s.standing([{ qty: 10 }]);
+        const productUpdatedAt = await readAt(s.product.id);
+        await s.piece(24);
+        await saveStanding(s, t.id, [{ qty: 11, productUpdatedAt }]);
+        expect((await s.lists()).standing).toEqual([[11, MARK]]);
+        expect([(await s.generate(t.id)).total, await s.taken()]).toEqual([5.5, 11]);
+      });
+
+      it("recurring line: 10 at its own 0.48 stays 4.80, also for a person who may not set prices", async () => {
+        const s = await shop();
+        const ri = await s.schedule([{ qty: 10, price: 0.48 }]);
+        const line = { qty: 10, unitPrice: 0.48, productUpdatedAt: await readAt(s.product.id) };
+        await s.piece(24);
+        await h.prisma.user.update({
+          where: { id: s.staff.sub },
+          data: { deniedPermissionGroups: ["PRICING"] },
+        });
+        await saveRecurring(s, ri.id, [line], s.staff);
+        expect((await s.lists()).recurring).toEqual([[10, MARK, 11.52]]);
+        expect((await s.bill(ri.id)).total).toBe(4.8);
+      });
+
+      it("24 becomes 12: 10 boxes are 240 pieces, and a marked line takes the new box price", async () => {
+        const s = await shop({ size: 24, price: 12 });
+        const t = await s.standing([{ qty: 10 }]);
+        const ri = await s.schedule([{ qty: 10, price: 12, unitLabel: MARK }]);
+        const productUpdatedAt = await readAt(s.product.id);
+        await s.piece(12);
+        await saveStanding(s, t.id, [{ qty: 10, productUpdatedAt }]);
+        const marked = { qty: 10, unitPrice: 12, unitLabel: MARK, productUpdatedAt };
+        await saveRecurring(s, ri.id, [marked]);
+        expect(await s.lists()).toEqual({ standing: [[240, MARK]], recurring: [[10, MARK, 6]] });
+      });
+
+      it("a list made in the old window counts pieces too", async () => {
+        const s = await shop();
+        const item = { productId: s.product.id, productUpdatedAt: await readAt(s.product.id) };
+        await s.piece(24);
+        const list = { customerId: s.customer.id, name: "New", daysOfWeek: [1] };
+        await s.as(() =>
+          templates.createForUser({ ...list, items: [{ ...item, qty: 10 }] } as never, s.staff),
+        );
+        const items = [{ ...item, description: "Acme Soda", qty: 10, unitPrice: 0.5 }];
+        const plan = { customerId: s.customer.id, frequency: "MONTHLY", dayOfMonth: 1 };
+        const dto = { ...plan, nextRunAt: "2027-02-01T00:00:00Z", items };
+        await s.as(() => recurring.create(dto as never, s.admin));
+        expect(await s.lists()).toEqual({ standing: [[10, MARK]], recurring: [[10, MARK, 12]] });
+      });
+
+      it("another size without the answer after it: still 10 pieces", async () => {
+        const s = await shop();
+        const t = await s.standing([{ qty: 10 }]);
+        const productUpdatedAt = await readAt(s.product.id);
+        await s.piece(24);
+        await s.save({ unitsPerBox: 12 });
+        await saveStanding(s, t.id, [{ qty: 10, productUpdatedAt }]);
+        expect((await s.lists()).standing).toEqual([[10, MARK]]);
+      });
+
+      it("answered for a box, or read after the answer: saved as sent", async () => {
+        const s = await shop();
+        const t = await s.standing([{ qty: 10 }]);
+        const before = await readAt(s.product.id);
+        await s.save({ unitsPerBox: 24, priceAnswer: "box" });
+        await saveStanding(s, t.id, [{ qty: 10, productUpdatedAt: before }]);
+        expect((await s.lists()).standing).toEqual([[10, null]]);
+        await s.piece(12);
+        const after = await readAt(s.product.id);
+        await saveStanding(s, t.id, [{ qty: 2, productUpdatedAt: after }]);
+        expect((await s.lists()).standing).toEqual([[2, null]]);
+      });
+
+      it("the list and the answer saved at the same moment: 11 pieces", async () => {
+        const s = await shop();
+        const t = await s.standing([{ qty: 10 }]);
+        const productUpdatedAt = await readAt(s.product.id);
+        await Promise.all([s.piece(24), saveStanding(s, t.id, [{ qty: 11, productUpdatedAt }])]);
+        expect((await s.lists()).standing).toEqual([[11, MARK]]);
+      });
+
+      it("a line on hold stays on hold when the old window saves it unchanged", async () => {
+        const s = await shop({ size: 24, price: 12 });
+        const t = await s.standing([{ qty: 10 }]);
+        const productUpdatedAt = await readAt(s.product.id);
+        await h.prisma.orderTemplateItem.updateMany({
+          where: { templateId: t.id },
+          data: { suspendedAt: new Date(), suspendedReason: "RESTRICTED" },
+        });
+        await s.piece(12);
+        await saveStanding(s, t.id, [{ qty: 10, productUpdatedAt }]);
+        const [line] = await h.prisma.orderTemplateItem.findMany({ where: { templateId: t.id } });
+        expect([line.qty, line.suspendedReason]).toEqual([240, "RESTRICTED"]);
+      });
+    });
+
+    it("what the window asks about: the first list, the lowest own price, a running $ off promotion", async () => {
+      const s = await shop();
+      const ask = () => s.as(() => products.priceQuestion(s.product.id));
+      expect(await ask()).toEqual({ perPiece: true, list: null, own: null, promotion: null });
+      await s.typed(0.4);
+      await s.schedule([{ qty: 3, price: 0.3, unitLabel: MARK }]);
+      const day = 86_400_000;
+      const promotion = { tenantId: s.tenantId, type: "FIXED" as const, value: 1 };
+      const span = { startsAt: new Date(Date.now() - day), endsAt: new Date(Date.now() + day) };
+      await h.prisma.promotion.create({
+        data: { ...promotion, ...span, name: "Not this one", scope: "CATEGORY", category: "Ice" },
+      });
+      await h.prisma.promotion.create({
+        data: {
+          ...promotion,
+          ...span,
+          name: "Acme deal",
+          scope: "PRODUCTS",
+          products: { create: [{ tenantId: s.tenantId, productId: s.product.id }] },
+        },
+      });
+      const own = { customer: "Acme Retail", kind: "recurring invoice", price: 0.3 };
+      const found = { perPiece: true, own, promotion: { name: "Acme deal", value: 1 } };
+      expect(await ask()).toEqual({ ...found, list: null });
+      // a running "buy 5, get 1" is named too, after any $ off
+      const all = { ...promotion, ...span, scope: "ALL" as const, minQty: 5 };
+      const deal = { ...all, type: "BUY_N_GET_M" as const, value: 0, name: "Buy 5, get 1" };
+      await h.prisma.promotion.create({ data: deal });
+      expect((await ask()).promotion?.name).toBe("Acme deal");
+      await h.prisma.promotion.updateMany({
+        where: { tenantId: s.tenantId, name: "Acme deal" },
+        data: { isActive: false },
+      });
+      expect((await ask()).promotion).toEqual({ name: "Buy 5, get 1", value: 0 });
+      await h.prisma.promotion.updateMany({
+        where: { tenantId: s.tenantId, name: "Acme deal" },
+        data: { isActive: true },
+      });
+      await s.schedule([{ qty: 2.5, price: 0.5 }]);
+      const list = { customer: "Acme Retail", kind: "recurring invoice", qty: 2.5 };
+      expect(await ask()).toEqual({ ...found, list });
+      await s.standing([{ qty: 10 }]);
+      expect((await ask()).list).toEqual({ ...list, kind: "standing order", qty: 10 });
     });
   });
 });

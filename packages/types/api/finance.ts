@@ -189,10 +189,13 @@ export interface CreateRecurringInvoiceItem {
   taxRate?: number;
   /** "Piece" when the line counts pieces, whatever box size the product has now (W-3898). A save sends it back with its line. */
   unitLabel?: string | null;
+  /** The product's `updatedAt` as the window read it (W-3898). */
+  productUpdatedAt?: string;
 }
 
 export interface RecurringInvoiceItem extends CreateRecurringInvoiceItem {
   id?: string;
+  product?: { updatedAt?: string } | null;
 }
 
 export interface CreateRecurringInvoiceDto {

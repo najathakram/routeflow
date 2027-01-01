@@ -1,4 +1,5 @@
 import { PIECE_LABEL, countsPieces, roundMoney } from "@routeflow/pricing";
+import type { PriceQuestion } from "@routeflow/types";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import type { AuditActor } from "../audit/request-actor";
 import { FAMILY_PRICE_COLUMNS, PRICE_SELECT } from "./family-price";
@@ -103,6 +104,7 @@ export async function applyPiecePrices(
       action: AUDIT_ACTIONS.PRODUCT_PRICES_PER_PIECE,
       entityType: "Product",
       entityId: productId,
+      createdAt: new Date(), // under the lock, so later than any `updatedAt` read before it (linesSinceRead)
       meta: {
         from,
         to,
@@ -126,4 +128,103 @@ export function linesAsStored<L extends { productId: string | null; suspendedAt?
   const checked = new Set(loaded.map((line) => line.productId));
   const now = stored.filter((line) => checked.has(line.productId) && !line.suspendedAt);
   return now.length > 0 ? now : loaded;
+}
+
+/**
+ * W-3898: a list window's lines, moved on by every "for one piece" answer given since it read their product, as
+ * `applyPiecePrices` moved the stored ones: 10 typed while it was sold one by one stays 10 pieces. By time and not by size,
+ * because an answer "for a box" changes no line. Waits for an answer being saved (the lock a new line takes anyway).
+ */
+export async function linesSinceRead<
+  L extends {
+    productId?: string | null;
+    qty: number;
+    unitPrice?: number;
+    unitLabel?: string | null;
+    productUpdatedAt?: string;
+  },
+>(tx: any, tenantId: string | null, lines: L[]): Promise<L[]> {
+  const ids = lines.flatMap((l) => (l.productId && l.productUpdatedAt ? [l.productId] : []));
+  if (ids.length === 0) return lines;
+  await tx.$queryRaw`SELECT "id" FROM "Product" WHERE "tenantId" = ${tenantId} AND "id" = ANY(${ids}) ORDER BY "id" FOR KEY SHARE`;
+  const action = AUDIT_ACTIONS.PRODUCT_PRICES_PER_PIECE;
+  const answers: any[] = await tx.auditLog.findMany({
+    where: { tenantId, entityType: "Product", entityId: { in: ids }, action },
+    orderBy: { createdAt: "asc" },
+  });
+  return lines.map((sent) => {
+    let line = sent;
+    for (const { entityId, createdAt, meta } of answers) {
+      if (entityId !== sent.productId || !sent.productUpdatedAt) continue;
+      if (createdAt <= new Date(sent.productUpdatedAt)) continue;
+      const { from, to } = meta;
+      if (!countsPieces(line)) line = { ...line, qty: line.qty * from, unitLabel: PIECE_LABEL };
+      if (line.unitPrice != null)
+        line = { ...line, unitPrice: roundMoney((line.unitPrice * to) / from) };
+    }
+    return line;
+  });
+}
+
+/** W-3898: what else hangs on this product's prices, for the window that asks what they were for. */
+export async function loadPriceQuestion(
+  db: any,
+  product: { id: string; tenantId: string | null; category?: string | null },
+  familyPricing: boolean,
+  promotions: boolean,
+): Promise<PriceQuestion> {
+  const { id: productId, tenantId, category } = product;
+  const customer = { select: { businessName: true } };
+  const live = { customer: { deletedAt: null } };
+  const standing = await db.orderTemplateItem.findFirst({
+    where: { tenantId, productId, unitLabel: null, template: live },
+    include: { template: { select: { customer } } },
+  });
+  const recurring: any[] = await db.recurringInvoiceItem.findMany({
+    where: { tenantId, productId, recurringInvoice: live },
+    orderBy: { unitPrice: "asc" },
+    include: { recurringInvoice: { select: { customer } } },
+  });
+  const cell = await db.customerUnitPrice.findFirst({
+    where: { tenantId, productId, unitRef: "pack", price: { gt: 0 }, ...live },
+    orderBy: { price: "asc" },
+    include: { customer },
+  });
+  const now = new Date();
+  const running = { isActive: true, startsAt: { lte: now }, endsAt: { gte: now } };
+  const scopes = [{ scope: "ALL" }, { scope: "PRODUCTS", products: { some: { productId } } }];
+  const byCategory = category ? [{ scope: "CATEGORY", category }] : [];
+  const promotion =
+    promotions &&
+    (await db.promotion.findFirst({
+      where: {
+        tenantId,
+        type: { in: ["FIXED", "BUY_N_GET_M"] },
+        ...running,
+        OR: [...scopes, ...byCategory],
+      },
+      orderBy: { type: "asc" },
+    }));
+  const line = standing ?? recurring.find((l) => !l.unitLabel);
+  const agreed = recurring.find((l) => Number(l.unitPrice) > 0);
+  const own = [cell, agreed]
+    .filter(Boolean)
+    .map((row) => ({ row, price: Number(row.price ?? row.unitPrice) }))
+    .sort((a, b) => a.price - b.price)[0];
+  const named = (row: any) => ({
+    customer: (row.template ?? row.recurringInvoice ?? row).customer.businessName,
+    kind: row.template
+      ? "standing order"
+      : row.recurringInvoice
+        ? "recurring invoice"
+        : "price list",
+  });
+  // any change of size: only whether a "piece" answer counts for this product
+  const reading = await priceReadingOf(db, product, { from: 1, to: 2 }, "piece", familyPricing);
+  return {
+    perPiece: reading === "piece",
+    list: line ? { ...named(line), qty: Number(line.qty) } : null,
+    own: own ? { ...named(own.row), price: own.price } : null,
+    promotion: promotion ? { name: promotion.name, value: Number(promotion.value) } : null,
+  };
 }

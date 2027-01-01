@@ -740,6 +740,7 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "ProductsController.findIds": "CATALOG",
   "ProductsController.findOne": "BASE",
   "ProductsController.getOpenOrders": "CATALOG",
+  "ProductsController.getPriceQuestion": "CATALOG&PRICING",
   "ProductsController.importFromZoho": "ADMIN",
   "ProductsController.listCategories": "BASE",
   "ProductsController.previewFamilyMove": "CATALOG",

@@ -24,7 +24,7 @@ import { loadLiveUnitsPerBoxByProduct } from "../orders/live-pack-map";
 import { OrdersService } from "../orders/orders.service";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { assertNsfLinesUntaxed, nsfSafeTaxRate } from "../invoices/nsf-line-tax-guard";
-import { linesAsStored } from "../products/price-reading";
+import { linesAsStored, linesSinceRead } from "../products/price-reading";
 import { assertSellableLines } from "../products/sellable-lines";
 import { pieceMark, roundMoney } from "@routeflow/pricing";
 import { priceEditAllowedFor } from "../auth/permissions/price-edit";
@@ -61,7 +61,7 @@ export { RUN_SEND_FAILED_ERROR, RUN_STATUS_SUCCESS, RUN_UNFINALIZED_ERROR };
 
 /** B351: the template read joins each line's product so the archived ones can be listed live (no stored text). */
 const ITEMS_WITH_PRODUCT = {
-  include: { product: { select: { id: true, name: true, isActive: true } } },
+  include: { product: { select: { id: true, name: true, isActive: true, updatedAt: true } } },
 };
 
 /** B351: the template's products that are archived NOW (staff-only; read time, never what a past run billed). */
@@ -141,15 +141,17 @@ export class RecurringInvoicesService {
       .customer.findUnique({ where: { id: dto.customerId, deletedAt: null } });
     if (!customer) throw new NotFoundException("Customer not found");
     await this.assertNoFamilyLines(dto.items ?? []);
+    const db = this.prisma.forTenant();
+    const items = await linesSinceRead(db, this.prisma.getTenantId(), dto.items ?? []);
     await this.assertAuthoredPricesAllowed(
       dto.customerId,
-      dto.items ?? [],
+      items,
       [],
       actor,
       "RecurringInvoicesService.create",
     );
 
-    return this.prisma.forTenant().recurringInvoice.create({
+    return db.recurringInvoice.create({
       data: {
         customerId: dto.customerId,
         frequency: dto.frequency,
@@ -162,7 +164,7 @@ export class RecurringInvoicesService {
         shippingFee: dto.shippingFee ?? 0,
         nextRunAt: new Date(dto.nextRunAt),
         items: {
-          create: dto.items.map((i) => ({
+          create: items.map((i) => ({
             description: i.description,
             productId: i.productId,
             qty: i.qty,
@@ -316,18 +318,19 @@ export class RecurringInvoicesService {
     // REG-B92: replace the lines in ONE transaction — a failure between the delete and
     // the re-create must never leave a template with no items.
     const tenantId = this.prisma.getTenantId();
-    const items = dto.items;
+    const sent = dto.items;
     // 681 (R5-5): update never writes customerId; the replacement items' productIds are proven before the tx.
-    await assertRefsInTenant(this.prisma, { productIds: items.map((i) => i.productId) });
-    await this.assertNoFamilyLines(items);
+    await assertRefsInTenant(this.prisma, { productIds: sent.map((i) => i.productId) });
+    await this.assertNoFamilyLines(sent);
     await this.assertAuthoredPricesAllowed(
       held.customerId,
-      items,
+      await linesSinceRead(this.prisma.forTenant(), tenantId, sent),
       held.items,
       actor,
       "RecurringInvoicesService.update",
     );
     return this.prisma.tenantTransaction(async (tx) => {
+      const items = await linesSinceRead(tx, tenantId, sent);
       await tx.recurringInvoiceItem.deleteMany({ where: { recurringInvoiceId: id } });
       return tx.recurringInvoice.update({
         where: { id },

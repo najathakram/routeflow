@@ -535,3 +535,15 @@ export interface ProductPriceGridDto {
   /** The tenant's normalized TierRules (pricing.tierRules), so client previews plan with the server's rules. */
   tierRules: Partial<Record<2 | 3 | 4 | 5, number>>;
 }
+
+/** W-3898: `GET /products/:id/price-question`, what else hangs on a product's prices when its box size changes. */
+export interface PriceQuestion {
+  /** False: the prices stay whatever is answered (a family's price that its recipe products copy). */
+  perPiece: boolean;
+  /** One line that counts selling units, so its number means something else in the new size. `kind`: "standing order" or "recurring invoice". */
+  list: { customer: string; kind: string; qty: number } | null;
+  /** The lowest price of a customer's own. `kind`: "price list" or "recurring invoice". */
+  own: { customer: string; kind: string; price: number } | null;
+  /** A running promotion of a fixed amount off, else a running "buy 5, get 1" (`value` 0). */
+  promotion: { name: string; value: number } | null;
+}

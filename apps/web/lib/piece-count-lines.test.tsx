@@ -19,7 +19,10 @@ const SODA = {
   pricePerUnit: "12.00",
   unitsPerBox: 24,
   isActive: true,
+  updatedAt: "2027-01-01T10:00:00.000Z",
 };
+/** What each line says it was read at, so a box size answered since then can't change what 10 means. */
+const READ = { productUpdatedAt: SODA.updatedAt };
 jest.mock("@/lib/api/products", () => ({
   ...jest.requireActual("@/lib/api/products"),
   useProducts: () => ({ data: { data: [SODA] } }),
@@ -78,7 +81,7 @@ const line = (unitLabel: string | null, qty = 10) => ({
   qty,
   notes: null,
   unitLabel,
-  product: { id: SODA.id, name: SODA.name, unit: SODA.unit },
+  product: { id: SODA.id, name: SODA.name, unit: SODA.unit, updatedAt: SODA.updatedAt },
 });
 
 describe("the buyer's reorder review", () => {
@@ -165,7 +168,7 @@ describe("the standing order window", () => {
     for (let i = 1; i < 10; i++) fireEvent.click(screen.getByRole("button", { name: "+" }));
     fireEvent.click(screen.getByRole("button", { name: /save/i }));
     // 10 again, but boxes now: not the list it opened with
-    expect(mockSaved.mock.lastCall[0].items).toEqual([{ productId: SODA.id, qty: 10 }]);
+    expect(mockSaved.mock.lastCall[0].items).toEqual([{ productId: SODA.id, qty: 10, ...READ }]);
   });
 
   it("reads and saves each line of one product on its own", () => {
@@ -177,8 +180,8 @@ describe("the standing order window", () => {
     const { items } = mockSaved.mock.lastCall[0];
     expect(items[0]).not.toHaveProperty("unitLabel"); // an older server refuses a field it doesn't know
     expect(items).toEqual([
-      { productId: SODA.id, qty: 2, notes: null },
-      { productId: SODA.id, qty: 11, notes: null, unitLabel: "Piece" },
+      { productId: SODA.id, qty: 2, notes: null, ...READ },
+      { productId: SODA.id, qty: 11, notes: null, unitLabel: "Piece", ...READ },
     ]);
   });
 
@@ -231,6 +234,7 @@ describe("the recurring invoice form", () => {
       [2, undefined],
       [10, "Piece"],
     ]);
+    expect(items[0]).toMatchObject(READ);
   });
 
   it("another product, or other words, on a marked line is an ordinary line", () => {
@@ -239,5 +243,6 @@ describe("the recurring invoice form", () => {
     expect(screen.queryByText(/not boxes/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(onSubmit.mock.lastCall[0].items[0]).not.toHaveProperty("unitLabel");
+    expect(onSubmit.mock.lastCall[0].items[0].productUpdatedAt).toBeUndefined(); // no product any more
   });
 });

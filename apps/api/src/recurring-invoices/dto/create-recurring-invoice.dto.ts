@@ -4,6 +4,7 @@ import {
   IsDateString,
   IsEnum,
   IsIn,
+  IsISO8601,
   IsNumber,
   IsOptional,
   IsString,
@@ -31,6 +32,8 @@ export class RecurringInvoiceItemDto {
   @IsNumber() @Min(0) unitPrice: number;
   /** W-3898: "Piece" = `qty` counts pieces, as the form showed the line. Absent: as described above. */
   @IsOptional() @IsIn([PIECE_LABEL]) unitLabel?: string;
+  /** W-3898: the product's `updatedAt` as the window read it; a "for one piece" answer since then moves this line too. */
+  @IsOptional() @IsISO8601() productUpdatedAt?: string;
   @IsOptionalNotNull() @IsNumber() @Min(0) discount?: number;
   /** A FRACTION (0.08875 = 8.875%). @Max(1): a percent sent by mistake is a 400 (R5-1, B296). */
   @IsOptionalNotNull() @IsNumber() @Min(0) @Max(1) @IsTaxRateFraction() taxRate?: number;
