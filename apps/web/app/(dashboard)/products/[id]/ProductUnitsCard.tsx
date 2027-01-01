@@ -24,6 +24,7 @@ import { MoneyFigure } from "./MoneyFigure";
 import { PriceFigure, TIERS, packRowOf, rowForUnit } from "./PriceFigures";
 import { usePriceWindowOpener } from "./PriceWindowHost";
 import { PriceSaveStatus } from "./ProductPricingV2";
+import { UnitCost, useShowsUnitCost } from "./UnitCost";
 import { useDefaultOrderUnit } from "./units-v2/structure/useDefaultOrderUnit";
 import { BTN } from "./units-v2/edit/PriceEditBar";
 import { usePriceDraftOptional } from "./units-v2/edit/PriceDraftProvider";
@@ -48,6 +49,8 @@ export interface UnitsCardProduct extends LadderProduct {
   /** Read only to tell a product the unit ladder can't be edited on (a family, recipe or variant). */
   kind?: string | null;
   parentProductId?: string | null;
+  /** Per piece. Null: none set, or withheld from this person. */
+  averageCost?: number | string | null;
 }
 
 const num = (v: string | number | null | undefined): number | null =>
@@ -165,6 +168,7 @@ function UnitRow({
         plainValue={figures.errored ? base.prices[t - 1] : undefined}
       />
     ) : null;
+  const showCost = useShowsUnitCost(product);
   const w = unitWords();
   const valid = draft.label.trim() !== "" && draft.factor != null && draft.factor >= 1;
   // What tier `t` would price at if THIS field were left blank: the row as currently drafted,
@@ -224,7 +228,7 @@ function UnitRow({
           />
         </div>
         {!noPrices && (
-          <div className="col-span-2">
+          <div className={showCost ? undefined : "col-span-2"}>
             <label className={LABEL} htmlFor={`${idp}-price`}>
               Price
             </label>
@@ -242,6 +246,14 @@ function UnitRow({
                 }
               />
             )}
+          </div>
+        )}
+        {!noPrices && showCost && (
+          <div>
+            <span className={LABEL}>Avg cost</span>
+            <span className="flex h-10 items-center text-sm tabular-nums text-navy/80">
+              <UnitCost product={product} factor={unit.factorToBase} />
+            </span>
           </div>
         )}
       </div>
@@ -408,6 +420,7 @@ export function ProductUnitsCard({
   // GET /billing/subscription is OPERATOR-only — never fire it (and 403) for other roles.
   const canManage = user?.role === "OPERATOR" || user?.role === "TENANT_ADMIN";
   const enabled = useUnitsEnabled({ enabled: canManage });
+  const showCost = useShowsUnitCost(product);
   const { toast } = useToast();
   const { data: tiers } = useTierLabels();
   const list = useProductUnits(product.id, enabled);
@@ -587,7 +600,10 @@ export function ProductUnitsCard({
         {figures && pageDraft && <PriceSaveStatus productId={product.id} surface="window" />}
       </div>
       <div className="space-y-3 p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-raised px-3 py-2.5 text-sm">
+        <div
+          data-testid="pack-row"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-raised px-3 py-2.5 text-sm"
+        >
           <span className="text-navy">
             <span className="font-medium">{product.unit || w.pack.one}</span>{" "}
             <span className="text-navy/60">
@@ -599,7 +615,12 @@ export function ProductUnitsCard({
               )}
             </span>
           </span>
-          <span className="flex items-center gap-4">
+          <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            {showCost && !structureOnly && (
+              <span className="tabular-nums text-navy/80">
+                Avg cost <UnitCost product={product} factor={packPieces} />
+              </span>
+            )}
             {ro ? (
               <MoneyFigure
                 value={
@@ -617,6 +638,7 @@ export function ProductUnitsCard({
               />
             ) : structureOnly ? null : (
               <span className="font-mono tabular-nums text-navy">
+                {showCost && <span className="font-sans">Price </span>}
                 {fmt(Number(product.pricePerUnit) || 0)}
               </span>
             )}

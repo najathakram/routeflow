@@ -18,15 +18,14 @@ interface OrderForMove {
 }
 
 /**
- * W-1854 (amendment 1): the "Change customer" entry on the order screen's Customer card, for an order whose draft invoice
- * can move with it (one live invoice, still a draft, not a counter sale; W-3620: not part-delivered). It opens the same
+ * W-1854 (amendment 1): the "Change customer" entry on the order screen's Customer card, for an order with a draft invoice
+ * (not a counter sale; W-3910: its other invoices move too, and it may be part delivered). It opens the same
  * dialog and the same `POST /invoices/:id/change-customer` as the invoice screen; the server judges the rest and a
  * refusal shows inside the dialog with its next step. Hidden for every other order, and for staff without FINANCE.
  */
 export function movableDraftOf(order: OrderForMove): string | null {
-  if (order.status === "PARTIALLY_DELIVERED" || order.counterSale) return null;
-  const live = (order.invoices ?? []).filter((i) => i.status !== "VOID");
-  return live.length === 1 && live[0].status === "DRAFT" ? live[0].id : null;
+  if (order.counterSale) return null;
+  return order.invoices?.find((i) => i.status === "DRAFT")?.id ?? null;
 }
 
 export function OrderChangeCustomer({ order }: { order: OrderForMove }) {
@@ -53,6 +52,7 @@ export function OrderChangeCustomer({ order }: { order: OrderForMove }) {
           onClose={() => setOpen(false)}
           invoice={invoice}
           from="order"
+          canMoveSent={role === "TENANT_ADMIN"}
           onNextStep={() => router.push(`/invoices/${invoiceId}`)}
         />
       )}

@@ -49,7 +49,7 @@ describe("W-2135 bulk Set costs", () => {
     await user.click(screen.getByRole("button", { name: /Set 2 Costs/ }));
     expect(mutate.mock.calls[0][0].items).toEqual([
       { productId: "a", unitCost: 41.25, per: "pack", expectedFactor: 5 },
-      { productId: "b", unitCost: 8 },
+      { productId: "b", unitCost: 8, per: "pack", expectedFactor: 1 }, // "a page that saw no pack" (W-3902)
     ]);
   });
 

@@ -245,6 +245,11 @@ describe("poLineValueOf: the value of part of a received line (W-1482 B)", () =>
       12,
     );
   });
+  it("W-3632: a plain piece line never takes its rate from a rounded total, nor from a missing one", () => {
+    const pieces = { totalCost: 0.46, qtyOrdered: 3, unitCost: 0.1517, packSize: null };
+    expect(poLineValueOf(pieces, 2)).toBe(0.3); // from the total it would be 0.31
+    expect(poLineValueOf({ ...pieces, totalCost: 0 }, 2)).toBe(0.3);
+  });
   it("zero or negative quantity is 0", () => {
     expect(poLineValueOf({ totalCost: 36, qtyOrdered: 6, unitCost: 6, packSize: null }, 0)).toBe(0);
   });
@@ -273,6 +278,26 @@ describe("buildEditedPOLine: the one kept-line rule for the server save and the 
       caseCost: 9.9975,
     });
   });
+  it.each([null, 1])(
+    "a row that stored pack %s keeps it, at any quantity, until its cost is typed",
+    (packSize) => {
+      // 10 at 48.00: pieces or boxes, nobody said; the form shows it at the product's box of 24
+      const unstated = { unitCost: 48, packSize, totalCost: 480, qtyOrdered: 10 };
+      const asShown = { packSize: 24, caseCost: 1152, cases: 0 };
+      expect(buildEditedPOLine({ ...asShown, loosePieces: 10 }, unstated)).toMatchObject(unstated);
+      expect(buildEditedPOLine({ ...asShown, loosePieces: 12 }, unstated)).toMatchObject({
+        ...unstated,
+        ...{ qtyOrdered: 12, totalCost: 576 },
+      });
+      expect(buildEditedPOLine({ packSize: 24, caseCost: 48, cases: 10 }, unstated)).toMatchObject({
+        packSize: 24,
+        unitCost: 2,
+        totalCost: 480,
+        qtyOrdered: 240,
+      });
+    },
+  );
+
   it("no stored row, or a typed case cost, is built as entered", () => {
     expect(buildEditedPOLine(sent(1001, 0), null).totalCost).toBe(10007.5);
     expect(buildEditedPOLine(sent(1, 1, 12), row)).toMatchObject({ unitCost: 4, totalCost: 16 });

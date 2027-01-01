@@ -1,16 +1,29 @@
 import { BadRequestException, ConflictException } from "@nestjs/common";
 import { SETTLE_ADJUSTED_PAYMENT_WHERE } from "./settle-adjusted-payment";
 import { InvoiceStatus, UserRole } from "@prisma/client";
+import { keptDiscounts, roundMoney } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { lockRowsNoWait } from "../common/db-locks";
 import { carrierEditGuard, resyncsInPlace, type CarrierOrder } from "../orders/order-carrier-guard";
-import { holdsLiveDeliveredLine } from "../orders/delivered-line-lock";
+import {
+  entryTouchesLine,
+  holdsLiveDeliveredLine,
+  type DeliveredLockEntry,
+  type DeliveredLockLine,
+} from "../orders/delivered-line-lock";
 import { TAKE_BACK_FIRST } from "./written-off-rule";
 /** SA-1506 PR-1a (B4): the held lines the routing rule reads; REQUIRED so no caller can leave them out. */
 type HeldLinesForRouting = {
   lineItems: ReadonlyArray<{ status?: unknown; deliveredQty?: unknown }>;
 };
 import { isTerminalOrderStatus } from "../common/terminal-order-statuses";
+import { sumConfirmed } from "./payment-predicates";
+
+/** W-3647: PAID only because its lines keep their discounts: it can be edited like a part-paid one. */
+export const paidByDiscounts = (inv: any): boolean => {
+  const kept = inv.status === InvoiceStatus.PAID ? keptDiscounts(inv.items ?? []) : 0;
+  return kept > 0 && roundMoney(Number(inv.total) + kept) > sumConfirmed(inv.payments ?? []);
+};
 
 /**
  * #2178 — the ONE selection of the invoices an UNDELIVERED order edit reverts to DRAFT
@@ -110,11 +123,12 @@ export interface EditBlockingInvoice extends EditRevertCandidate {
  * filter reads (`EDIT_BLOCKING_INVOICE_WHERE`: non-VOID, non-batch, PAID / PARTIAL / WRITTEN_OFF, or carrying a live payment), minus the
  * WP-D1 fence: a deposit mirror that is the order's sole non-void invoice stays exempt while it is neither PAID nor WRITTEN_OFF (the
  * widened reconcile keeps it in step; the deposit flow), but a fully PAID one is not (nothing re-syncs a settled invoice). One query,
- * plus the fence reads only when such a deposit invoice is in play.
+ * plus the fence reads only when such a deposit invoice is in play. `paidDeposit` (W-3647): one paid by its discounts is exempt.
  */
 export async function selectEditBlockingInvoices(
   db: RevertSetDb,
   orderId: string,
+  paidDeposit = true,
 ): Promise<EditBlockingInvoice[]> {
   const held: EditBlockingInvoice[] = await db.invoice.findMany({
     where: { orderId, ...EDIT_BLOCKING_INVOICE_WHERE },
@@ -124,11 +138,14 @@ export async function selectEditBlockingInvoices(
       internalNotes: true,
       depositPercent: true,
       status: true,
+      total: true,
+      items: true,
+      payments: true,
     },
   });
   const fenceCandidate = (inv: EditBlockingInvoice) =>
     inv.depositPercent != null &&
-    inv.status !== InvoiceStatus.PAID &&
+    (inv.status !== InvoiceStatus.PAID || (paidDeposit && paidByDiscounts(inv))) &&
     inv.status !== InvoiceStatus.WRITTEN_OFF;
   if (!held.some(fenceCandidate)) return held;
   return (await depositMirrorExempt(db, orderId))
@@ -201,6 +218,42 @@ export function sentRevertNeedsAck(
   return seesSentRevertConfirm(user?.role) && !opts?.isCreateMerge && dto.ackSentRevert !== true;
 }
 
+/**
+ * W-3647: THE list of what an order save can change about what its invoice bills: goods and the delivery fee. Notes, a reason, a
+ * credit list, or lines and a fee sent back as they are change nothing, and never bring today's tax onto a paid invoice.
+ */
+function changesOrderMoney(
+  dto: { items?: readonly DeliveredLockEntry[]; replaceAll?: boolean; shippingFee?: number },
+  order: {
+    shippingFee?: unknown;
+    lineItems: ReadonlyArray<DeliveredLockLine & { status?: unknown }>;
+  },
+): boolean {
+  const items = dto.items ?? [];
+  const idOf = (e: DeliveredLockEntry) => e.id ?? e.orderItemId;
+  const touched = items.some((e) => {
+    const line = order.lineItems.find((l) => l.id === idOf(e));
+    return !line || entryTouchesLine(e, line);
+  });
+  const dropped =
+    !!dto.replaceAll &&
+    order.lineItems.some((l) => l.status !== "CANCELLED" && !items.some((e) => idOf(e) === l.id));
+  const fee = roundMoney(Number(order.shippingFee ?? 0));
+  const newFee = dto.shippingFee != null && roundMoney(dto.shippingFee) !== fee;
+  return touched || dropped || newFee;
+}
+
+/** What an items edit may do to its order's invoices. `paidDeposit`: take one along that is paid by its discounts (W-3647). */
+export const editRevertRules = (
+  user: Parameters<typeof sentRevertNeedsAck>[0],
+  dto: Parameters<typeof sentRevertNeedsAck>[1] & Parameters<typeof changesOrderMoney>[0],
+  opts: Parameters<typeof sentRevertNeedsAck>[2],
+  order: Parameters<typeof changesOrderMoney>[1],
+) => ({
+  requireAck: sentRevertNeedsAck(user, dto, opts),
+  paidDeposit: changesOrderMoney(dto, order),
+});
+
 export async function editRevertedInvoicesFor(
   db: RevertSetDb,
   order: CarrierOrder & { id: string; status: string } & HeldLinesForRouting,
@@ -252,7 +305,12 @@ export async function editRevertedInvoicesFor(
 export async function revertLinkedInvoicesToDraft(
   db: any,
   orderId: string,
-  opts?: { lockRows?: boolean; preflightOnly?: boolean; requireAck?: boolean },
+  opts?: {
+    lockRows?: boolean;
+    preflightOnly?: boolean;
+    requireAck?: boolean;
+    paidDeposit?: boolean;
+  },
 ): Promise<string[]> {
   // SA-1144 (Decision 1): under the caller's tx the order's invoices are locked FIRST (the lock `recordPayment` takes), and both
   // sets are read from the locked rows, so a final payment cannot land between the read and the commit.
@@ -273,7 +331,7 @@ export async function revertLinkedInvoicesToDraft(
   const linked = await selectEditRevertedInvoices(db, orderId);
   // SA-1144: a paid, part-paid or written-off invoice (or one holding a live payment) cannot follow an edit of its order, so the
   // edit is refused (400) before anything is written.
-  const blocking = await selectEditBlockingInvoices(db, orderId);
+  const blocking = await selectEditBlockingInvoices(db, orderId, opts?.paidDeposit);
   if (blocking.length > 0) {
     const first = blocking[0];
     const closed = EDIT_BLOCKING_STATUSES.includes(first.status as InvoiceStatus);

@@ -1,11 +1,12 @@
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
-import { costAskOf } from "@/lib/cost-entry";
+import { costAskOf, putBackNowOf } from "@/lib/cost-entry";
 import * as React from "react";
 import { apiClient } from "../api-client";
 import { singleFlight } from "./single-flight";
 import { createAttemptKeyHolder, mintSaleKey } from "@routeflow/types/sale-attempt";
 import { outcomeUnknown } from "../credit-note-error-copy";
+import { auditHistoryKey } from "./audit";
 import { invalidateSupplierLists } from "./suppliers";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import type {
@@ -164,7 +165,8 @@ export function useInventoryValuation() {
 }
 
 /** W-3298: the window itself shows a cost question, and says which costs a lost reply leaves unconfirmed. */
-const saidByTheCostWindow = (err: unknown) => costAskOf(err) !== null || outcomeUnknown(err);
+const saidByTheCostWindow = (err: unknown) =>
+  costAskOf(err) !== null || putBackNowOf(err) !== null || outcomeUnknown(err);
 
 export function useSetCostBasis() {
   const qc = useQueryClient();
@@ -174,15 +176,16 @@ export function useSetCostBasis() {
       ...data
     }: {
       productId: string;
-      unitCost: number;
       notes?: string;
       applyToLots?: boolean;
-    } & CostUnitFields) =>
+    } & ({ unitCost: number } | { putBackOf: string; shownCost: number }) &
+      CostUnitFields) =>
       apiClient.patch(`/inventory/products/${productId}/cost-basis`, data).then((r) => r.data),
     meta: { localErrorToast: saidByTheCostWindow },
-    onSettled: () => {
+    onSettled: (_saved, _err, { productId }) => {
       qc.invalidateQueries({ queryKey: ["inventory"] });
       qc.invalidateQueries({ queryKey: ["products"] });
+      qc.invalidateQueries({ queryKey: auditHistoryKey("Product", productId) });
     },
   });
 }
@@ -453,16 +456,18 @@ export function usePurchaseOrderPdf() {
  * item's `unitCost` is per piece from creation (CreatePurchaseOrderInput) and
  * the receive shape never re-scales it.
  *
- * It must not exceed the line's outstanding quantity (`qtyOrdered -
- * qtyReceived`): the API rejects an over-receipt rather than silently clamping
- * it down, which on a box-denominated legacy PO would under-receive by
- * unitsPerBox and close the PO for good.
+ * More than the line's outstanding quantity (`qtyOrdered - qtyReceived`) is
+ * booked only with `receivedBefore`; without it the API refuses rather than silently
+ * clamping it down. A line of a boxed product that stored no pack and names no
+ * unit is refused either way: it may count boxes, at a price per box.
  */
 export interface ReceivePurchaseOrderItemInput {
   id: string;
   receivedQty: number;
   /** W-1482: pieces that arrived broken (never stock); the server refuses more than `receivedQty`. */
   damagedQty?: number;
+  /** W-3632: what the page showed as received; set on a line above its order, refused when it changed since. */
+  receivedBefore?: number;
 }
 
 export function useReceivePurchaseOrder() {
@@ -492,7 +497,11 @@ export function useReceivePurchaseOrder() {
       apiClient
         .post(
           `/inventory/purchase-orders/${id}/receive`,
-          { items, ...(notes ? { notes } : {}), ...(vendorReference ? { vendorReference } : {}) },
+          {
+            items,
+            ...(notes ? { notes } : {}),
+            ...(vendorReference ? { vendorReference } : {}),
+          },
           idempotencyKey ? { headers: { "Idempotency-Key": idempotencyKey } } : undefined,
         )
         .then((r) => r.data),
@@ -522,6 +531,8 @@ export interface UpdatePurchaseOrderItemInput {
   caseCost?: number;
   cases?: number;
   loosePieces?: number;
+  /** W-3632: a cost was typed on the line; without it a line that stored no pack still stores none. */
+  packStated?: boolean;
   sku?: string | null;
   packSize?: number | null;
 }

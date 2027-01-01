@@ -3,7 +3,7 @@ import { orderLineTest, roundMoney } from "@routeflow/pricing";
 import type { AfterCommit } from "../common/after-commit";
 import { QTY_EPSILON, type HeldCounts } from "../orders/merge-idempotency";
 import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
-import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
+import { orderToBill } from "./invoice-line-name";
 import { sameAxis } from "./kept-invoice-lines";
 import { creditByLineOf } from "./invoice-edit-policy";
 import { isOpenOrderDraft } from "./invoice-partition";
@@ -43,6 +43,8 @@ export interface DraftReconcileOpts {
   held?: HeldCounts;
   /** W-2846: this rebuild follows an order edit: it bills what the edits still owe the invoice (orders/invoice-owed.ts). */
   owed?: true;
+  /** W-3647: this rebuild follows a change (the order's goods or fee, a merge, the invoice's own page): a deposit invoice paid by its discounts follows too. */
+  paidDeposit?: true;
   /** W-2846: the order is finished (delivered, picked up, shipped): its lone short draft takes what isn't billed yet. */
   finish?: { handOver: boolean } | false;
 }
@@ -116,12 +118,7 @@ export async function splitDraftPairs(
   // rebuild across the drafts would double-count it. Bail to the legacy path.
   if (invoices.length !== drafts.length) return null;
 
-  const order = await db.order.findUnique({
-    where: { id: orderId },
-    include: {
-      lineItems: { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE },
-    },
-  });
+  const order = await orderToBill(db, { id: orderId });
   if (!order) return null;
 
   // Partition CURRENT lines by category (mirrors createSplitInvoices) — each line lands

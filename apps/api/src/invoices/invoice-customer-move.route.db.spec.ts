@@ -30,11 +30,11 @@ describeDb("W-1913 PR-B: move a delivered route order - real Postgres", () => {
 
   it.each([
     [
+      "PARTIALLY_DELIVERED, the driver is at the stop again",
       "PARTIALLY_DELIVERED",
-      "PARTIALLY_DELIVERED",
-      "COMPLETED",
       "IN_PROGRESS",
-      { onRoad: true, message: ROAD },
+      "IN_PROGRESS",
+      { atStop: true, message: AT_STOP },
     ],
     [
       "DELIVERED, its stop still waiting",

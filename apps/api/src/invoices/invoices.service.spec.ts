@@ -458,6 +458,7 @@ describe("InvoicesService", () => {
           update: jest.fn().mockResolvedValue({}),
           updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         }, // #2612 CAS
+        orderRevision: { findFirst: jest.fn().mockResolvedValue(null) },
         deliveryMutation: { findMany: jest.fn().mockResolvedValue([]) },
         $executeRaw: jest.fn().mockResolvedValue(0),
         $queryRaw: jest.fn().mockResolvedValue([]),
@@ -1244,7 +1245,7 @@ describe("InvoicesService", () => {
       expect(data.subtotal).toBeCloseTo(40, 2);
       expect(prisma.orderItem.update).toHaveBeenCalledWith({
         where: { id: "li1" },
-        data: { invoicedQty: 8 },
+        data: { invoicedQty: 8, lineDiscount: null },
       });
     });
 

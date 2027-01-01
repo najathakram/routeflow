@@ -4,6 +4,7 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import { discountModeOf } from "../common/discount-tax-mode";
 import { sumInvoiceTotalsStrict } from "../common/money-invariants.util";
 import { resolveLineUnits } from "../products/line-units";
+import { giveWay } from "../orders/line-discounts";
 import { requestsUnit } from "../orders/unit-line-build";
 import {
   buildEditedLines,
@@ -77,9 +78,16 @@ export async function planEditedLines(a: {
   unitsByProduct: Map<string, any[]>;
   override: Parameters<typeof buildEditedLines>[0]["override"];
   warn: (m: string) => void;
+  /** W-3647: an order's invoice: its own discount as stored, and as this save leaves it. */
+  off?: [number, number];
   beforeBuild?: (matches: ReturnType<typeof matchEditLines>) => void;
 }): Promise<{ matches: ReturnType<typeof matchEditLines>; editLines: EditedLine[] }> {
   const matches = matchEditLines(a.items, a.storedRows, a.restampRate);
+  const [had, off] = a.off ?? [0, 0];
+  // lines that gave way to the invoice's own discount take theirs back first
+  if (had > 0 && roundMoney(a.storedRows.reduce((n, r) => n + Number(r.subtotal), 0)) <= had)
+    for (const m of matches)
+      if (Number(m.row?.lineDiscount ?? 0) > Number(m.row?.discount ?? 0)) m.untouched = false;
   a.beforeBuild?.(matches);
   const sent = inheritHeldUnit(a.items, matches); // SA-070: an absent label keeps a row's unit
   const resolved = sent.map((it, i) => {
@@ -93,7 +101,7 @@ export async function planEditedLines(a: {
         )
       : undefined;
   });
-  const editLines = buildEditedLines({
+  const plan = {
     resolved,
     items: sent,
     stored: a.storedRows,
@@ -103,7 +111,18 @@ export async function planEditedLines(a: {
     clampFreeUnits: clampLineFreeUnits,
     warn: a.warn,
     override: a.override,
+  };
+  let editLines = buildEditedLines(plan);
+  const lines = editLines.map(({ data, typed }, i) => {
+    const was = Number(data.subtotal);
+    const keeps = matches[i].row?.lineDiscount != null && !typed;
+    return { was, full: 0, own: keeps ? roundMoney(was + Number(data.discount)) : was };
   });
+  const give = giveWay(lines, off, false).map((to, i) => roundMoney(to - lines[i].was));
+  if (give.some((g) => g > 0)) {
+    for (const [i, m] of matches.entries()) if (give[i] > 0) m.untouched = false;
+    editLines = buildEditedLines({ ...plan, give });
+  }
   return { matches, editLines };
 }
 

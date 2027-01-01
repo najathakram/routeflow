@@ -1,4 +1,5 @@
 import { poLineValueOf } from "@routeflow/pricing";
+import { MAX_QTY } from "../../../inventory/_components/purchase-orders-edit";
 import {
   outstandingQty,
   overReceiptMessage,
@@ -14,12 +15,16 @@ export interface ReceiveLine {
   totalCost?: number | string | null;
   packSize?: number | null;
   unitsPerBox: number;
+  /** From the server: nobody said whether this line counts boxes or pieces, so it takes no more than was ordered. */
+  unitUnknown?: boolean;
 }
 
 /** What the clerk entered for a line, in pieces. */
 export interface ReceiveEntry {
   arriving: number;
   damaged: number;
+  /** W-3632: the line's received figure when this count was started, kept until the count is reset. */
+  seen?: number;
 }
 
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -33,8 +38,10 @@ export interface ReceiveLineStatus {
   accepted: number;
   /** Money value of the damaged pieces (pricing helper), shown live. */
   damagedValue: number;
-  /** Why Confirm is held for this line, or null. The API refuses both cases. */
+  /** Why Confirm is held for this line, or null. The API refuses these cases. */
   hold: string | null;
+  /** W-3632: "2 more than ordered" in all, or null. It is said, and Confirm stays open. */
+  more: string | null;
 }
 
 export function lineStatus(l: ReceiveLine, e: ReceiveEntry): ReceiveLineStatus {
@@ -49,11 +56,18 @@ export function lineStatus(l: ReceiveLine, e: ReceiveEntry): ReceiveLineStatus {
     },
     e.damaged,
   );
+  const ordered = Number(l.qtyOrdered ?? 0);
+  const inAll = round3(Number(l.qtyReceived ?? 0) + e.arriving);
+  const above = e.arriving > 0 && inAll > ordered;
   const hold =
     e.damaged > e.arriving
       ? `${sayQty(e.damaged, l.unitsPerBox)} damaged is more than the ${sayQty(e.arriving, l.unitsPerBox)} arriving.`
-      : overReceiptMessage(e.arriving, l, l.unitsPerBox);
-  return { outstanding, accepted, damagedValue, hold };
+      : (above && l.unitUnknown) || inAll > MAX_QTY
+        ? overReceiptMessage(e.arriving, l, l.unitsPerBox)
+        : null;
+  const more =
+    !hold && above ? `${sayQty(round3(inAll - ordered), l.unitsPerBox)} more than ordered` : null;
+  return { outstanding, accepted, damagedValue, hold, more };
 }
 
 /** Why Confirm is off (the first line's hold, or nothing arriving at all), or null when it is open. */
@@ -83,6 +97,10 @@ export function buildReceiveBody(
       id: l.id,
       receivedQty: entries[i].arriving,
       ...(entries[i].damaged > 0 ? { damagedQty: entries[i].damaged } : {}),
+      // W-3632: more than ordered is booked only while this is still what the order says
+      ...(lineStatus(l, entries[i]).more
+        ? { receivedBefore: entries[i].seen ?? Number(l.qtyReceived ?? 0) }
+        : {}),
     })),
     ...(notes ? { notes } : {}),
     ...(vendorReference ? { vendorReference } : {}),

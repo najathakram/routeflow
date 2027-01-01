@@ -139,7 +139,7 @@ export function keepsStoredCost(
   sent: { packSize: number; caseCost: number },
 ): boolean {
   // a row with no stored pack is read back at the pack the form used (the product's live pack, B699): the sent one
-  const pack = stored.packSize == null ? Number(sent.packSize) : Number(stored.packSize);
+  const pack = Number(stored.packSize) > 1 ? Number(stored.packSize) : Number(sent.packSize);
   if (!Number.isInteger(pack) || pack <= 1) return false;
   if (Number(sent.packSize) !== pack) return false;
   const caseCost = Number(sent.caseCost);
@@ -182,7 +182,8 @@ export interface StoredPOLineRow {
  * caller passes null then). When the sent case cost is just that row read back (`keepsStoredCost`), its stored
  * per-piece cost is kept: with the quantity unchanged the stored total too; with a changed quantity the total is built at
  * `keptCaseCost`, never from the read-back figure. Otherwise the line is built as entered. `caseCost` is always the
- * figure entered, so a client sends it back unchanged.
+ * figure entered, so a client sends it back unchanged. W-3632: a kept line also keeps its stored pack: a form shows a
+ * row that stored none at the product's live box, and nobody stated that box until they type a cost for it.
  */
 export function buildEditedPOLine(
   input: POCaseLineInput,
@@ -192,13 +193,14 @@ export function buildEditedPOLine(
   if (!stored) return built;
   if (!keepsStoredCost(stored, { packSize: built.packSize!, caseCost: built.caseCost! }))
     return built;
+  const { unitCost, packSize } = stored;
   if (built.qtyOrdered === stored.qtyOrdered)
-    return { ...built, unitCost: stored.unitCost, totalCost: stored.totalCost ?? built.totalCost };
+    return { ...built, unitCost, packSize, totalCost: stored.totalCost ?? built.totalCost };
   const atK = buildPOLine({
     ...input,
     caseCost: keptCaseCost({ ...stored, packSize: built.packSize }),
   });
-  return { ...atK, unitCost: stored.unitCost, caseCost: built.caseCost };
+  return { ...atK, unitCost, packSize, caseCost: built.caseCost };
 }
 
 export interface POLineValueInput {
@@ -215,12 +217,20 @@ export interface POLineValueInput {
 /**
  * W-1482 B: the money value of `qty` pieces of one PO line (the damaged value, shown live from the line's stored cost).
  * A case line prorates from its stored total (12 pieces at 60.00, 2 pieces = 10.00, never the 4 dp piece cost times 2
- * re-rounded); a per-piece line is qty x unitCost. Always rounded to cents.
+ * re-rounded); a per-piece line is qty x unitCost. Always rounded to cents. W-3632: a line priced by the box that
+ * stored no pack (240 pieces for 500.00 at 2.0833) is known by a total its pieces do not make: that total is prorated.
  */
 export function poLineValueOf(line: POLineValueInput, qty: number): number {
   if (!(qty > 0)) return 0;
-  if (line.packSize != null && line.qtyOrdered > 0) {
+  const byTotal =
+    line.totalCost > 0 && line.totalCost !== roundMoney(line.qtyOrdered * line.unitCost);
+  if ((line.packSize != null || byTotal) && line.qtyOrdered > 0) {
     return roundMoney((line.totalCost * qty) / line.qtyOrdered);
   }
   return roundMoney(qty * line.unitCost);
+}
+
+/** W-3632: the value of `qty` pieces when more arrived than were ordered: the stored total plus the extra pieces. */
+export function poLineValueAbove(line: POLineValueInput, qty: number): number {
+  return roundMoney(line.totalCost + poLineValueOf(line, qty - line.qtyOrdered));
 }
