@@ -1,8 +1,8 @@
 "use client";
 
 // W-1504 PR-8a: the invoice page's Void and Unvoid confirm dialogs, each with the shared reason field. They live here
-// (not in the page body) so the page stays under its size ratchet. The reason is required (W-1504 Flip): Confirm stays
-// off until one is typed, and the API refuses a blank one at the same door.
+// (not in the page body) so the page stays under its size ratchet. Void's reason is required (W-1504 Flip): Confirm
+// stays off until one is typed, and the API refuses a blank one at the same door. Unvoid's is optional (W-3626).
 import * as React from "react";
 import { RotateCcw } from "lucide-react";
 import { Button, Modal } from "@routeflow/ui/web";
@@ -52,7 +52,7 @@ export function VoidConfirmModal({
       open={isOpen}
       onClose={onClose}
       title="Void invoice?"
-      description={`Invoice ${invoiceNumber} will be marked as void. This action cannot be undone.`}
+      description={`Invoice ${invoiceNumber} will be marked as void.`}
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={isPending}>
@@ -94,7 +94,11 @@ export function UnvoidConfirmModal({
   onConfirm,
   invoiceNumber,
   isPending,
-}: ConfirmProps) {
+  saleWord,
+}: ConfirmProps & {
+  /** W-3626: what comes back with the invoice ("order" or "sale"), when it was cancelled. */
+  saleWord?: string | null;
+}) {
   const [reason, setReason] = useReasonText(isOpen);
   return (
     <Modal
@@ -107,12 +111,7 @@ export function UnvoidConfirmModal({
           <Button variant="secondary" onClick={onClose} disabled={isPending}>
             Cancel
           </Button>
-          <Button
-            variant="primary"
-            onClick={() => onConfirm(reason.trim())}
-            loading={isPending}
-            disabled={!reason.trim()}
-          >
+          <Button variant="primary" onClick={() => onConfirm(reason.trim())} loading={isPending}>
             <RotateCcw className="mr-1.5 h-4 w-4" />
             Unvoid
           </Button>
@@ -122,13 +121,15 @@ export function UnvoidConfirmModal({
       <p className="mb-3 text-sm text-navy/70">
         Are you sure you want to unvoid this invoice? It will return to Draft status and can be
         edited and re-sent.
+        {saleWord
+          ? ` The ${saleWord} comes back too, with the stock it took. Money the customer paid stays as customer credit.`
+          : null}
       </p>
       <ReasonField
         question="Why are you unvoiding this invoice?"
         value={reason}
         onChange={setReason}
         disabled={isPending}
-        required
       />
     </Modal>
   );

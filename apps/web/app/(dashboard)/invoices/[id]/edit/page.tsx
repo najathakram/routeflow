@@ -1562,7 +1562,6 @@ export default function EditInvoicePage() {
           invoiceId={id}
           reason={invoice.issuedEditOn ? invoice.editBlocked?.reason : null}
           orderId={invoice.editBlocked?.orderId ?? invoice.orderId}
-          orderStatus={invoice.order?.status}
         />
       </>
     );

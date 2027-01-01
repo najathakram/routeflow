@@ -764,7 +764,8 @@ export default function InvoiceDetailPage() {
     (!invoiceFirst || isPendingMirror) &&
     (!saleUi.issuable || saleUi.deliver) &&
     !!(invoice as any).orderId;
-  const canUnvoid = status === "VOID" && invoice.order?.status !== "CANCELLED"; // W-2857: the server refuses it
+  const canUnvoid = status === "VOID";
+  const withOrder = invoice.order?.status === "CANCELLED"; // W-3626: Unvoid brings its order back too
   const canVoid = status !== "PAID" && status !== "VOID" && status !== "WRITTEN_OFF";
 
   // REG-B1: what a non-staff (customer) session reads instead of the staff "What's next" banner.
@@ -1607,11 +1608,7 @@ export default function InvoiceDetailPage() {
                         label: "Edit invoice",
                         onSelect: () => undefined,
                         disabled: true,
-                        hint: invoiceEditHint(
-                          invoice.editBlocked.reason,
-                          status,
-                          invoice.order?.status,
-                        ),
+                        hint: invoiceEditHint(invoice.editBlocked.reason, status),
                       },
                     ]
                   : []),
@@ -1786,6 +1783,7 @@ export default function InvoiceDetailPage() {
                         ? (v) =>
                             unvoid.mutateAsync({
                               ...(typeof v === "string" ? { id: v } : v),
+                              withOrder,
                               reason: "Unvoided after the customer change",
                             })
                         : undefined
@@ -2554,9 +2552,10 @@ export default function InvoiceDetailPage() {
         onClose={() => setIsUnvoidOpen(false)}
         invoiceNumber={invoice.invoiceNumber}
         isPending={unvoid.isPending}
+        saleWord={withOrder ? (invoiceFirst ? "sale" : "order") : null}
         onConfirm={(reason) => {
           const run = () =>
-            unvoid.mutate(rw.attach({ id: invoice.id, ...(reason ? { reason } : {}) }), {
+            unvoid.mutate(rw.attach({ id: invoice.id, withOrder, ...(reason ? { reason } : {}) }), {
               onSuccess: (res: UnvoidInvoiceResult | undefined) => {
                 setIsUnvoidOpen(false);
                 const description = unvoidedNote(res, fmt);

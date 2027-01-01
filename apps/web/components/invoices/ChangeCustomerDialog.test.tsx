@@ -434,7 +434,7 @@ describe("ChangeCustomerDialog on a VOID invoice (W-1909)", () => {
     [
       "UNVOID_ORDER_CANCELLED",
       {},
-      "This invoice's order was cancelled, so the invoice can't be restored. Create a new invoice instead.",
+      "This invoice's order is cancelled, so the two come back together. Refresh the page, then press Unvoid again.",
     ],
   ])(
     "an unvoid refused with %s shows the sentence the screen owns, not the generic retry line or the server's text",

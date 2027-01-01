@@ -7,6 +7,16 @@ import { reopenTarget } from "./offline/reopen-target";
 import { assertCreditKeyCurrent } from "./credit-sites";
 
 /**
+ * W-3626: what the restore of a voided sale adds to `reopenOrder`. Called after the order's own questions and before the
+ * transaction, to ask its own; `before` runs first in that transaction (its locks, and the lines to bring back when the
+ * void recorded them), `after` last. All of it commits or none.
+ */
+export type AskRestore = () => Promise<{
+  before(tx: any): Promise<{ id: { in: string[] } } | undefined>;
+  after(tx: any): Promise<void>;
+}>;
+
+/**
  * B695: the reopen's claim, the first statements of its stock tx. Lock the Order row FOR UPDATE (the house
  * order's domain row, exactly as the cancel does in order-cancel-tx.ts, BEFORE any Product lock the re-booking
  * takes), then compare-and-set CANCELLED -> `target` on the locked row. Only the caller whose update counts a

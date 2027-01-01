@@ -418,7 +418,6 @@ export class InvoicesController {
   @Post(":id/unvoid")
   @Roles(UserRole.OPERATOR)
   unvoid(@Param("id") id: string, @Body() dto: UnvoidInvoiceDto, @CurrentUser() user: JwtPayload) {
-    assertReasonGiven(dto?.reason);
     return this.invoicesService.unvoidInvoice(id, user, dto);
   }
 

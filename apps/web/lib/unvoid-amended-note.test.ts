@@ -17,6 +17,26 @@ describe("unvoidedNote: W-2938, the unvoid toast's text", () => {
     ).toBe("INV-2 changed from $30.00 to $20.00. A draft invoice changed from $9.00 to $0.00.");
     expect(unvoidedNote(undefined, money)).toBe("");
   });
+
+  const back = { delivered: false, creditMade: 0, creditLeft: 0, otherCredit: 0 };
+  it.each([
+    [{ ...back, order: "as-was" }, "The sale is back as before."],
+    [{ ...back, order: "as-was", delivered: true }, "The sale is back, delivered as before."],
+    [
+      { ...back, order: "changed" },
+      "The sale is open again. It was changed after the void, so it isn't marked delivered.",
+    ],
+    [
+      { ...back, order: "no-record", creditMade: 50, creditLeft: 50 },
+      "The sale is open again. How it was before isn't on record, so it isn't marked delivered. $50.00 paid stays as customer credit.",
+    ],
+    [
+      { ...back, order: "as-was", creditMade: 20, creditLeft: 0, otherCredit: 30 },
+      "The sale is back as before. $20.00 paid stays as customer credit, $0.00 of it unused. $30.00 of credit used before isn't on this invoice. Apply it again if needed.",
+    ],
+  ] as const)("W-3626: a sale that came back, %j", (saleRestored, shown) => {
+    expect(unvoidedNote({ saleRestored }, money)).toBe(shown);
+  });
 });
 
 describe("undoAmendedPeriodNote: SA-839 §3, a cancelled return / voided note that corrects a filed month", () => {
