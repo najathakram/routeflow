@@ -11,7 +11,12 @@
  * revived) appear. Pure and generic over the page's own `buildEditItemFromLine` (passed in: this module must
  * not import the page).
  */
-type Line = { id: string; status?: string | null; lineEditMode?: string };
+type Line = {
+  id: string;
+  status?: string | null;
+  lineEditMode?: string;
+  lockedReason?: string | null;
+};
 type Edit = { id: string; isNew?: boolean; productName?: string };
 
 export interface RebaseDeps<E extends Edit, L extends Line> {
@@ -23,6 +28,16 @@ const isLive = (l: Line) => l.status !== "CANCELLED";
 /** W-3175: delivered since the editor opened. Taking it off now moves stock and money, so an earlier removal is asked again. */
 const nowDelivered = (base: Line | undefined, fresh: Line) =>
   !!base && fresh.lineEditMode === "CORRECT" && base.lineEditMode !== "CORRECT";
+/** W-3624: locked since the editor opened, or locked for another reason than then. */
+const nowLocked = (base: Line | undefined, fresh: Line) =>
+  !!base &&
+  fresh.lineEditMode === "LOCKED" &&
+  (base.lineEditMode !== "LOCKED" || base.lockedReason !== fresh.lockedReason);
+/** An earlier removal doesn't stand: it is asked again, or the server refuses it and no reopen changes that. */
+const removalVoid = (base: Line | undefined, fresh: Line) =>
+  nowDelivered(base, fresh) || (nowLocked(base, fresh) && fresh.lockedReason !== "REOPEN_FIRST");
+/** Locked reasons that still let a typed count or price save: after the reopen, or while the order is out. */
+const COUNT_SAVES = ["REOPEN_FIRST", "STATUS"];
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** The keys that give `qty` / `unitPrice` their meaning: never merged field by field across two writers. */
@@ -123,10 +138,15 @@ export function rebaseEditItems<E extends Edit, L extends Line>(
       continue;
     }
     const was = deps.seed(baseLine);
-    // delivered since: it can't be struck off or swapped unasked, and a locked one offers no way to undo its swap
-    const nowLocked = freshLine.lineEditMode === "LOCKED" && baseLine.lineEditMode !== "LOCKED";
-    const swaps = nowLocked ? DENOMINATION_KEYS : ["cancelled", "substituteProductId", "unitLabel"];
-    if ((nowLocked || nowDelivered(baseLine, freshLine)) && swaps.some((k) => differs(e, was, k))) {
+    // delivered since: it can't be struck off or swapped unasked, and a locked one offers no way to undo what was typed
+    const undone: string[] = removalVoid(baseLine, freshLine) ? ["cancelled"] : [];
+    if (nowDelivered(baseLine, freshLine)) undone.push("substituteProductId", "unitLabel");
+    if (nowLocked(baseLine, freshLine)) {
+      const typed = keysOf(e, was).filter((k) => k !== "notes" && !IGNORED_KEYS.has(k));
+      const saves = COUNT_SAVES.includes(freshLine.lockedReason ?? "");
+      undone.push(...(saves ? DENOMINATION_KEYS : typed));
+    }
+    if (undone.some((k) => differs(e, was, k))) {
       putBack(freshLine);
       continue;
     }
@@ -139,7 +159,7 @@ export function rebaseEditItems<E extends Edit, L extends Line>(
     const b = baseById.get(id);
     if (seen.has(id)) continue;
     if (!b || !isLive(b)) out.push(deps.seed(line));
-    else if (nowDelivered(b, line)) putBack(line); // the queued removal, dropped by `rebasePendingDeletes`
+    else if (removalVoid(b, line)) putBack(line); // the queued removal, dropped by `rebasePendingDeletes`
   }
   return { items: out, dropped, conflicts, back };
 }
@@ -152,7 +172,7 @@ export function rebasePendingDeletes<L extends Line>(
 ): string[] {
   const was = new Map(base.map((l) => [l.id, l]));
   const live = new Set(
-    fresh.filter((l) => isLive(l) && !nowDelivered(was.get(l.id), l)).map((l) => l.id),
+    fresh.filter((l) => isLive(l) && !removalVoid(was.get(l.id), l)).map((l) => l.id),
   );
   return ids.filter((id) => live.has(id));
 }

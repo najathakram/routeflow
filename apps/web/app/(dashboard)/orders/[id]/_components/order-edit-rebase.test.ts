@@ -301,6 +301,9 @@ describe("order edit rebase (row 372 MF3)", () => {
       },
     );
 
+    const mode = (l: OrderItem, reason: string) =>
+      ({ ...l, deliveredQty: 3, lineEditMode: "LOCKED", lockedReason: reason }) as OrderItem;
+
     it.each([
       ["a substitute", { substituteProductId: "p-sub" }],
       ["another unit", { unitLabel: "Case" }],
@@ -311,7 +314,7 @@ describe("order edit rebase (row 372 MF3)", () => {
         const edits = seedAll(base);
         edits[0] = { ...edits[0], ...pick };
         edits[1] = { ...edits[1], unitPrice: 12 };
-        const locked = delivered.map((l) => ({ ...l, lineEditMode: "LOCKED" as const }));
+        const locked = delivered.map((l) => mode(l, "REOPEN_FIRST"));
         const r = rebaseEditItems(edits, base, locked, deps);
         expect(r.back).toEqual(["Item a"]);
         expect(buildItemUpdates(r.items, locked)).toEqual([
@@ -319,6 +322,66 @@ describe("order edit rebase (row 372 MF3)", () => {
         ]);
       },
     );
+
+    it.each([
+      ["a substitute", { substituteProductId: "p-sub" }],
+      ["another unit", { unitLabel: "Case" }],
+      ["a box split", { qty: 30, unitsPerBox: 12, boxSplit: true }],
+    ])(
+      "W-3624: %s on a line locked at open, locked for another reason now, is undone",
+      (_n, pick) => {
+        const opened = [mode(base[0], "STATUS"), base[1]]; // part delivered, out again
+        const edits = seedAll(opened);
+        edits[0] = { ...edits[0], ...pick };
+        edits[1] = { ...edits[1], unitPrice: 12 };
+        const fresh = [mode(base[0], "ROUTE"), base[1]]; // the driver part-delivers again
+        const r = rebaseEditItems(edits, opened, fresh, deps);
+        expect(r.back).toEqual(["Item a"]);
+        expect(buildItemUpdates(r.items, fresh)).toEqual([
+          expect.objectContaining({ id: "b", unitPrice: 12 }),
+        ]);
+        expect(rebaseEditItems(edits, opened, opened, deps).back).toEqual([]); // nothing moved: the swap stays
+      },
+    );
+
+    it("W-3624: a removal or 'Not available' on a line a driver delivered since is undone and named", () => {
+      const fresh = [mode(base[0], "ROUTE"), base[1]];
+      const struck = [{ ...seedAll(base)[0], cancelled: true }, seedAll(base)[1]];
+      expect(rebaseEditItems([struck[1]], base, fresh, deps).back).toEqual(["Item a"]);
+      expect(rebasePendingDeletes(["a", "b"], fresh, base)).toEqual(["b"]);
+      expect(rebaseEditItems(struck, base, fresh, deps).back).toEqual(["Item a"]);
+      // delivered in the office: the removal waits for the reopen, which asks
+      expect(rebasePendingDeletes(["a"], [mode(base[0], "REOPEN_FIRST")], base)).toEqual(["a"]);
+    });
+
+    it.each(["ROUTE", "ON_RUN", "RETURN"])(
+      "W-3624: a typed count on a line locked since (%s) goes back, named; the rest saves",
+      (reason) => {
+        const edits = seedAll(base);
+        edits[0] = { ...edits[0], qty: 9 };
+        edits[1] = { ...edits[1], unitPrice: 12 };
+        const fresh = [mode(base[0], reason), base[1]];
+        const r = rebaseEditItems(edits, base, fresh, deps);
+        expect(r.back).toEqual(["Item a"]);
+        expect(buildItemUpdates(r.items, fresh)).toEqual([
+          expect.objectContaining({ id: "b", unitPrice: 12 }),
+        ]);
+      },
+    );
+
+    it("W-3624: what the server still takes stays: a count that waits for the reopen, a note", () => {
+      const edits = seedAll(base);
+      const back = (edit: object, reason: string) => {
+        const row = { ...edits[0], ...edit };
+        const fresh = [mode(base[0], reason), base[1]];
+        const r = rebaseEditItems([row, edits[1]], base, fresh, deps);
+        return [r.back, r.items[0].qty, r.items[0].notes];
+      };
+      expect(back({ qty: 9 }, "REOPEN_FIRST").slice(0, 2)).toEqual([[], 9]);
+      expect(back({ qty: 9 }, "STATUS").slice(0, 2)).toEqual([[], 9]); // out for delivery
+      expect(back({ notes: "call first" }, "ROUTE")).toEqual([[], 5, "call first"]);
+      expect(back({}, "ROUTE")[0]).toEqual([]); // untouched: not named
+    });
 
     it("W-3647: a line's own discount survives Reload, the reopen and being put back", () => {
       const off = (ls: OrderItem[]) => ls.map((l) => ({ ...l, lineDiscount: "4.00" }));

@@ -443,6 +443,23 @@ describe("W-1762: a refused edit of a delivered line", () => {
       expect(within(note).getByRole("button", { name: "Reopen order" })).toBeInTheDocument();
     });
 
+    it("a line I removed and a driver delivered is back after Reload; the rest saves", async () => {
+      const free = { lineEditMode: "EDIT", deliveredQty: 0, lockedReason: null };
+      await openEditor(now("OUT_FOR_DELIVERY", free));
+      type(0, "3");
+      bin();
+      const part = now("PARTIALLY_DELIVERED", free);
+      Object.assign(part.lineItems[1], locked, { deliveredQty: 5, lockedReason: "ROUTE" });
+      served = () => Promise.resolve({ data: part });
+      save();
+      const notice = await screen.findByTestId("order-stale-notice");
+      fireEvent.click(within(notice).getByRole("button", { name: "Reload" }));
+      await waitFor(() => expect(namedBack()).toBe(1));
+      save();
+      await waitFor(() => expect(itemsSent()).toHaveLength(2));
+      expect(itemsSent()[1].items).toEqual([expect.objectContaining({ id: "li-1", qty: 3 })]);
+    });
+
     it("a line removed before and not answered again stays: the save never takes it off", async () => {
       await openEditor();
       type(0, "3");
