@@ -110,7 +110,7 @@ function ContactLink({
       <CopyButton
         value={value}
         label={`Copy ${kind === "tel" ? "phone number" : "email"}`}
-        className="shrink-0 rounded p-0.5 text-navy/60 opacity-0 hover:text-navy focus:opacity-100 group-hover/contact:opacity-100 [&>span]:sr-only"
+        className="touch-reveal shrink-0 rounded p-0.5 text-navy/60 opacity-0 hover:text-navy focus:opacity-100 group-hover/contact:opacity-100 [&>span]:sr-only"
       />
     </div>
   );
@@ -721,7 +721,7 @@ function SupplierRow({
 
       {/* Actions */}
       <td className="px-4 py-3">
-        <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+        <div className="touch-reveal flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
           <button
             onClick={onEdit}
             className="rounded p-1 text-navy/70 hover:bg-surface-raised hover:text-navy transition-colors"

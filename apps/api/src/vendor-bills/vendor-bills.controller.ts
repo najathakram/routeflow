@@ -6,6 +6,7 @@ import {
   Get,
   Logger,
   Param,
+  ParseFloatPipe,
   Patch,
   Post,
   Query,
@@ -29,6 +30,7 @@ import { VendorBillsService } from "./vendor-bills.service";
 import { CreateVendorBillDto } from "./dto/create-vendor-bill.dto";
 import { UpdateVendorBillDto } from "./dto/update-vendor-bill.dto";
 import { RecordVendorBillPaymentDto } from "./dto/record-vendor-bill-payment.dto";
+import { CorrectBillPaymentDto } from "./dto/correct-bill-payment.dto";
 import { CheckVendorBillDuplicateDto } from "./dto/check-vendor-bill-duplicate.dto";
 import { ReceiveVendorBillDto } from "./dto/receive-vendor-bill.dto";
 import { SaveProductMappingDto } from "./dto/save-product-mapping.dto";
@@ -266,6 +268,32 @@ export class VendorBillsController {
     @CurrentUser() user: { id: string },
   ) {
     return this.vendorBillsService.movePaymentToSupplierCredit(id, paymentId, user.id);
+  }
+
+  // W-3629: what a new amount (none: as it is; 0: removed) does to this bill, the supplier's credit and other bills.
+  @Get(":id/payments/:paymentId/impact") paymentImpact(
+    @Param("id") id: string,
+    @Param("paymentId") paymentId: string,
+    @Query("amount", new ParseFloatPipe({ optional: true })) amount?: number,
+  ) {
+    return this.vendorBillsService.billPaymentImpact(id, paymentId, amount);
+  }
+
+  @Patch(":id/payments/:paymentId") correctPayment(
+    @Param("id") id: string,
+    @Param("paymentId") paymentId: string,
+    @Body() dto: CorrectBillPaymentDto,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.vendorBillsService.correctBillPayment(id, paymentId, dto, user.id);
+  }
+
+  @Delete(":id/payments/:paymentId") removePayment(
+    @Param("id") id: string,
+    @Param("paymentId") paymentId: string,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.vendorBillsService.correctBillPayment(id, paymentId, null, user.id);
   }
 
   @Delete(":id") deleteBill(@Param("id") id: string, @CurrentUser() user: { id: string }) {

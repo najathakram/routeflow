@@ -34,6 +34,8 @@ type BillAction =
   | "supplier-bill.reverted"
   | "supplier-bill.deleted"
   | "supplier-bill.payment-recorded"
+  | "supplier-bill.payment-edited"
+  | "supplier-bill.payment-removed"
   | "supplier-bill.details-edited"
   | "vendor-bill.payment-moved-to-credit"
   | "vendor-bill.void-without-receipt";

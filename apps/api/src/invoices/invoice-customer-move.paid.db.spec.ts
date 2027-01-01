@@ -165,18 +165,17 @@ describeDb("W-1913 PR-A: move a PAID invoice to the customer who paid - real Pos
     });
   });
 
-  it("TA2 an operator keeps NOT_DRAFT; a blank reason is 400; OLD_CUSTOMER and NOT_SURE refuse with the credit memo step", async () => {
+  it("TA2 an operator keeps NOT_DRAFT; OLD_CUSTOMER and NOT_SURE refuse with the credit memo step", async () => {
     const { s } = await paid("ta2");
     const b = await customerOf(s);
     await expect(move(s, b.id, {}, "OPERATOR")).rejects.toMatchObject({
       response: { code: "INVOICE_CUSTOMER_MOVE_REFUSED", reason: "NOT_DRAFT" },
     });
-    await expect(move(s, b.id, { reason: " " })).rejects.toMatchObject({
-      response: { code: "AUDIT_REASON_REQUIRED" },
-    });
     for (const paidBy of ["OLD_CUSTOMER", "NOT_SURE"])
       await refuses(s, b.id, "WHO_PAID", { paidBy }, { nextStep: "CREDIT_MEMO" });
     expect(await customerIdOf(s)).toBe(s.customerId);
+    await move(s, b.id, { reason: " " }); // W-3911: a paid invoice moves with no reason
+    expect(await customerIdOf(s)).toBe(b.id);
   });
 
   it("TA3 a pay request on the invoice or on its group refuses; a null recordedVia does not", async () => {
