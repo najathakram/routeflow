@@ -314,6 +314,10 @@ describeDb("W-3415 the invoice that bills paid-out credit — real Postgres", ()
         where: { id: s.paidOut.id },
         data: { status: "WRITTEN_OFF" },
       });
+      const due = { amount: 50, preTax: 50, at: DAY, reason: "acme closed" }; // what 150.00 left open
+      await prisma.invoiceWriteOffEvent.create({
+        data: { tenantId: s.tenantId, invoiceId: s.paidOut.id, kind: "WRITE_OFF", ...due },
+      });
       const fee = { nsfFeeAmount: 25 };
       await expect(s.bounce(s.paidOut.id, check.id, fee)).rejects.toMatchObject({ status: 409 });
       expect(await s.all()).toHaveLength(2);
@@ -351,6 +355,7 @@ describeDb("W-3415 the invoice that bills paid-out credit — real Postgres", ()
           tenantId: s.tenantId,
           name: "acme tin",
           sku: `W3415-${randomUUID().slice(0, 8)}`,
+          unit: "ea",
           basePrice: 50,
           trackedCategoryId,
         } as any,
