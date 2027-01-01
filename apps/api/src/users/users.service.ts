@@ -466,7 +466,10 @@ export class UsersService {
             data: { status: dto.status },
             select,
           });
-          if (deactivating) await revokeUserLinkTokens(tx, userId);
+          if (deactivating) {
+            await revokeUserLinkTokens(tx, userId);
+            await revokeUserSessions(tx, userId);
+          }
           return updated;
         }),
       );
@@ -493,6 +496,7 @@ export class UsersService {
           select,
         });
         await revokeUserLinkTokens(tx, userId);
+        await revokeUserSessions(tx, userId);
         return updated;
       });
     });
