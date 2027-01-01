@@ -52,6 +52,15 @@ function mergeDescription(
   return parts.length ? parts.join(" · ") : undefined;
 }
 
+/** W-3487: the prices a merge could not change, said once after the save; undefined when there are none. */
+function pricesStayedLine(created: OrderCreatedToastInput["created"]): string | undefined {
+  const stayed = (created?.pricesStayed ?? []).map(
+    (p, i) => `${p.name} ${i ? "" : "stayed "}${formatMoney(p.unitPrice)}`,
+  );
+  if (!stayed.length) return undefined;
+  return `The price of ${stayed.join(" and of ")}, because credit was already given on that invoice.`;
+}
+
 export interface OrderCreatedToastInput {
   /** The operator's answer to the merge prompt ("merge" folds the lines into an open order). */
   mergeChoice?: string | null;
@@ -63,6 +72,8 @@ export interface OrderCreatedToastInput {
     orderNumber?: string | null;
     /** The merged order's total AS THE SERVER RETURNED IT (a number or a Decimal string); shown, never recomputed. */
     total?: number | string | null;
+    /** W-3487: open prices a typed one could not replace, because credit was already given on the invoice. */
+    pricesStayed?: Array<{ name: string; unitPrice: number }>;
   } | null;
   /** W-3578: a delivery day was typed, but it had passed: the order has none. */
   dayLeftOut?: boolean;
@@ -80,6 +91,17 @@ export interface OrderCreatedToastInput {
  */
 /** F28: with an action the toast stays until dismissed (the X), so a glance away never loses "View order". */
 export const ACTION_TOAST_MS = 24 * 60 * 60 * 1000;
+
+/** What POS mode's own toasts carry besides their title. F17: with View order they stay until used, as above. */
+export function posFinishToast(
+  created: { id: string } & NonNullable<OrderCreatedToastInput["created"]>,
+  viewOrder?: (orderId: string) => void,
+) {
+  const description = pricesStayedLine(created);
+  if (!viewOrder) return { description };
+  const action = { label: "View order", onClick: () => viewOrder(created.id) };
+  return { description, action, duration: ACTION_TOAST_MS };
+}
 
 export function orderCreatedToast({
   mergeChoice,
@@ -102,7 +124,9 @@ export function orderCreatedToast({
       : undefined;
 
   if (merged) {
-    const description = mergeDescription(addedLines, created?.total);
+    const description = [mergeDescription(addedLines, created?.total), pricesStayedLine(created)]
+      .filter(Boolean)
+      .join(". ");
     return {
       title: `Merged into order ${created?.orderNumber ?? "#" + created?.id?.slice(0, 6)}`,
       ...(description ? { description } : {}),

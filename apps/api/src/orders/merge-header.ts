@@ -9,6 +9,16 @@ export function joinedNotes(older?: string | null, newer?: string | null): strin
   return `\n${older}\n`.includes(`\n${add}\n`) ? older : `${older}\n${add}`;
 }
 
+/** W-3487: the prices typed on the new order that gave way to the open order's own, for the message after the save. */
+export function pricesStayed(typed: Array<Record<string, unknown>>, lines: readonly any[]) {
+  return typed.flatMap(({ productId, unitPrice, agreed }, i) => {
+    const line = lines[i];
+    if (unitPrice == null || agreed || line?.productId !== productId) return [];
+    const stayed = Number(line.unitPrice);
+    return stayed === unitPrice ? [] : [{ name: line.product?.name, unitPrice: stayed }];
+  });
+}
+
 /** What an order says after another joins it (owner Q56): the larger fee once, every note, and urgent if one of them is. */
 export function joinedHeader(open: Header, added: Header) {
   return {

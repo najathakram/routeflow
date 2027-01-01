@@ -53,8 +53,10 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { UpdateFromOrderService } from "../invoices/update-from-order";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { _resetLockPoolForTests } from "../common/db-locks";
 import { applyStockMovements } from "../inventory/stock-movements";
 import { assertNoCutBelowCredit } from "./edit-overpay-judge";
+import { OrdersController } from "./orders.controller";
 import { OrdersService } from "./orders.service";
 import { captureProductsReturn } from "./testing/capture-products-return";
 import { orderStockReference } from "./order-stock";
@@ -219,6 +221,7 @@ describeDb(
         (prev, tenantId) => prev.then(() => cleanupTenant(tenantId).catch(() => undefined)),
         Promise.resolve<unknown>(undefined),
       );
+      await _resetLockPoolForTests();
       await prisma?.$disconnect();
     }, 120_000);
 
@@ -2320,5 +2323,41 @@ describeDb(
       });
       expect(await outcome(setA(s, 3))).toBe("resolved");
     }, 120_000);
+
+    it.each(["DRAFT", "SENT"] as const)(
+      "W-3487: staff's Merge at a lower price, credit given on the %s invoice: the open prices stay, and the answer says so",
+      async (invoice) => {
+        const s = await seed({ order: "CONFIRMED", invoice });
+        await prisma.order.update({ where: { id: s.order.id }, data: { status: "PENDING" } });
+        const door = { prisma, ordersService: orders, logger: new Logger("w3487") };
+        const merge = (items: object[], more = {}) =>
+          tenantCtx.run(s.tenantId, () =>
+            Object.assign(Object.create(OrdersController.prototype), door).create(
+              { customerId: s.customerId, mergeChoice: "merge", items, ...more },
+              s.principal,
+            ),
+          );
+        const kept = async () => [
+          Number((await prisma.order.findUniqueOrThrow({ where: { id: s.order.id } })).total),
+          Number((await invoiceRow(s.invoice.id)).total),
+        ];
+
+        const saved = await merge(
+          [
+            { productId: s.pA.id, qty: 1, unitPrice: 5 },
+            { productId: s.pB.id, qty: 1, unitPrice: 10 },
+          ],
+          { shippingFee: 25, notes: "B" },
+        );
+        expect(saved).toMatchObject({ id: s.order.id, notes: "B" });
+        expect(saved.pricesStayed).toEqual([{ name: s.pA.name, unitPrice: 10 }]);
+        expect(await kept()).toEqual([245, 245]);
+
+        const next = await merge([{ productId: s.pB.id, qty: 1, unitPrice: 12 }]);
+        expect(next.pricesStayed).toBeUndefined();
+        expect(await kept()).toEqual([279, 279]);
+      },
+      120_000,
+    );
   },
 );

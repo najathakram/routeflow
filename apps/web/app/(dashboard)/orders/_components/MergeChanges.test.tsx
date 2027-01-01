@@ -19,6 +19,7 @@ const open: ActiveOrderSummary = {
 };
 const can = { productId: "can", productName: "Peach", qty: 1, priceType: "MANUAL" };
 const box = { ...can, productId: "box", productName: "Peach box", qty: 12, unitsPerBox: 12 };
+const two = { ...open, lines: [open.lines![0], { ...open.lines![0], unitPrice: 20 }] };
 type Props = Partial<React.ComponentProps<typeof MergeChanges>>;
 
 it.each<[string, Props, string[]]>([
@@ -36,6 +37,16 @@ it.each<[string, Props, string[]]>([
     ["Peach: all 2 at $15.00 (was $13.00)."],
   ],
   ["the same price", { lines: [{ ...can, discountedPrice: 13 }] }, []],
+  [
+    "a price on one of two open lines of the product: the other keeps its own",
+    { open: two, lines: [{ ...can, qty: 2, discountedPrice: 15 }] },
+    ["Peach: 3 at $15.00 (was $13.00)."],
+  ],
+  [
+    "two new lines of one product: the last price counts for the whole line, as it is saved",
+    { lines: [{ ...can, discountedPrice: 15 }, { ...can, qty: 2, discountedPrice: 14 }, can] },
+    ["Peach: all 5 at $14.00 (was $13.00)."],
+  ],
   [
     "a price per box: its quantity is in pieces, so no count",
     { lines: [{ ...box, discountedPrice: 55 }] },

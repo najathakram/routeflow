@@ -60,7 +60,7 @@ import { CounterDateChip } from "./CounterDateChip";
 import { LineCountChip } from "./LineCountChip";
 import { PlaceTotals } from "@/components/ProductTotals";
 import { totalsProduct, type TotalsProduct } from "@/lib/totals-product";
-import { ACTION_TOAST_MS, addedLineQty, showOrderCreatedToast } from "./order-created-toast";
+import { addedLineQty, posFinishToast, showOrderCreatedToast } from "./order-created-toast";
 import {
   mergePieceIntoLine,
   mergeQtyIntoLine,
@@ -1998,14 +1998,12 @@ export function CreateOrderModal({
 
   /** POS "Confirm and invoice" / "Confirm only": the order exists (PENDING); confirm it, then invoice it. */
   const finishPosOrder = (
-    created: { id: string; orderNumber?: string | null; status?: string | null },
+    created: { id: string; status?: string | null } & Parameters<typeof posFinishToast>[0],
     finish: "invoice" | "confirm",
     viewOrder?: (orderId: string) => void,
     merged?: { fromStatus?: string | null },
   ) => {
-    const action = viewOrder
-      ? { label: "View order", onClick: () => viewOrder(created.id) }
-      : undefined;
+    const rest = posFinishToast(created, viewOrder);
     posFinish
       .mutateAsync({
         ...rw.attach({ orderId: created.id }),
@@ -2016,9 +2014,7 @@ export function CreateOrderModal({
         toast({
           title: finish === "invoice" ? POS_COPY.confirmedInvoiced : POS_COPY.confirmedOnly,
           variant: "success",
-          action,
-          // F17: a toast that carries View order stays until used (the 4 s default is gone before a click lands).
-          ...(action ? { duration: ACTION_TOAST_MS } : {}),
+          ...rest,
         });
       })
       .catch((err: unknown) => {
@@ -2032,8 +2028,7 @@ export function CreateOrderModal({
                 ? POS_COPY.mergedConfirmMissing
                 : POS_COPY.confirmMissing,
           variant: "warning",
-          action,
-          ...(action ? { duration: ACTION_TOAST_MS } : {}),
+          ...rest,
         });
       })
       // POS mode lands on the new order's page (Hand over / Print live there), never back on the list.

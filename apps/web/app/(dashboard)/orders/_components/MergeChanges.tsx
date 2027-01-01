@@ -33,17 +33,23 @@ export function MergeChanges(props: {
     );
   if (notes?.trim()) says.push("Your note is added.");
   if (urgent && !pos && !open.urgent) says.push("The order is marked urgent.");
-  for (const li of mayPrice ? lines : []) {
-    const price = li.discountedPrice;
-    if (price == null || !["DISCOUNTED", "MANUAL"].includes(li.priceType)) continue;
-    const pack = Number(li.unitsPerBox ?? 0) > 1 ? li.unitsPerBox : null;
-    const was = open.lines?.find(
-      (l) => l.productId === li.productId && (l.unitsPerBox ?? pack) === pack,
+  const held = open.lines ?? [];
+  const packOf = (li: TypedLine) => (Number(li.unitsPerBox ?? 0) > 1 ? li.unitsPerBox : null);
+  const joins = (li: TypedLine) =>
+    held.find((l) => l.productId === li.productId && (l.unitsPerBox ?? packOf(li)) === packOf(li));
+  for (const was of mayPrice ? held : []) {
+    const added = lines.filter((li) => joins(li) === was);
+    const typed = added.filter(
+      (li) => li.discountedPrice != null && ["DISCOUNTED", "MANUAL"].includes(li.priceType),
     );
-    if (!was || formatMoney(was.unitPrice) === formatMoney(price)) continue;
-    const all = pack ? "all" : `all ${formatQty(was.qty + li.qty)}`; // a boxed price is per box, its quantity in pieces
+    const last = typed[typed.length - 1]; // the newest price counts for the whole line
+    if (!last || formatMoney(was.unitPrice) === formatMoney(last.discountedPrice!)) continue;
+    const alone = held.filter((l) => l.productId === was.productId).length === 1;
+    const qty = added.reduce((sum, li) => sum + li.qty, was.qty);
+    // a boxed price is per box, its quantity in pieces
+    const which = [alone && "all ", !packOf(last) && `${formatQty(qty)} `].filter(Boolean).join("");
     says.push(
-      `${li.productName}: ${all} at ${formatMoney(price)} (was ${formatMoney(was.unitPrice)}).`,
+      `${last.productName}: ${which}at ${formatMoney(last.discountedPrice!)} (was ${formatMoney(was.unitPrice)}).`,
     );
   }
   if (!says.length) return null;

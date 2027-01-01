@@ -516,12 +516,13 @@ export function foldMergeItems(
         acc.unitsPerBox > 1 &&
         liveUnitsPerBoxByProductId.has(productId) &&
         acc.unitsPerBox !== livePack;
-      // W-3487: staff's Merge keeps an agreed lower price (DISCOUNTED) too.
+      // W-3487: staff's Merge keeps an agreed lower price (DISCOUNTED) too, unless today's is lower (`mergedLineData`).
+      const agreed = opts.bare === "pieces" && !acc.typed && acc.existingPriceType === "DISCOUNTED";
       const overrideOk =
         !acc.hadExisting ||
         acc.typed ||
         acc.existingPriceType === "MANUAL" ||
-        (opts.bare === "pieces" && acc.existingPriceType === "DISCOUNTED") ||
+        agreed ||
         packDiffersFromLive;
       const priceSurvives = denominationOk && overrideOk;
       merged.push({
@@ -536,6 +537,7 @@ export function foldMergeItems(
         // line) — the rebuild compares/preserves price by THIS id, never by productId alone.
         ...(acc.sourceLineId ? { sourceLineId: acc.sourceLineId } : {}),
         ...(acc.unitPrice != null && priceSurvives ? { unitPrice: acc.unitPrice } : {}),
+        ...(agreed ? { agreed } : {}),
         // B465: the reason travels with the price it justifies — never survives
         // when the price itself doesn't (a re-derived line has nothing to
         // document), never fabricated when the price does (only a genuine

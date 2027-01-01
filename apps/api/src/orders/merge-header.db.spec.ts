@@ -16,6 +16,7 @@ import { randomUUID } from "crypto";
 import { Logger } from "@nestjs/common";
 import { PrismaClient, UserRole } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
+import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
 import { BuyerController } from "../buyer/buyer.controller";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { buildDbOrdersService } from "../common/testing/orders-service-db-harness";
@@ -27,7 +28,14 @@ import { OrdersController } from "./orders.controller";
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
 
-type Line = { qty: number; unitPrice?: number; notes?: string; boxes?: number; pieces?: number };
+type Line = {
+  qty: number;
+  unitPrice?: number;
+  notes?: string;
+  boxes?: number;
+  pieces?: number;
+  of?: "plum";
+};
 type Side = { items: Line[]; shippingFee?: number; notes?: string; urgent?: boolean };
 type Row = {
   open: Side;
@@ -40,7 +48,11 @@ type Row = {
   /** The list price once the open order is in. */
   list?: number;
   limit?: number;
+  /** Refused over that limit, as before: the open order keeps its total. */
+  over?: boolean;
   promo?: boolean;
+  /** The open line as an older promotion left it, at 36.00. */
+  held?: object;
 };
 
 const one = (qty: number, unitPrice?: number, more: Partial<Line> = {}): Side => ({
@@ -49,7 +61,13 @@ const one = (qty: number, unitPrice?: number, more: Partial<Line> = {}): Side =>
 const boxes = (n: number, loose: number, unitPrice: number): Side =>
   one(n * 12 + loose, unitPrice, { boxes: n, pieces: loose });
 
-/** Peach cans at 10.00 each; a box of 12 at 60.00. */
+const plums = (qty: number): Side => ({ items: [{ of: "plum", qty }] });
+const both = (...prices: number[]): Side => ({
+  items: prices.map((unitPrice) => ({ qty: 1, unitPrice })),
+});
+const free = { held: { promoFreeUnits: 2, subtotal: 36 }, open: one(6, 9) };
+
+/** Peach cans at 10.00 each; a box of 12 at 60.00; plums at 4.00. */
 const ROWS: Record<string, Row> = {
   "a fee, a note and urgent typed on the new order": {
     open: { ...one(10), notes: "A" },
@@ -119,6 +137,71 @@ const ROWS: Record<string, Row> = {
     add: one(1, 15),
     total: 30,
   },
+  "an agreed price above today's list": { open: one(2, 8), list: 5, add: one(1), total: 15 },
+  "an agreed price above today's list, a limit of just that": {
+    limit: 15,
+    open: one(2, 8),
+    list: 5,
+    add: one(1),
+    total: 15,
+  },
+  "an agreed price above today's list, typed again": {
+    limit: 15,
+    open: one(2, 8),
+    list: 5,
+    add: one(1, 8),
+    total: 24,
+  },
+  "a typed price above today's list": { open: one(2, 13), list: 5, add: one(1), total: 39 },
+  "a limit the open price fits, today's list typed": {
+    limit: 39,
+    open: one(2, 13),
+    list: 15,
+    add: one(1, 15),
+    total: 45,
+  },
+  "a limit free units fit, the list typed": { ...free, limit: 45, add: one(1, 10), total: 70 },
+  "a limit only the fee breaks, free units shared by two lines": {
+    promo: true,
+    limit: 90,
+    open: { items: [{ qty: 6 }, { qty: 1 }] },
+    add: { ...one(6), shippingFee: 25 },
+    total: 115,
+  },
+  "a limit free units break": { ...free, limit: 44.99, add: one(1, 10), over: true, total: 36 },
+  "a limit only the fee breaks, on an order today's list makes smaller": {
+    limit: 17.99,
+    open: one(2),
+    list: 5,
+    add: { ...plums(2), shippingFee: 25 },
+    total: 43,
+  },
+  "one product on two lines, a limit the goods break": {
+    limit: 40,
+    open: both(13, 20),
+    add: plums(2),
+    over: true,
+    total: 33,
+  },
+  "the same, the lines the other way round": {
+    limit: 40,
+    open: both(20, 13),
+    add: plums(2),
+    over: true,
+    total: 33,
+  },
+  "one product on two lines, a limit the goods fit": {
+    limit: 41,
+    open: both(13, 20),
+    add: plums(2),
+    total: 41,
+  },
+  "one product on two lines, a price typed, a limit the open prices fit": {
+    limit: 46,
+    open: both(13, 20),
+    add: one(1, 15),
+    total: 50,
+  },
 };
 
 describeDb("W-3487: staff's Merge keeps price, fee, notes and urgent, real Postgres", () => {
@@ -135,6 +218,7 @@ describeDb("W-3487: staff's Merge keeps price, fee, notes and urgent, real Postg
     Object.assign(Object.create(proto), {
       prisma,
       ordersService: orders,
+      permissions: new OperatorPermissionsService(prisma),
       logger: new Logger("doors"),
     });
   const staffDoor = door(OrdersController.prototype);
@@ -147,7 +231,7 @@ describeDb("W-3487: staff's Merge keeps price, fee, notes and urgent, real Postg
   const body = (side: Side, of: Row["of"] = "can") => ({
     customerId: ids.customer,
     ...side,
-    items: side.items.map((l) => ({ productId: ids[of], ...l })),
+    items: side.items.map(({ of: other, ...l }) => ({ productId: ids[other ?? of], ...l })),
   });
   /** The open order as the doors meet it; only the customer's own gets a promotion's free units. */
   async function open(side: Side, of?: Row["of"], user = staff.staff) {
@@ -173,7 +257,9 @@ describeDb("W-3487: staff's Merge keeps price, fee, notes and urgent, real Postg
     await raw.regulatedSalesLedger.deleteMany(where());
     await raw.orderRevision.deleteMany(where());
     await raw.auditLog.deleteMany(where());
-    await raw.stockMovement.deleteMany({ where: { productId: { in: [ids.can, ids.box] } } });
+    await raw.stockMovement.deleteMany({
+      where: { productId: { in: [ids.can, ids.box, ids.plum] } },
+    });
     await raw.orderItem.deleteMany(where());
     await raw.order.deleteMany(where());
   }
@@ -191,12 +277,15 @@ describeDb("W-3487: staff's Merge keeps price, fee, notes and urgent, real Postg
     };
     await user("staff", "OPERATOR");
     await user("no price right", "OPERATOR", ["PRICING"]);
+    await user("no orders", "OPERATOR", ["ORDERS"]);
     await user("customer", "CUSTOMER");
     const acme = { businessName: "acme", contactName: "acme", tenantId };
     const customer = { ...acme, userId: staff.customer.sub };
     ids.customer = (await raw.customer.create({ data: customer })).id;
     const can = { tenantId, name: "Peach", unit: "each", pricePerUnit: 10, currentStock: 9999 };
     ids.can = (await raw.product.create({ data: can })).id;
+    const plum = { ...can, name: "Plum", pricePerUnit: 4 };
+    ids.plum = (await raw.product.create({ data: plum })).id;
     const box = { ...can, name: "Peach box", pricePerUnit: 60, unitsPerBox: 12 };
     ids.box = (await raw.product.create({ data: box })).id;
   });
@@ -225,7 +314,11 @@ describeDb("W-3487: staff's Merge keeps price, fee, notes and urgent, real Postg
       const promo = { id: "promo", type: "BUY_N_GET_M", value: 1, minQty: 2, scope: "ALL" };
       orders.promotionsService = { activeForCatalog: async () => [promo] };
     }
-    await open(row.open, row.of, row.promo ? staff.customer : staff.staff);
+    const id = await open(row.open, row.of, row.promo ? staff.customer : staff.staff);
+    if (row.held) {
+      await raw.orderItem.updateMany({ where: { orderId: id }, data: row.held });
+      await raw.order.update({ where: { id }, data: { subtotal: 36, total: 36 } });
+    }
     if (row.list)
       await raw.product.update({ where: { id: ids.can }, data: { pricePerUnit: row.list } });
     if (row.limit)
@@ -239,7 +332,13 @@ describeDb("W-3487: staff's Merge keeps price, fee, notes and urgent, real Postg
       const buyer = { ...ctx, userId: staff.customer.sub, customer: { id: ids.customer } };
       const { customerId: _own, ...cart } = body(row.add);
       await as(() => buyerDoor.createOrder(cart, buyer));
-    } else await merge(body(row.add, row.of), staff[by]);
+    } else {
+      const code = merge(body(row.add, row.of), staff[by]).then(
+        () => undefined,
+        (e) => e.getResponse().code,
+      );
+      expect(await code).toBe(row.over ? "CREDIT_LIMIT_EXCEEDED" : undefined);
+    }
 
     const o = await kept();
     const says: Record<string, unknown> = {
@@ -271,6 +370,15 @@ describeDb("W-3487: staff's Merge keeps price, fee, notes and urgent, real Postg
     await raw.customer.update({ where: { id: ids.customer }, data: { creditLimit: 140 } });
     const refused = await merge(body(one(5))).catch((e) => e.getResponse().code);
     expect([refused, Number((await kept()).total)]).toEqual(["CREDIT_LIMIT_EXCEEDED", 100]);
+  });
+
+  it("a dearer price on an order's own replace-all edit is still refused over the limit", async () => {
+    const id = await open(one(10, 13));
+    await raw.customer.update({ where: { id: ids.customer }, data: { creditLimit: 135 } });
+    const dto = { items: [{ productId: ids.can, qty: 10, unitPrice: 15 }], replaceAll: true };
+    const edit = as(() => orders.updateOrderItems(id, dto, staff.staff));
+    await expect(edit).rejects.toMatchObject({ response: { code: "CREDIT_LIMIT_EXCEEDED" } });
+    expect(Number((await kept()).total)).toBe(130);
   });
 
   it("the same press sent twice adds nothing: one fee, each note once", async () => {
@@ -305,5 +413,18 @@ describeDb("W-3487: staff's Merge keeps price, fee, notes and urgent, real Postg
     const lines = [{ productId: ids.can, qty: 2, unitPrice: 13, unitsPerBox: null }];
     for (const it of [asked, refused])
       expect(it).toMatchObject({ total: 36, shippingFee: 10, urgent: true, lines });
+  });
+
+  it("who may not save an order gets the question without prices, quantities and fee", async () => {
+    await open({ ...one(2, 13), shippingFee: 10, urgent: true });
+    const ask = (user: object) =>
+      as<any>(() => staffDoor.getActiveOrderForCustomer(ids.customer, "", user));
+    const before = "createdAt,id,itemCount,orderNumber,requestedDeliveryDate,status,total";
+    expect(
+      Object.keys(await ask(staff["no orders"]))
+        .sort()
+        .join(),
+    ).toBe(before);
+    expect(await ask(staff["no price right"])).toMatchObject({ shippingFee: 10, urgent: true });
   });
 });

@@ -243,7 +243,7 @@ import { decideAddedLinePrice, decideEditedLinePrice, isOverride } from "./staff
 import { linesPriceAtCustomerTier, typedLinePrice } from "./driver-line-price";
 import {
   buildExistingLineMaps,
-  buildReplaceAllLineData,
+  mergedLineData,
   buildReplaceAllPairing,
   type ReplaceAllLineBuildCtx,
 } from "./replace-all-line-build";
@@ -2221,6 +2221,7 @@ export class OrdersService implements OnApplicationBootstrap {
         await assertCreditKeyCurrent(tx, orderId, order.customerId); // C3: a customer move since the read is a retryable conflict
         await assertRevisionCurrent(tx, orderId, dto.expectedRevisionNumber); // row 372: stale -> 409, nothing written
         let lineIdentity: "stable" | "recreated" = "stable"; // B1050: deleteMany + re-create flips it
+        const asBefore = new Map<string, object>(); // W-3487
         let markerCarry: Map<string, number> | undefined; // SA-716 M2: the create-merge fold only
         const heldItems = await tx.orderItem.findMany(heldLinesOf(orderId)); // B709: the LOCKED lines
         const authorOf = authorship.editedLineAuthors(heldItems, dto.items ?? [], user); // SA ruling #3418
@@ -2715,11 +2716,12 @@ export class OrdersService implements OnApplicationBootstrap {
                 await unitEdit.createUnitLine(uctx, orderId, product, unitRow, item, pos++, true);
                 continue;
               }
-              const built = buildReplaceAllLineData(itemCtx, item, product, soldPacks.get(item));
-              if (!built) continue;
+              const { line, was } = mergedLineData(itemCtx, item, product, soldPacks.get(item));
+              if (!line) continue;
               const made = await tx.orderItem.create({
-                data: { orderId, ...built, position: pos++, authorChannel: authorOf(product.id) },
+                data: { orderId, ...line, position: pos++, authorChannel: authorOf(product.id) },
               });
+              if (was) asBefore.set(made.id, was);
               await carry.restore(tx, made.id, item);
             }
           } else {
@@ -3271,7 +3273,7 @@ export class OrdersService implements OnApplicationBootstrap {
         }
 
         if (!(user?.role === UserRole.CUSTOMER && !isDiffPayload))
-          await settleSplitFreeUnits(tx, orderId, [...heldById.values()], settlePromos);
+          await settleSplitFreeUnits(tx, orderId, [...heldById.values()], settlePromos, asBefore);
         await this.syncCompositions(tx, orderId);
         // Recalculate order totals from all non-cancelled items
         const figures = editedFigures(dto, user, opts?.sale, stored);
@@ -3344,16 +3346,17 @@ export class OrdersService implements OnApplicationBootstrap {
               {
                 customerId: order.customerId,
                 excludeOrderId: orderId,
-                // The exact total the order.update below writes — Σ of stored
-                // computeLineSubtotal results + regular tax + category tax, cents-
-                // rounded, less the order's discount (W-762).
+                // The exact total the order.update below writes: the stored computeLineSubtotal results
+                // + regular tax + category tax, cents-rounded, less the order's discount (W-762).
                 projectedTotal: total,
                 written: !!opts?.sale, // W-3802
+                merged: opts?.isCreateMerge,
                 storedTotal: () => dl.totalBefore(tx, stored.total, total),
                 refusalTotal: () =>
                   unitEdit.totalWithoutKeptPieces(tx, activeItems, [...heldById.values()], priced, {
                     taxRate,
                     isTaxExempt,
+                    asBefore,
                     shipping: opts?.isCreateMerge ? Number(stored.shippingFee ?? 0) : shippingFee,
                   }),
                 // B577: do the issued invoices survive this edit? Only a delivered, partially invoiced

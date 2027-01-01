@@ -406,6 +406,23 @@ export function buildReplaceAllLineData(
 }
 
 /**
+ * W-3487: a line of staff's Merge as it is saved, and `was`: the same line at the open order's price alone, the total a
+ * credit limit is judged on. An agreed lower price (`agreed`, from the fold) that today's price beats is no discount any more.
+ */
+export function mergedLineData(...args: Parameters<typeof buildReplaceAllLineData>) {
+  const [ctx, item, product, soldPack] = args;
+  const line = buildReplaceAllLineData(...args);
+  const { agreed, sourceLineId } = item as { agreed?: boolean; sourceLineId?: string };
+  const open = ctx.isCreateMerge ? ctx.existingLineById.get(sourceLineId ?? "") : undefined;
+  if (!line || !open) return { line };
+  const unitPrice = open.priceType === "MANUAL" || soldPack ? open.unitPrice : undefined;
+  const quiet = { ...ctx, warnLine: undefined };
+  const was = buildReplaceAllLineData(quiet, { ...item, unitPrice }, product, soldPack)!;
+  const beaten = agreed && Number(was.subtotal) < Number(line.subtotal);
+  return { line: beaten ? was : line, was };
+}
+
+/**
  * The per-product pairing maps of updateOrderItems' replaceAll rebuild (moved verbatim out of
  * orders.service.ts, #2717, to keep the size ratchet's ceiling): pre-edit and incoming line counts
  * per product, and the BUY_N_GET_M counterparts, built once from the PRE-edit lines.

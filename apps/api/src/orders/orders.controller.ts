@@ -58,9 +58,9 @@ import { CreateChangeRequestDto } from "./dto/create-change-request.dto";
 import { ResolveChangeRequestDto } from "./dto/resolve-change-request.dto";
 import { backToDelivered } from "./back-to-delivered";
 import { foldTarget } from "./fold-target";
-import { joinedHeader } from "./merge-header";
+import { joinedHeader, pricesStayed } from "./merge-header";
 import { changeOrderDates, OrderDatesDto } from "./order-dates-edit";
-import { foldMergeItems } from "./merge-items";
+import { foldMergeItems, type FoldMergeOptions } from "./merge-items";
 import { assertNoUnitAwareLines } from "./unit-aware-guard";
 import { mergeRequestHash } from "./merge-idempotency";
 import { assertBuyerCreateItemsWithinCap } from "./buyer-line-cap";
@@ -267,7 +267,12 @@ export class OrdersController {
           );
           let joining = "";
           let merged:
-            | { kind: "merged"; orderId: string; replayed: boolean }
+            | {
+                kind: "merged";
+                orderId: string;
+                replayed: boolean;
+                typed?: Array<Record<string, unknown>>;
+              }
             | { kind: "stale" }
             | { kind: "discounted" };
           try {
@@ -358,7 +363,12 @@ export class OrdersController {
                 const incomingIds = (dto.items ?? [])
                   .map((i) => i.productId)
                   .filter(Boolean) as string[];
-                const foldResult = foldMergeItems(current.lineItems ?? [], dto.items ?? [], {
+                const fold = (withPrices: boolean) =>
+                  foldMergeItems(current.lineItems ?? [], dto.items ?? [], {
+                    ...foldOpts,
+                    mayPrice: withPrices,
+                  });
+                const foldOpts: FoldMergeOptions = {
                   // B297 row 340 (foldTarget): the rate trio a NEW sale of each incoming product takes today —
                   // an existing line sold at a different trio does not absorb the added quantity.
                   liveTrioByProductId: await this.ordersService.liveTrioByProduct(incomingIds),
@@ -373,8 +383,8 @@ export class OrdersController {
                   ]),
                   // REG-B199: a bare staff scan qty is loose pieces
                   bare: "pieces",
-                  mayPrice,
-                });
+                };
+                const foldResult = fold(mayPrice);
                 if (foldResult.livePackFallbackProductIds.length > 0) {
                   this.logger.warn(
                     `foldMergeItems: order ${current.id} product(s) [${foldResult.livePackFallbackProductIds.join(", ")}] had box data but no resolvable pack of their own — deferred to the live product pack in updateOrderItems (B776/SA-124)`,
@@ -386,7 +396,6 @@ export class OrdersController {
                   ...(header.shippingFee > Number(current.shippingFee ?? 0)
                     ? { shippingFee: header.shippingFee }
                     : {}),
-                  items: foldResult.items,
                   // foldMergeItems returns the order's COMPLETE new line set, so
                   // this is a full replace. R10 made `replaceAll` explicit-only —
                   // without saying so out loud the merged absolute totals would
@@ -413,17 +422,29 @@ export class OrdersController {
                 // guard here, exactly as separate create (no merge at all) already does. This
                 // is an internal flag threaded from THIS call site only, never inferred from
                 // the request body or the order's own state.
-                await this.ordersService.updateOrderItems(current.id, foldDto, user, {
-                  isCreateMerge: true,
-                  header: {
-                    requestedDeliveryDate: typedDay,
-                    notes: dto.notes ? header.notes : undefined,
-                    urgent: dto.urgent ? header.urgent : undefined,
-                  },
-                  ...(idempotencyKey
-                    ? { idempotency: { key: idempotencyKey, responseHash: requestHash! } }
-                    : {}),
-                });
+                const save = (items: typeof foldResult.items) =>
+                  this.ordersService.updateOrderItems(current.id, { ...foldDto, items }, user, {
+                    isCreateMerge: true,
+                    header: {
+                      requestedDeliveryDate: typedDay,
+                      notes: dto.notes ? header.notes : undefined,
+                      urgent: dto.urgent ? header.urgent : undefined,
+                    },
+                    ...(idempotencyKey
+                      ? { idempotency: { key: idempotencyKey, responseHash: requestHash! } }
+                      : {}),
+                  });
+                let typed: typeof foldResult.items | undefined;
+                try {
+                  await save(foldResult.items);
+                } catch (e) {
+                  // W-3487: credit already given on its invoice refuses a lower price (nothing is written): the open
+                  // order's prices stay, as before, and the answer says so.
+                  if (!mayPrice || refusalCode(e) !== API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT)
+                    throw e;
+                  await save(fold(false).items);
+                  typed = foldResult.items;
+                }
                 // Recorded only after the fold actually landed: a merge that threw
                 // is retryable, and a retry must re-run rather than replay a write
                 // that never happened.
@@ -440,7 +461,7 @@ export class OrdersController {
                     );
                   }
                 }
-                return { kind: "merged" as const, orderId: current.id, replayed: false };
+                return { kind: "merged" as const, orderId: current.id, replayed: false, typed };
               },
             );
             // `wait` mode either acquires or throws, so this is defensive only. Carries the
@@ -503,7 +524,9 @@ export class OrdersController {
                 );
               }
             }
-            return this.ordersService.findOne(merged.orderId, user);
+            const order = await this.ordersService.findOne(merged.orderId, user);
+            if (!merged.typed) return order;
+            return { ...order, pricesStayed: pricesStayed(merged.typed, order.lineItems) };
           }
         }
         // Fall through to the plain create below: either choice === "separate" (with
@@ -742,7 +765,11 @@ export class OrdersController {
       day,
       orOtherDay: true,
     });
-    return order && this.mergeSummary(order);
+    if (!order) return null;
+    const { shippingFee, urgent, lines, ...base } = await this.mergeSummary(order);
+    // W-3487: what a merge changes is for whoever may save the order.
+    const saves = await this.permissions?.hasAny(user, ["ORDERS"]);
+    return saves ? { ...base, shippingFee, urgent, lines } : base;
   }
 
   /** The open order as the merge question shows it. `lines`: those that take an added quantity of their product (`foldTarget`). */
