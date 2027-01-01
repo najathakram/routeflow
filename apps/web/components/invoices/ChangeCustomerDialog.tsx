@@ -53,6 +53,7 @@ import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry"
 import type { IdWithAck } from "@/lib/api/restriction-warning";
 import { emailedOf } from "@routeflow/types/invoice-send-state";
 import { moveFailureCopy } from "@/lib/invoice-customer-move-failure-copy";
+import { saleChangedMeanwhile } from "@/lib/sale-changed-meanwhile";
 import { unvoidFailureCopy } from "@/lib/unvoid-refusal-copy";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { useChangeInvoiceCustomer, type Invoice } from "@/lib/api/invoices";
@@ -281,6 +282,15 @@ export function ChangeCustomerDialog({
     setWorking(false);
   }, [open]);
 
+  // W-3910: read again, the sale is already with the customer picked here (another window, or an answer that got lost).
+  const already = !phase && !move.isPending && !!picked && picked.id === invoice.customer?.id;
+  React.useEffect(() => {
+    if (!already) return;
+    setPicked(null);
+    setPaidBy(null);
+    setRefusal({ message: `This sale is already billed to ${oldName}.`, nextStep: null });
+  }, [already, oldName]);
+
   // An inactive customer cannot be billed (W-1909): the one sellable-customers rule, shared with every picker.
   const { data, inactiveMatches, inactiveFirst, pending } = useSellableCustomers(
     { search: debounced || undefined, limit: 50 },
@@ -391,8 +401,7 @@ export function ChangeCustomerDialog({
           if ((e as any)?.response?.data?.code === API_ERROR_CODES.CHANGE_CUSTOMER_OFF)
             switchedOff.current = true;
           // The sale is read again; the answer was for what it held before.
-          if ((e as any)?.response?.data?.code === API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY)
-            setPaidBy(null);
+          if (saleChangedMeanwhile(e)) setPaidBy(null);
           setRefusal(refusalOf(e, invoice.status, target.businessName, from, oldName));
         },
       },

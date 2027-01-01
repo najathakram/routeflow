@@ -1910,16 +1910,18 @@ describe("W-3910: the whole sale moves", () => {
   });
   const sale = { ...(invoice as object), orderId: "o-1" };
   const show = async (inv: object = sale, canMoveSent = true) => {
-    renderWithProviders(
+    const dialog = (shown: object) => (
       <ChangeCustomerDialog
         open
         onClose={jest.fn()}
-        invoice={inv as never}
+        invoice={shown as never}
         canMoveSent={canMoveSent}
         onNextStep={jest.fn()}
-      />,
+      />
     );
+    const { rerender } = renderWithProviders(dialog(inv));
     await pickNew();
+    return (again: object) => rerender(dialog(again)); // the page read the invoice again
   };
   const list = () => screen.queryByRole("region", { name: "These move together to Acme New" });
   const moveIt = () => screen.getByRole("button", { name: "Move to Acme New" });
@@ -2021,16 +2023,54 @@ describe("W-3910: the whole sale moves", () => {
     expect(screen.queryByRole("button", { name: "Void this invoice" })).toBeNull();
   });
 
-  it("the sale changed meanwhile: who paid is asked again", async () => {
-    mockOrder = order();
+  const changed = { code: "INVOICE_CHANGED_CONCURRENTLY" };
+  const restBilled = {
+    code: "INVOICE_CUSTOMER_MOVE_REFUSED",
+    reason: "ORDER_LINKED",
+    detail: "OTHER_INVOICE",
+  };
+  const refuse = (data?: object) =>
     mutate.mockImplementation((_dto: unknown, h: { onError: (e: unknown) => void }) =>
-      h.onError({ response: { status: 409, data: { code: "INVOICE_CHANGED_CONCURRENTLY" } } }),
+      h.onError(data ? { response: { status: 409, data } } : new Error("offline")),
     );
+
+  it.each([
+    ["changed", changed, "Check who it's billed to"],
+    ["was billed further", restBilled, "They move together"],
+  ])("the sale %s meanwhile: who paid is asked again", async (_how, data, sentence) => {
+    mockOrder = order();
+    refuse(data);
     await show();
     fireEvent.click(screen.getByRole("radio", { name: "Acme New paid" }));
     fireEvent.click(moveIt());
-    expect(screen.getByRole("alert")).toHaveTextContent("Check who it's billed to");
+    expect(screen.getByRole("alert")).toHaveTextContent(sentence);
     expect(moveIt()).toBeDisabled();
+  });
+
+  it.each([
+    ["moved in another window", changed],
+    ["moved, and the answer was lost", undefined],
+  ])("%s to the picked customer: says so and clears the pick", async (_how, data) => {
+    mockOrder = order({ invoices: [row(1, "DRAFT", 40)] });
+    refuse(data);
+    const readAgain = await show();
+    fireEvent.click(moveIt());
+    readAgain({ ...sale, customer: { id: "c-new", businessName: "Acme New" } });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /^This sale is already billed to Acme New\.$/,
+    );
+    expect(screen.getByRole("button", { name: "Move" })).toBeDisabled();
+    expect(screen.getByLabelText("Search customers")).toBeInTheDocument();
+  });
+
+  it("moved in another window to a third customer: the pick stays, for the next press", async () => {
+    mockOrder = order({ invoices: [row(1, "DRAFT", 40)] });
+    refuse(changed);
+    const readAgain = await show();
+    fireEvent.click(moveIt());
+    readAgain({ ...sale, customer: { id: "c-3", businessName: "Acme Third" } });
+    expect(screen.getByRole("alert")).toHaveTextContent("Check who it's billed to");
+    expect(moveIt()).toBeEnabled();
   });
 
   /** Moves `before`, then presses Undo while the order reads `now` (null: that read fails). */
@@ -2063,6 +2103,31 @@ describe("W-3910: the whole sale moves", () => {
     ["issued before, and the order can't be read", [row(3, "SENT", 10.5)], null],
   ])("Undo names the invoice it returned to draft: %s", async (_when, before, now) => {
     expect(await undoOf(before, now)).toBe(again);
+  });
+
+  it("Undo goes on after 3 seconds when the order read hangs, with what the window knew", async () => {
+    mockOrder = order({ id: "o-1", invoices: [row(1, "DRAFT", 40), row(3, "SENT", 10.5)] });
+    mockFetchOrder.mockReturnValue(new Promise(() => {}));
+    mutate.mockImplementation((_dto: unknown, h: { onSuccess: (r: unknown) => void }) =>
+      h.onSuccess({ updatedAt: "x", customerMoveId: "m-1" }),
+    );
+    mutateAsync.mockResolvedValue({});
+    await show();
+    fireEvent.click(moveIt());
+    jest.useFakeTimers();
+    try {
+      toast.mock.calls[0][0].action.onClick();
+      await jest.advanceTimersByTimeAsync(2900);
+      expect(mutateAsync).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(100);
+      expect(mutateAsync).toHaveBeenCalledTimes(1);
+      expect(toast.mock.calls[1][0]).toMatchObject({
+        title: "Back to Acme Old.",
+        description: again,
+      });
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("Undo of a sent invoice, two others issued: both are named", async () => {

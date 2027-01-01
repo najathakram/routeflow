@@ -48,6 +48,7 @@ export async function readMoveSet(
       orderBy: { id: "asc" },
     });
   const token = (invoiceId: string, at: Date | string) => `${invoiceId} ${+new Date(at)}`;
+  // scan-ok: draft-payment-not-void — these are the order's invoices, not payments; a void one isn't on the list.
   const live = others.filter((o) => o.status !== "VOID").map((o) => token(o.id, o.updatedAt));
   const seen = dto.siblings?.map((s) => token(s.invoiceId, s.expectedUpdatedAt));
   if (seen && seen.sort().join() !== live.sort().join()) throw changedMeanwhile();

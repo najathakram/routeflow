@@ -148,16 +148,26 @@ describe("B76: invoice money mutations refresh the orders that show the invoice"
   });
 });
 
-it("W-3910: a move refused because the sale changed reads the order again, so the next press sends the new list", async () => {
-  const client = createTestQueryClient();
-  const spy = jest.spyOn(client, "invalidateQueries");
-  const data = { code: "INVOICE_CHANGED_CONCURRENTLY" };
-  (apiClient.post as jest.Mock).mockRejectedValue({ response: { status: 409, data } });
-  const { result } = renderHook(() => useChangeInvoiceCustomer(), { wrapper: wrapperFor(client) });
-  const move = { id: "inv-1", customerId: "c-1", expectedUpdatedAt: "x" };
-  await act(() => result.current.mutateAsync(move).catch(() => undefined));
-  expect(spy).toHaveBeenCalledWith({ queryKey: ["orders"] });
-});
+it.each([
+  ["the sale changed", { code: "INVOICE_CHANGED_CONCURRENTLY" }],
+  [
+    "the rest was billed meanwhile",
+    { code: "INVOICE_CUSTOMER_MOVE_REFUSED", reason: "ORDER_LINKED", detail: "OTHER_INVOICE" },
+  ],
+])(
+  "W-3910: a move refused because %s reads the order again, for the next press",
+  async (_why, data) => {
+    const client = createTestQueryClient();
+    const spy = jest.spyOn(client, "invalidateQueries");
+    (apiClient.post as jest.Mock).mockRejectedValue({ response: { status: 409, data } });
+    const { result } = renderHook(() => useChangeInvoiceCustomer(), {
+      wrapper: wrapperFor(client),
+    });
+    const move = { id: "inv-1", customerId: "c-1", expectedUpdatedAt: "x" };
+    await act(() => result.current.mutateAsync(move).catch(() => undefined));
+    expect(spy).toHaveBeenCalledWith({ queryKey: ["orders"] });
+  },
+);
 
 describe("invalidateInvoiceMoney", () => {
   it("invalidates the invoices list, the one invoice and its History (W-1504 R16) when given, the orders and the finance tiles", () => {

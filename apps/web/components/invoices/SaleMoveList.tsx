@@ -33,7 +33,11 @@ export function useSaleToMove(invoice: Pick<Invoice, "id" | "orderId" | "custome
 export async function issuedBeforeUndo(pressedId: string, opened: Order): Promise<string[]> {
   const issued = (o: Order) => (o.invoices ?? []).filter((i) => isOpenInvoiceStatus(i.status));
   const before = issued(opened).map((i) => i.id);
-  const now = await fetchOrder(opened.id).catch(() => opened); // a failed read still undoes
+  // A read that fails, or hangs for 3 seconds, still undoes.
+  const now = await Promise.race([
+    fetchOrder(opened.id).catch(() => opened),
+    new Promise<Order>((done) => setTimeout(() => done(opened), 3000)),
+  ]);
   return (now.invoices ?? [])
     .filter((i) => i.id !== pressedId)
     .filter((i) => isOpenInvoiceStatus(i.status) || (i.status === "DRAFT" && before.includes(i.id)))
