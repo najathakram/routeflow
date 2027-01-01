@@ -620,6 +620,35 @@ const CASES: Case[] = [
     150,
     { first: k ? "same new" : "new same" },
   ]),
+  // round 8: the source's ID is certain
+  [
+    "another ID and the same number, here of no known origin: another payment",
+    [i("77", { recordedVia: null }, "P-1")],
+    [row("77", { id: "P-2" })],
+    ["send", "send"],
+    [0, 0],
+    100,
+    { first: "new" },
+  ],
+  ...(
+    [
+      ["an old import", { recordedVia: null }, "P-2"],
+      ["an import, and the second row without an ID", {}, ""],
+    ] as const
+  ).flatMap(([name, over, id]) =>
+    [false, true].map((turn): Case => {
+      const rows = [row("Zelle", { id: "P-1" }), row("Zelle", { id, createdAt: day(16) })];
+      return [
+        `Zelle by hand of Sep 14 and P-1 as ${name}: P-1 stays its row's${turn ? "; the rows turned round" : ""}`,
+        [i("Zelle", over, "P-1"), h("Zelle", { createdAt: day(14), paidAt: day(14) })],
+        turn ? rows.reverse() : rows,
+        ["send", "send"],
+        [0, 0],
+        150,
+        { first: turn ? "new same" : "same new" },
+      ];
+    }),
+  ),
   [
     "Ca two by hand, one typed today, and one blank row: already here",
     [h(null, { createdAt: OCT16 }), h(null)],
@@ -706,7 +735,9 @@ function may(r: Row, p: Pay): May | null {
   const mine = paymentRefKey(r.ref);
   const equal = !!mine && numbers.includes(mine);
   const differ = !!mine && numbers.length > 0 && !equal;
-  const withId = p.reference !== p.notes && (imported || (!hand && !equal));
+  const withId =
+    p.reference !== p.notes &&
+    (imported || (!hand && (!equal || paymentRefKey(p.reference) !== mine)));
   if (r.id && withId) return null;
   const own = hand
     ? Math.min(nearBy(p.paidAt ?? p.createdAt, r.createdAt), nearBy(p.checkDate, r.createdAt))
@@ -754,7 +785,11 @@ function judge(w: World, here: Pay[], first: Sent): Map<number, number[]> {
   );
   expect(all.filter((k) => plan[k].is === "twice")).toEqual(twice);
   const rows = all.filter((k) => !twice.includes(k));
-  const level = w.rows.map((r) => here.map((p) => may(r, p)));
+  const all0 = w.rows.map((r) => here.map((p) => may(r, p)));
+  // the source's ID is certain: such a row is no other payment
+  const level = all0.map((l) =>
+    l.includes("id") ? l.map((x) => (x === "id" ? x : null)) : [...l],
+  );
   const pick = (k: number, ...of: string[]) =>
     here.map((_, j) => j).filter((j) => of.includes(level[k][j] ?? ""));
   const mine = new Map<number, number>();
@@ -770,9 +805,7 @@ function judge(w: World, here: Pay[], first: Sent): Map<number, number[]> {
   expect(most(sure, (k) => pick(k, "id", "exact"))).toBe(most(rows, (k) => pick(k, "id", "exact")));
   const left = rows.filter((k) => !sure.includes(k));
   // a sure row holds one of several equal payments: each that the sure rows can do without stays open to the others
-  // but never one that it has by the source's ID
-  const own = (k: number) => (pick(k, "id").length ? pick(k, "id") : pick(k, ...SURE));
-  const held = [...ways(sure, own)].filter((way) => !way.includes(-1));
+  const held = [...ways(sure, (k) => pick(k, ...SURE))].filter((way) => !way.includes(-1));
   const taken = here.map((_, j) => j).filter((j) => held.every((way) => way.includes(j)));
   const names = (k: number, j: number) => {
     const key = paymentRefKey(w.rows[k].ref);
@@ -785,7 +818,7 @@ function judge(w: World, here: Pay[], first: Sent): Map<number, number[]> {
   };
   for (const k of left)
     here.forEach((_, j) => {
-      const claimed = rows.some((o) => level[o][j] && names(o, j));
+      const claimed = rows.some((o) => all0[o][j] && names(o, j));
       if (taken.includes(j) || (claimed && !names(k, j))) level[k][j] = null;
     });
   // two numbers of two imports: a question only when all rows together would overpay. Every amount by itself.
@@ -801,7 +834,9 @@ function judge(w: World, here: Pay[], first: Sent): Map<number, number[]> {
   const equals = (j: number) =>
     here
       .map((_, x) => x)
-      .filter((x) => x === j || sure.some((k) => [x, j].every((y) => own(k).includes(y))));
+      .filter(
+        (x) => x === j || sure.some((k) => [x, j].every((y) => pick(k, ...SURE).includes(y))),
+      );
   // a number on one side only is no question, unless somebody else may be that payment or its equal
   const unsure = (k: number) => pick(k, "ask", "over").length > 0;
   for (let again = true; again;) {
@@ -852,8 +887,8 @@ const dice = (seed: number) => () => {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 };
 
-/** One small file: an invoice, its payments and the rows. */
-function draw(rnd: () => number): World {
+/** One small file: an invoice, its payments and the rows. `ids`: every row has a source ID. */
+function draw(rnd: () => number, ids = false): World {
   const some = <T>(...of: T[]): T => of[Math.floor(rnd() * of.length)];
   const date = () => day(some(15, 15, 15, 16, 20, 46));
   const number = () => some(null, null, "77", "88", "1042");
@@ -887,7 +922,7 @@ function draw(rnd: () => number): World {
       amount: amount(),
       method: some("CHECK", "CHECK", "CHECK", "OTHER"),
       createdAt: date(),
-      id: some("", "", "", "Z1", "Z2"),
+      id: ids ? some("Z1", "Z2", "Z3", "Z4") : some("", "", "", "Z1", "Z2"),
       other: rnd() < 0.2,
     }),
   );
@@ -896,13 +931,16 @@ function draw(rnd: () => number): World {
 
 describe("planPayments: random files against the truth", () => {
   const FILES = Number(process.env.W3478_FILES ?? 3000);
-  it(`${FILES} files, answered by the truth, every press sent twice`, () => {
-    const rnd = dice(3478);
+  it.each([
+    ["files", 3478, false],
+    ["files where every row has an ID", 3480, true],
+  ] as const)(`${FILES} %s, answered by the truth, every press sent twice`, (_name, seed, ids) => {
+    const rnd = dice(seed);
     const some = <T>(...of: T[]): T => of[Math.floor(rnd() * of.length)];
     let truths = 0;
     const broken: string[] = [];
     for (let file = 0; file < FILES; file++) {
-      const start = draw(rnd);
+      const start = draw(rnd, ids);
       const { here, rows } = start;
       const fresh = (): Page => new Page({ ...start, here: here.map((p) => ({ ...p })) });
       let choices = new Map<number, number[]>();
@@ -1038,12 +1076,15 @@ describe("planPayments: the order of the payments and of the rows", () => {
   };
 
   const FILES = Number(process.env.W3478_FILES ?? 3000);
-  it(`${FILES} files in three other orders: the same plan`, () => {
-    const [rnd, differs] = [dice(3478), mixer(dice(3479))];
+  it.each([
+    ["files", 3478, false],
+    ["files where every row has an ID", 3480, true],
+  ] as const)(`${FILES} %s in three other orders: the same plan`, (_name, seed, ids) => {
+    const [rnd, differs] = [dice(seed), mixer(dice(3479))];
     const broken: object[] = [];
     let files = 0;
     for (let file = 0; file < FILES; file++) {
-      const w = draw(rnd);
+      const w = draw(rnd, ids);
       if (twiceAnId(w)) continue;
       files++;
       const [found] = differs(w);

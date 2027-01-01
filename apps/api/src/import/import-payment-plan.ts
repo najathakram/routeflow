@@ -77,8 +77,9 @@ function fit(
   const named = !!ref && refs.includes(ref);
   const differ = !!ref && !!refs.length && !named;
   const imported = p.recordedVia === "IMPORT";
-  // two IDs of the source are two payments; one of no known origin counts as imported, unless the numbers are equal
-  const hasId = !byHand(p) && p.reference !== (p.notes ?? null) && (imported || !named);
+  // two IDs of the source are two payments; one of no known origin counts as imported, unless `reference` is the number
+  const number = !p.reference || paymentRefKey(p.reference) === ref; // typed by hand: the number itself, no ID
+  const hasId = !byHand(p) && p.reference !== (p.notes ?? null) && (imported || !named || !number);
   if (r.id && hasId) return NO;
   const on = (...days: (Date | null | undefined)[]) =>
     Math.min(...days.map((d) => Math.abs(day(d) - rowDay)));
@@ -169,13 +170,14 @@ export function planPayments<P extends PlanPayment>(
   };
 
   // 1. beyond question: the source's ID, then the same number (or none on both sides), its own day first
-  for (const least of [ID, EXACT, NEAR]) settle(least, (i) => rank(i) < 4);
+  settle(ID, (i) => rank(i) < 4);
+  // the source's ID is certain: such a row never moves to another payment
+  for (const i of holder) if (i >= 0) fits[i] = fits[i].map((f) => (f < ID ? NO : f));
+  for (const least of [EXACT, NEAR]) settle(least, (i) => rank(i) < 4);
   const left = [...rows.keys()].filter((i) => !plan[i]);
   const sure = [...holder];
   // which of several equal payments a sure row holds says nothing: each that it can do without stays open to the rest
-  for (const i of sure)
-    if (i >= 0)
-      fits[i] = fits[i].map((f) => (f < NEAR || (f < ID && fits[i].includes(ID)) ? NO : f));
+  for (const i of sure) if (i >= 0) fits[i] = fits[i].map((f) => (f >= NEAR ? f : NO));
   const spare = new Set([...here.keys()].filter((j) => sure[j] < 0));
   for (const k of spare) sure.forEach((i, j) => i >= 0 && fits[i][k] && spare.add(j));
   // what is left: no payment that is taken, and none that another row names

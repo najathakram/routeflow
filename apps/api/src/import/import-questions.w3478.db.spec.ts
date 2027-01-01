@@ -121,11 +121,24 @@ const equal3 = [check("", 50, "", "Acme Deli"), check("", 50, "", "Acme Deli"), 
 
 /** Each case with the payments here as they stand, and the other way round. */
 const bothOrders = (name: string, here: object[], steps: Step[], right: Right) =>
-  [here, [...here].reverse()].map((h, k): [string, Step[], Right] => [
+  (here.length > 1 ? [here, [...here].reverse()] : [here]).map((h, k): [string, Step[], Right] => [
     `${name}${k ? "; turned round" : ""}`,
     [invOf(1000, ...h), ...steps],
     right,
   ]);
+/** The file sent twice without a question, with the payments and the rows in both orders. */
+const twiceOver = (name: string, here: object[], rows: string[], sum: string) =>
+  (rows.length > 1 ? [rows, [...rows].reverse()] : [rows]).flatMap((r, k) =>
+    bothOrders(`${name}${k ? "; the rows turned round" : ""}`, here, twice(...r), {
+      asked: [0, 0],
+      books: [`Acme LLC 1000 PARTIAL ${sum}`],
+    }),
+  );
+const ZELLE_14 = {
+  reference: "Zelle",
+  paidAt: new Date("2026-09-14"),
+  createdAt: new Date("2026-09-14"),
+};
 /** Rows 88, 77 and 77 with a payment ID; the first is the same, then a colleague records 77 before the third is answered. */
 const inBetween: Step[] = [
   sendPays(onDay("2026-09-16", "88"), check("77"), check("77", 50, "Z2")),
@@ -1223,16 +1236,29 @@ const TABLE: [string, Step[], Right][] = [
     [...inBetween, { press: { "payment:2": "same", "payment:3": "same" }, times: 2 }],
     { asked: [3, 2, 2, 2, 2, 0, 0], books: ["Acme LLC 1000 PARTIAL 150"] },
   ),
-  ...[
+  ...twiceOver(
+    "77 by hand and an import with ID Z1: the row with that ID holds it, and 1042 is written",
+    [{ reference: "77" }, importedOn("2026-10-16", { reference: "Z1" })],
     [check("1042"), check("77", 50, "Z1")],
-    [check("77", 50, "Z1"), check("1042")],
-  ].flatMap((rows, k) =>
-    bothOrders(
-      `77 by hand and an import with ID Z1: the row with that ID, number ${2 - k} in the file, holds it, and 1042 is written`,
-      [{ reference: "77" }, importedOn("2026-10-16", { reference: "Z1" })],
-      twice(...rows),
-      { asked: [0, 0], books: ["Acme LLC 1000 PARTIAL 150"] },
-    ),
+    "150",
+  ),
+  ...twiceOver(
+    "another ID and the same number, here of no known origin: another payment",
+    [importedOn("2026-10-16", { recordedVia: null, reference: "P-1", notes: "77" })],
+    [check("77", 50, "P-2")],
+    "100",
+  ),
+  ...twiceOver(
+    "Zelle by hand of Sep 14 and P-1 as an old import: P-1 stays its row's",
+    [importedOn("2026-10-16", { recordedVia: null, reference: "P-1", notes: "Zelle" }), ZELLE_14],
+    [check("Zelle", 50, "P-1"), onDay("2026-09-16", "Zelle") + "P-2"],
+    "150",
+  ),
+  ...twiceOver(
+    "Zelle by hand of Sep 14 and P-1 imported today, the second row without an ID: P-1 stays its row's",
+    [importedOn(TODAY, { reference: "P-1", notes: "Zelle" }), ZELLE_14],
+    [check("Zelle", 50, "P-1"), onDay("2026-09-16", "Zelle")],
+    "150",
   ),
   ...bothOrders(
     "B2 and the third row is another payment, also than the colleague's: written once",
