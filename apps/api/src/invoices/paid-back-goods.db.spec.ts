@@ -314,6 +314,9 @@ describeDb("W-3415 the invoice that bills paid-out credit — real Postgres", ()
         where: { id: s.paidOut.id },
         data: { status: "WRITTEN_OFF" },
       });
+      const office = { id: TILL_ADMIN.sub, role: TILL_ADMIN.role, tenantId: s.tenantId }; // the entry names a stored person
+      const email = `w3415-office-${s.tenantId}@example.invalid`;
+      await prisma.user.create({ data: { ...office, email, username: email } });
       const due = { amount: 50, preTax: 50, at: DAY, reason: "acme closed" }; // what 150.00 left open
       await prisma.invoiceWriteOffEvent.create({
         data: { tenantId: s.tenantId, invoiceId: s.paidOut.id, kind: "WRITE_OFF", ...due },
@@ -356,7 +359,7 @@ describeDb("W-3415 the invoice that bills paid-out credit — real Postgres", ()
           name: "acme tin",
           sku: `W3415-${randomUUID().slice(0, 8)}`,
           unit: "ea",
-          basePrice: 50,
+          pricePerUnit: 50,
           trackedCategoryId,
         } as any,
       });
