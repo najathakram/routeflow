@@ -8,6 +8,7 @@ import type {
   CustomerComment,
   CustomerDocument,
   InvoiceUnitDefault,
+  PaidBackCredit,
   PaymentVoidImpact,
   RefundHistoryLine,
   CreditUseLine,
@@ -430,7 +431,12 @@ export function useAdvanceBounceImpact(customerId: string, advanceId: string, en
 export function useBounceAdvance(customerId: string) {
   const qc = useQueryClient();
   return useMutation<
-    { voidedUseIds: string[]; skippedUseIds: string[]; reopenedInvoiceCount: number },
+    {
+      voidedUseIds: string[];
+      skippedUseIds: string[];
+      reopenedInvoiceCount: number;
+      paidBack?: PaidBackCredit;
+    },
     Error,
     { advanceId: string }
   >({

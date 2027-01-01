@@ -5,11 +5,13 @@ import { AlertTriangle } from "lucide-react";
 import { Button, Modal } from "@routeflow/ui/web";
 import { WriteButton } from "@/lib/read-only-gate";
 import { fmt } from "@/lib/formatting";
+import { usePaymentVoidImpact } from "@/lib/api/invoices";
 import { roundMoney } from "@routeflow/pricing";
 import {
   writtenOffDoorCopy,
   writtenOffGrowConfirmCopy,
 } from "@routeflow/types/payment-refusal-copy";
+import { paidBackCreditCopy } from "@routeflow/types/payment-void-reason-copy";
 
 /**
  * Mark check bounced (NSF). W-1797 (owner box 1): on a WRITTEN_OFF invoice the same dialog stays, and its description is
@@ -22,6 +24,9 @@ export function MarkBouncedModal({
   amount,
   isPending,
   writtenOffInvoiceNumber,
+  invoiceId,
+  paymentId,
+  feeOnOwnInvoice,
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -30,7 +35,13 @@ export function MarkBouncedModal({
   isPending: boolean;
   /** Set when the invoice is WRITTEN_OFF: the description becomes the confirm line. */
   writtenOffInvoiceNumber?: string;
+  invoiceId: string;
+  paymentId?: string;
+  /** W-3415: the invoice bills paid-out credit, so the fee is billed on its own invoice. */
+  feeOnOwnInvoice?: boolean;
 }) {
+  // W-3415: what the bounce bills again. Only words: a bounce never waits for this read, and works when it fails.
+  const impact = usePaymentVoidImpact(invoiceId, isOpen ? paymentId : undefined).data;
   const [fee, setFee] = React.useState("");
 
   React.useEffect(() => {
@@ -72,6 +83,11 @@ export function MarkBouncedModal({
             cannot be undone.
           </p>
         </div>
+        {impact?.paidOut ? (
+          <p className="text-sm text-navy">
+            {paidBackCreditCopy(fmt(impact.paidOut), impact.paidOutBillable)}
+          </p>
+        ) : null}
         <div>
           <label className="mb-1.5 block text-sm font-medium text-navy/80">
             NSF Fee ($, optional)
@@ -89,7 +105,9 @@ export function MarkBouncedModal({
           <p className="mt-1 text-xs text-navy/70">
             {writtenOffInvoiceNumber
               ? writtenOffDoorCopy("bounce-fee", writtenOffInvoiceNumber)
-              : "Adds a non-taxable fee line to the invoice for the returned-check charge."}
+              : feeOnOwnInvoice
+                ? "The fee goes on its own invoice."
+                : "Adds a non-taxable fee line to the invoice for the returned-check charge."}
           </p>
         </div>
       </form>

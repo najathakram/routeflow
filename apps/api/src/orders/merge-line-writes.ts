@@ -23,6 +23,7 @@ import { mergeBoxedContributions } from "./buyer-merge-pricing";
 import { groupContributionsByPack, type PackCandidate } from "./merge-pack-resolve";
 import { compositionStampOf } from "./order-composition";
 import { foldTarget } from "./fold-target";
+import { pricedAtOf, type PricedLine } from "./priced-at";
 import {
   carryOverrideStamp,
   hasOverrideStamp,
@@ -34,7 +35,11 @@ import type { UnlistedMergeItem } from "./merge-unlisted-lines";
 export { compositionStampOf };
 
 export interface MergeLine
-  extends PackCandidate, Partial<OverrideStamp>, Pick<HeldOrderLine, "invoiceItems"> {
+  extends
+    PackCandidate,
+    Partial<OverrideStamp>,
+    Pick<HeldOrderLine, "invoiceItems">,
+    Pick<PricedLine, "pricedAt" | "createdAt"> {
   /** Set only on the winner's own existing OrderItem row — identity distinguishes it in a group. */
   id?: string;
   productId: string | null;
@@ -82,6 +87,8 @@ export interface MergeLineWriteData extends OverrideStamp {
   /** SA-101(1)(c): the pack this line was actually priced at — never the live product row. */
   unitsPerBox: number | null;
   unitPrice: number;
+  /** W-3965: the folded line's own. */
+  pricedAt?: Date;
   subtotal: number;
   lineDiscount: number;
   promoFreeUnits: number | null;
@@ -272,6 +279,7 @@ export function buildMergeLineWrites(
             pieces: c.pieces,
             unitsPerBox: packForWrite(group.pack, c.boxes),
             unitPrice: Number(c.unitPrice),
+            pricedAt: pricedAtOf(c),
             subtotal: Number(c.subtotal),
             lineDiscount: orderLineDiscount(c),
             promoFreeUnits: c.promoFreeUnits != null ? Number(c.promoFreeUnits) : null,
@@ -362,6 +370,7 @@ export function buildMergeLineWrites(
             pieces: merged.pieces,
             unitsPerBox,
             unitPrice: Number(primary.unitPrice),
+            pricedAt: pricedAtOf(primary),
             ...money,
             promoFreeUnits: merged.freeUnits > 0 ? merged.freeUnits : null,
             priceType: primary.priceType,

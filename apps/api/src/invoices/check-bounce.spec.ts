@@ -204,6 +204,7 @@ describe("W-1797 test 19: a write-off that commits between the use read and its 
     const deps = {
       voidPaymentInTx: (t: any, a: any, inv: string, pay: string, tz: any, why: any, door: any) =>
         voidPaymentInTx(vdeps, t, a, inv, pay, tz, why, door),
+      billPaidBackInTx: jest.fn(),
     };
     const plan: any = { set: { ...SET, advanceIds: ["ap-1"] }, scopes: new Map() };
     const err: any = await bounceCheckInTx(deps, tx, after, plan, {

@@ -4,4 +4,5 @@
 
 - `apps/web/components/import/FamilyJoinNote.tsx`: `FamilyJoinNote({…})`
 - `apps/web/components/import/ImportCsvPanel.tsx`: `interface ImportCsvResult`, `interface ImportCsvPanelProps`, `ImportCsvPanel({…})`
+- `apps/web/components/import/ImportQuestions.tsx`: `ImportQuestions({…})`
 - `apps/web/components/import/StockFileCheck.tsx`: `useStockFileCheck(file, done?)`
