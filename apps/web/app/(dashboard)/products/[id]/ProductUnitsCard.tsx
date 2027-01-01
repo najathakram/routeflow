@@ -638,6 +638,7 @@ export function ProductUnitsCard({
               />
             ) : structureOnly ? null : (
               <span className="font-mono tabular-nums text-navy">
+                {showCost && <span className="font-sans">Price </span>}
                 {fmt(Number(product.pricePerUnit) || 0)}
               </span>
             )}

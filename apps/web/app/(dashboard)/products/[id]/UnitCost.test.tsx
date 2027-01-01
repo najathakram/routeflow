@@ -1,5 +1,5 @@
 import * as React from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { ToastProvider } from "@routeflow/ui/web";
 import { CostEye } from "@/components/cost/CostDisplay";
@@ -9,6 +9,7 @@ import { setWideViewport } from "@/test-utils/viewport";
 import { ProductPricesGrid } from "./ProductPricesGrid";
 import { ProductUnitsCard } from "./ProductUnitsCard";
 import { UNITS_V2_TESTIDS as T } from "./units-v2-testids";
+import type { GridEditApi } from "./units-v2/edit/edit-types";
 
 /** W-3923: the cost of every unit beside its selling price, in the prices grid and in the older units card. */
 setWideViewport();
@@ -101,6 +102,46 @@ describe("prices grid", () => {
     }
   });
 
+  // W-3923 read 2: a column more cut off Tier 5 at 768 and 1280, so below 2xl the cost stands under the unit name.
+  it("a column only from 2xl; narrower, and always in the price window, it stands under the unit name", () => {
+    show("grid", { averageCost: "2.00" });
+    const column = "hidden 2xl:table-cell";
+    const line = (ref: string) => within(screen.getByTestId(T.row(ref))).getByText(/^Avg cost/);
+    expect(screen.getByRole("columnheader", { name: "Avg cost" })).toHaveClass(column);
+    expect(within(screen.getByTestId(T.row("box"))).getAllByRole("cell")[1]).toHaveClass(column);
+    expect(line("box")).toHaveTextContent("Avg cost $20.00");
+    expect(line("box")).toHaveClass("2xl:hidden");
+    cleanup();
+    render(
+      <ProductPricesGrid
+        product={{ ...base, averageCost: "2.00" }}
+        layout="table"
+        density="compact"
+      />,
+    );
+    expect(screen.queryByRole("columnheader", { name: "Avg cost" })).toBeNull();
+    expect(line("display")).toHaveTextContent("Avg cost $10.00");
+    expect(line("display")).not.toHaveClass("2xl:hidden");
+  });
+
+  it("in edit mode the cost is plain text and only the prices are boxes", () => {
+    const edit = {
+      editing: true,
+      text: (_r: string, _t: number, original: string) => original,
+      changed: () => false,
+      problem: () => null,
+      rows: null,
+      focus: null,
+    } as unknown as GridEditApi;
+    render(<ProductPricesGrid product={{ ...base, averageCost: "2.00" }} edit={edit} />);
+    const costs = screen.getAllByText(/\$20\.00/);
+    expect(costs).toHaveLength(3); // column, line under the name, phone card
+    for (const c of costs) expect(within(c).queryByRole("textbox")).toBeNull();
+    const boxes = screen.getAllByRole("textbox");
+    expect(boxes).toHaveLength(30); // 3 units x 5 prices, in the table and on the phone cards
+    for (const b of boxes) expect(b).toHaveAccessibleName(/ price$/);
+  });
+
   it("a product with one unit", () => {
     mockRows = [piece];
     show("grid", { averageCost: "2.00", unitsPerBox: null });
@@ -116,7 +157,7 @@ describe("prices grid", () => {
 describe("units card", () => {
   it("on the pack row and on every unit, also one without a price", () => {
     show("card", { averageCost: "2.00" });
-    expect(screen.getByTestId("pack-row")).toHaveTextContent("Avg cost $20.00");
+    expect(screen.getByTestId("pack-row")).toHaveTextContent("Avg cost $20.00Price $31.00");
     const [first, second] = screen.getAllByTestId("unit-row");
     expect(first).toHaveTextContent("Avg cost$10.00");
     expect(second).toHaveTextContent("Avg cost$2.00");

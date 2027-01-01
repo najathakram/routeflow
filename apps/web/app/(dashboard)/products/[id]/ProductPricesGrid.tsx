@@ -580,8 +580,8 @@ export function ProductPricesGrid({
                     Contains
                   </th>
                 )}
-                {showCost && (
-                  <th scope="col" className="px-2 py-2 font-medium">
+                {showCost && !compact && (
+                  <th scope="col" className="hidden px-2 py-2 font-medium 2xl:table-cell">
                     Avg cost
                   </th>
                 )}
@@ -629,6 +629,14 @@ export function ProductPricesGrid({
                         {containsLines(row, ascending).join(" · ")}
                       </div>
                     )}
+                    {/* W-3923: a cost column fits beside all five tiers only from 2xl; below it, and in the price window, it is a line here */}
+                    {showCost && (
+                      <div
+                        className={`mt-0.5 text-xs font-normal tabular-nums text-navy/70 ${compact ? "" : "2xl:hidden"}`}
+                      >
+                        Avg cost <UnitCost product={product} factor={row.factor} />
+                      </div>
+                    )}
                     <NotEditable row={row} />
                   </th>
                   {rowAction && <td className="px-2 py-3">{rowAction(row, "table")}</td>}
@@ -646,8 +654,8 @@ export function ProductPricesGrid({
                       ))}
                     </td>
                   )}
-                  {showCost && (
-                    <td className="px-2 py-3 tabular-nums text-navy/80">
+                  {showCost && !compact && (
+                    <td className="hidden px-2 py-3 tabular-nums text-navy/80 2xl:table-cell">
                       <UnitCost product={product} factor={row.factor} />
                     </td>
                   )}
