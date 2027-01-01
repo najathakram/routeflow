@@ -321,8 +321,9 @@ function assertCorrectEntry(
     (unitChange || entryChangesQuantity(entry, held)) // another unit is other pieces at the same count
   )
     throw deliveredLineLocked(EDIT);
-  // A return and a correction read the order's stock differently: one save does one of them (SA-1506 C2).
-  if (dto.inlineReturn != null && entryTouchesLine(entry, held))
+  // A return and a corrected count read the order's stock differently: one save does one of them (SA-1506 C2).
+  // W-3803: a new price moves no stock, so it is saved with the return.
+  if (dto.inlineReturn != null && entryTouchesLine({ ...entry, unitPrice: undefined }, held))
     throw conflict(CORRECT_WITH_RETURN_MESSAGE);
 }
 

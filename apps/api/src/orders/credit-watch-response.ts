@@ -21,6 +21,12 @@ export function noteCreditWatch(block: CreditWatchBlock): void {
   if (note && !note.block) note.block = block;
 }
 
+/** W-3803: an edit that runs again answers for the attempt that was saved, not for the refused one. */
+export function dropCreditWatch(): void {
+  const note = notes.getStore();
+  if (note) note.block = undefined;
+}
+
 @Injectable()
 export class CreditWatchInterceptor implements NestInterceptor {
   intercept(_ctx: ExecutionContext, next: CallHandler): Observable<unknown> {

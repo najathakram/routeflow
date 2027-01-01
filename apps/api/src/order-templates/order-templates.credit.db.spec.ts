@@ -273,10 +273,14 @@ describeDb("W-1963 C4: standing orders meet the credit limit, real Postgres", ()
     "W-3672: a held draft saved with its answer lost, then %s: no second order",
     async (_what, left, change) => {
       const real = prisma.tenantTransaction.bind(prisma);
-      const lost = jest.spyOn(prisma, "tenantTransaction").mockImplementationOnce((async (
+      let dropped = false;
+      const lost = jest.spyOn(prisma, "tenantTransaction").mockImplementation((async (
         ...args: Parameters<typeof real>
       ) => {
-        await real(...args);
+        const out = await real(...args);
+        if ((args[1] as { isolationLevel?: unknown } | undefined)?.isolationLevel || dropped)
+          return out; // W-3898: the run's snapshot read is not the save
+        dropped = true;
         throw new Error("connection lost");
       }) as never);
       const mine = () => raw.order.findMany({ where: { tenantId }, orderBy: { createdAt: "asc" } });

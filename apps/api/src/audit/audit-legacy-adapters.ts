@@ -279,6 +279,12 @@ export const LEGACY_AUDIT_ADAPTERS: Readonly<Record<string, LegacyAdapter>> = {
   },
   "product.prices-saved": priceTable("Prices saved"),
   "product.prices-undone": priceTable("Price change undone"),
+  "product.prices-per-piece": {
+    entityType: "Product",
+    area: "PRICES",
+    label: "Prices kept per piece for the new box size",
+    map: (m) => ({ before: snap(m, { packSize: "from" }), after: snap(m, { packSize: "to" }) }),
+  },
   // Carries cost figures, so it is a COST row: hidden from a caller without cost access (R13).
   "product.pack_introduced": {
     entityType: "Product",

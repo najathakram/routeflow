@@ -146,7 +146,7 @@ describe("pending mirror: lines editable", () => {
     renderWithProviders(<EditInvoicePage />);
     expect(replace).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Qty")).toHaveValue("3.000");
-    expect(screen.queryByText(/can't be changed here before delivery/i)).toBeNull();
+    expect(screen.queryByText(/items on this invoice follow its order/i)).toBeNull();
   });
 
   it("locks the issue date with its reason; the discounts and the shipping are open (W-3150, W-3164)", () => {
@@ -592,7 +592,7 @@ describe("pending mirror: lines not editable here", () => {
     mockInvoice = invoice(extra);
     renderWithProviders(<EditInvoicePage />);
     expect(
-      screen.getByText(/items can't be changed here before delivery\. change them on the order\./i),
+      screen.getByText(/^The items on this invoice follow its order\. Change them on the order\./),
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open order #1042" })).toHaveAttribute(
       "href",
