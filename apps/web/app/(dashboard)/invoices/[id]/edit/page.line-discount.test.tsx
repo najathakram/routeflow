@@ -447,6 +447,29 @@ describe("W-3164: the discount typed on a sent sale", () => {
       },
     );
 
+    // a new price there bills the line in full, which only the server knows (a void bill): it must say so before the save
+    it("row 7: a new price on a line given away: What changes shows the server's 10.00 first", async () => {
+      const kept = { route: "in_place", wouldRefuse: null, retryable: false, statusAfter: "SENT" };
+      const answer = { ...kept, totalAfter: 10, subtotalAfter: 60, balanceAfter: 10, stock: [] };
+      const saleEdit = { shippedCuts: [], byAnswer: { KEPT: answer, CAME_BACK: answer } };
+      const server = {
+        ...answer,
+        statusBefore: "SENT",
+        creditedBefore: 0,
+        totalBefore: 0,
+        saleEdit,
+      };
+      previewMutate.mockImplementation((_dto, o) => o.onSuccess(server));
+      beside(50, saved, { order: { status: "DELIVERED" } });
+      const price = screen.getAllByLabelText(/^(unit )?price/i)[1]!;
+      await user.clear(price);
+      await user.type(price, "6");
+      await user.click(screen.getByRole("button", { name: /save changes/i }));
+      expect(screen.getByRole("heading", { name: "What changes" })).toBeInTheDocument();
+      expect(screen.getByText("$0.00 → $10.00")).toBeInTheDocument();
+      expect(updateMutate).not.toHaveBeenCalled();
+    });
+
     // the saved totals: row 21 of sale-line-discount-edit.db.spec.ts
     it.each([
       ["after tax", "LEGACY_POST_TAX", ["Subtotal$0.00", "Tax$4.00", "Total$4.00"]],
