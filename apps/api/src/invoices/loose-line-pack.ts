@@ -27,7 +27,8 @@ export async function withLoosePacks(db: any, order: any): Promise<any> {
     if (after.every((a) => a.reading === "box")) continue;
     const size = packFactor(boxIntrosIn(after));
     // a live bill of the line without a size is read at today's: another size beside it would refuse a credited line's save
-    const billedBare = (r: any) => r.unitsPerBox == null && r.invoice?.status !== "VOID";
+    const billedBare = ({ unitsPerBox, invoice }: any) =>
+      unitsPerBox == null && invoice.status !== "VOID";
     if (size > 1 && line.invoiceItems?.some(billedBare)) continue;
     // a copy: two lines may share one product row
     line.product = { ...line.product, unitsPerBox: size };
