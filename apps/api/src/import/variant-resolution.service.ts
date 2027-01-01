@@ -190,8 +190,7 @@ export class VariantResolutionService {
       if (dto.category !== undefined)
         assertSafeProductCategory(dto.category, product.category ?? null);
       await lockBarcodeCodes(tx, tenantId, [product.barcode]);
-      // Finishing the setup settles the price, also the one worked out from a scanned cost.
-      const price = dto.pricePerUnit ?? product.pricePerUnit;
+      const price = dto.pricePerUnit ?? product.pricePerUnit; // or the one from a scanned cost
       await firstPrice(tx, id, { ...product, pricePerUnit: 0 }, price);
       const row = await tx.product.update({
         where: { id },

@@ -170,7 +170,7 @@ import {
   priceAdjustmentTaxState,
 } from "./price-adjustment-ledger";
 import type { PriceAdjustmentInput } from "./dto/price-adjustment.dto";
-import { assertAdjustmentPrices } from "./price-adjustment-right";
+import { assertAdjustedPrices } from "./price-adjustment-right";
 import { countOrdersInvoices, tenantPreferredRate } from "./stored-tax-state";
 import { buildInvoiceEmailPayload } from "./invoice-email-payload";
 import {
@@ -4112,9 +4112,10 @@ export class InvoicesService {
     };
 
     let sourceInScope = true;
+    const { prisma, entitlements } = this;
+    const asking = { prisma, entitlements, actor, customerId: invoice.customerId };
     if (dto.scope === "SINGLE") {
-      const plan = { inv: invoice, localMap: priceMap };
-      await assertAdjustmentPrices(this, actor, invoice.customerId, [plan]);
+      await assertAdjustedPrices(asking, invoice.items, priceMap);
       // SA-816: a NaN on the order's invoices (A included, its un-repriced lines persist) refuses BEFORE any write.
       // Read without the lock (before the price-adjust tx): the in-tx order sync stays the backstop.
       await preflightOrderSiblings(this.prisma.forTenant(), (invoice as any).orderId, null);
@@ -4165,7 +4166,8 @@ export class InvoicesService {
         );
       }
       const change = plans.filter((p) => !leaveOut.has(p.inv.id));
-      await assertAdjustmentPrices(this, actor, invoice.customerId, change);
+      const lines = change.flatMap((p) => p.inv.items);
+      await assertAdjustedPrices(asking, lines, new Map(change.flatMap((p) => [...p.localMap])));
       // B1031/B1058: judge every target (bad line, totals, overpayment) BEFORE writing any.
       const orderCounts = await countOrdersInvoices(
         this.prisma.forTenant(),
