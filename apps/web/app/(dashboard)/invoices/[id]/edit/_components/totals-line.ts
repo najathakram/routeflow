@@ -52,3 +52,8 @@ export function toTotalsLine(it: LineItemState): InvoiceTotalsLine {
   if (it.fullDiscount == null && line.discount === it.savedBelow) return line;
   return { ...line, discount: Math.max(0, computeInvoiceLineTotal({ ...line, discount: 0 })) };
 }
+
+/** Post-discount line total, boxed-aware, rounded — same basis the server stores. */
+export function lineTotal(it: LineItemState): number {
+  return computeInvoiceLineTotal(toTotalsLine(it));
+}

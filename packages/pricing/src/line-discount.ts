@@ -146,3 +146,21 @@ export function keptDiscounts(
   };
   return roundMoney(lines.reduce((n, l) => n + Number(l.discount ?? 0) * perDollar(l), 0));
 }
+
+/**
+ * What each line comes to beside `off`, the order's own discount: lines give way as far as all of them are worth less than
+ * it. `own` is a line's worth, `full` its discount; `again`: they had given way, so each takes its discount back first.
+ */
+export function giveWay(
+  lines: ReadonlyArray<{ own: number; full: number; was: number }>,
+  off: number,
+  again: boolean,
+): number[] {
+  const to = lines.map((l) => (again ? Math.max(0, roundMoney(l.own - l.full)) : l.was));
+  let short = roundMoney(to.reduce((n, t) => n - t, off));
+  return to.map((t, i) => {
+    const back = Math.max(0, Math.min(short, roundMoney(lines[i].own - t)));
+    short -= back;
+    return roundMoney(t + back);
+  });
+}

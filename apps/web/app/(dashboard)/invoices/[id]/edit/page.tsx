@@ -86,7 +86,7 @@ import { SoldUnitQty } from "./SoldUnitQty";
 import { LockedPackInput } from "./LockedPackInput";
 import { DiscountUsed } from "@/components/DiscountUsed";
 import { editTotalsLines } from "./_components/edit-totals-lines";
-import { overDiscounted, toTotalsLine } from "./_components/totals-line";
+import { lineTotal, overDiscounted, toTotalsLine } from "./_components/totals-line";
 import { EditedTotals } from "@/components/ProductTotals";
 import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
 
@@ -118,11 +118,11 @@ import { ChangeCustomerCard } from "@/components/invoices/ChangeCustomerDialog";
 import { useRecordLeaveGuard } from "@/components/record-kit/record-leave-guard";
 import {
   isSpecialTier,
-  computeInvoiceLineTotal,
   normalizeBoxesPieces,
   packFromOwnSplit,
   customerLinePrice,
   customerTierFor,
+  giveWay,
   isNsfLine,
   perUnitPrice,
   unitWords,
@@ -406,11 +406,6 @@ function ProductSearchInput({
         )}
     </div>
   );
-}
-
-/** Post-discount line total, boxed-aware, rounded — same basis the server stores. */
-function lineTotal(it: LineItemState): number {
-  return computeInvoiceLineTotal(toTotalsLine(it));
 }
 
 /** W-2705: a form line in words; a locked line keeps its stored split. */
@@ -850,11 +845,18 @@ export default function EditInvoicePage() {
   const invDiscount = parseFloat(discount) || 0;
   const shipping = parseFloat(shippingFee) || 0;
   const levyOf = useLineLevy(items, invoice?.items); // W-3746
-  // One rounded footer, the same arithmetic the server stores (subtotal, tax rounded once, total).
-  const footerOf = (lines: LineItemState[]) =>
-    invoiceFooterTotals(
-      lines.map((it) => {
-        const priced = toTotalsLine({ ...it, taxRate: shownRate(it) });
+  // One rounded footer, as the server stores it: an order line's discount gives way to the invoice's own (W-3164).
+  const footerOf = (lines: LineItemState[]) => {
+    const rows = lines.map((it) => {
+      const ofOrder = it.orderItemId || (orderLines && !it.id); // a fee isn't
+      const was = ofOrder ? lineTotal(it) : 0;
+      return { was, own: ofOrder ? was + Number(toTotalsLine(it).discount) : 0, full: it.discount };
+    });
+    const back = giveWay(rows, invDiscount, invDiscount > 0).map((to, i) => to - rows[i]!.was);
+    const sum = invoiceFooterTotals(
+      lines.map((it, i) => {
+        const shown = toTotalsLine({ ...it, taxRate: shownRate(it) });
+        const priced = { ...shown, discount: Number(shown.discount) - back[i]! };
         return { ...priced, categoryTaxAmount: levyOf(it, priced) };
       }),
       {
@@ -864,7 +866,11 @@ export default function EditInvoicePage() {
         discountBase: wireDiscountBase(invoice?.discountTaxBase), // SA-1141 R7: the document's own mode
       },
     );
-  const { subtotal, tax: taxTotal, total } = footerOf(items);
+    const given = back.reduce((n, b) => n + b, 0); // the lines don't show it
+    const less = (n: number) => roundMoney(n - Math.max(0, given));
+    return { ...sum, subtotal: less(sum.subtotal), discount: less(sum.discount) };
+  };
+  const { subtotal, tax: taxTotal, total, discount: counted } = footerOf(items);
 
   // W-1502 item 37: typed edits are never lost to a link, Back or a tab close without a question.
   const formValue = {
@@ -2409,10 +2415,10 @@ export default function EditInvoicePage() {
                   <dt className="text-navy/70">Subtotal</dt>
                   <dd className="font-medium text-navy">{fmt.format(subtotal)}</dd>
                 </div>
-                {invDiscount > 0 && (
+                {counted > 0 && (
                   <div className="flex justify-between text-success">
                     <dt>Discount</dt>
-                    <dd>-{fmt.format(invDiscount)}</dd>
+                    <dd>-{fmt.format(counted)}</dd>
                   </div>
                 )}
                 {taxTotal > 0 && (

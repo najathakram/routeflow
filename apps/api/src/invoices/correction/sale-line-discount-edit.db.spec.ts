@@ -866,6 +866,30 @@ describeDb("W-3164: a line's discount on a sale's invoice, real Postgres", () =>
     T,
   );
 
+  // the web page's own rows (page.line-discount.test.tsx) show these same totals
+  it.each<[string, string, number]>([
+    ["after tax", "2026-11-01", 4],
+    ["before tax", "2026-12-20", 0],
+  ])(
+    "row 21: a void bill, the order's 50.00 and 50.00 off each of three lines, 8 % tax, the discount %s",
+    async (_mode, made, tax) => {
+      const w = await at("SENT", { lines: [GOODS, GOODS, GOODS], off: 50, taxRate: "8" });
+      const [where, data] = [{ tenantId: w.tenantId }, { createdAt: new Date(made) }];
+      await w.p.order.updateMany({ where, data });
+      await w.p.invoice.updateMany({ where, data });
+      await voidBehind(w);
+      for (const key of ["A", "B", "C"]) await saves(w, { [key]: { discount: 50 } });
+      const figures = async () => {
+        const { subtotal, discount, taxAmount, total } = await w.inv();
+        return [subtotal, discount, taxAmount, total].map(n);
+      };
+      expect(await figures()).toEqual([50, 50, tax, tax]);
+      await saves(w, {}, { shippingFee: 7.5 });
+      expect(await figures()).toEqual([50, 50, tax, tax + 7.5]);
+    },
+    T,
+  );
+
   it(
     "row 20, as on master: 10.00 on the order line, a void bill, 4 of 10 billed: 16.00 without a discount",
     async () => {

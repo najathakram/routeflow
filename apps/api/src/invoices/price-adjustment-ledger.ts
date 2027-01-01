@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Logger } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
 import {
   computeLineSubtotal,
+  giveWay,
   hasNullTrio,
   keptDiscounts,
   packFromOwnSplit,
@@ -40,7 +41,6 @@ import { sumConfirmed, type ConfirmablePaymentRow } from "./payment-predicates";
 import { creditModeOf, type CreditCheck } from "../orders/credit-sites";
 import { assertIssuedRaiseCredit, judgeInvoiceRaise } from "./invoice-credit-gate";
 import { paidByDiscounts } from "./order-edit-revert-set";
-import { giveWay } from "../orders/line-discounts";
 import { repriced } from "../orders/priced-at";
 
 const logger = new Logger("PriceAdjustment");

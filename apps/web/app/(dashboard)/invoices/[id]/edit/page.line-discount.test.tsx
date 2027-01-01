@@ -332,6 +332,135 @@ describe("W-3164: the discount typed on a sent sale", () => {
     });
   });
 
+  describe("beside the invoice's own discount, a line gives way as the save has it", () => {
+    /** Lines of 10 x 5.00: [discount, what the saved line comes to, more]. */
+    const beside = (off: number, lines: [number, number, object?][], invoice = {}) => {
+      const items = lines.map(([lineDiscount, subtotal, more], i) => {
+        const ids = { id: `li-${i}`, orderItemId: `oi-${i}`, productId: `p-${i}` };
+        return line({ ...plain, ...ids, lineDiscount, discount: 50 - subtotal, subtotal, ...more });
+      });
+      open({}, { discount: off, items, ...invoice });
+    };
+    const typeIn = async (i: number, to: string) => {
+      const input = screen.getAllByLabelText("Disc. $")[i]!;
+      await user.clear(input);
+      if (to) await user.type(input, to);
+      await user.tab();
+    };
+    /** The summary's rows as they read, and the save bar's total. */
+    const summary = () => {
+      const rows = [...screen.getByTestId("invoice-summary-card").querySelectorAll("dl > div")];
+      return rows.map((r) => r.textContent);
+    };
+    const saved: [number, number][] = [
+      [50, 50],
+      [50, 0],
+      [50, 0],
+    ];
+
+    it("row 1: 50.00 off the last of three lines beside 50.00: 0.00 while typing", async () => {
+      beside(50, [
+        [50, 0],
+        [50, 50],
+        [0, 50],
+      ]);
+      await typeIn(2, "50");
+      expect(summary()).toEqual(["Subtotal$0.00", "Total$0.00"]);
+      expect(screen.queryByText(/-\$|\$-/)).toBeNull();
+      await sent();
+      expect(previewMutate.mock.calls.at(-1)![0]).toMatchObject({ discount: 50 }); // as typed
+    });
+
+    it("row 1: and when it opens again", () => {
+      beside(50, saved);
+      expect(summary()).toEqual(["Subtotal$0.00", "Total$0.00"]);
+      expect(screen.queryByText(/-\$|\$-/)).toBeNull();
+    });
+
+    it("row 2: with 7.50 shipping: 7.50", () => {
+      beside(50, saved, { shippingFee: 7.5 });
+      expect(summary()).toEqual(["Subtotal$0.00", "Shipping$7.50", "Total$7.50"]);
+    });
+
+    it("row 3: two lines, 50.00 off one, 60.00 off the invoice: 0.00, and 50.00 of it counts", () => {
+      beside(60, [
+        [50, 10],
+        [0, 50],
+      ]);
+      expect(summary()).toEqual(["Subtotal$50.00", "Discount-$50.00", "Total$0.00"]);
+    });
+
+    it("row 4: one line cleared: 0.00, and the next save sends what is shown", async () => {
+      beside(50, saved);
+      await typeIn(0, "");
+      expect(summary()).toEqual(["Subtotal$50.00", "Discount-$50.00", "Total$0.00"]);
+      await sent();
+      const { items, discount } = previewMutate.mock.calls.at(-1)![0];
+      expect([discount, ...items.map((i: any) => i.discount)]).toEqual([50, 0, 50, 50]);
+    });
+
+    it("row 4: and so on lines sold by the Case", async () => {
+      mockUnits = true;
+      const box = { unitLabel: "Case", boxes: 10, pieces: 0, unitsPerBox: 12, qty: 120 };
+      beside(
+        50,
+        saved.map(([less, now]) => [less, now, box]),
+      );
+      // a Case line nobody changed shows its stored 50.00 (W-3832)
+      expect(summary()).toEqual(["Subtotal$50.00", "Discount-$50.00", "Total$0.00"]);
+      await typeIn(1, "");
+      expect(summary()).toEqual(["Subtotal$50.00", "Discount-$50.00", "Total$0.00"]);
+    });
+
+    // the saved totals: row 21 of sale-line-discount-edit.db.spec.ts
+    it.each([
+      ["after tax", "LEGACY_POST_TAX", ["Subtotal$0.00", "Tax$4.00", "Total$4.00"]],
+      ["before tax", "PRE_TAX", ["Subtotal$0.00", "Total$0.00"]],
+    ])("row 5: 8 %% tax, the discount %s: the saved total", (_what, discountTaxBase, rows) => {
+      beside(
+        50,
+        saved.map(([less, now]) => [less, now, { taxRate: 0.08 }]),
+        { discountTaxBase },
+      );
+      expect(summary()).toEqual(rows);
+    });
+
+    it.each([
+      ["after tax", "LEGACY_POST_TAX", ["Tax$4.00", "Shipping$7.50", "Total$11.50"]],
+      ["before tax", "PRE_TAX", ["Shipping$7.50", "Total$7.50"]],
+    ])("row 5: and with 7.50 shipping, %s", (_what, discountTaxBase, rows) => {
+      beside(
+        50,
+        saved.map(([less, now]) => [less, now, { taxRate: 0.08 }]),
+        { discountTaxBase, shippingFee: 7.5 },
+      );
+      expect(summary()).toEqual(["Subtotal$0.00", ...rows]);
+    });
+
+    it("a returned-check fee is no goods: 25.00 stays due", () => {
+      const fee = { orderItemId: null, productId: null, systemKind: "NSF_FEE", description: "Fee" };
+      beside(50, [
+        [50, 50],
+        [0, 25, { ...fee, qty: 1, unitPrice: 25, discount: 0 }],
+      ]);
+      expect(summary().at(-1)).toBe("Total$25.00");
+    });
+
+    it.each([
+      ["no line discount, 60.00 off 50.00", 60, [[0, 50]], "Discount-$60.00", "Total-$10.00"],
+      ["more than the lines can give", 120, [[50, 50]], "Discount-$70.00", "Total-$70.00"],
+      ["one below the goods", 10, [[5, 45]], "Discount-$10.00", "Total$35.00"],
+    ])("guard: %s: %s", (_what, off, lines, discount, total) => {
+      beside(off as number, lines as [number, number][]);
+      expect(summary().slice(-2)).toEqual([discount, total]);
+    });
+
+    it("guard: an older invoice saved below 0.00 shows its own figure", () => {
+      beside(50, [[0, 0, { orderItemId: null, discount: 80, lineDiscount: 80, subtotal: -30 }]]);
+      expect(summary()).toEqual(["Subtotal-$30.00", "Discount-$50.00", "Total-$80.00"]);
+    });
+  });
+
   it("the note no longer names the discount", () => {
     open();
     expect(screen.getByText("Wording and tax stay as billed on a sent sale.")).toBeInTheDocument();

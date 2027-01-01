@@ -1,5 +1,6 @@
 import {
   computeLineSubtotal,
+  giveWay,
   heldLineDiscount,
   keptDiscounts,
   roundMoney,
@@ -190,24 +191,6 @@ export function gross(total: number, tax: number, lines: ReadonlyArray<any>): nu
     discount: takenDiscount(l),
   });
   return total + keptDiscounts(lines.map(withDiscount));
-}
-
-/**
- * What each line comes to beside `off`, the order's own discount: lines give way as far as all of them are worth less than
- * it. `own` is a line's worth, `full` its discount; `again`: they had given way, so each takes its discount back first.
- */
-export function giveWay(
-  lines: ReadonlyArray<{ own: number; full: number; was: number }>,
-  off: number,
-  again: boolean,
-): number[] {
-  const to = lines.map((l) => (again ? lessDiscount(l.own, l.full).subtotal : l.was));
-  let short = roundMoney(to.reduce((n, t) => n - t, off));
-  return to.map((t, i) => {
-    const back = Math.max(0, Math.min(short, roundMoney(lines[i].own - t)));
-    short -= back;
-    return roundMoney(t + back);
-  });
 }
 
 /**
