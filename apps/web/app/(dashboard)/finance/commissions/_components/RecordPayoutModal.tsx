@@ -51,7 +51,7 @@ export function RecordPayoutModal({
   const [paidAt, setPaidAt] = React.useState(() => tenantTodayIso(zone));
   useResyncOnZone(zone, tenantTodayIso, paidAt, setPaidAt);
   const [firstTry, setFirstTry] = React.useState<SavedTry | null>(null);
-  const { waiting, waitFor, pressed } = useNoticeWait();
+  const { waiting, waitFor, pressed } = useNoticeWait(open);
 
   // W-3715: a payout whose answer was lost over a day ago: its key no longer holds, so read what is paid and show it.
   const qc = useQueryClient();
@@ -63,14 +63,15 @@ export function RecordPayoutModal({
       }),
     [statement.id, qc],
   );
-  const check = React.useCallback(async () => {
-    if (!keyIsOld(payoutKey(statement.id))) return false;
+  const check = React.useCallback(async (): Promise<SavedTry | null> => {
+    if (!keyIsOld(payoutKey(statement.id))) return null;
     const now = await readStatement().catch(() => null); // not read: the next check tries again
-    if (!now) return false;
+    if (!now) return null;
     forgetKey(payoutKey(statement.id));
     const paid = `${fmt(Number(now.paidAmount))} of ${fmt(Number(now.totalAmount))} is paid`;
-    setFirstTry({ text: `An earlier payout wasn't confirmed. ${paid} on this statement.` });
-    return true;
+    const notice = { text: `An earlier payout wasn't confirmed. ${paid} on this statement.` };
+    setFirstTry(notice);
+    return notice;
   }, [statement.id, readStatement]);
   React.useEffect(() => {
     if (!open) return;

@@ -460,7 +460,7 @@ export function useVoidStatement() {
 export const payoutKey = (statementId: string) => `payout:${statementId}`;
 export function useRecordCommissionPayout() {
   const qc = useQueryClient();
-  const sayLost = useSayLost("Payout not confirmed", "Record payout");
+  const sayLost = useSayLost("Payout not confirmed", "Record payout", true);
   return useMutation<
     CommissionPayout & { replayed?: boolean },
     Error,

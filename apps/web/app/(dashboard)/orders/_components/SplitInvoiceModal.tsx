@@ -61,7 +61,7 @@ export function SplitInvoiceModal({
   } | null>(null);
   const resend = targetKeys(splitKey(orderId)).peek() ? sent : null;
   const [firstTry, setFirstTry] = React.useState<SavedTry | null>(null);
-  const { waiting, waitFor, pressed } = useNoticeWait();
+  const { waiting, waitFor, pressed } = useNoticeWait(isOpen);
   const leftAtFirst = React.useRef(0); // pieces open when the first try was pressed
 
   React.useEffect(() => {

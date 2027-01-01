@@ -6,6 +6,7 @@ import { SplitInvoiceModal } from "@/app/(dashboard)/orders/_components/SplitInv
 import { RecordPayoutModal } from "@/app/(dashboard)/finance/commissions/_components/RecordPayoutModal";
 import { useConvertEstimateToInvoice } from "@/lib/api/estimates";
 import { useDuplicateInvoice } from "@/lib/api/invoices";
+import type { IdWithAck } from "@/lib/api/restriction-warning";
 import { useDuplicateInvoiceAction } from "@/lib/use-duplicate-invoice-action";
 import { toSplitInvoiceLine } from "@/lib/split-invoice-line";
 
@@ -289,6 +290,44 @@ describe.each(DOORS)("$name", ({ name: door, el, button: name, field }) => {
     ]);
   });
 
+  it.each<[string, number, "another page" | "closed" | "opened again" | null]>([
+    ["left at once", 0, "another page"],
+    ["closed at once", 0, "closed"],
+    ["left during the read", 60, "another page"],
+    ["closed during the read", 60, "closed"],
+    ["closed and opened again during the read", 60, "opened again"],
+    ["nobody leaves", 60, null],
+  ])("changed and pressed again, %s: said once", async (_, after, then) => {
+    const { rerender } = renderWithProviders(el(8));
+    await press(name, true);
+    type(input(), "7");
+    await waitFor(() => expect(button(name)).toBeEnabled());
+    mockToast.mockClear();
+    readTakes = 120;
+    act(() => button(name).click());
+    if (after) await act(() => sleep(after));
+    if (then === "another page") rerender(<p>another page</p>);
+    else if (then) rerender(el(8, false));
+    if (then === "opened again") rerender(el(8));
+    await act(() => sleep(250));
+    expect(papers).toHaveLength(1);
+    const inWindow = screen.queryAllByRole("alert");
+    if (!then || then === "opened again") {
+      expect(inWindow).toHaveLength(1);
+      expect(inWindow[0]).toHaveTextContent("The first try was saved");
+      expect(mockToast).not.toHaveBeenCalled();
+      return;
+    }
+    expect(inWindow).toHaveLength(0);
+    expect(mockToast.mock.calls.map(([t]) => t)).toEqual([
+      {
+        title: "Nothing new was saved",
+        description: expect.stringMatching(/^The first try was saved.* in it\.$/),
+        variant: "error",
+      },
+    ]);
+  });
+
   it("closed and opened again while the answer is lost: still one paper", async () => {
     const { rerender } = renderWithProviders(el(8));
     await press(name, true);
@@ -418,6 +457,27 @@ it.each([
   expect(papers).toHaveLength(2);
 });
 
+it("payout: open for over a day, pressed, closed during the read: says that nothing new was saved", async () => {
+  const { rerender } = renderWithProviders(payout(8));
+  await press("Record payout", true);
+  const later = Date.now() + 25 * 60 * 60 * 1000;
+  jest.spyOn(Date, "now").mockReturnValue(later);
+  mockToast.mockClear();
+  readTakes = 120;
+  act(() => button("Record payout").click());
+  rerender(payout(8, false));
+  await act(() => sleep(200));
+  expect(papers).toHaveLength(1);
+  expect(mockToast.mock.calls.map(([t]) => t)).toEqual([
+    {
+      title: "Nothing new was saved",
+      description:
+        "An earlier payout wasn't confirmed. $40.00 of $80.00 is paid on this statement.",
+      variant: "error",
+    },
+  ]);
+});
+
 it("payout: answer lost, the page loaded again, pressed again: one payout", async () => {
   const load = () => {
     jest.resetModules(); // what a reload forgets
@@ -493,6 +553,31 @@ describe("doors with nothing to type", () => {
       unmount();
       await act(() => sleep(50));
       expect(mockToast.mock.calls.map(([t]) => t.title)).toEqual([title]);
+    },
+  );
+
+  it.each<[string, () => { mutateAsync: (v: IdWithAck) => Promise<unknown> }]>([
+    ["copy", useDuplicateInvoice],
+    ["convert", useConvertEstimateToInvoice],
+  ])(
+    "%s: refused for another body after the page was left: the app says it",
+    async (_, useDoor) => {
+      const { result, unmount } = renderHook(() => useDoor(), { wrapper });
+      const id = `ack-${n}`;
+      loseNext = true;
+      await act(() => result.current.mutateAsync(id).catch(() => undefined));
+      mockToast.mockClear();
+      const asks = asked;
+      act(() => {
+        result.current
+          .mutateAsync({ id, restrictionOverrides: [], warningHash: "rw1:abc" })
+          .catch(() => undefined);
+      });
+      unmount();
+      await act(() => sleep(50));
+      expect(asked).toBe(asks + 1);
+      expect(papers).toHaveLength(1);
+      expect(mockToast).not.toHaveBeenCalled(); // app/providers.tsx does; a second message would be one too many
     },
   );
 

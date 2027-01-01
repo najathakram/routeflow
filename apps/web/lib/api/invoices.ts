@@ -1550,7 +1550,7 @@ export function useCreateInvoiceFromOrder(options?: LocalErrorToastOption) {
 export const splitKey = (orderId: string) => `split:${orderId}`;
 export function useCreatePartialInvoiceFromOrder(options?: LocalErrorToastOption) {
   const qc = useQueryClient();
-  const sayLost = useSayLost("Invoice not confirmed", "Create invoice");
+  const sayLost = useSayLost("Invoice not confirmed", "Create invoice", true);
   return useMutation<
     Omit<Invoice, "status"> & {
       status?: Invoice["status"];

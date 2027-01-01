@@ -154,12 +154,31 @@ export const isSavedTry = (err: unknown) => savedTry(err) !== null;
 export const pressAgainCopy = (button: string) =>
   `We couldn't confirm whether this was saved. Press ${button} again: it can't be saved twice.`;
 
-/** W-3715: for a create hook's own onError. That one also runs when the page that pressed has been left. */
-export function useSayLost(title: string, button: string) {
+const FIRST_SAVED = "The first try was saved. Your changes aren't in it.";
+/** A notice whose window is gone. The title is true for each: the last press saved nothing. */
+const asToast = (description: string) =>
+  ({ title: "Nothing new was saved", description, variant: "error" }) as const;
+/** True while the page, and its window when it has one, is on the screen. */
+function useShown(open = true) {
+  const shown = useRef(open);
+  useEffect(() => {
+    shown.current = open;
+    return () => void (shown.current = false);
+  }, [open]);
+  return shown;
+}
+
+/**
+ * W-3715: for a create hook's own onError. That one also runs when the page that pressed has been left. `form`: its
+ * window says itself that a changed form wasn't saved, so without the page it is said here.
+ */
+export function useSayLost(title: string, button: string, form = false) {
   const { toast } = useToast();
+  const shown = useShown();
   return (err: unknown) => {
     if (outcomeUnknown(err))
       toast({ title, description: pressAgainCopy(button), variant: "error" });
+    else if (form && isSpentKey(err) && !shown.current) toast(asToast(FIRST_SAVED));
   };
 }
 
@@ -171,8 +190,11 @@ export const readSoon = <T>(read: Promise<T>): Promise<T> =>
  * W-3715: the answer is in, its notice is still being read. The button waits for the notice and 600 ms more, longer than
  * a double press takes: the second press must not save the changed form before anyone could see the notice. Without a
  * notice it doesn't wait. A disabled button loses the keyboard focus, so `pressed` gets it back, unless it has moved on.
+ * Window closed or page left meanwhile: the notice comes as a message.
  */
-export function useNoticeWait() {
+export function useNoticeWait(open: boolean) {
+  const { toast } = useToast();
+  const shown = useShown(open);
   const [waits, setWaits] = useState(0);
   const pressed = useRef<HTMLElement | null>(null);
   const waiting = waits > 0;
@@ -183,10 +205,11 @@ export function useNoticeWait() {
       if (document.activeElement?.contains(pressed.current)) pressed.current?.focus();
     };
   }, [waiting]);
-  const waitFor = async <T>(read: Promise<T>): Promise<T> => {
+  const waitFor = async (read: Promise<SavedTry | null>) => {
     const done = () => setWaits((n) => n - 1);
     setWaits((n) => n + 1);
     const notice = await read;
+    if (notice && !shown.current) toast(asToast(notice.text));
     if (notice) setTimeout(done, 600);
     else done();
     return notice;
@@ -213,7 +236,7 @@ export async function changedTry(
   const id = savedInvoiceId ?? savedPayoutId;
   const was = await readSoon(amountOf(id)).catch(() => NaN);
   const text = Number.isNaN(was)
-    ? "The first try was saved. Your changes aren't in it."
+    ? FIRST_SAVED
     : `The first try was saved: ${formatMoney(was)}. ${
         was === now ? "Your changes aren't" : `Your change to ${formatMoney(now)} isn't`
       } in it.`;
