@@ -23,7 +23,7 @@ import {
   splitTax,
   sumSplitTax,
 } from "./refund-net-terms";
-import { SOLD_UNITS_SELECT, type SoldUnits, salePieces } from "./sale-line-pieces";
+import { SOLD_UNITS_SELECT, type SoldUnits, answersForCost, salePieces } from "./sale-line-pieces";
 
 /**
  * Invoiced-sales sourcing for the analytics / forecasting / COGS readers.
@@ -204,7 +204,6 @@ export async function fetchInvoicedSaleLines(
       items: {
         select: {
           productId: true,
-          subtotal: true,
           ...SOLD_UNITS_SELECT,
           product: { select: { name: true, isTobacco: true, unitsPerBox: true } },
         },
@@ -931,12 +930,17 @@ export function lineCost(
   facts: Map<string, ProductCostFacts>,
   intros: Map<string, PackIntroRow[]>,
 ): number {
-  const answers = intros.get(line.productId) ?? [];
-  const pieces = salePieces(line.sold, answers, answers.length > 0 ? undefined : null);
-  const row = costRowAt(index, line.productId, line.issueDate);
-  return row
-    ? soldLineCost(pieces, row, costAnswersIn(answers))
-    : pieces * resolveUnitCost(index, line.productId, line.issueDate, facts.get(line.productId));
+  const { productId, issueDate, sold } = line;
+  const answers = answersForCost(sold, intros.get(productId) ?? []);
+  const pieces = salePieces(sold, answers, answers.length > 0 ? undefined : null);
+  const row = costRowAt(index, productId, issueDate);
+  const unit = resolveUnitCost(index, productId, issueDate, facts.get(productId));
+  const cost = row ? soldLineCost(pieces, row, costAnswersIn(answers)) : pieces * unit;
+  // Nothing on a bare line says what its qty or its cost counts. At over twice what it sold for, the cost was for a box or the
+  // qty was loose pieces: as stored.
+  const bare = sold.boxes == null && sold.pieces == null && !sold.unitLabel?.trim();
+  const sale = Number(sold.subtotal);
+  return bare && sale > 0 && cost > 2 * sale ? Math.min(cost, Number(sold.qty) * unit) : cost;
 }
 
 /**

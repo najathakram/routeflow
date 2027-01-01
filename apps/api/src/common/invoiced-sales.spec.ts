@@ -603,7 +603,8 @@ describe("estimateCogs", () => {
   ]);
 
   const none = new Map();
-  const sold = (qty: number) => ({ qty, createdAt: new Date("2026-06-01") });
+  const made = new Date("2026-06-01");
+  const sold = (qty: number) => ({ qty, subtotal: 100, createdAt: made, updatedAt: made });
 
   it("costs each line at its OWN issueDate (lines straddling a snapshot differ)", () => {
     const lines = [

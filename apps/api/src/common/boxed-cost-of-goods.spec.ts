@@ -12,6 +12,7 @@ const LATER = at("12T09:00");
 const ANSWERED = at("10T15:00");
 const OWN_STAMP = at("10T14:59:59.990"); // the answer's own rows are stamped just before it, in its transaction
 const MEMO = at("20T12:00");
+const ORDERED = { orderItem: { createdAt: SOLD, unitsPerBox: null } };
 const SPLIT = { qty: 24, boxes: 2, pieces: 0, unitsPerBox: 12 };
 
 type Cost = { on: Date; written?: Date; cost: number; notes?: string };
@@ -180,6 +181,144 @@ const TABLE: Record<string, Row> = {
   },
   "a split line": { line: SPLIT, pieces: 24, cost: 48 },
   "a product with no pack": { line: { qty: 10 }, pack: null, pieces: 10, cost: 20 },
+  "split line at pack 12, pack emptied, 12 again, Boxes": {
+    line: SPLIT,
+    costs: [OLD(1), OWN(0.0833)],
+    answers: [answer("box")],
+    pieces: 24,
+    cost: 24,
+  },
+  "the same, unsplit 2 boxes with its own pack": {
+    line: { qty: 2, unitsPerBox: 12 },
+    costs: [OLD(1), OWN(0.0833)],
+    answers: [answer("box")],
+    pieces: 24,
+    cost: 24,
+  },
+  "Boxes twice, split line sold between": {
+    line: SPLIT,
+    made: LATER,
+    day: "12",
+    costs: [OLD(12), OWN(1)],
+    answers: [answer("box"), answer("box", undefined, 12, at("15T09:00"))],
+    pieces: 24,
+    cost: 24,
+  },
+  "pack emptied, 12 again, stock Pieces, cost A box": {
+    line: SPLIT,
+    costs: [OLD(1)],
+    answers: [answer("piece", "box")],
+    pieces: 24,
+    cost: 24,
+  },
+  "5 loose pieces sold at pack 12, emptied, Boxes": {
+    line: { qty: 5, boxes: 0, pieces: 5, unitsPerBox: 12 },
+    costs: [OLD(1), OWN(0.0833)],
+    answers: [answer("box")],
+    pieces: 5,
+    cost: 5,
+  },
+  "order of 24 loose, Pieces, then invoiced": {
+    line: { qty: 24, unitsPerBox: 12, ...ORDERED },
+    made: LATER,
+    day: "12",
+    costs: [OLD(1)],
+    answers: [answer("piece")],
+    pieces: 24,
+    cost: 24,
+  },
+  "the same, the order line stored a pack of 1": {
+    line: { qty: 24, unitsPerBox: 12, orderItem: { createdAt: SOLD, unitsPerBox: 1 } },
+    made: LATER,
+    day: "12",
+    costs: [OLD(1)],
+    answers: [answer("piece")],
+    pieces: 24,
+    cost: 24,
+  },
+  "the same, 10 billed": {
+    line: { qty: 10, unitsPerBox: 12, ...ORDERED },
+    made: LATER,
+    day: "12",
+    costs: [OLD(1)],
+    answers: [answer("piece")],
+    pieces: 10,
+    cost: 10,
+  },
+  "estimate or duplicate of 24 loose, Pieces before the copy": {
+    line: { qty: 24 },
+    made: LATER,
+    day: "12",
+    costs: [OLD(1)],
+    answers: [answer("piece")],
+    pieces: 24,
+    cost: 24,
+  },
+  "recurring template of 24 loose, Pieces, run": {
+    line: { qty: 24, unitsPerBox: 12, invoice: { recurringInvoice: { createdAt: SOLD } } },
+    made: LATER,
+    day: "12",
+    costs: [OLD(1)],
+    answers: [answer("piece")],
+    pieces: 24,
+    cost: 24,
+  },
+  "weight 2.5 at 4.00, ordered, Pieces, billed": {
+    line: { qty: 2.5, unitsPerBox: 12, ...ORDERED },
+    made: LATER,
+    day: "12",
+    costs: [OLD(4)],
+    answers: [answer("piece")],
+    pieces: 2.5,
+    cost: 10,
+  },
+  "a Case of 12 at 12.00 each, unit removed, Boxes": {
+    line: { qty: 12, unitsPerBox: 12, unitLabel: "Case" },
+    costs: [OLD(12), OWN(1)],
+    answers: [answer("box")],
+    pieces: 12,
+    cost: 144,
+  },
+  "2 boxes ordered before Boxes, billed after": {
+    line: { qty: 2, unitsPerBox: 12, ...ORDERED },
+    made: LATER,
+    day: "12",
+    costs: [OLD(12), OWN(1)],
+    answers: [answer("box")],
+    pieces: 24,
+    cost: 24,
+  },
+  "order of 24 loose, pack set with no answer, billed (sold at 36.00)": {
+    line: { qty: 24, unitsPerBox: 12, subtotal: 36, ...ORDERED },
+    made: LATER,
+    day: "12",
+    costs: [OLD(1)],
+    pieces: 288,
+    cost: 24,
+  },
+  "10 boxes, old cost row holds a box price 24.00": {
+    line: { qty: 10, unitsPerBox: 12 },
+    costs: [OLD(24)],
+    pieces: 120,
+    cost: 240,
+  },
+  "line from before the answer, edited after it to a split": {
+    line: { ...SPLIT, updatedAt: LATER },
+    costs: [OLD(12), OWN(1)],
+    answers: [answer("box")],
+    pieces: 24,
+    cost: 24,
+  },
+  "the same box cost on a sale just under half of it: read as a piece cost": {
+    line: { qty: 10, unitsPerBox: 12, subtotal: 120 },
+    pieces: 120,
+    cost: 240,
+  },
+  "and a little lower: as stored": {
+    line: { qty: 10, unitsPerBox: 12, subtotal: 119 },
+    pieces: 120,
+    cost: 20,
+  },
 };
 
 /** The row as both services read it; `shelf` pieces of it came back on 20 March. */
@@ -196,6 +335,7 @@ function world(row: Row, shelf = 0) {
     unitsPerBox: null,
     unitLabel: null,
     createdAt: made,
+    updatedAt: made,
     product: { name: "Widget", isTobacco: false, unitsPerBox: pack },
     ...line,
   };

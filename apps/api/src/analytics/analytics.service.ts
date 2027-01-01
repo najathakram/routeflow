@@ -761,7 +761,6 @@ export class AnalyticsService {
         items: {
           select: {
             productId: true,
-            subtotal: true,
             taxRate: true,
             ...SOLD_UNITS_SELECT,
             product: { select: { isTobacco: true, unitsPerBox: true } },
