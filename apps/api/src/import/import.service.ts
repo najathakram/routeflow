@@ -1465,8 +1465,7 @@ export class ImportService {
       }
 
       // A name that was just answered or made: its own earlier invoice, if this ID was reused
-      if (!numberFromSource && !sure && customer.id !== prior?.customerId)
-        prior = await invoiceById(customer.id);
+      if (!numberFromSource && !sure) prior = await invoiceById(customer.id);
 
       const subtotal = money.subtotal || total;
       const discount = money.discount;
@@ -1566,7 +1565,7 @@ export class ImportService {
         else skipped++;
         if (open)
           return run.notWritten(
-            `${rowLabel}: ${open}${wrote ? " The due date was saved." : ""}`,
+            `${rowLabel}: ${open}${wrote ? " Only the due date was changed." : ""}`,
             id,
           );
         run.note(
@@ -1679,7 +1678,9 @@ export class ImportService {
               const amount = fmtPdfMoney(missing);
               open = here.some((p) => p.status === "PENDING")
                 ? "a payment is on its way. The status and payments stay as they are. Finish or cancel that payment, then import the row again."
-                : `${amount} of what the file says was paid is not recorded here. Import the payments file next. Only if the payment isn't in it, record ${amount} on the invoice.`;
+                : here.some((p) => p.status === "DRAFT")
+                  ? "a payment here is not confirmed yet. Confirm or cancel that payment, then import the row again."
+                  : `${amount} of what the file says was paid is not recorded here. Import the payments file next. Only if the payment isn't in it, record ${amount} on the invoice.`;
               if (!newDue || !dueDate) return false;
               await tx.invoice.update({ where: { id: existing.id }, data: { dueDate } });
               return true;
@@ -1863,6 +1864,8 @@ export class ImportService {
       rows.map((r) => `${r["Invoice Number"]}|${paymentRefKey(r["Reference Number"])}`),
     );
 
+    // rows that name another customer wait: an equal row that names none of them pairs with a payment first
+    const late = new Set<number>();
     // `left`: an earlier run settled this row, so "Finish import" only pairs it with its payment again
     const importRow = async (rowIdx: number, row: any, left: boolean): Promise<void> => {
       const invoiceNumber = row["Invoice Number"];
@@ -1899,6 +1902,11 @@ export class ImportService {
       const zohoPaymentId = (row["InvoicePayment ID"] || "").trim();
 
       try {
+        const payer = (row["Customer Name"] || "").trim();
+        const named = payer ? (await customers.find(payer)).sure : undefined;
+        const other = named && !named.deletedAt && named.id !== invoice.customerId ? named : null;
+        if (other && !late.has(rowIdx)) return void late.add(rowIdx);
+
         // W-3478: read fresh, inside the row's lock: another upload may have written this payment a moment ago
         const dup = zohoPaymentId
           ? await this.prisma.forTenant().invoicePayment.findFirst({
@@ -1911,7 +1919,7 @@ export class ImportService {
             })
           : null;
         const found = dup
-          ? { is: "same" as const, payment: dup }
+          ? { is: "same" as const, payments: [dup] }
           : matchPayment(
               invoice.total,
               await this.prisma
@@ -1931,25 +1939,22 @@ export class ImportService {
           run.note(`${text} is already here: ${paymentText(p)}. Nothing was written.`, invoice.id);
         };
         const same = found.is === "same" || run.chosen(`payment:${rowIdx + 1}`) === "same";
-        if (found.is !== "new" && same) return alreadyHere(found.payment);
+        if (found.payments.length && same) return alreadyHere(found.payments[0]);
         if (left) return;
 
-        const payer = (row["Customer Name"] || "").trim();
-        const named = payer ? (await customers.find(payer)).sure : undefined;
-        const onInvoice =
-          !named || named.deletedAt || named.id === invoice.customerId
-            ? "invoice"
-            : run.ask(
-                `payer:${rowIdx + 1}`,
-                `${text} names ${named.businessName}, but the invoice belongs to ${customers.nameOf(invoice.customerId)}. Nothing was written yet.`,
-                { invoice: "Record it on this invoice", skip: "Leave out" },
-              );
+        const onInvoice = !other
+          ? "invoice"
+          : run.ask(
+              `payer:${rowIdx + 1}`,
+              `${text} names ${other.businessName}, but the invoice belongs to ${customers.nameOf(invoice.customerId)}. Nothing was written yet.`,
+              { invoice: "Record it on this invoice", skip: "Leave out" },
+            );
         const another =
           found.is === "new" || onInvoice === "skip"
             ? "another"
             : run.ask(
                 `payment:${rowIdx + 1}`,
-                `${text} looks like a payment that is already here: ${paymentText(found.payment)}. Is it the same one? Nothing was written yet.`,
+                `${text} looks like a payment that is already here: ${found.payments.map(paymentText).join(" or ")}. Is it the same one? Nothing was written yet.`,
                 { same: "The same payment", another: "Another payment" },
               );
         if (onInvoice === "skip") run.note(`${text} was left out.`, invoice.id);
@@ -2020,11 +2025,16 @@ export class ImportService {
         skipped++;
       }
     };
-    for (const [rowIdx, row] of rows.entries()) {
-      if (run.leavesOut(`payer:${rowIdx + 1}`, `payment:${rowIdx + 1}`))
-        await importRow(rowIdx, row, true);
-      else if (!(await run.row(`Row ${rowIdx + 1}`, () => importRow(rowIdx, row, false))))
-        skipped++;
+    const isLeft = (i: number) => run.leavesOut(`payer:${i + 1}`, `payment:${i + 1}`);
+    // the settled rows take their own payments before an asked row looks for one
+    for (const left of [true, false]) {
+      const turns = [...rows.keys()].filter((i) => isLeft(i) === left);
+      const turn = async (i: number) => {
+        if (left) await importRow(i, rows[i], true);
+        else if (!(await run.row(`Row ${i + 1}`, () => importRow(i, rows[i], false)))) skipped++;
+      };
+      for (const i of turns) await turn(i);
+      for (const i of turns) if (late.has(i)) await turn(i);
     }
 
     // Sweep every invoice's status from its payments (wrapped in a single transaction) with the

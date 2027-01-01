@@ -135,9 +135,12 @@ export class ImportCustomers {
     const live = same.filter((c) => !c.deletedAt);
     const whole = live.length ? live : same;
     const sure = whole.length === 1 ? whole[0] : whole.find((c) => this.made.has(c.id));
-    const close = (c: Customer) =>
-      !c.deletedAt && !this.made.has(c.id) && customerKey(c.businessName).includes(key);
-    return { sure, like: whole.length ? whole : this.list.filter(close) };
+    if (live.length) return { sure, like: live };
+    const close = this.list.filter(
+      (c) => !c.deletedAt && !this.made.has(c.id) && customerKey(c.businessName).includes(key),
+    );
+    // a name that only deleted customers have may mean a live one
+    return close.length ? { like: [...close, ...same] } : { sure, like: same };
   }
 
   /** For a name that is not sure: read again, then the customer; "new" = make one; null = asked, or left out. */
@@ -146,10 +149,10 @@ export class ImportCustomers {
     if (found.sure) return found.sure;
     if (!found.like.length) return "new";
     const key = customerKey(name);
-    // closest first: names that start with it, then the shorter ones
+    // closest first: live ones, names that start with it, then the shorter ones
     const far = (c: Customer) => {
       const k = customerKey(c.businessName);
-      return (k.startsWith(key) ? 0 : 1000) + k.length;
+      return (c.deletedAt ? 2000 : 0) + (k.startsWith(key) ? 0 : 1000) + k.length;
     };
     const shown = [...found.like].sort((a, b) => far(a) - far(b)).slice(0, 10);
     const more =
@@ -166,7 +169,7 @@ export class ImportCustomers {
         ...Object.fromEntries(
           shown.map((c) => [
             c.id,
-            `Use ${c.businessName}${c.customerNumber ? ` (${c.customerNumber})` : ""}`,
+            `Use ${c.businessName}${c.customerNumber ? ` (${c.customerNumber})` : ""}${c.deletedAt ? " (deleted)" : ""}`,
           ]),
         ),
         new: "Add as a new customer",
@@ -214,7 +217,7 @@ export function matchPayment(
   row: { amount: number; method: string; createdAt: Date; ref: string | null; id: string },
   seen: ReadonlySet<string>,
   inFile: (refKey: string) => boolean,
-): { is: "new" } | { is: "same" | "unclear"; payment: Paid } {
+): { is: "new" | "same" | "unclear"; payments: Paid[] } {
   // an import's stand-in is replaced by the real payment, and a void one repeats nothing
   const real = payments.filter(
     (p) =>
@@ -240,19 +243,26 @@ export function matchPayment(
       // two IDs of the source are two payments
       !(row.id && otherId(p)),
   );
+  // a question names every payment it may be, without those another row of the file names
+  const free = near.filter((p) => !refs(p).some(inFile));
+  const open = free.length ? free : near;
+  const unclear = (first: Paid) => ({
+    is: "unclear" as const,
+    payments: [first, ...open.filter((p) => p !== first)],
+  });
   const equal = near.find((p) => (ref ? refs(p).includes(ref) : !refs(p).length));
-  if (equal) return { is: ref || !row.id ? "same" : "unclear", payment: equal };
-  const blank = near.find((p) => (ref ? !refs(p).length : !refs(p).some(inFile)));
-  if (blank) return { is: row.id ? "unclear" : "same", payment: blank };
-  const unsure = near.find(
+  if (equal) return ref || !row.id ? { is: "same", payments: [equal] } : unclear(equal);
+  const blank = ref ? near.find((p) => !refs(p).length) : free[0];
+  if (blank) return row.id ? unclear(blank) : { is: "same", payments: [blank] };
+  const unsure = open.find(
     (p) => !imported(p) || [ref, ...refs(p)].some((r) => LONG_NUMBER.test(r)),
   );
   const owed = confirmedBalance(
     total,
     payments.filter((p) => p.reference !== "zoho-import"),
   );
-  const payment = unsure ?? (owed < row.amount ? near[0] : undefined);
-  return payment ? { is: "unclear", payment } : { is: "new" };
+  const first = unsure ?? (owed < row.amount ? open[0] : undefined);
+  return first ? unclear(first) : { is: "new", payments: [] };
 }
 
 /** "$50.00 of Sep 15, 2026 (1042)": the payment that is already here. */

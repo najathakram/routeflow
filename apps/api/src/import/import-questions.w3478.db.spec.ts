@@ -81,6 +81,13 @@ const rename = (from: string, to: string): Step => ({
       data: { businessName: to },
     }),
 });
+const gone = (name: string): Step => ({
+  by: (w) =>
+    w.prisma.customer.updateMany({
+      where: { tenantId: w.tenantId, businessName: name },
+      data: { deletedAt: new Date() },
+    }),
+});
 const send = (csv: string): Step => ({ send: "invoices", csv });
 const sendPays = (...rows: string[]): Step => ({ send: "payments", csv: pays(...rows) });
 
@@ -557,6 +564,132 @@ const TABLE: [string, Step[], Right][] = [
     "a payment below zero",
     [inv1(), sendPays(check("1", -20))],
     { asked: [0], books: ["Acme LLC 200 SENT 0"], says: "-$20.00" },
+  ],
+  // round 3
+  [
+    "a reused ID whose name was answered; pressed twice, then uploaded again and answered again",
+    [
+      send(inv(paid("A", "Acme LLC"))),
+      send(inv(paid("A", "Acme", 70))),
+      { finish: "Acme LLC", times: 2 },
+      send(inv(paid("A", "Acme", 70))),
+      { finish: "Acme LLC" },
+    ],
+    { asked: [0, 1, 0, 0, 1, 0], books: ["Acme LLC 100 PAID 100", "Acme LLC 70 PAID 70"] },
+  ],
+  [
+    "two payments by hand fit one row: the question names both",
+    [inv1({ reference: "1042" }, { reference: "77 Bob" }), sendPays(check("77"))],
+    {
+      asked: [1],
+      books: ["Acme LLC 200 PARTIAL 100"],
+      says: "$50.00 of Sep 15, 2026 (1042) or $50.00 of Sep 15, 2026 (77 Bob)",
+    },
+  ],
+  [
+    "two payments by hand, and one of them is another row's: the question names only the other",
+    [
+      inv1({ reference: "1042" }, { reference: "77 Bob" }),
+      sendPays(check("77"), check("1042")),
+      { finish: "same", times: 2 },
+    ],
+    {
+      asked: [1, 0, 0],
+      books: ["Acme LLC 200 PARTIAL 100"],
+      says: "is already here: $50.00 of Sep 15, 2026 (77 Bob)",
+    },
+  ],
+  [
+    "equal rows, one names another customer: recorded after its answer",
+    [
+      inv1(),
+      have("Acme Deli"),
+      sendPays(check("", 50, "", "Acme Deli"), check("")),
+      { finish: "invoice" },
+    ],
+    { asked: [1, 0], books: ["Acme LLC 200 PARTIAL 100"] },
+  ],
+  [
+    "equal rows, one names another customer: both are recorded; pressed twice, then the file again",
+    [
+      inv1(),
+      have("Acme Deli"),
+      sendPays(check("", 50, "", "Acme Deli"), check("")),
+      { finish: "invoice", times: 2 },
+      sendPays(check("", 50, "", "Acme Deli"), check("")),
+    ],
+    { asked: [1, 0, 0, 0], books: ["Acme LLC 200 PARTIAL 100"] },
+  ],
+  [
+    "two equal rows that both name another customer, answered from the last to the first",
+    [
+      inv1(),
+      have("Acme Deli"),
+      sendPays(check("", 50, "", "Acme Deli"), check("", 50, "", "Acme Deli")),
+      { press: { "payer:2": "invoice" } },
+      { press: { "payer:1": "invoice" } },
+    ],
+    { asked: [2, 1, 0], books: ["Acme LLC 200 PARTIAL 100"] },
+  ],
+  [
+    "equal rows, one names another customer and is left out: the file again asks, and records nothing",
+    [
+      inv1(),
+      have("Acme Deli"),
+      sendPays(check("", 50, "", "Acme Deli"), check("")),
+      { finish: "skip" },
+      sendPays(check("", 50, "", "Acme Deli"), check("")),
+    ],
+    { asked: [1, 0, 1], books: ["Acme LLC 200 PARTIAL 50"] },
+  ],
+  [
+    "a payment that is not confirmed yet: confirm or cancel it, never record it again",
+    [inv1({ status: "DRAFT" }), send(inv(`,INV-1,Acme LLC,${DAY},200,0,Paid`))],
+    {
+      asked: [0],
+      books: ["Acme LLC 200 PARTIAL 50"],
+      says: "INV-1: a payment here is not confirmed yet. Confirm or cancel that payment, then import the row again.",
+    },
+  ],
+  ...(["DRAFT", "PENDING", "PAID"] as const).map((status): [string, Step[], Right] => [
+    `a ${status} payment here and a new due date: the row says that only the date changed`,
+    [inv1({ status }), send(`${INV},Due Date\n,INV-1,Acme LLC,${DAY},200,0,Paid,2027-03-31\n`)],
+    {
+      asked: [0],
+      books: ["Acme LLC 200 PARTIAL 50"],
+      says: " Only the due date was changed.",
+      due: "2027-03-31",
+    },
+  ]),
+  [
+    "the name is only on a deleted customer, and a live one has a longer name: asked",
+    [have("Acme", "Acme LLC"), gone("Acme"), send(inv(open("A", "Acme")))],
+    { asked: [1], books: [] },
+  ],
+  [
+    "the live one is chosen; pressed twice",
+    [
+      have("Acme", "Acme LLC"),
+      gone("Acme"),
+      send(inv(open("A", "Acme"))),
+      { finish: "Acme LLC", times: 2 },
+    ],
+    { asked: [1, 0, 0], books: ["Acme LLC 100 SENT 0"], customers: ["Acme", "Acme LLC"] },
+  ],
+  [
+    "the deleted one is still a choice",
+    [
+      have("Acme", "Acme LLC"),
+      gone("Acme"),
+      send(inv(open("A", "Acme"))),
+      { finish: "Use Acme (deleted)", times: 2 },
+    ],
+    { asked: [1, 0, 0], books: ["Acme 100 SENT 0"], customers: ["Acme", "Acme LLC"] },
+  ],
+  [
+    "only a deleted customer has the name and no other is close: no question, as before",
+    [have("Acme", "Birch Cafe"), gone("Acme"), send(inv(open("A", "Acme")))],
+    { asked: [0], books: ["Acme 100 SENT 0"], customers: ["Acme", "Birch Cafe"] },
   ],
 ];
 
