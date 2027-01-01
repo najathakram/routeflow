@@ -153,4 +153,18 @@ describe("BuyerAdminService.getBuyer googleLinked", () => {
     const arg = prisma.buyerAccount.findUnique.mock.calls[0][0] as any;
     expect(arg.select.googleId).toBe(true);
   });
+
+  it.each([
+    ["SUSPENDED", 1],
+    ["DELETED", 1],
+    ["ACTIVE", 0],
+  ] as const)("W-3901: %s ends the buyer's saved sessions (%i)", async (status, times) => {
+    prisma.buyerAccount.findUnique.mockResolvedValue(EXISTING_BUYER as any);
+    await service.setBuyerStatus("b1", status);
+    expect(prisma.buyerRefreshToken.deleteMany).toHaveBeenCalledTimes(times);
+    if (times)
+      expect(prisma.buyerRefreshToken.deleteMany).toHaveBeenCalledWith({
+        where: { buyerAccountId: "b1" },
+      });
+  });
 });
