@@ -96,6 +96,9 @@ import {
   creditNoteReplay,
 } from "./credit-note-replay";
 
+/** W-3907: how a part of a replaced memo was put on its invoice; `memoAuto`: the memo's own automatic mark. */
+type KeptPart = { by?: PaymentRecorder; autoApplied: boolean; memoAuto: boolean; notes?: string };
+
 /** IF-2c0: the optional request guards of POST /credit-notes/:id/apply. */
 export interface CreditApplyGuards {
   idempotencyKey?: string;
@@ -579,12 +582,12 @@ export class CreditNotesService {
   async applyReturnCreditInTx(
     tx: any,
     creditNoteId: string,
-    /** `since`: the parts that were there, each from when; `paidAt`: when it was paid in full with them. */
+    /** `since`: the parts that were there, each from when and as put there; `paidAt`: when it was paid in full with them. */
     places: Array<{
       id: string;
       was: number;
       mayClose: boolean;
-      since: ReadonlyArray<readonly [number, Date?]>;
+      since: ReadonlyArray<readonly [number, Date?, KeptPart?]>;
       paidAt?: Date | null;
     }>,
     mostOf: (orderId: string) => number,
@@ -617,13 +620,15 @@ export class CreditNotesService {
     for (const { inv, put, since, paidAt } of rows) {
       let rest = put;
       // Each part keeps its day; what is more goes with the last one, and a part that is new here is of today.
-      for (const [n, [most, at]] of (since.length > 0 ? since : [[put]]).entries()) {
+      for (const [n, [most, at, kept]] of (since.length > 0 ? since : [[put]]).entries()) {
         const part = n === since.length - 1 ? rest : Math.min(most, rest);
         rest = roundMoney(rest - part);
         const cn = await tx.creditNote.findUniqueOrThrow({ where: { id: creditNoteId } });
+        cn.autoApplied ||= !!kept?.memoAuto;
         const where = { id: inv.id };
         const live = await tx.invoice.findUniqueOrThrow({ where, include: { payments: true } });
-        await this.applyCreditInTx(tx, tz, cn, live, SYSTEM_RECORDER, part, {
+        await this.applyCreditInTx(tx, tz, cn, live, kept?.by ?? SYSTEM_RECORDER, part, {
+          ...kept,
           tenantId,
           skipWhenUnreviewed: true,
           since: at,
@@ -1170,6 +1175,7 @@ export class CreditNotesService {
       skipWhenUnreviewed?: boolean;
       /** W-3907: a replaced memo's credit was on the invoice from this day, and the invoice was paid in full on that one. */
       since?: Date;
+      notes?: string;
       invoicePaidAt?: Date | null;
     },
   ): Promise<{ applied: number; invoiceStatus: InvoiceStatus | null }> {
@@ -1220,6 +1226,7 @@ export class CreditNotesService {
         reference: cn.creditNoteNumber,
         autoApplied: !!opts?.autoApplied, // SA-436: the sweep's payments; every other writer is manual
         paidAt: opts?.since,
+        notes: opts?.notes,
         ...(effectiveTenantId ? { tenantId: effectiveTenantId } : {}),
       },
       by,

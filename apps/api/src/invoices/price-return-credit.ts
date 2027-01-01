@@ -64,14 +64,18 @@ const MEMO = {
 };
 
 /**
- * Where a memo sits (invoice, amount, since when, and when that invoice was paid in full), one entry per payment row, and
- * what its orders ask for (order, amount; null: all of it).
+ * Where a memo sits (invoice, amount, since when, when that invoice was paid in full, how it was put there), one entry per
+ * payment row, and what its orders ask for (order, amount; null: all of it).
  */
 type Placed = {
   noteId: string;
   from: number;
-  on: Array<[string, number, Date, Date | null]>;
+  on: Array<[string, number, Date, Date | null, any?]>;
   asks: Array<[string, number | null]>;
+};
+const partOf = (p: any, memoAuto: boolean) => {
+  const by = p.recordedById && { via: p.recordedVia, userId: p.recordedById };
+  return { id: p.id, by, autoApplied: p.autoApplied, memoAuto, notes: p.notes };
 };
 const placedOf = (memo: any): Placed | null => {
   if (!memo) return null;
@@ -80,6 +84,7 @@ const placedOf = (memo: any): Placed | null => {
     Number(p.amount),
     p.paidAt,
     p.invoice.paidAt,
+    partOf(p, memo.autoApplied),
   ]);
   const asks = memo.orderLinks.map((l: any) => [l.orderId, l.amount && Number(l.amount)]);
   return { noteId: memo.id, from: Number(memo.amount), on, asks };
@@ -87,7 +92,7 @@ const placedOf = (memo: any): Placed | null => {
 const samePlaced = (a: Placed | null, b: Placed | null): boolean => {
   const key = (p: Placed | null) =>
     JSON.stringify(
-      p && [p.noteId, p.from, p.on.map(([id, n]) => [id, n]).sort(), [...p.asks].sort()],
+      p && [p.noteId, p.from, p.on.map((o) => [o[0], o[1], o[4]?.id]).sort(), [...p.asks].sort()],
     );
   return key(a) === key(b);
 };
@@ -125,7 +130,7 @@ async function withPlaces(db: any, ret: any, inv: any): Promise<any> {
     .sort((a, b) => rank(a) - rank(b))
     .map((b) => {
       const [was, is] = [on(set, b.id), on(own, b.id)];
-      const since = (was.length > 0 ? was : is).map(([, n, at]) => [n, new Date(at)] as const);
+      const since = (was.length > 0 ? was : is).map(([, n, at, , k]) => [n, at && new Date(at), k]);
       const paidAt = [...is, ...was].find(([, , , at]) => at)?.[3];
       return {
         ...b,

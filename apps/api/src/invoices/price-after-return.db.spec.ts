@@ -410,7 +410,7 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
           memo: memo.createdAt,
           refunded: ret.refundedAt,
           on: pays.map((p) => [p.invoiceId, p.paidAt]),
-          place: pays.map((p) => `${p.invoiceId} ${cents(p.amount)}`).join(),
+          place: pays.map((p) => `${p.id} ${cents(p.amount)}`).join(),
         });
       }
       return found;
@@ -1540,6 +1540,122 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
       [60, days[0]],
       [50, days[1]],
     ]);
+  });
+
+  /** How each part of the live memo was put on its invoice, in the order of their days, then the memo's own automatic mark. */
+  const putBy = async (w: W) => {
+    const where = { tenantId: w.tenantId, method: "CREDIT_NOTE" as const };
+    const order = [{ paidAt: "asc" as const }, { amount: "desc" as const }];
+    const pays = await h.prisma.invoicePayment.findMany({ where, orderBy: order });
+    const parts = pays.map((p) =>
+      [cents(p.amount), p.recordedVia, p.recordedById, p.autoApplied, p.notes].join(" "),
+    );
+    return [...parts, (await w.memo()).autoApplied];
+  };
+  /** Another person puts this much of the memo on the first invoice. */
+  const byOther =
+    (userId: string, amount: number): Step =>
+    async (w) => {
+      const { id } = await w.memo();
+      const by = { via: "STAFF" as const, userId };
+      await w.inTenant(() => creditNotes.applyToInvoice(id, w.invoices[0], by, amount));
+    };
+  /** What the payment row, and the memo, hold besides. */
+  const marked =
+    (row: object, memo: object = {}): Step =>
+    async (w) => {
+      const { id } = await w.memo();
+      await h.prisma.invoicePayment.updateMany({ where: { creditNoteId: id }, data: row });
+      await h.prisma.creditNote.update({ where: { id }, data: memo });
+    };
+  const AUTO = { autoApplied: true };
+  // prettier-ignore
+  const KEEPS: Array<[string, Sale, Step[], unknown[]]> = [
+    ["who applied it", {}, [back(2), takeOff, byOther("office-2", 100)], ["STAFF office-2 false ", false]],
+    ["applied automatically", {}, [back(2), marked(AUTO, AUTO)], ["SYSTEM  true ", true]],
+    ["the note on the payment", {}, [back(2), marked({ notes: "as agreed" })], ["SYSTEM  false as agreed", false]],
+    ["automatic on the memo only, as before the payment had a mark", {}, [back(2), marked({}, AUTO)], ["SYSTEM  false ", true]],
+  ];
+  it.each(KEEPS)("a new price keeps: %s", async (_n, sale, list, [part, memo]) => {
+    const { w } = await run(sale, list);
+    for (const [tea, amount] of [
+      [45, 90],
+      [40, 80],
+      [0, 0],
+      [50, 100],
+    ]) {
+      await w.adjust(tea);
+      if (amount) expect(await putBy(w)).toEqual([`${amount} ${part}`, memo]);
+    }
+  });
+
+  it("two parts on one invoice by two people: each keeps its own", async () => {
+    const { w } = await run({}, [back(2), takeOff, byOther("office-2", 60)]);
+    const first0 = { where: { tenantId: w.tenantId }, data: { ...AUTO, notes: "first" } };
+    await h.prisma.invoicePayment.updateMany(first0);
+    await byOther("office-3", 40)(w);
+    await w.adjust(45);
+    await w.adjust(0);
+    await w.adjust(55);
+    expect(await putBy(w)).toEqual([
+      "60 STAFF office-2 true first",
+      "50 STAFF office-3 false ",
+      true,
+    ]);
+  });
+
+  it("a part that is new on an invoice: the system's, not automatic, no note", async () => {
+    const staff = marked({
+      ...AUTO,
+      notes: "first",
+      recordedVia: "STAFF",
+      recordedById: "office-2",
+    });
+    const { w } = await run({ ...SPLIT, paid: 245 }, [back(2), staff, second(55)]);
+    expect(await creditOn(w)).toEqual([100, 10]);
+    expect(await putBy(w)).toEqual(["100 STAFF office-2 true first", "10 SYSTEM  false ", true]);
+  });
+
+  it("45.00, taken off and put back by another person at the same amount, then 50.00: that person's", async () => {
+    const { w } = await run({}, [
+      back(2),
+      adjust(45),
+      takeOff,
+      byOther("office-2", 90),
+      adjust(50),
+    ]);
+    expect(await putBy(w)).toEqual(["100 STAFF office-2 false ", false]);
+  });
+
+  it("put there by staff, and the order waits for a price review: saved, the credit is left to spend", async () => {
+    const { w } = await run({}, [back(2), takeOff, byOther("office-2", 100)]);
+    const data = {
+      tenantId: w.tenantId,
+      orderId: w.orderId,
+      kind: "PRICE_CHANGED_OFFLINE" as const,
+    };
+    await h.prisma.orderReviewFlag.create({ data: { ...data, detail: {} } });
+    await w.adjust(45);
+    expect(await w.figures()).toMatchObject({ memo: 90, owes: 500, open: 90 });
+  });
+
+  /** The history row as this branch wrote it before: without the marks (4), and without the dates too (2). */
+  it.each([4, 2])("a placement written with %s entries a part is still read", async (size) => {
+    const { w } = await run({}, [back(2), adjust(45), adjust(0)]);
+    const at = { tenantId: w.tenantId, action: "return.credit-placed" };
+    for (const row of await h.prisma.auditLog.findMany({ where: at })) {
+      const meta = row.meta as any;
+      for (const p of [meta.extra.set, meta.extra.now])
+        if (p) p.on = p.on.map((part: unknown[]) => part.slice(0, size));
+      await h.prisma.auditLog.update({ where: { id: row.id }, data: { meta } });
+    }
+    const where = { invoiceId: w.invoices[0], productId: w.products[0] };
+    const line = await h.prisma.invoiceItem.findFirstOrThrow({ where });
+    const items = [{ itemId: line.id, newUnitPrice: 50 }];
+    await w.inTenant(() =>
+      h.invoicesService.applyPriceAdjustment(w.invoices[0], { scope: "SINGLE", items }),
+    );
+    expect(await putBy(w)).toEqual(["100 SYSTEM  false ", false]);
   });
 
   it("through 0.00 and back: the memo's expiry, and its place out of the sweep", async () => {
