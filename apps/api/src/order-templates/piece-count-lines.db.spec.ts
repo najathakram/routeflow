@@ -21,6 +21,7 @@ import { EntitlementsService } from "../billing/entitlements.service";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { RegulatedVisibilityService } from "../buyer/regulated-visibility.service";
 import { readAuditHistory } from "../audit/audit-history-query";
+import * as productLocks from "../common/product-locks";
 import { describeDb } from "../common/testing/db-spec";
 import { VariantResolutionService } from "../import/variant-resolution.service";
 import {
@@ -34,6 +35,7 @@ import { loadCustomerPriceHistory } from "../orders/customer-price-history-query
 import { OrdersService } from "../orders/orders.service";
 import { PolicyService } from "../policy/policy.service";
 import { PrismaService } from "../prisma/prisma.service";
+import * as priceReading from "../products/price-reading";
 import { ProductFamiliesService } from "../products/product-families.service";
 import { ProductPriceGridService } from "../products/product-price-grid.service";
 import { ProductPriceWriteService } from "../products/product-price-write.service";
@@ -1498,6 +1500,13 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
           24,
           [step(24, 12), step(12, 24)],
         ],
+        // the prices of this answer start from the 24 that person saw, so the size goes back to it first
+        ...[12, 6].map((to): [string, (s: Shop) => Promise<unknown>, number, object[]] => [
+          `the page answers "for one piece" with ${to}`,
+          (s) => s.save({ unitsPerBox: to, priceAnswer: "piece" }),
+          to,
+          [step(24, 12), step(12, 24), step(24, to)],
+        ]),
         ["Finish setup sets 6", (_s, d) => d.finish(6), 6, [step(24, 12), step(12, 6)]],
         ["Finish setup sets 12 too", (_s, d) => d.finish(12), 12, [step(24, 12)]],
         [
@@ -1578,6 +1587,111 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
           { timeout: 20_000 },
         );
         expect(await s.taken()).toBe(48);
+      });
+
+      /** The order page's own save: its lines are written, and it takes the stock 400 ms later. */
+      const orderInItsStockStep = async (s: Shop) => {
+        const { order } = await s.generate((await s.standing([{ qty: 1 }])).id);
+        const lock = productLocks.lockProductsForStock;
+        let wrote = () => undefined as void;
+        const written = new Promise<void>((done) => (wrote = done));
+        const spy = jest
+          .spyOn(productLocks, "lockProductsForStock")
+          .mockImplementation(async (...args) => {
+            if (/order-stock/.test(new Error().stack ?? "")) {
+              wrote();
+              await pause(400);
+            }
+            return lock(...args);
+          });
+        const items = [
+          { productId: s.product.id, qty: 2 },
+          { productId: s.product.id, qty: 1, notes: "Back door" },
+        ];
+        const saved = s
+          .as(() => h.orders.updateOrderItems(order.id, { items } as never, s.staff))
+          .then(() => "saved", String)
+          .finally(() => spy.mockRestore());
+        await Promise.race([written, saved]);
+        return { saved };
+      };
+      const CODE = { sku: "ACME-1", unitSku: "ACME-1-EA" };
+
+      it.each<[string, Record<string, unknown>]>([
+        ["a new SKU", { sku: "ACME-2" }],
+        ["a new barcode", { barcode: "4006381333931" }],
+        ["a new unit SKU", { unitSku: "ACME-2-EA" }],
+        ["no SKU any more", { sku: null }],
+      ])(
+        "an order is being saved, the page sends its 24 with %s: both are saved",
+        async (_name, dto) => {
+          const s = await shop({ size: 24, price: 12 });
+          await h.prisma.product.update({ where: { id: s.product.id }, data: CODE });
+          const order = await orderInItsStockStep(s);
+          const page = await s.save({ unitsPerBox: 24, ...dto }).then(() => "saved", String);
+          expect([await order.saved, page]).toEqual(["saved", "saved"]);
+          const row = await h.prisma.product.findUniqueOrThrow({ where: { id: s.product.id } });
+          expect(row).toMatchObject(dto);
+          expect(await sizes(s)).toEqual({ size: 24, rows: [] });
+        },
+      );
+
+      it("the same, and the SKU the page sends back is older than a colleague's: both are saved", async () => {
+        const s = await shop({ size: 24, price: 12 });
+        await h.prisma.product.update({ where: { id: s.product.id }, data: CODE });
+        let order: Awaited<ReturnType<typeof orderInItsStockStep>> | undefined;
+        const read = priceReading.priceReadingOf;
+        const spy = jest
+          .spyOn(priceReading, "priceReadingOf")
+          .mockImplementationOnce(async (...args) => {
+            await h.prisma.product.update({
+              where: { id: s.product.id },
+              data: { sku: "ACME-THEIRS" },
+            });
+            order = await orderInItsStockStep(s);
+            return read(...args);
+          });
+        const dto = { unitsPerBox: 24, sku: CODE.sku, description: "Cold" };
+        const page = await s.save(dto).then(() => "saved", String);
+        spy.mockRestore();
+        expect([await order?.saved, page]).toEqual(["saved", "saved"]);
+      });
+
+      it("the same size again: one UPDATE of the product and no row; another size: two and one", async () => {
+        const s = await shop({ size: 24, price: 12 });
+        const counted = async (unitsPerBox: number) => {
+          const writes: unknown[] = [];
+          const spy = rightAfter("product", "update", async () => {
+            writes.push(unitsPerBox);
+          });
+          await s.save({ unitsPerBox });
+          spy.mockRestore();
+          return [writes.length, (await marks(s)).length];
+        };
+        expect(await counted(24)).toEqual([1, 0]);
+        expect(await counted(12)).toEqual([2, 1]);
+      });
+
+      it("a new size with a barcode another product just got: refused whole, and no row", async () => {
+        const s = await shop({ size: 24, price: 12 });
+        const other = await h.prisma.product.create({
+          data: { tenantId: s.tenantId, name: "Acme Water", unit: "bottle", pricePerUnit: 1 },
+        });
+        const barcode = "4006381333931";
+        const read = priceReading.priceReadingOf;
+        const spy = jest
+          .spyOn(priceReading, "priceReadingOf")
+          .mockImplementationOnce(async (...args) => {
+            await h.prisma.product.update({ where: { id: other.id }, data: { barcode } });
+            return read(...args);
+          });
+        await expect(
+          s.save({ unitsPerBox: 12, barcode, description: "Cold" }),
+        ).rejects.toMatchObject({ status: 409 });
+        spy.mockRestore();
+        const row = await h.prisma.product.findUniqueOrThrow({ where: { id: s.product.id } });
+        expect([row.barcode, row.description]).toEqual([null, null]);
+        expect(await sizes(s)).toEqual({ size: 24, rows: [] });
       });
 
       it("sales, price saves and size saves at once: all are saved, none is refused or deadlocks", async () => {
