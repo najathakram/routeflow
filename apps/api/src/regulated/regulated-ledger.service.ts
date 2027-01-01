@@ -1644,7 +1644,8 @@ export class RegulatedLedgerService {
       // The row's own piece count comes first: the return that takes the last goods also holds the others' roundings.
       const part = (r: { qty: unknown; unitBasisQty: unknown; returnId: string }) => {
         const q = Number(r.qty);
-        const pieces = Number(r.unitBasisQty) || NaN; // a row without pieces goes by its quantity
+        // A row without pieces goes by its quantity: an old one holds its part of a case there.
+        const pieces = Math.abs(Number(r.unitBasisQty)) >= 1 ? Number(r.unitBasisQty) : NaN;
         const off = (k: number) => Math.abs(k - q);
         const near = (k: number) => off(k) <= 0.0005 * held.length + 1e-9;
         // First the pack of the sale that stood when this return's goods came back: 1/96 and 1/100 are both held as 0.010.
@@ -1661,10 +1662,27 @@ export class RegulatedLedgerService {
           .sort((x, y) => off(x) - off(y));
         return near(k) ? k : exact(q);
       };
-      const heldQty = held.reduce(
-        (n, r) => n + (besideMemos && r.returnId ? part(r) : Number(r.qty)),
-        0,
-      );
+      // The undo goes oldest first: the return that empties the line took all that was left, and its undo gives back the same.
+      const walk = besideMemos
+        ? [...held].sort(
+            (x, y) => +new Date(x.createdAt) - +new Date(y.createdAt) || (x.id < y.id ? -1 : 1),
+          )
+        : held;
+      const took = new Map<string, { q: number; k: number }>();
+      let stored = 0;
+      let heldQty = 0;
+      for (const r of walk) {
+        const q = Number(r.qty);
+        stored += q;
+        let k = q;
+        if (besideMemos && r.returnId) {
+          const undone = took.get(r.correctsEntryId);
+          if (undone && undone.q === -q) k = -undone.k;
+          else k = q < 0 && Math.abs(stored) < 0.0005 ? -heldQty : part(r);
+          took.set(r.id, { q, k });
+        }
+        heldQty += k;
+      }
       if (!(heldQty > 0.0005)) continue; // nothing left in the ledger for this line
       const heldNet = held.reduce((n, r) => n + Number(r.netSales), 0);
       const heldTax = held.reduce((n, r) => n + Number(r.categoryTax), 0);
