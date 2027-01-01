@@ -12,12 +12,13 @@ import {
 import { findOpenCountConflicts } from "../inventory/stock-count-seed";
 import { needsLivePack, STOCK_LINE_UNIT_SELECT } from "../orders/order-stock";
 import { CANCEL_CREDITS_FROM } from "../orders/order-status-transitions";
-import { auditIdentity } from "../audit/request-actor";
+import { auditIdentity, requestAuditActor } from "../audit/request-actor";
 import { currentRequestRole } from "../tenant/impersonation-context";
 import { writeCostChanged } from "./cost-audit";
 import { applyStockMovements, type StockMovementRow } from "../inventory/stock-movements";
 import {
   holdsStockOrCost,
+  isPackIntroduction,
   packConversionTooLargeError,
   packCostPin,
   packIntroChanges,
@@ -25,6 +26,7 @@ import {
   type PackReading,
 } from "./pack-intro";
 import { billsCountedPieces } from "./pack-went-out";
+import { recordBoxSize } from "./price-reading";
 
 const TYPED_WINS = ["reorderPoint", "reorderQty", "standardCost"] as const;
 
@@ -72,6 +74,37 @@ async function refuseOpenOwnUnitLines(
     orderId: held.id,
     orderNumber: held.orderNumber,
     message: `Order ${held.orderNumber ?? ""} has a line in its own unit. Finish or cancel the order first, or choose pieces.`,
+  });
+}
+
+/**
+ * W-1999: a first pack set where nobody is asked about stock and cost (the variants table, Import's Finish setup). Both stay as
+ * they are, so a line from before it keeps its count and its cost. "kept", never "piece": no person said what older lines
+ * count in, so a return of one still asks. W-3965: every change of the size leaves its mark too. Call it under the product's row lock.
+ */
+export async function recordKeptPack(
+  tx: Prisma.TransactionClient,
+  input: {
+    tenantId: string;
+    productId: string;
+    from: number | null | undefined;
+    to: number | null | undefined;
+  },
+): Promise<void> {
+  const { tenantId, productId, from, to } = input;
+  await recordBoxSize(tx, input, requestAuditActor());
+  if (!isPackIntroduction(from, to)) return;
+  const { userId, impersonatedBy } = requestAuditActor();
+  await tx.auditLog.create({
+    data: {
+      tenantId,
+      userId,
+      impersonatedBy,
+      action: AUDIT_ACTIONS.PRODUCT_PACK_INTRODUCED,
+      entityType: "Product",
+      entityId: productId,
+      meta: { from: from ?? null, to, reading: "kept" },
+    },
   });
 }
 

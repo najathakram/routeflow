@@ -1039,7 +1039,8 @@ describe("ProductsService", () => {
         await service.update("prod-1", { unit: "Box", unitsPerBox: 24 } as any, {
           packPrecondition: "internal",
         });
-        expect(lockCalls(exec).calls).toHaveLength(2);
+        const named = lockCalls(exec).calls.filter(([sql]) => String(sql).includes("advisory"));
+        expect(named).toHaveLength(2);
         expect(prisma.product.update).toHaveBeenCalled();
       });
 
@@ -1308,7 +1309,7 @@ describe("ProductsService", () => {
               { unitsPerBox: 6, expectedUnitsPerBox: 12 } as any,
               CLIENT,
             );
-            expect(prisma.product.update.mock.calls[0][0].data.unitsPerBox).toBe(6);
+            expect(prisma.product.update.mock.calls.at(-1)[0].data.unitsPerBox).toBe(6);
           });
 
           it("an INTERNAL writer changing the size with no expected is unaffected (guard)", async () => {
@@ -1317,7 +1318,7 @@ describe("ProductsService", () => {
             await service.update("prod-1", { unitsPerBox: 6 } as any, {
               packPrecondition: "internal",
             });
-            expect(prisma.product.update.mock.calls[0][0].data.unitsPerBox).toBe(6);
+            expect(prisma.product.update.mock.calls.at(-1)[0].data.unitsPerBox).toBe(6);
           });
         });
       });

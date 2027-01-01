@@ -10,6 +10,7 @@ import type {
   LineComponentView,
   OverrideStampView,
   PaymentListReceipt,
+  PaidBackCredit,
   PaymentVoidClientReason,
   PaymentVoidImpact,
   PerBaseUnit,
@@ -44,6 +45,8 @@ import {
   withAttemptKey,
 } from "@routeflow/types/sale-attempt";
 import { apiClient } from "../api-client";
+import { isSpentKey, postWithKey, targetKeys, useSayLost } from "../create-key";
+import { outcomeUnknown } from "../credit-note-error-copy";
 import { isRecordPaymentLocalRefusal } from "@/lib/duplicate-payment-ref";
 import { isDayClosedRefusal } from "../day-closed-copy";
 import { isVoidReasonRequired } from "../void-reason-required";
@@ -257,6 +260,8 @@ export interface Invoice extends Pick<
 > {
   id: string;
   invoiceNumber: string;
+  /** W-3415: staff reads: what this invoice bills, when it was made for a bounced check or for credit paid out. */
+  feeForPaymentId?: string | null;
   /** W-1913 PR-B: read-only; the invoice's order sits on a delivery stop (its move asks for a reason, admins only). */
   routed?: boolean;
   /** W-3625, on a written-off invoice: credit that still counts as paid but whose own payment was returned or voided. */
@@ -635,14 +640,13 @@ export function useCreateInvoice(submitKey?: SubmitKey) {
  */
 export function useDuplicateInvoice() {
   const qc = useQueryClient();
-  return useMutation<Invoice, Error, IdWithAck>({
+  const onError = useSayLost("Copy not confirmed", "Duplicate");
+  return useMutation<Invoice & { replayed?: boolean }, Error, IdWithAck>({
+    meta: { localErrorToast: outcomeUnknown }, // onError says this one
+    onError,
     mutationFn: (v) => {
       const { id, ack } = splitIdAck(v); // row 510: a duplicate is re-judged, so it can carry an ack
-      return (
-        ack
-          ? apiClient.post(`/invoices/${id}/duplicate`, ack)
-          : apiClient.post(`/invoices/${id}/duplicate`)
-      ).then((r) => r.data);
+      return postWithKey(`/invoices/${id}/duplicate`, ack, targetKeys(`duplicate:${id}`));
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["invoices"] }),
   });
@@ -655,7 +659,13 @@ export function useUpdateInvoice({
   const qc = useQueryClient();
   return useMutation<
     /** W-2591: a sale edit's answer also names the money it moved, as the order edit's does. */
-    Invoice & { invoicesRestated?: InvoiceRestated[]; creditMoved?: true; notice?: string },
+    Invoice & {
+      invoicesRestated?: InvoiceRestated[];
+      creditMoved?: true;
+      notice?: string;
+      /** W-3415: the invoice made for what was added to one that bills paid-out credit. */
+      goodsInvoice?: { id: string; invoiceNumber: string; total: number };
+    },
     Error,
     { id: string } & Partial<Omit<CreateInvoiceDto, "items" | "dueDate">> & {
         /** null clears the due date of a sent sale. */
@@ -1174,7 +1184,7 @@ export function useUpdateInvoicePayment() {
 export function useDeleteInvoicePayment() {
   const qc = useQueryClient();
   return useMutation<
-    Invoice,
+    Invoice & { paidBack?: PaidBackCredit },
     Error,
     { invoiceId: string; paymentId: string; reason?: PaymentVoidClientReason }
   >({
@@ -1340,7 +1350,17 @@ export function useVoidPayment() {
  */
 export function useSetCheckStatus() {
   const qc = useQueryClient();
-  return useMutation<{ success: boolean; checkStatus: CheckStatus }, Error, SetCheckStatusDto>({
+  return useMutation<
+    {
+      success: boolean;
+      checkStatus: CheckStatus;
+      check?: { paidBack?: PaidBackCredit };
+      /** The returned-check fee's own invoice, when it has one. */
+      feeInvoice?: { id: string; invoiceNumber: string };
+    },
+    Error,
+    SetCheckStatusDto
+  >({
     mutationFn: ({ invoiceId, paymentId, ...data }) =>
       apiClient
         .patch(`/invoices/${invoiceId}/payments/${paymentId}/check-status`, data)
@@ -1546,12 +1566,31 @@ export function useCreateInvoiceFromOrder(options?: LocalErrorToastOption) {
  * (and how many of each) to bill on this invoice + a due date. Each call increments
  * OrderItem.invoicedQty server-side so the order can't be over-invoiced.
  */
+export const splitKey = (orderId: string) => `split:${orderId}`;
 export function useCreatePartialInvoiceFromOrder(options?: LocalErrorToastOption) {
   const qc = useQueryClient();
-  return useMutation<Invoice, Error, CreatePartialInvoiceDto>({
+  const sayLost = useSayLost("Invoice not confirmed", "Create invoice", true);
+  return useMutation<
+    Omit<Invoice, "status"> & {
+      status?: Invoice["status"];
+      replayed?: boolean;
+      changedSince?: boolean;
+    },
+    Error,
+    CreatePartialInvoiceDto
+  >({
     meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
-    mutationFn: ({ orderId, ...dto }) =>
-      apiClient.post(`/invoices/from-order/${orderId}/partial`, dto).then((r) => r.data),
+    mutationFn: async ({ orderId, ...dto }) => {
+      const saved = await postWithKey<Invoice & { replayed?: boolean }>(
+        `/invoices/from-order/${orderId}/partial`,
+        dto,
+        targetKeys(splitKey(orderId)),
+      );
+      if (!saved.replayed) return saved;
+      // W-3715: a repeat's own status can be old. It is saved either way, so a failed read only leaves the status out.
+      const now = await apiClient.get(`/invoices/${saved.id}`).catch(() => null);
+      return { ...saved, status: now?.data.status };
+    },
     onSuccess: (_, { orderId }) => {
       qc.invalidateQueries({ queryKey: ["invoices"] });
       qc.invalidateQueries({ queryKey: ["orders"] });
@@ -1559,7 +1598,8 @@ export function useCreatePartialInvoiceFromOrder(options?: LocalErrorToastOption
     },
     // Row 466: a send that failed after the partial invoice committed still created it.
     onError: (err, { orderId }) => {
-      if (keptDraftInvoiceId(err)) {
+      sayLost(err);
+      if (keptDraftInvoiceId(err) || isSpentKey(err)) {
         qc.invalidateQueries({ queryKey: ["invoices"] });
         qc.invalidateQueries({ queryKey: ["orders", orderId] });
       }

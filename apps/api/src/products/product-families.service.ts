@@ -17,6 +17,7 @@ import { FeatureConfigService } from "../billing/feature-config.service";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { PrismaService } from "../prisma/prisma.service";
 import { writeCostChanged } from "./cost-audit";
+import { recordKeptPack } from "./pack-intro-apply";
 import { priceActor, writePriceLines, type PriceChange } from "./price-audit";
 import {
   codeTakenBy,
@@ -592,6 +593,7 @@ export class ProductFamiliesService {
 
     // S4: one cached flag read, before the transaction opens.
     const unitsV2 = await this.unitsPricesV2.isOn(this.entitlements, tenantId);
+    const txOptions = { timeout: 60_000 }; // up to 200 rows, each with writes of its own, as a flavor rename has
     const run = () =>
       this.prisma.tenantTransaction(async (tx: CatalogTx) => {
         // House order (Opus #2881 B4): the family row FIRST (an add must not race propagateFamilyPrice), then every code
@@ -744,19 +746,23 @@ export class ProductFamiliesService {
             codes: claimed,
           });
         }
-        // W-1504 R9: the costs a cost edit replaces, read under the variants' row locks taken above.
-        const costEdits = update.filter((u) => u.standardCost !== undefined).map((u) => u.id);
-        const oldCosts = new Map<string, Prisma.Decimal | null>(
-          costEdits.length > 0
+        // W-1504 R9, W-1999: the costs and packs an edit replaces, read under the variants' row locks taken above.
+        const replaced = update.filter(
+          (u) => u.standardCost !== undefined || u.unitsPerBox !== undefined,
+        );
+        type Replaced = {
+          id: string;
+          standardCost: Prisma.Decimal | null;
+          unitsPerBox: number | null;
+        };
+        const oldRows = new Map<string, Replaced>(
+          replaced.length > 0
             ? (
                 await tx.product.findMany({
-                  where: { tenantId, id: { in: costEdits } },
-                  select: { id: true, standardCost: true },
+                  where: { tenantId, id: { in: replaced.map((u) => u.id) } },
+                  select: { id: true, standardCost: true, unitsPerBox: true },
                 })
-              ).map((p: { id: string; standardCost: Prisma.Decimal | null }) => [
-                p.id,
-                p.standardCost,
-              ])
+              ).map((p: Replaced) => [p.id, p])
             : [],
         );
         const priceEdits = update.filter((u) => u.pricePerUnit !== undefined).map((u) => u.id);
@@ -807,6 +813,13 @@ export class ProductFamiliesService {
                 : {}),
             },
           });
+          // eslint-disable-next-line no-await-in-loop -- one row per variant that got its first pack, same tx
+          await recordKeptPack(tx, {
+            tenantId,
+            productId: u.id,
+            from: oldRows.get(u.id)?.unitsPerBox,
+            to: u.unitsPerBox,
+          });
           const old = oldPrices.get(u.id);
           if (old) priceChanges.push({ productId: u.id, before: old, after: written ?? {} });
           if (u.standardCost !== undefined) {
@@ -814,7 +827,7 @@ export class ProductFamiliesService {
             await writeCostChanged(tx, {
               tenantId,
               productId: u.id,
-              before: oldCosts.get(u.id),
+              before: oldRows.get(u.id)?.standardCost,
               after: cost4(u.standardCost),
               actor: {
                 userId: actorId,
@@ -883,7 +896,7 @@ export class ProductFamiliesService {
           actor: priceActor(actorId, opts?.impersonatedBy),
         });
         return { added, updated: update.map((u) => u.id), deactivated: deactivate };
-      });
+      }, txOptions);
 
     let result;
     try {

@@ -1,4 +1,3 @@
-import { randomUUID } from "crypto";
 import { BadRequestException, ConflictException } from "@nestjs/common";
 import { roundMoney } from "@routeflow/pricing";
 import type { OlderInvoiceNow, ReturnCashLeft } from "@routeflow/types";
@@ -6,20 +5,16 @@ import { operatorDeniedGroups } from "../auth/permissions/operator-denied-groups
 import type { PermissionPrincipal } from "../auth/permissions/operator-permissions.service";
 import type { AfterCommit } from "../common/after-commit";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { startOfCalendarDay } from "../common/calendar-date";
-import { stampDiscountMode } from "../common/discount-tax-mode"; // discount-source: exempt (builds a NEW document: no source to load, its own createdAt)
 import { numberYear } from "../common/number-year";
-import { tenantTimeZone } from "../common/tenant-time-zone";
 import { lockCreditNotes } from "../credit-notes/credit-note-locks";
 import type { CreditNotesService } from "../credit-notes/credit-notes.service";
-import { newInvoiceText, resolveDefaultTermsFor } from "../invoices/default-terms";
 import { BILLABLE_CUSTOMER_SELECT, isBillableCustomer } from "../invoices/invoice-customer-move";
 import {
   PAID_OUT_LINE_END,
-  nsfFeeLineData,
+  paidOutLineData,
+  planPaidOutInvoiceInTx,
   writeFeeInvoiceInTx,
 } from "../invoices/nsf-fee-invoice";
-import { orderInvoiceDue } from "../invoices/order-invoice-text";
 import type { RecorderUser } from "../invoices/payment-row-writer";
 import type { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import type { PrismaService } from "../prisma/prisma.service";
@@ -200,37 +195,14 @@ export async function billCashLeftInTx(
     tenantId,
     [{ type: "Return", id: ret.id }],
   );
-  const zone = await tenantTimeZone(tx, { tenantId });
-  const issueDate = startOfCalendarDay(new Date(), zone);
-  // Every setting is read through this transaction, so it never waits for a second connection (B100).
-  const terms = await resolveDefaultTermsFor(
-    { forTenant: () => tx },
-    { get: async (key) => (await tx.systemConfig.findFirst({ where: { key } }))?.value ?? null },
-    customerId,
-  );
-  const config = await tx.tenantConfig.findUnique({
-    where: { tenantId },
-    select: { invoiceTerms: true },
-  });
-  const day = { timeZone: zone ?? "UTC", month: "short", day: "numeric" } as const;
+  const plan = await planPaidOutInvoiceInTx(tx, { tenantId, customerId, invoiceNumber });
   // Written as the returned-check fee's invoice is.
   const invoice = await writeFeeInvoiceInTx(
     tx,
     after,
     { gateway, commissionEngine, tenantId },
-    {
-      feeInvoiceId: randomUUID(),
-      invoiceNumber,
-      customerId,
-      issueDate,
-      ...orderInvoiceDue(undefined, issueDate, terms.terms, terms.dueDays),
-      terms: newInvoiceText(config?.invoiceTerms, null),
-      stamp: stampDiscountMode(),
-    },
-    outs.map((o) => ({
-      ...nsfFeeLineData({}, o.amount),
-      description: `${what} paid out on ${o.refundedAt.toLocaleDateString("en-US", day)}${lineEnd(returnNumber)}`,
-    })),
+    plan,
+    outs.map((o) => paidOutLineData(o, what, plan.zone, lineEnd(returnNumber))),
   );
   await movePaidPayoutsInTx(tx, {
     tenantId,
@@ -252,7 +224,7 @@ export async function billCashLeftInTx(
     after,
     { ...ret, tenantId },
     shown.older,
-    { invoiceId: invoice.id, invoiceNumber, returnNumber, amount, timeZone: zone },
+    { invoiceId: invoice.id, invoiceNumber, returnNumber, amount, timeZone: plan.zone },
   );
   return { ...invoice, amount, paidFrom };
 }

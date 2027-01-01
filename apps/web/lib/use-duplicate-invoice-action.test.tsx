@@ -40,7 +40,12 @@ describe("useDuplicateInvoiceAction", () => {
     act(() => result.current.duplicate("inv-1"));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
 
-    expect(post.mock.calls[0]).toEqual(["/invoices/inv-1/duplicate"]); // exactly one argument: no body
+    // W-3715: still no body; the one-time key goes along, so a second press after a lost answer makes no second copy
+    expect(post.mock.calls[0]).toEqual([
+      "/invoices/inv-1/duplicate",
+      undefined,
+      { headers: { "Idempotency-Key": expect.any(String) } },
+    ]);
     expect(post.mock.calls.some(([url]) => url === "/invoices")).toBe(false);
   });
 
