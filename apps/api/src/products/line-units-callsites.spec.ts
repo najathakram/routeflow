@@ -210,6 +210,8 @@ const NON_WRITERS = new Set([
   // W-1999 (moved out of common/returned-cost.ts): a sold line's pieces for the profit reports' cost take the live pack only
   // as the `toPieces` fallback for a stored invoice line with no own snapshot. Read-only figure: no line, no write.
   "common/sale-line-pieces.ts",
+  // W-1999: a read-only list of sold lines for a person to look at. No line, no write.
+  "common/lines-before-pack-report.ts",
   // W-3300: the nightly check takes the live pack only as the `toPieces` fallback for a stored order line with no own
   // snapshot. Read-only piece count: no line, no write.
   "invoices/nightly-checks.ts",
