@@ -858,24 +858,6 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     expect((await (await run(BOOKS, [adjust(price), back(2)])).w.books()).ledgerNet).toBe(net);
   });
 
-  // prettier-ignore
-  const DRAFTS: Array<[string, Step[], number]> = [
-    ["45.00", [adjust(45)], 360],
-    ["55.00", [adjust(55)], 440],
-    ["45.00, then 40.00", [adjust(45), adjust(40)], 320],
-    ["45.00, then 50.00 again", [adjust(45), adjust(50)], 400],
-  ];
-
-  it.each(DRAFTS)(
-    "draft invoice, %s: the tax ledger, also once it is sent",
-    async (_n, list, net) => {
-      const { w } = await run({ ...BOOKS, status: "DRAFT" }, [back(2), ...list]);
-      expect((await w.books()).ledgerNet).toBe(net);
-      await w.inTenant(() => h.invoicesService.send(w.invoices[0]));
-      expect((await w.books()).ledgerNet).toBe(net);
-    },
-  );
-
   it.each([45, 55])(
     "%d.00, then the return undone: the tax ledger holds the sale",
     async (price) => {

@@ -79,7 +79,7 @@ export async function syncLedgerAfterPriceChange(
     ledger: Pick<RegulatedLedgerService, "correctSaleForPriceChange">;
     resync: (invoiceId: string, orderId: string | null, items: any[], db: any) => Promise<void>;
   },
-  inv: { id: string; status: string; orderId?: string | null; hasReturns?: boolean },
+  inv: { id: string; status: string; orderId?: string | null },
   items: any[],
   adjustedItemIds: Set<string>,
   tx: any,
@@ -88,8 +88,7 @@ export async function syncLedgerAfterPriceChange(
     if (items.some((li) => li.trackedCategoryId)) {
       await deps.resync(inv.id, inv.orderId ?? null, items, tx);
     }
-    // W-3907: the re-sync books the whole line and leaves a return at its old price; the correction below evens that out
-    if (!inv.hasReturns) return;
+    return;
   }
   const lines = items
     .filter((li) => li.trackedCategoryId && adjustedItemIds.has(li.id))

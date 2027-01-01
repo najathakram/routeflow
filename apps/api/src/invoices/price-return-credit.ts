@@ -272,8 +272,7 @@ export class ReturnCreditSwaps {
   plan(live: any, updates: any[], isTaxExempt: boolean, flatRate?: number | null) {
     const after = projectedTotals(live, updates, isTaxExempt, flatRate ?? undefined);
     this.changes = planReturnCredits(live, { ...live, ...after }, this.credits, isTaxExempt);
-    const payments = paymentsWithout(live.payments, this.changes);
-    return { ...live, payments, hasReturns: this.credits.length > 0 };
+    return { ...live, payments: paymentsWithout(live.payments, this.changes) };
   }
 
   async commit(tx: any, after: AfterCommit, inv: { id: string }): Promise<void> {
