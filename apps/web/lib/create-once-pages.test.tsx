@@ -19,6 +19,8 @@ type Paper = { id: string; url: string; text: string; body: Body };
 const papers: Paper[] = [];
 let byKey = new Map<string, Paper>();
 let loseNext = false;
+/** What the page gets in place of the answer: nothing, or the server's own failure. */
+let lostAs: object = {};
 /** The next request never arrives: nothing is saved. */
 let dropNext = false;
 /** The next request is refused before anything is saved. */
@@ -83,7 +85,7 @@ async function answer(url: string, body: Body, config?: { headers?: Record<strin
   await new Promise((r) => setTimeout(r, 0));
   if (loseNext) {
     loseNext = false;
-    throw Object.assign(new Error("Network Error"), { request: {} });
+    throw Object.assign(new Error("Network Error"), lostAs);
   }
   return { data };
 }
@@ -325,6 +327,7 @@ beforeEach(() => {
   papers.length = 0;
   byKey = new Map();
   loseNext = dropNext = refuseNext = false;
+  lostAs = { request: {} };
   asked = answered = 0;
   ["memo", "memo-apply:cn-1", "estimate", "po", "recurring"].forEach(forgetKey);
 });
@@ -344,7 +347,11 @@ describe.each(DOORS)("$name", (door) => {
     await door.ready();
   };
 
-  it("answer lost, pressed again: one paper, success, and the page said it was safe", async () => {
+  it.each([
+    ["answer lost", { request: {} }],
+    ["a 500 after the save", { response: { status: 500, data: {} } }],
+  ])("%s, pressed again: one paper, success, and the page said it was safe", async (_, as) => {
+    lostAs = as;
     await start();
     await lost();
     expect(papers).toHaveLength(1);

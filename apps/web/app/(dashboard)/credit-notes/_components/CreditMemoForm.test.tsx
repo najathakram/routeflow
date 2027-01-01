@@ -782,10 +782,20 @@ describe("m5: a refused 'Just an amount' credit says why, inline, not in a gener
 
   it("any other refusal reads as one plain line", async () => {
     mockCnMutate.mockImplementationOnce((_dto, opts) =>
-      opts.onError({ response: { status: 500, data: {} } }),
+      opts.onError({ response: { status: 400, data: {} } }),
     );
     await toConfirm();
     expect(screen.getByText("Couldn't create the credit memo. Please try again.")).toBeTruthy();
+  });
+
+  it("W-3715: a server error leaves the save open, and says that pressing again is safe", async () => {
+    mockCnMutate.mockImplementationOnce((_dto, opts) =>
+      opts.onError({ response: { status: 500, data: {} } }),
+    );
+    await toConfirm();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "We couldn't confirm whether this was saved. Press Continue, then Give credit, again: it can't be saved twice.",
+    );
   });
 });
 
