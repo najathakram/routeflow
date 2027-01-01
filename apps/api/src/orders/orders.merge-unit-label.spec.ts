@@ -94,6 +94,7 @@ jest.mock("../common/db-locks", () => {
 import { ConflictException } from "@nestjs/common";
 import { OrdersController } from "./orders.controller";
 import { UNIT_AWARE_LINE } from "./unit-aware-guard";
+import { noRevisions } from "./testing/no-revisions";
 
 const operatorPayload = {
   sub: "user-op",
@@ -104,7 +105,7 @@ const operatorPayload = {
 };
 
 const buildController = (svc: any) =>
-  new OrdersController(svc, {} as any, {} as any, {} as any, {} as any);
+  new OrdersController({ prisma: noRevisions, ...svc }, {} as any, {} as any, {} as any, {} as any);
 
 const activeOrderFixture = {
   id: "ord-active",

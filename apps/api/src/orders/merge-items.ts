@@ -2,6 +2,7 @@ import { ConflictException } from "@nestjs/common";
 import { normalizeBoxesPieces } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { foldTarget, type FoldTrio } from "./fold-target";
+import { joinedNotes } from "./merge-header";
 import { mergeIntoStoredLine, type StoredLineShape } from "./stored-line-merge";
 // Import cycle (merge-items -> merge-pack-resolve -> merge-items' deriveUnitsPerBox) is safe: both modules only declare
 // functions at load time, and each calls the other at run time.
@@ -138,6 +139,8 @@ type FoldAcc = {
   sourceLineId?: string;
   unitPrice?: number;
   existingPriceType?: string | null;
+  /** W-3487: the stored line's price gave way to one typed on the new order. */
+  typed?: boolean;
   notes?: string | null;
   overrideReason?: string | null;
   /**
@@ -162,6 +165,10 @@ export interface FoldMergeOptions {
    * new live-stamped line. Omitted => every fold adds, exactly as before.
    */
   liveTrioByProductId?: Map<string, FoldTrio>;
+  /** W-3487: staff who may change prices. A price typed on the new order is the newest: it counts for the whole line. */
+  mayPrice?: boolean;
+  /** W-3487: a later round (`mergeRounds`): every open line keeps its own price, or is priced as before. */
+  open?: "stay" | "asBefore";
 }
 
 export function foldMergeItems(
@@ -306,12 +313,16 @@ export function foldMergeItems(
     // operator's override with the client's freshly-resolved catalog price.
     // Incoming values only FILL what the existing line doesn't carry (and are
     // the only source for a brand-new merged line, handled above).
-    if (acc.unitPrice == null && item.unitPrice != null) {
-      acc.unitPrice = item.unitPrice;
+    // W-3487: on staff's Merge a typed price wins instead, for someone who may change prices, and both notes stay.
+    const typed = !!opts.mayPrice && acc.hadExisting;
+    if (item.unitPrice != null && (typed || acc.unitPrice == null)) {
       // #2696(c): the reason travels with the price it justifies (the filled-in one).
       if (item.overrideReason) acc.overrideReason = item.overrideReason;
+      else if (acc.unitPrice !== item.unitPrice) acc.overrideReason = null;
+      acc.unitPrice = item.unitPrice;
+      acc.typed = typed;
     }
-    if (!acc.notes && item.notes) acc.notes = item.notes;
+    if (!acc.notes || opts.bare === "pieces") acc.notes = joinedNotes(acc.notes, item.notes);
   };
 
   for (let item of incoming) {
@@ -507,8 +518,19 @@ export function foldMergeItems(
         acc.unitsPerBox > 1 &&
         liveUnitsPerBoxByProductId.has(productId) &&
         acc.unitsPerBox !== livePack;
+      // W-3487: staff's Merge keeps an agreed lower price (DISCOUNTED) too, unless today's is lower (`mergedLineData`).
+      const agreed =
+        !opts.open &&
+        opts.bare === "pieces" &&
+        !acc.typed &&
+        acc.existingPriceType === "DISCOUNTED";
       const overrideOk =
-        !acc.hadExisting || acc.existingPriceType === "MANUAL" || packDiffersFromLive;
+        !acc.hadExisting ||
+        acc.typed ||
+        acc.existingPriceType === "MANUAL" ||
+        agreed ||
+        opts.open === "stay" ||
+        packDiffersFromLive;
       const priceSurvives = denominationOk && overrideOk;
       merged.push({
         productId,
@@ -522,6 +544,8 @@ export function foldMergeItems(
         // line) — the rebuild compares/preserves price by THIS id, never by productId alone.
         ...(acc.sourceLineId ? { sourceLineId: acc.sourceLineId } : {}),
         ...(acc.unitPrice != null && priceSurvives ? { unitPrice: acc.unitPrice } : {}),
+        ...(agreed ? { agreed } : {}),
+        ...(opts.open === "asBefore" ? { asBefore: true } : {}),
         // B465: the reason travels with the price it justifies — never survives
         // when the price itself doesn't (a re-derived line has nothing to
         // document), never fabricated when the price does (only a genuine
