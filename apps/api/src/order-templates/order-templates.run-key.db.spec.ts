@@ -335,8 +335,7 @@ describeDb("W-3672: a standing order saved with its answer lost is made once", (
     });
 
     it("another unique key that collides keeps its own answer: one try, nothing saved", async () => {
-      const tx = jest.spyOn(prisma, "tenantTransaction");
-      jest
+      const save = jest
         .spyOn(IdempotencyService.prototype, "saveOrThrow")
         .mockImplementation((_key, _tenant, _scope, _made, db) =>
           db.customer.create({
@@ -349,7 +348,7 @@ describeDb("W-3672: a standing order saved with its answer lost is made once", (
           }),
         );
       expect(await press()).toMatchObject([{ reason: { code: "P2002" } }]);
-      expect(tx).toHaveBeenCalledTimes(1);
+      expect(save).toHaveBeenCalledTimes(1);
       expect(await all()).toEqual([]);
       expect(await stock()).toBe(100);
     });
