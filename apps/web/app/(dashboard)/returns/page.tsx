@@ -41,6 +41,9 @@ import { INLINE_HOLD_REASONS } from "@routeflow/types";
 import { REASON_LABELS } from "@/lib/return-labels";
 import { useHasAddon } from "@/lib/api/tobacco";
 import { ORDERS_INLINE_RETURNS_ADDON } from "@/lib/api/addons";
+import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
+import type { ListKitColumn } from "@/components/list-kit/useListKit";
+import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
 import { FindSaleByNumber } from "./_components/FindSaleByNumber";
 import { RecordInlineReturnDialog } from "./_components/RecordInlineReturnDialog";
 
@@ -53,6 +56,18 @@ function fmtDate(d: string) {
     year: "numeric",
   });
 }
+
+// W-3913: what a business may hide on this list, in the table's order.
+const RETURN_COLUMNS: readonly ListKitColumn[] = [
+  { id: "number", label: "Return #", hideable: false },
+  { id: "customer", label: "Customer", hideable: true },
+  { id: "order", label: "Order", hideable: true },
+  { id: "reason", label: "Reason", hideable: true },
+  { id: "date", label: "Date", hideable: true },
+  { id: "items", label: "Items", hideable: true },
+  { id: "value", label: "Value", hideable: true },
+  { id: "status", label: "Status", hideable: false },
+];
 
 // ─── Filter options ───────────────────────────────────────────────────────────
 
@@ -540,6 +555,11 @@ export default function ReturnsPage() {
   const totalPages = meta?.totalPages ?? 1;
   useClampPage(setPage, page, meta?.totalPages);
 
+  const columns = useBusinessColumns("returns", RETURN_COLUMNS);
+  const show = columns.show;
+  const shown = RETURN_COLUMNS.filter((c) => !c.hideable || show(c.id));
+  const span = shown.length + 1; // and the button
+
   const hasActiveFilters = !!(statusFilter || reasonFilter || search || waitingApproval);
 
   function clearFilters() {
@@ -690,6 +710,11 @@ export default function ReturnsPage() {
               Clear filters
             </button>
           )}
+          {columns.picker && (
+            <div className="max-md:ml-auto">
+              <ColumnPicker {...columns.picker} onPhone business />
+            </div>
+          )}
         </div>
 
         {/* Table */}
@@ -697,27 +722,30 @@ export default function ReturnsPage() {
           <table className="min-w-[880px] w-full text-sm">
             <thead className="border-b border-surface-border bg-surface-raised">
               <tr>
-                <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">Return #</th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">Customer</th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">Order</th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">Reason</th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">Date</th>
-                <th className="px-4 py-3 text-right text-xs font-medium text-navy/70">Items</th>
-                <th className="px-4 py-3 text-right text-xs font-medium text-navy/70">Value</th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">Status</th>
+                {shown.map((c) => (
+                  <th
+                    key={c.id}
+                    className={cn(
+                      "px-4 py-3 text-xs font-medium text-navy/70",
+                      c.id === "items" || c.id === "value" ? "text-right" : "text-left",
+                    )}
+                  >
+                    {c.label}
+                  </th>
+                ))}
                 <th className="w-10 px-3 py-3" />
               </tr>
             </thead>
             <tbody className="divide-y divide-surface-border bg-white">
-              {isLoading ? (
+              {isLoading || columns.loading ? (
                 <tr>
-                  <td colSpan={9} className="px-4 py-12 text-center">
+                  <td colSpan={span} className="px-4 py-12 text-center">
                     <Loader2 className="mx-auto h-6 w-6 animate-spin text-navy/70" />
                   </td>
                 </tr>
               ) : isError ? (
                 <tr>
-                  <td colSpan={9} className="px-4 py-12 text-center">
+                  <td colSpan={span} className="px-4 py-12 text-center">
                     <p className="text-sm text-danger">Failed to load returns.</p>
                     <button
                       onClick={() => refetch()}
@@ -729,7 +757,7 @@ export default function ReturnsPage() {
                 </tr>
               ) : returns.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-4 py-12 text-center">
+                  <td colSpan={span} className="px-4 py-12 text-center">
                     <div className="flex flex-col items-center gap-2">
                       <FileText className="h-8 w-8 text-navy/20" />
                       {hasActiveFilters ? (
@@ -774,20 +802,32 @@ export default function ReturnsPage() {
                       <td className="px-4 py-3 font-mono text-xs font-semibold text-navy">
                         {ret.returnNumber}
                       </td>
-                      <td className="px-4 py-3 font-medium text-navy">
-                        {ret.customer?.businessName ?? "—"}
-                      </td>
-                      <td className="px-4 py-3 font-mono text-xs text-navy/70">
-                        {ret.order?.orderNumber ?? "—"}
-                      </td>
-                      <td className="px-4 py-3 text-navy/70">{REASON_LABELS[ret.reason]}</td>
-                      <td className="px-4 py-3 text-navy/70">{fmtDate(ret.createdAt)}</td>
-                      <td className="px-4 py-3 text-right font-mono text-navy/70">
-                        {ret.items.length}
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums text-navy">
-                        ${returnValue.toFixed(2)}
-                      </td>
+                      {show("customer") && (
+                        <td className="px-4 py-3 font-medium text-navy">
+                          {ret.customer?.businessName ?? "—"}
+                        </td>
+                      )}
+                      {show("order") && (
+                        <td className="px-4 py-3 font-mono text-xs text-navy/70">
+                          {ret.order?.orderNumber ?? "—"}
+                        </td>
+                      )}
+                      {show("reason") && (
+                        <td className="px-4 py-3 text-navy/70">{REASON_LABELS[ret.reason]}</td>
+                      )}
+                      {show("date") && (
+                        <td className="px-4 py-3 text-navy/70">{fmtDate(ret.createdAt)}</td>
+                      )}
+                      {show("items") && (
+                        <td className="px-4 py-3 text-right font-mono text-navy/70">
+                          {ret.items.length}
+                        </td>
+                      )}
+                      {show("value") && (
+                        <td className="px-4 py-3 text-right font-mono tabular-nums text-navy">
+                          ${returnValue.toFixed(2)}
+                        </td>
+                      )}
                       <td className="px-4 py-3">
                         <Badge status={ret.status} />
                       </td>

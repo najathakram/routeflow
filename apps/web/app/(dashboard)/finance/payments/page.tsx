@@ -10,6 +10,9 @@ import { useDebounce } from "@/lib/hooks/useDebounce";
 import { RecordCard, RecordCardList } from "@/components/RecordCard";
 import { MovedToCredit } from "@/components/MovedToCredit";
 import { FiltersDisclosure, activeFilterCount } from "@/components/FiltersDisclosure";
+import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
+import type { ListKitColumn } from "@/components/list-kit/useListKit";
+import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useUrlSearch } from "@/lib/hooks/useUrlSearch";
 import { useUrlPage, useResetPageOnChange, useClampPage } from "@/lib/hooks/useUrlPage";
@@ -71,6 +74,21 @@ import { PAYMENT_STATUS_COPY } from "@routeflow/types/payment-submit-key";
 
 const fieldCls =
   "w-full rounded-lg border border-surface-border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500";
+
+// W-3913: what a business may hide on this list, in the table's order. The phone cards follow the same choice.
+const PAYMENT_COLUMNS: readonly ListKitColumn[] = [
+  { id: "paidAt", label: "Date", hideable: true },
+  { id: "settledAt", label: "Bank date", hideable: true },
+  { id: "paymentNumber", label: "Payment #", hideable: false },
+  { id: "invoices", label: "Invoice(s)", hideable: true },
+  { id: "customer", label: "Customer", hideable: true },
+  { id: "method", label: "Method", hideable: true },
+  { id: "reference", label: "Reference", hideable: true },
+  { id: "status", label: "Status", hideable: false },
+  { id: "amount", label: "Amount", hideable: true },
+];
+// The columns whose header sorts; their ids are the API's sort names.
+const SORTS = ["paidAt", "settledAt", "paymentNumber", "method", "amount"];
 
 const BANK_DATE_HELP =
   "When the funds actually landed in your account — e.g. a post-dated check's clearing date. Leave blank if unknown.";
@@ -550,7 +568,11 @@ export default function FinancePaymentsPage() {
     sortDir,
   };
 
-  const { data, isLoading, isError, isFetching, error, refetch } = useInvoicePayments(params);
+  const columns = useBusinessColumns("payments", PAYMENT_COLUMNS);
+  const show = columns.show;
+  const list = useInvoicePayments(params);
+  const { data, isError, isFetching, error, refetch } = list;
+  const isLoading = list.isLoading || columns.loading;
   const { data: customersData } = useCustomers({ limit: 200 });
   const voidPayment = useVoidPayment();
   const exportPayments = useExportPayments();
@@ -961,6 +983,11 @@ export default function FinancePaymentsPage() {
                 </button>
               </div>
             </FiltersDisclosure>
+            {columns.picker && (
+              <div>
+                <ColumnPicker {...columns.picker} onPhone business />
+              </div>
+            )}
           </div>
         </>
       )}
@@ -973,25 +1000,32 @@ export default function FinancePaymentsPage() {
             <RecordCard
               key={p.id}
               href={`/finance/payments/${p.id}`}
-              title={p.receiptGroup?.number ?? p.paymentNumber ?? p.reference ?? "—"}
+              title={
+                p.receiptGroup?.number ??
+                p.paymentNumber ??
+                (show("reference") ? p.reference : null) ??
+                "—"
+              }
               dimmed={p.status === "VOID"}
-              amount={fmt(shownPayment(p).amount)}
-              subtitle={p.invoice.customer?.businessName ?? "—"}
+              amount={show("amount") ? fmt(shownPayment(p).amount) : null}
+              subtitle={show("customer") ? (p.invoice.customer?.businessName ?? "—") : null}
               badges={
                 <>
-                  <span
-                    className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${METHOD_COLORS[p.method] ?? "bg-surface-raised text-navy/70"}`}
-                  >
-                    {METHOD_LABELS[p.method] ?? p.method}
-                  </span>
+                  {show("method") && (
+                    <span
+                      className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${METHOD_COLORS[p.method] ?? "bg-surface-raised text-navy/70"}`}
+                    >
+                      {METHOD_LABELS[p.method] ?? p.method}
+                    </span>
+                  )}
                   <Badge status={(p.status ?? "PAID") as PaymentStatus} />
-                  <MovedToCredit payment={shownPayment(p)} />
+                  {show("amount") && <MovedToCredit payment={shownPayment(p)} />}
                 </>
               }
               meta={
                 <span className="flex flex-wrap gap-x-2 gap-y-0.5">
-                  <span>{payDate(p.paidAt ?? p.createdAt)}</span>
-                  {((p.reference && p.paymentNumber) || p.imageKey) && (
+                  {show("paidAt") && <span>{payDate(p.paidAt ?? p.createdAt)}</span>}
+                  {show("reference") && ((p.reference && p.paymentNumber) || p.imageKey) && (
                     <span className="inline-flex items-center gap-1">
                       {p.imageKey && (
                         <span title="Has receipt image" className="inline-flex shrink-0">
@@ -1005,16 +1039,21 @@ export default function FinancePaymentsPage() {
               }
               actions={
                 <>
-                  {(p.receiptGroup?.invoices ?? [p.invoice]).map((inv) => (
-                    <Link
-                      key={inv.id}
-                      href={`/invoices/${inv.id}`}
-                      aria-label={`View invoice ${inv.invoiceNumber}`}
-                      className="grid min-h-[44px] min-w-[44px] place-items-center rounded px-1 text-sm font-medium text-brand-600 hover:underline"
-                    >
-                      {inv.invoiceNumber}
-                    </Link>
-                  ))}
+                  {/* Numbers hidden: one View invoice stays, like in the table's row menu. */}
+                  {(show("invoices") && p.receiptGroup ? p.receiptGroup.invoices : [p.invoice]).map(
+                    (inv) => (
+                      <Link
+                        key={inv.id}
+                        href={`/invoices/${inv.id}`}
+                        aria-label={
+                          show("invoices") ? `View invoice ${inv.invoiceNumber}` : undefined
+                        }
+                        className="grid min-h-[44px] min-w-[44px] place-items-center rounded px-1 text-sm font-medium text-brand-600 hover:underline"
+                      >
+                        {show("invoices") ? inv.invoiceNumber : "View invoice"}
+                      </Link>
+                    ),
+                  )}
                   {p.status !== "VOID" && !p.receiptGroup && (
                     <button
                       type="button"
@@ -1061,45 +1100,30 @@ export default function FinancePaymentsPage() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-surface-border bg-surface-raised">
-                  <th
-                    onClick={() => toggleSort("paidAt")}
-                    className="px-4 py-3 text-left text-xs font-medium text-navy/70 cursor-pointer select-none hover:text-navy"
-                  >
-                    Date <SortIcon col="paidAt" sortBy={sortBy} sortDir={sortDir} />
-                  </th>
-                  <th
-                    onClick={() => toggleSort("settledAt")}
-                    title={BANK_DATE_HELP}
-                    className="hidden px-4 py-3 text-left text-xs font-medium text-navy/70 lg:table-cell cursor-pointer select-none hover:text-navy"
-                  >
-                    Bank date <SortIcon col="settledAt" sortBy={sortBy} sortDir={sortDir} />
-                  </th>
-                  <th
-                    onClick={() => toggleSort("paymentNumber")}
-                    className="px-4 py-3 text-left text-xs font-medium text-navy/70 cursor-pointer select-none hover:text-navy"
-                  >
-                    Payment # <SortIcon col="paymentNumber" sortBy={sortBy} sortDir={sortDir} />
-                  </th>
-                  <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">
-                    Invoice(s)
-                  </th>
-                  <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">Customer</th>
-                  <th
-                    onClick={() => toggleSort("method")}
-                    className="px-4 py-3 text-left text-xs font-medium text-navy/70 cursor-pointer select-none hover:text-navy"
-                  >
-                    Method <SortIcon col="method" sortBy={sortBy} sortDir={sortDir} />
-                  </th>
-                  <th className="hidden px-4 py-3 text-left text-xs font-medium text-navy/70 lg:table-cell">
-                    Reference
-                  </th>
-                  <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">Status</th>
-                  <th
-                    onClick={() => toggleSort("amount")}
-                    className="px-4 py-3 text-right text-xs font-medium text-navy/70 cursor-pointer select-none hover:text-navy"
-                  >
-                    Amount <SortIcon col="amount" sortBy={sortBy} sortDir={sortDir} />
-                  </th>
+                  {PAYMENT_COLUMNS.filter((c) => show(c.id)).map(({ id, label }) => {
+                    const sorts = SORTS.includes(id);
+                    return (
+                      <th
+                        key={id}
+                        onClick={sorts ? () => toggleSort(id) : undefined}
+                        title={id === "settledAt" ? BANK_DATE_HELP : undefined}
+                        className={cn(
+                          "px-4 py-3 text-xs font-medium text-navy/70",
+                          id === "amount" ? "text-right" : "text-left",
+                          (id === "settledAt" || id === "reference") && "hidden lg:table-cell",
+                          sorts && "cursor-pointer select-none hover:text-navy",
+                        )}
+                      >
+                        {sorts ? (
+                          <>
+                            {label} <SortIcon col={id} sortBy={sortBy} sortDir={sortDir} />
+                          </>
+                        ) : (
+                          label
+                        )}
+                      </th>
+                    );
+                  })}
                   <th className="px-4 py-3 text-right text-xs font-medium text-navy/70">Actions</th>
                 </tr>
               </thead>
@@ -1110,56 +1134,70 @@ export default function FinancePaymentsPage() {
                     onClick={() => router.push(`/finance/payments/${p.id}`)}
                     className={`cursor-pointer hover:bg-surface-raised/50 transition-colors ${p.status === "VOID" ? "opacity-50" : ""}`}
                   >
-                    <td className="px-4 py-3 text-navy">{payDate(p.paidAt ?? p.createdAt)}</td>
-                    <td className="hidden px-4 py-3 text-navy/70 lg:table-cell">
-                      {p.settledAt ? payDate(p.settledAt) : "—"}
-                    </td>
+                    {show("paidAt") && (
+                      <td className="px-4 py-3 text-navy">{payDate(p.paidAt ?? p.createdAt)}</td>
+                    )}
+                    {show("settledAt") && (
+                      <td className="hidden px-4 py-3 text-navy/70 lg:table-cell">
+                        {p.settledAt ? payDate(p.settledAt) : "—"}
+                      </td>
+                    )}
                     <td className="px-4 py-3 font-mono text-xs text-navy">
                       {p.receiptGroup?.number ?? p.paymentNumber ?? "—"}
                     </td>
-                    <td className="px-4 py-3">
-                      <div className="flex flex-col">
-                        {(p.receiptGroup?.invoices ?? [p.invoice]).map((inv) => (
-                          <Link
-                            key={inv.id}
-                            href={`/invoices/${inv.id}`}
-                            onClick={(e) => e.stopPropagation()}
-                            className="font-medium text-brand-600 hover:underline"
-                          >
-                            {inv.invoiceNumber}
-                          </Link>
-                        ))}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 text-navy">
-                      {p.invoice.customer?.businessName ?? "—"}
-                    </td>
-                    <td className="px-4 py-3">
-                      <span
-                        className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${METHOD_COLORS[p.method] ?? "bg-surface-raised text-navy/70"}`}
-                      >
-                        {METHOD_LABELS[p.method] ?? p.method}
-                      </span>
-                    </td>
-                    <td className="hidden px-4 py-3 text-navy/70 lg:table-cell">
-                      <div className="flex items-center gap-1.5">
-                        {p.imageKey && (
-                          <span title="Has receipt image" className="inline-flex shrink-0">
-                            <Paperclip className="h-3.5 w-3.5 text-navy/50" />
-                          </span>
-                        )}
-                        <span>{p.reference ?? "—"}</span>
-                      </div>
-                    </td>
+                    {show("invoices") && (
+                      <td className="px-4 py-3">
+                        <div className="flex flex-col">
+                          {(p.receiptGroup?.invoices ?? [p.invoice]).map((inv) => (
+                            <Link
+                              key={inv.id}
+                              href={`/invoices/${inv.id}`}
+                              onClick={(e) => e.stopPropagation()}
+                              className="font-medium text-brand-600 hover:underline"
+                            >
+                              {inv.invoiceNumber}
+                            </Link>
+                          ))}
+                        </div>
+                      </td>
+                    )}
+                    {show("customer") && (
+                      <td className="px-4 py-3 text-navy">
+                        {p.invoice.customer?.businessName ?? "—"}
+                      </td>
+                    )}
+                    {show("method") && (
+                      <td className="px-4 py-3">
+                        <span
+                          className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${METHOD_COLORS[p.method] ?? "bg-surface-raised text-navy/70"}`}
+                        >
+                          {METHOD_LABELS[p.method] ?? p.method}
+                        </span>
+                      </td>
+                    )}
+                    {show("reference") && (
+                      <td className="hidden px-4 py-3 text-navy/70 lg:table-cell">
+                        <div className="flex items-center gap-1.5">
+                          {p.imageKey && (
+                            <span title="Has receipt image" className="inline-flex shrink-0">
+                              <Paperclip className="h-3.5 w-3.5 text-navy/50" />
+                            </span>
+                          )}
+                          <span>{p.reference ?? "—"}</span>
+                        </div>
+                      </td>
+                    )}
                     <td className="px-4 py-3">
                       <Badge status={(p.status ?? "PAID") as PaymentStatus} />
                     </td>
-                    <td className="px-4 py-3 text-right font-semibold text-success">
-                      {fmt(shownPayment(p).amount)}
-                      <span className="block">
-                        <MovedToCredit payment={shownPayment(p)} />
-                      </span>
-                    </td>
+                    {show("amount") && (
+                      <td className="px-4 py-3 text-right font-semibold text-success">
+                        {fmt(shownPayment(p).amount)}
+                        <span className="block">
+                          <MovedToCredit payment={shownPayment(p)} />
+                        </span>
+                      </td>
+                    )}
                     <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
                       <OrdersMoreMenu
                         trigger={

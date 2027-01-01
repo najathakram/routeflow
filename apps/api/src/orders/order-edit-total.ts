@@ -149,6 +149,7 @@ export async function askEditTotal(
       return await orders.updateOrderItems(orderId, dto, user, {
         buyerLineIds: user.role === UserRole.CUSTOMER,
         askOnly,
+        ...(notes && { keepSent: true }),
       });
     } catch (refusal) {
       if (refusal instanceof EditDryRun || !notes) throw refusal;
