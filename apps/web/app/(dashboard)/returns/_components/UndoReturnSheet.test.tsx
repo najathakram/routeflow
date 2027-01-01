@@ -360,6 +360,21 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
     expect(screen.queryByText(/Couldn't undo this return/)).not.toBeInTheDocument();
   });
 
+  it("W-3907: busy on the server: try again, and the button is still there", async () => {
+    post.mockRejectedValueOnce({
+      response: { status: 503, data: { code: API_ERROR_CODES.LOCK_UNAVAILABLE } },
+    });
+    mockRefetchReturn.mockResolvedValue({ data: inlineReturn() });
+    const user = userEvent.setup();
+    openSheet();
+    const sheet = within(await screen.findByRole("dialog"));
+    await user.click(sheet.getByRole("button", { name: "Undo return" }));
+    expect(
+      await screen.findByText("This is busy right now. Try again in a moment."),
+    ).toBeInTheDocument();
+    expect(sheet.getByRole("button", { name: "Undo return" })).toBeEnabled();
+  });
+
   it("m4: no memo on the return: the success toast is just 'Undone.'", async () => {
     mockReturn = inlineReturn({ creditNote: undefined, creditNoteId: undefined });
     post.mockResolvedValue({ data: { id: "r1", status: "CANCELLED" } });

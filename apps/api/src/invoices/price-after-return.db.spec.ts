@@ -894,6 +894,21 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     expect([books.ledgerNet, books.ledger.length]).toEqual([net, rows]);
   });
 
+  /** The new memo goes with its return, one of another return stays. Invoice, live memo, owes, the tax ledger. */
+  // prettier-ignore
+  const SWAPPED: Array<[string, Step[], number[], string[]]> = [
+    ["45.00", [back(2), adjust(45), undo], [500, 0, 500, 450], ["void 100", "void 90"]],
+    ["55.00", [back(2), adjust(55), undo], [600, 0, 600, 550], ["void 100", "void 110"]],
+    ["45.00, two returns, the 3 Tea undone", [back(2), back(3), adjust(45), undo], [500, 90, 410, 360], ["void 100", "void 150", "live 90", "void 135"]],
+    ["55.00, two returns, the 3 Tea undone", [back(2), back(3), adjust(55), undo], [600, 110, 490, 440], ["void 100", "void 150", "live 110", "void 165"]],
+  ];
+
+  it.each(SWAPPED)("the memo replaced at %s, then undone", async (_name, list, want, memos) => {
+    const { w, got } = await run({ regulated: true }, list);
+    expect([got.invoiced, got.memo, got.owes, (await w.books()).ledgerNet]).toEqual(want);
+    expect([got.open, await w.memos()]).toEqual([0, memos]);
+  });
+
   it("a fault after the undo: the return, its memo and the tax ledger are as before", async () => {
     const { w, got } = await run(BOOKS, [back(2), adjust(45)]);
     const books = await w.books();
@@ -1094,7 +1109,8 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
             (e) => e,
           );
           for (let waits = 0; waits === 0; await new Promise((done) => setTimeout(done, 20)))
-            [{ waits }] = await tx.$queryRaw<Array<{ waits: number }>>`
+            // not on `tx`: one transaction keeps its first list of connections
+            [{ waits }] = await h.prisma.$queryRaw<Array<{ waits: number }>>`
               SELECT count(*)::int AS waits FROM pg_stat_activity
               WHERE datname = current_database() AND wait_event_type = 'Lock'`;
           await tx.$executeRaw`SELECT id FROM "Return" WHERE "tenantId" = ${w.tenantId} FOR UPDATE`;

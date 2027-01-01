@@ -18,6 +18,7 @@ import { useReturn, type Return } from "@/lib/api/returns";
 import { useVoidPreview } from "@/lib/api/credit-notes";
 import { useUndoPreview, useUndoReturn } from "@/lib/api/inline-returns";
 import type { UndoKind, UndoSaid } from "@/lib/api/inline-returns";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { returnedItemQtyText } from "@/lib/return-line-qty";
 
 /**
@@ -221,7 +222,11 @@ export function UndoReturnSheet({
           setUndoneOn(again?.cashInvoice ?? null);
           return setRefused("gone");
         }
-        toast({ title: "Couldn't undo this return. Nothing was changed.", variant: "error" });
+        const busy = said?.code === API_ERROR_CODES.LOCK_UNAVAILABLE && genericToastCopy(err);
+        toast({
+          title: busy || "Couldn't undo this return. Nothing was changed.",
+          variant: "error",
+        });
       } finally {
         sent.current = false;
       }
