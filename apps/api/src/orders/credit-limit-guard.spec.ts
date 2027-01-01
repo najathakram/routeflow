@@ -327,12 +327,12 @@ describe("IF-3c D6: opening-balance invoices sit outside the credit limit", () =
   });
 
   it("the exposure read spreads the ONE opening predicate, not a copy of it", () => {
-    const { EXCLUDE_OPENING_INVOICES } = jest.requireActual("../common/invoiced-sales");
+    const { EXCLUDE_OPENING_INVOICES_ONLY } = jest.requireActual("../common/invoiced-sales");
     const src = require("fs").readFileSync(
       require("path").join(__dirname, "../invoices/credit-exposure.ts"),
       "utf8",
     );
-    expect(src).toContain("...EXCLUDE_OPENING_INVOICES");
-    expect(EXCLUDE_OPENING_INVOICES).toEqual({ legacyDocumentId: null });
+    expect(src).toContain("...EXCLUDE_OPENING_INVOICES_ONLY"); // W-3415: a paid-back charge is not a sale but is debt
+    expect(EXCLUDE_OPENING_INVOICES_ONLY).toEqual({ legacyDocumentId: null });
   });
 });

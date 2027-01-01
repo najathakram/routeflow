@@ -28,6 +28,7 @@ const TOUCH_ALLOWED = [
   "refunds/refund-writer.ts",
   "refunds/refund-reader.ts",
   "refunds/testing/payout-world.ts", // SA-1552 R1: seeds PAID payout rows for the money-out DB specs
+  "invoices/testing/kept-credit-memory-world.ts", // W-3415: the in-memory world of two unit specs seeds payout rows
   "testing/prisma-mock.ts", // the shared unit-test mock lists every model
   "invoices/invoice-customer-move.ts", // SA-1552 PR0: counts refund rows on an invoice before a move (a read)
   "invoices/nightly-checks.ts", // W-3300: sums the paid refund rows of a credit memo or an advance (a read)
@@ -40,6 +41,7 @@ const READER_IMPORTERS = [
   "customers/account-statement.ts", // SA-1552 PR5: the statement's refund lines
   "customers/advance-history.ts", // SA-1552 PR5: the advance history's refund lines
   "customers/available-credit.ts",
+  "invoices/kept-credit-paid-out.ts", // W-3415: the total of what an undone credit had paid back
   "invoices/kept-credit-undo.ts",
   "invoices/lowered-after-payment.ts", // W-2590: cash paid back out of a cut's credit
   "orders/counter-sale/counter-sale-today.service.ts", // SA-1552 R1: the drawer figure

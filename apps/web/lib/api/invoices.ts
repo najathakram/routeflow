@@ -10,6 +10,7 @@ import type {
   LineComponentView,
   OverrideStampView,
   PaymentListReceipt,
+  PaidBackCredit,
   PaymentVoidClientReason,
   PaymentVoidImpact,
   PerBaseUnit,
@@ -259,6 +260,8 @@ export interface Invoice extends Pick<
 > {
   id: string;
   invoiceNumber: string;
+  /** W-3415: staff reads: what this invoice bills, when it was made for a bounced check or for credit paid out. */
+  feeForPaymentId?: string | null;
   /** W-1913 PR-B: read-only; the invoice's order sits on a delivery stop (its move asks for a reason, admins only). */
   routed?: boolean;
   /** W-3625, on a written-off invoice: credit that still counts as paid but whose own payment was returned or voided. */
@@ -656,7 +659,13 @@ export function useUpdateInvoice({
   const qc = useQueryClient();
   return useMutation<
     /** W-2591: a sale edit's answer also names the money it moved, as the order edit's does. */
-    Invoice & { invoicesRestated?: InvoiceRestated[]; creditMoved?: true; notice?: string },
+    Invoice & {
+      invoicesRestated?: InvoiceRestated[];
+      creditMoved?: true;
+      notice?: string;
+      /** W-3415: the invoice made for what was added to one that bills paid-out credit. */
+      goodsInvoice?: { id: string; invoiceNumber: string; total: number };
+    },
     Error,
     { id: string } & Partial<Omit<CreateInvoiceDto, "items" | "dueDate">> & {
         /** null clears the due date of a sent sale. */
@@ -1175,7 +1184,7 @@ export function useUpdateInvoicePayment() {
 export function useDeleteInvoicePayment() {
   const qc = useQueryClient();
   return useMutation<
-    Invoice,
+    Invoice & { paidBack?: PaidBackCredit },
     Error,
     { invoiceId: string; paymentId: string; reason?: PaymentVoidClientReason }
   >({
@@ -1341,7 +1350,17 @@ export function useVoidPayment() {
  */
 export function useSetCheckStatus() {
   const qc = useQueryClient();
-  return useMutation<{ success: boolean; checkStatus: CheckStatus }, Error, SetCheckStatusDto>({
+  return useMutation<
+    {
+      success: boolean;
+      checkStatus: CheckStatus;
+      check?: { paidBack?: PaidBackCredit };
+      /** The returned-check fee's own invoice, when it has one. */
+      feeInvoice?: { id: string; invoiceNumber: string };
+    },
+    Error,
+    SetCheckStatusDto
+  >({
     mutationFn: ({ invoiceId, paymentId, ...data }) =>
       apiClient
         .patch(`/invoices/${invoiceId}/payments/${paymentId}/check-status`, data)

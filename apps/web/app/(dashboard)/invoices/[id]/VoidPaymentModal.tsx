@@ -8,6 +8,7 @@ import {
   PAYMENT_VOID_IMPACT_FAILED_COPY,
   PAYMENT_VOID_MISAPPLIED_UNCLEARED_COPY,
   PAYMENT_VOID_REASON_COPY,
+  paidBackCreditCopy,
   paymentVoidReasonIntro,
 } from "@routeflow/types/payment-void-reason-copy";
 import { usePaymentVoidImpact, type InvoicePayment } from "@/lib/api/invoices";
@@ -106,6 +107,11 @@ export function VoidPaymentModal({
               </label>
             );
           })}
+          {reason === "STAFF_VOID" && impact.paidOut ? (
+            <p className="text-navy">
+              {paidBackCreditCopy(fmt(impact.paidOut), impact.paidOutBillable)}
+            </p>
+          ) : null}
         </fieldset>
       )}
     </Modal>

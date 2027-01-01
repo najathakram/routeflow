@@ -10,6 +10,7 @@ import { tenantTimeZone } from "../common/tenant-time-zone";
 import { PrismaService } from "../prisma/prisma.service";
 import { getAdvanceBounceImpact, runAdvanceBounce } from "./check-bounce";
 import { InvoicesService } from "./invoices.service";
+import { keptCreditDeps } from "./kept-credit-paid-out";
 
 /**
  * W-1649: mark a check kept whole as credit (an advance with no source payment) bounced. It lives in InvoicesModule
@@ -38,9 +39,7 @@ export class AdvanceBounceController {
     @Param("apId") apId: string,
     @CurrentUser() user: JwtPayload,
   ) {
-    const deps = {
-      voidPaymentInTx: this.invoicesService.voidPaymentInTx.bind(this.invoicesService),
-    };
+    const deps = keptCreditDeps(this.invoicesService.paymentDeps());
     return runAdvanceBounce(this.prisma, deps, {
       customerId: id,
       advanceId: apId,
