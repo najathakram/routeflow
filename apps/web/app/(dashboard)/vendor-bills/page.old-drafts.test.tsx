@@ -19,19 +19,34 @@ let mockGroups: string[] = [];
 const mockGet = jest.fn();
 const mockDelete = jest.fn();
 
+// Like Next 15: a `pushState` shows at once; on a slow connection `push` lands late, and a `replace` in between drops it.
 const mockListeners = new Set<() => void>();
-const mockGo = (url: string) => {
-  window.history.pushState({}, "", url);
-  mockListeners.forEach((l) => l());
+const mockTell = () => mockListeners.forEach((l) => l());
+const mockGo = (url: string) => window.history.pushState(null, "", url);
+let mockSlow = false;
+let mockPending: ReturnType<typeof setTimeout> | undefined;
+const mockPush = (url: string) => {
+  if (!mockSlow) return mockGo(url);
+  clearTimeout(mockPending);
+  mockPending = setTimeout(() => mockGo(url), 1000);
+};
+const mockReplace = (url: string) => {
+  clearTimeout(mockPending);
+  window.history.replaceState(null, "", url);
+  mockTell();
 };
 jest.mock("next/navigation", () => ({
-  useRouter: () => ({ push: mockGo, replace: mockGo }),
+  useRouter: () => ({ push: mockPush, replace: mockReplace }),
   usePathname: () => "/vendor-bills",
   useSearchParams: () => {
     const q = jest.requireActual<typeof React>("react").useSyncExternalStore(
       (l) => {
         mockListeners.add(l);
-        return () => mockListeners.delete(l);
+        window.addEventListener("popstate", l); // Back
+        return () => {
+          mockListeners.delete(l);
+          window.removeEventListener("popstate", l);
+        };
       },
       () => window.location.search,
     );
@@ -97,7 +112,13 @@ beforeEach(() => {
   mockZone = "America/Chicago";
   mockCount = "answers";
   mockGroups = [...allPermissionGroups()];
+  mockSlow = false;
   window.history.replaceState({}, "", "/vendor-bills");
+  const pushState = window.history.pushState.bind(window.history);
+  jest.spyOn(window.history, "pushState").mockImplementation((...a) => {
+    pushState(...a);
+    mockTell();
+  });
   window.confirm = () => true;
   mockDelete.mockReset().mockImplementation((_url: string, o: { data: { ids: string[] } }) => {
     mockRows = mockRows.filter((r) => !o.data.ids.includes(r.id));
@@ -115,6 +136,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   seedSession(null);
+  jest.restoreAllMocks();
+  clearTimeout(mockPending);
   jest.useRealTimers();
 });
 
@@ -234,6 +257,32 @@ describe("W-3665 bills list: drafts older than a week", () => {
     fireEvent.click(screen.getByTitle("Clear dates"));
     await settle();
     expect(line()).toBe("2 drafts older than a week");
+  });
+
+  it("page 2 of one supplier on a slow connection: Show them lists the number named, Back brings the supplier back", async () => {
+    const paid = Array.from({ length: 25 }, (_, i) =>
+      draft(`p${i}`, EIGHT, { status: "PAID", supplierId: "s1" }),
+    );
+    const old1 = draft("old1", EIGHT, { supplierId: "s1" });
+    mockRows = [...paid, old1, draft("old2", EIGHT, { supplierId: "s2" })];
+    mockGo("/vendor-bills?supplier=s1&page=2");
+    open();
+    await settle();
+    expect(line()).toBe("2 drafts older than a week");
+    mockSlow = true;
+    fireEvent.click(screen.getByRole("button", { name: "Show them" }));
+    await act(() => jest.advanceTimersByTimeAsync(1500));
+    const chip = () => screen.queryByRole("button", { name: "Remove supplier filter" });
+    expect({ listed: listed(), url: window.location.search, chip: chip() }).toEqual({
+      listed: ["BILL-old1", "BILL-old2"],
+      url: "",
+      chip: null,
+    });
+
+    act(() => window.history.back());
+    await act(() => jest.advanceTimersByTimeAsync(1500));
+    expect(chip()).toBeInTheDocument();
+    expect(listed()).toEqual(["BILL-old1"]);
   });
 
   // jsdom has no layout: this pins the classes that hold the height; the pixels are measured in a browser.

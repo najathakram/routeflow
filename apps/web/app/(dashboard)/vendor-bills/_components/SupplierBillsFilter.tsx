@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { X } from "lucide-react";
 import { SupplierSelect } from "@/components/SupplierSelect";
 import { useSuppliers } from "@/lib/api/inventory";
@@ -27,7 +27,6 @@ export const STATUS_OPTIONS: Array<{ value: "" | VendorBillStatus; label: string
 
 /** W-2214 B: `?supplier=<id>` shows one supplier's bills. A push, so Back restores the previous filter. */
 export function useSupplierFilter() {
-  const router = useRouter();
   const pathname = usePathname();
   const supplierId = useSearchParams().get("supplier") ?? "";
   const { data } = useSuppliers();
@@ -35,12 +34,14 @@ export function useSupplierFilter() {
   const setSupplier = (id: string, dropSearch = false) => {
     const params = new URLSearchParams(window.location.search);
     params.delete("page");
-    if (dropSearch) params.delete("search"); // in the same step: a slow push must not bring the old search back
+    if (dropSearch) params.delete("search"); // in the same step, so Back restores both
     if (id) params.set("supplier", id);
     else params.delete("supplier");
     const qs = params.toString();
     if (qs === window.location.search.replace(/^\?/, "")) return;
-    router.push(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    // Not router.push: Next drops one still loading when the page clamp replaces the URL, and the old supplier stays.
+    // The state is null because Next ignores a pushState that carries its own state.
+    window.history.pushState(null, "", qs ? `${pathname}?${qs}` : pathname);
   };
   return { supplierId, setSupplier, options };
 }
