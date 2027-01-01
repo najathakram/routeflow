@@ -5,7 +5,7 @@
 import * as React from "react";
 import { Button, Input, Modal, useToast } from "@routeflow/ui/web";
 import { orderDateRange } from "@routeflow/pricing";
-import { API_ERROR_CODES } from "@routeflow/types";
+import { API_ERROR_CODES, isTerminalOrderStatus } from "@routeflow/types";
 import { usePatchOrderDates, type Order } from "@/lib/api/orders";
 import { calendarDateFromIso } from "@/lib/calendar-date";
 import { orderDateRefusalCopy } from "@/lib/counter-order-date";
@@ -168,7 +168,7 @@ export function OrderDatesModal({
             onKeyUp={readDelivery}
             error={errorAt("delivery")}
           />
-          {deliveryMoved && order.routeRunId && order.status !== "DELIVERED" && (
+          {deliveryMoved && order.routeRunId && !isTerminalOrderStatus(order.status) && (
             <p>This order stays on its route. Take it off on the route&apos;s page if needed.</p>
           )}
         </div>

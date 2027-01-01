@@ -486,6 +486,13 @@ describeDb("W-3627: a saved order's order day and delivery day, real Postgres", 
     expect((await orderOf(s)).requestedDeliveryDate).toBeNull();
   }, 90_000);
 
+  it("29. an order refused at the door is as done as a delivered one: a past delivery day saves, its invoice follows", async () => {
+    const s = await seed({ ...jan5, status: "REFUSED" });
+    await save(s, { orderDate: "2026-12-28", requestedDeliveryDate: "2026-12-20" });
+    expect(day((await orderOf(s)).requestedDeliveryDate)).toBe("2026-12-20");
+    expect(await days(s)).toEqual(["2026-12-28", "2026-12-28"]);
+  }, 90_000);
+
   // ── what else reads the day ───────────────────────────────────────────────────────────────────────────────────
 
   it("20. a waiting order that is given a date is out of the hourly join", async () => {

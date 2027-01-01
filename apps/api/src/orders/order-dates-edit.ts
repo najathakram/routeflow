@@ -1,11 +1,12 @@
 import { BadRequestException, ForbiddenException, NotFoundException } from "@nestjs/common"; // discount-source: exempt (moves days; reads and writes no money)
-import { InvoiceStatus, OrderStatus } from "@prisma/client";
+import { InvoiceStatus } from "@prisma/client";
 import { tenantDayOf } from "@routeflow/pricing";
 import { IsDateString, IsOptional } from "class-validator";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { calendarDateFromIso, calendarFieldStamp, tenantTodayDay } from "../common/calendar-date";
+import { TERMINAL_ORDER_STATUSES } from "../common/terminal-order-statuses";
 import { retryOnTxConflict } from "../common/tx-retry";
 import { lockOrderRow } from "../credit-notes/credit-note-locks";
 import {
@@ -25,7 +26,6 @@ export class OrderDatesDto {
   @IsOptional() @IsDateString() requestedDeliveryDate?: string | null;
 }
 
-const CLOSED: OrderStatus[] = [OrderStatus.DELIVERED, OrderStatus.CANCELLED];
 const DEAD: InvoiceStatus[] = [InvoiceStatus.VOID, InvoiceStatus.WRITTEN_OFF];
 const dayOf = calendarDateFromIso;
 
@@ -58,7 +58,7 @@ export async function changeOrderDates(
   const mayMoveSent = !!orderDate && (await mayEditIssuedInvoice(prisma, user, tenantId));
   const sent = dto.requestedDeliveryDate;
   const delivery = sent ? calendarFieldStamp(sent, "requestedDeliveryDate") : sent;
-  if (!CLOSED.includes(order.status))
+  if (!TERMINAL_ORDER_STATUSES.includes(order.status))
     await assertDeliveryDateNotPast(prisma, sent, {
       tenantId,
       existing: order.requestedDeliveryDate,

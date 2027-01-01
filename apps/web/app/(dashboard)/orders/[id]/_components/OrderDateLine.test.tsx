@@ -245,6 +245,23 @@ describe("OrderDateRows", () => {
     expect(save).toBeEnabled();
   });
 
+  it.each(["DELIVERED", "REFUSED", "CANCELLED"] as const)(
+    "a %s order is off the road: no word about its route, and a past delivery day can be saved",
+    async (status) => {
+      patch.mockResolvedValue({ data: { invoices: [] } });
+      show({ status, routeRunId: "r1" });
+      await openDialog();
+      set("Delivery date", "2026-12-20");
+      expect(screen.queryByText(/stays on its route/)).toBeNull();
+      saveIt();
+      await waitFor(() =>
+        expect(patch).toHaveBeenCalledWith("/orders/o1/dates", {
+          requestedDeliveryDate: "2026-12-20",
+        }),
+      );
+    },
+  );
+
   it("a year typed as 27 is 2027 on both days, and the field keeps what was typed", async () => {
     patch.mockResolvedValue({ data: { invoices: [] } });
     show({ orderDate: "2027-01-02T00:00:00.000Z" });
