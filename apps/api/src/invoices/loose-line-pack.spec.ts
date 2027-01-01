@@ -50,6 +50,16 @@ describe("withLoosePacks", () => {
     expect(db.auditLog.findMany).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["a live bill without a size", { unitsPerBox: null, invoice: { status: "SENT" } }, 6],
+    ["a void bill without a size", { unitsPerBox: null, invoice: { status: "VOID" } }, 4],
+    ["a live bill at 4", { unitsPerBox: 4, invoice: { status: "SENT" } }, 4],
+  ])("Boxes at 4, then Pieces at 6, and %s", async (_what, billed, size) => {
+    const db = dbOf(answer("box", day(2)), answer("piece", day(3), 6));
+    const li = line({ product: { unitsPerBox: 6 }, invoiceItems: [billed] });
+    expect(packs(await withLoosePacks(db, { lineItems: [li] }))).toEqual([size]);
+  });
+
   it("no order: nothing", async () => {
     expect(await withLoosePacks(dbOf(), null)).toBeNull();
   });

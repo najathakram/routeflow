@@ -354,6 +354,19 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
     expect(await lines(s)).toEqual([[28, 1, 98]]);
   }, 90_000);
 
+  it("row 22 guard: as row 7, with Boxes at 4, cleared, then Pieces at 6: both edits save, at today's size", async () => {
+    const s = await seed();
+    await bill(s);
+    await send(s);
+    await creditOne(s);
+    await size(s, "box");
+    await plainSize(s, null);
+    await size(s, "piece", 6);
+    await byOrder(s, { qty: 26 });
+    await byOrder(s, { qty: 28 });
+    expect(await lines(s)).toEqual([[28, 6, 98]]);
+  }, 90_000);
+
   // before delivery the order changes first and the draft is made again; after it the invoice's own line is written
   it.each(["CONFIRMED", "DELIVERED"])(
     "row 8 (%s): the count changed on the draft invoice from 24 to 23, and all of it returned",

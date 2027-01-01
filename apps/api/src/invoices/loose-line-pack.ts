@@ -25,8 +25,12 @@ export async function withLoosePacks(db: any, order: any): Promise<any> {
   for (const line of bare) {
     const after = (answers.get(line.productId) ?? []).filter((a) => a.at > line.createdAt);
     if (after.every((a) => a.reading === "box")) continue;
+    const size = packFactor(boxIntrosIn(after));
+    // a live bill of the line without a size is read at today's: another size beside it would refuse a credited line's save
+    const billedBare = (r: any) => r.unitsPerBox == null && r.invoice?.status !== "VOID";
+    if (size > 1 && line.invoiceItems?.some(billedBare)) continue;
     // a copy: two lines may share one product row
-    line.product = { ...line.product, unitsPerBox: packFactor(boxIntrosIn(after)) };
+    line.product = { ...line.product, unitsPerBox: size };
   }
   return order;
 }
