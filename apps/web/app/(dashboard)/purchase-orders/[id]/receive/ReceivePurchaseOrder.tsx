@@ -68,7 +68,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
   const [askDraft, setAskDraft] = React.useState(false);
   const [saved, setSaved] = React.useState(false); // IDEMPOTENCY_KEY_CONFLICT: it was saved already
   const [scanMiss, setScanMiss] = React.useState<string | undefined>();
-  const [resetNames, setResetNames] = React.useState(""); // lines whose count was reset, said until a count changes
+  const [reset, setReset] = React.useState<{ id: string; name: string }[]>([]); // said until that count changes
 
   React.useEffect(() => {
     setTitle(po ? `Receive ${po.poNumber}` : "Receive purchase order");
@@ -113,7 +113,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
   const [scanMode, setScanMode] = React.useState(false);
   const set = (l: ReceiveLine, patch: Partial<ReceiveEntry>) => {
     if (patch.arriving !== undefined) arrivingSet.current.add(l.id);
-    setResetNames("");
+    setReset((r) => r.filter((x) => x.id !== l.id));
     const seen = entryOf(l).seen ?? Number(l.qtyReceived ?? 0);
     const next = { ...entriesRef.current, [l.id]: { ...entryOf(l), ...patch, seen } };
     entriesRef.current = next;
@@ -201,7 +201,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
     const next = { ...entriesRef.current };
     for (const o of lines)
       if (!arrivingSet.current.has(o.id))
-        next[o.id] = { arriving: 0, damaged: next[o.id]?.damaged ?? 0 };
+        next[o.id] = { ...next[o.id], arriving: 0, damaged: next[o.id]?.damaged ?? 0 };
     entriesRef.current = next;
     scanModeRef.current = true;
     setScanMode(true);
@@ -271,7 +271,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
                 delete entriesRef.current[l.id];
               }
               setEntries(entriesRef.current);
-              setResetNames(moved.map((l) => l.name).join(", "));
+              setReset(moved);
               return;
             }
             toast({
@@ -317,7 +317,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
   const confirmNow = () => {
     if (submittingRef.current || checking || saved || blocked) return;
     submittingRef.current = true;
-    setResetNames("");
+    setReset([]);
     send({
       body: buildReceiveBody(lines, list, { notes, vendorReference }),
       key: keyRef.current.key,
@@ -383,6 +383,8 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
               set(l, {
                 arriving: normalizeBoxesPieces({ boxes, pieces, unitsPerBox: l.unitsPerBox }).qty,
               });
+            // Typing 6 over a 6 is a count too, but no change event: only `input` tells.
+            const typed = () => set(l, { arriving: en.arriving });
             const num = (v: string) => Math.max(0, Number(v) || 0);
             return (
               <li key={l.id} className="rounded-lg border border-surface-border p-3">
@@ -410,6 +412,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
                           aria-label={`Arriving boxes ${l.name}`}
                           className={INPUT}
                           value={split.boxes ?? 0}
+                          onInput={typed}
                           onChange={(e) =>
                             setSplit(Math.trunc(num(e.target.value)), split.pieces ?? 0)
                           }
@@ -422,6 +425,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
                           aria-label={`Arriving pieces ${l.name}`}
                           className={INPUT}
                           value={split.pieces ?? 0}
+                          onInput={typed}
                           onChange={(e) =>
                             setSplit(split.boxes ?? 0, Math.trunc(num(e.target.value)))
                           }
@@ -435,6 +439,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
                         aria-label={`Arriving ${l.name}`}
                         className={INPUT}
                         value={en.arriving}
+                        onInput={typed}
                         onChange={(e) => set(l, { arriving: num(e.target.value) })}
                       />
                     )}
@@ -552,10 +557,10 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
           </Link>
         </p>
       )}
-      {resetNames && (
+      {reset.length > 0 && (
         <p role="alert" className="break-words text-right text-sm font-medium text-danger">
-          Someone received goods on this order just now. These counts were reset: {resetNames}.
-          Check them before you confirm.
+          Someone received goods on this order just now. These counts were reset:{" "}
+          {reset.map((l) => l.name).join(", ")}. Check them before you confirm.
         </p>
       )}
       {!locked &&

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider, onlineManager } from "@tanstack/react-query";
 import { ReceivePurchaseOrder } from "./ReceivePurchaseOrder";
@@ -1029,15 +1029,91 @@ describe("ReceivePurchaseOrder", () => {
       },
     );
 
-    it("the sentence about a reset stays on the page until a count changes", async () => {
+    it("the sentence about a reset drops a line when its count changes, and all of it on a press", async () => {
       await open(undefined, "Gadget");
       type("Arriving Widget", "12");
-      colleague(12, 0);
+      type("Arriving Gadget", "3");
+      colleague(4, 2);
       await press();
       type("Notes", "Pallet 2");
       expect(resetNote()).toHaveAttribute("role", "alert");
-      type("Arriving Gadget", "4");
+      expect(resetNote()).toHaveTextContent("Widget, Gadget");
+      type("Arriving Widget", "5");
+      expect(resetNote()).toHaveTextContent("Gadget");
+      expect(resetNote()).not.toHaveTextContent("Widget");
+      await press();
       expect(resetNote()).toBeNull();
+    });
+
+    it("damaged typed before it, the pieces scanned after it: one count, as old as the damaged", async () => {
+      await open();
+      type("Damaged Widget", "1");
+      colleague(12);
+      await reconnect();
+      await left(/, 0 left/);
+      fireEvent.click(screen.getByText("scan on order x3"));
+      await press();
+      expect(stock).toEqual([12]);
+      expect(val("Arriving Widget")).toBe("0");
+    });
+
+    // Typing 6 over a 6 fires `input` but no change: the value is the same.
+    const typeOver = (name: string) => fireEvent.input(screen.getByLabelText(name));
+
+    it.each([
+      ["a piece line", undefined, "Arriving Widget", "11"],
+      ["the boxes of a box line", 2, "Arriving boxes Widget", "6"],
+      ["the loose pieces of a box line", 2, "Arriving pieces Widget", "1"],
+    ])(
+      "%s: the figure on screen typed over with itself before it is a count",
+      async (_n, pack, field, after) => {
+        await open(pack);
+        typeOver(field);
+        colleague(10);
+        await reconnect();
+        await left(/, 0 .*left/);
+        type(field, after);
+        await press();
+        expect(stock).toEqual([10]);
+        expect(val(field)).toBe("0");
+      },
+    );
+
+    it("the same figure typed over, nobody else received: goes in with one press", async () => {
+      await open();
+      typeOver("Arriving Widget");
+      await reconnect();
+      await press();
+      expect(receipts()).toHaveLength(1);
+      expect(stock).toEqual([10]);
+    });
+
+    it("real key presses: the new figure wins, on a piece line and in both box fields", async () => {
+      await open();
+      await userEvent.clear(screen.getByLabelText("Arriving Widget"));
+      await userEvent.type(screen.getByLabelText("Arriving Widget"), "12");
+      expect(Number(val("Arriving Widget"))).toBe(12);
+      cleanup();
+      await open(2);
+      await userEvent.clear(screen.getByLabelText("Arriving boxes Widget"));
+      await userEvent.type(screen.getByLabelText("Arriving boxes Widget"), "6");
+      await userEvent.type(screen.getByLabelText("Arriving pieces Widget"), "1");
+      await press();
+      expect(stock).toEqual([13]);
+    });
+
+    it("only passing through the field is no count: the line follows the order, one press", async () => {
+      await open();
+      fireEvent.focus(screen.getByLabelText("Arriving Widget"));
+      fireEvent.blur(screen.getByLabelText("Arriving Widget"));
+      colleague(10);
+      await reconnect();
+      await left(/, 0 left/);
+      expect(val("Arriving Widget")).toBe("0");
+      type("Arriving Widget", "2");
+      await press();
+      expect(receipts()).toHaveLength(1);
+      expect(stock).toEqual([12]);
     });
 
     it("a lost answer never reads the colleague's receipt as this one", async () => {
