@@ -91,6 +91,7 @@ export type StoredEditRow = Record<string, any> & {
   id: string;
   priceType?: string | null;
   overrideReason?: string | null;
+  pricedAt?: Date | null;
 };
 
 export interface LineMatch {
