@@ -68,6 +68,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
   const [askDraft, setAskDraft] = React.useState(false);
   const [saved, setSaved] = React.useState(false); // IDEMPOTENCY_KEY_CONFLICT: it was saved already
   const [scanMiss, setScanMiss] = React.useState<string | undefined>();
+  const [resetNames, setResetNames] = React.useState(""); // lines whose count was reset, said until a count changes
 
   React.useEffect(() => {
     setTitle(po ? `Receive ${po.poNumber}` : "Receive purchase order");
@@ -108,14 +109,12 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
     entriesRef.current[l.id] ?? {
       arriving: scanModeRef.current ? 0 : outstandingOf(l),
       damaged: 0,
-      seen: Number(l.qtyReceived ?? 0),
     };
   const [scanMode, setScanMode] = React.useState(false);
-  // W-3632: a whole new count is as new as the order on screen; one that builds on an older count stays as old as that.
-  const set = (l: ReceiveLine, patch: Partial<ReceiveEntry>, buildsOn = 0) => {
+  const set = (l: ReceiveLine, patch: Partial<ReceiveEntry>) => {
     if (patch.arriving !== undefined) arrivingSet.current.add(l.id);
-    const seen =
-      patch.arriving === undefined || buildsOn > 0 ? entryOf(l).seen : Number(l.qtyReceived ?? 0);
+    setResetNames("");
+    const seen = entryOf(l).seen ?? Number(l.qtyReceived ?? 0);
     const next = { ...entriesRef.current, [l.id]: { ...entryOf(l), ...patch, seen } };
     entriesRef.current = next;
     setEntries(next);
@@ -206,19 +205,17 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
     entriesRef.current = next;
     scanModeRef.current = true;
     setScanMode(true);
-    const counted = touched ? entryOf(l).arriving : 0;
-    set(l, { arriving: counted + step }, counted);
+    set(l, { arriving: touched ? entryOf(l).arriving + step : step });
     return { created: false };
   };
 
-  /** Reads the order again: was more received than the page showed when the receipt was sent? */
-  const receivedSince = async (before: Map<string, number>) => {
-    const r = (await refetch()) as
-      { isError?: boolean; status?: string; data?: unknown } | undefined;
+  /** Reads the order again: the lines with more received than `since` says. */
+  const movedOn = async (since: (l: ReceiveLine) => number | undefined) => {
+    const r = await refetch();
     // A failed refetch hands back the cached order: that says nothing, so it never counts.
-    const ok = !!r && r.isError !== true && r.status !== "error";
-    const fresh = ok ? (r.data as PurchaseOrder | undefined) : undefined;
-    return !!fresh?.items?.some((i) => Number(i.qtyReceived ?? 0) > (before.get(i.id) ?? 0));
+    const now: PurchaseOrder["items"] = (!r.isError && r.data?.items) || [];
+    const got = (id: string) => Number(now.find((i) => i.id === id)?.qtyReceived ?? 0);
+    return lines.filter((l) => got(l.id) > (since(l) ?? Number(l.qtyReceived ?? 0)));
   };
 
   const send = (sent: NonNullable<typeof frozenRef.current>) => {
@@ -264,24 +261,24 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
             frozenRef.current = null;
             setUnsure(false);
             setChecking(true);
-            // The page may have read the order again before Confirm: then a count is older than what it showed.
-            const moved =
-              (await receivedSince(sent.before)) ||
-              sent.body.items.some((i) => (i.receivedBefore ?? Infinity) < sent.before.get(i.id)!);
+            const moved = await movedOn((l) => (entryOf(l).arriving ? entryOf(l).seen : Infinity));
             setChecking(false);
-            if (moved) {
-              // W-3632: this delivery may be the one just received, so what was counted for it never goes in twice.
-              arrivingSet.current.clear();
-              entriesRef.current = {};
-              setEntries({});
+            if (moved.length > 0) {
+              // W-3632: what was counted on these lines may be what was just received, so it never goes in twice.
+              entriesRef.current = { ...entriesRef.current };
+              for (const l of moved) {
+                arrivingSet.current.delete(l.id);
+                delete entriesRef.current[l.id];
+              }
+              setEntries(entriesRef.current);
+              setResetNames(moved.map((l) => l.name).join(", "));
+              return;
             }
             toast({
-              title: moved
-                ? "Someone received goods on this order just now, so the counts here were reset. Check what is left on each line before you confirm."
-                : genericToastCopy(
-                    err,
-                    "The server refused this receipt, usually because the order changed. The page has refreshed; check the quantities and confirm again.",
-                  ),
+              title: genericToastCopy(
+                err,
+                "The server refused this receipt, usually because the order changed. The page has refreshed; check the quantities and confirm again.",
+              ),
               variant: "error",
             });
             return;
@@ -292,7 +289,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
           setUnsure(true);
           setChecking(true);
           try {
-            if (await receivedSince(sent.before)) done();
+            if ((await movedOn((l) => sent.before.get(l.id))).length > 0) done();
           } finally {
             setChecking(false);
           }
@@ -320,6 +317,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
   const confirmNow = () => {
     if (submittingRef.current || checking || saved || blocked) return;
     submittingRef.current = true;
+    setResetNames("");
     send({
       body: buildReceiveBody(lines, list, { notes, vendorReference }),
       key: keyRef.current.key,
@@ -381,14 +379,10 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
             const en = list[i];
             const boxed = l.unitsPerBox > 1;
             const split = normalizeBoxesPieces({ qty: en.arriving, unitsPerBox: l.unitsPerBox });
-            const setSplit = (boxes: number, pieces: number) => {
-              const arriving = normalizeBoxesPieces({
-                boxes,
-                pieces,
-                unitsPerBox: l.unitsPerBox,
-              }).qty;
-              set(l, { arriving }, boxes === (split.boxes ?? 0) ? boxes : pieces); // the part not typed now
-            };
+            const setSplit = (boxes: number, pieces: number) =>
+              set(l, {
+                arriving: normalizeBoxesPieces({ boxes, pieces, unitsPerBox: l.unitsPerBox }).qty,
+              });
             const num = (v: string) => Math.max(0, Number(v) || 0);
             return (
               <li key={l.id} className="rounded-lg border border-surface-border p-3">
@@ -556,6 +550,12 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
           <Link href={back} className="text-brand-500 underline">
             Back to the order
           </Link>
+        </p>
+      )}
+      {resetNames && (
+        <p role="alert" className="break-words text-right text-sm font-medium text-danger">
+          Someone received goods on this order just now. These counts were reset: {resetNames}.
+          Check them before you confirm.
         </p>
       )}
       {!locked &&

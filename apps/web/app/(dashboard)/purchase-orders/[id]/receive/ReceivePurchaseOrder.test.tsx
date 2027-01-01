@@ -100,6 +100,11 @@ const show = () =>
   );
 
 const plainPo = po;
+/** The sentence that names the lines whose count was reset; it stays on the page. */
+const resetNote = () => screen.queryByText(/received goods on this order just now/i);
+/** After a press: an answer was said, as a toast or as that sentence. */
+const answered = () =>
+  waitFor(() => expect(toast.mock.calls.length + (resetNote() ? 1 : 0)).toBeGreaterThan(0));
 beforeEach(() => {
   jest.clearAllMocks();
   post.mockReset(); // clearAllMocks keeps queued once-values from an earlier test
@@ -724,7 +729,6 @@ describe("ReceivePurchaseOrder", () => {
       post.mockRejectedValueOnce({ response: { status, data: { message: "only 0 outstanding" } } });
       refetch.mockImplementationOnce(async () => ({ data: (po = fresh) }));
     };
-    const said = () => waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
 
     it("12 and 10 of 10 and 10 typed by two people: the second press books nothing more", async () => {
       refused(received("12", "10"));
@@ -738,7 +742,7 @@ describe("ReceivePurchaseOrder", () => {
       type("Cost amount", "5");
       fireEvent.click(confirmButton());
       fireEvent.click(await screen.findByRole("button", { name: "Confirm without it" }));
-      await said();
+      await answered();
       expect([val("Arriving Widget"), val("Damaged Widget"), val("Arriving Gadget")]).toEqual([
         "0",
         "0",
@@ -752,7 +756,7 @@ describe("ReceivePurchaseOrder", () => {
       expect(confirmButton()).toBeDisabled();
       fireEvent.submit(confirmButton().closest("form")!);
       expect(post).toHaveBeenCalledTimes(1);
-      expect(toast.mock.calls[0][0].title).toMatch(/received .*just now/i);
+      expect(resetNote()).toHaveTextContent("Widget, Gadget");
     });
 
     it("2 more typed on purpose after the refusal still go in, on top of what is there now", async () => {
@@ -761,7 +765,7 @@ describe("ReceivePurchaseOrder", () => {
       show();
       type("Arriving Widget", "12");
       fireEvent.click(confirmButton());
-      await said();
+      await answered();
       type("Arriving Widget", "2");
       fireEvent.click(confirmButton());
       await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
@@ -771,14 +775,25 @@ describe("ReceivePurchaseOrder", () => {
       ]);
     });
 
-    it("partly received meanwhile: each count goes to what is still to come", async () => {
+    it("partly received meanwhile: that count goes to what is still to come, the other stays", async () => {
       refused(received("4", "0"), 400);
       show();
       type("Arriving Widget", "12");
       type("Arriving Gadget", "3");
       fireEvent.click(confirmButton());
-      await said();
-      expect([val("Arriving Widget"), val("Arriving Gadget")]).toEqual(["6", "10"]);
+      await answered();
+      expect([val("Arriving Widget"), val("Arriving Gadget")]).toEqual(["6", "3"]);
+    });
+
+    it("a line counted as 0 stays 0, also when somebody received some of it", async () => {
+      refused(received("12", "4"));
+      show();
+      type("Arriving Widget", "12");
+      type("Arriving Gadget", "0");
+      fireEvent.click(confirmButton());
+      await answered();
+      expect([val("Arriving Widget"), val("Arriving Gadget")]).toEqual(["0", "0"]);
+      expect(resetNote()).not.toHaveTextContent("Gadget");
     });
 
     it("scanned counts go to 0, and the next scan counts from 0", async () => {
@@ -786,10 +801,22 @@ describe("ReceivePurchaseOrder", () => {
       show();
       fireEvent.click(screen.getByText("scan on order x3"));
       fireEvent.click(confirmButton());
-      await said();
+      await answered();
       expect([val("Arriving Widget"), val("Arriving Gadget")]).toEqual(["0", "0"]);
       fireEvent.click(screen.getByText("scan on order"));
       expect(val("Arriving Widget")).toBe("1");
+    });
+
+    it("scans on a pallet: only the line somebody received goes back, the others keep their count", async () => {
+      refused(received("0", "4"));
+      show();
+      fireEvent.click(screen.getByText("scan on order x3"));
+      type("Arriving Gadget", "10");
+      fireEvent.click(confirmButton());
+      await answered();
+      expect([val("Arriving Widget"), val("Arriving Gadget")]).toEqual(["3", "0"]);
+      fireEvent.click(screen.getByText("scan on order"));
+      expect(val("Arriving Widget")).toBe("4");
     });
 
     it("a press while the page reads the order again sends nothing", async () => {
@@ -805,7 +832,7 @@ describe("ReceivePurchaseOrder", () => {
       await waitFor(() => expect(refetch).toHaveBeenCalled());
       fireEvent.submit(screen.getByLabelText("Notes").closest("form")!);
       await act(async () => release());
-      await said();
+      await answered();
       expect(post).toHaveBeenCalledTimes(1);
     });
 
@@ -819,14 +846,14 @@ describe("ReceivePurchaseOrder", () => {
       show();
       type("Arriving Widget", "12");
       fireEvent.click(confirmButton());
-      await said();
+      await answered();
       expect(toast.mock.calls[0][0].title).toMatch(/refreshed/i);
       expect(val("Arriving Widget")).toBe("12");
     });
   });
 
   describe("W-3632: the page reads the order again between the count and Confirm", () => {
-    let stock = 0;
+    let stock: number[] = []; // accepted pieces, per line
     /** The server's rule: more than is still to come goes in only on the received figure it has now. */
     const receiveAtServer = (items: any[]) => {
       const over = (i: any, n: number) =>
@@ -834,24 +861,32 @@ describe("ReceivePurchaseOrder", () => {
         i.receivedBefore !== Number(po.items[n].qtyReceived);
       if (items.some(over)) throw { response: { status: 400, data: { message: "only 0" } } };
       const now = (i: any, n: number) => Number(po.items[n].qtyReceived) + i.receivedQty;
-      stock += items.reduce((t, i) => t + i.receivedQty, 0);
+      stock = items.map((i, n) => (stock[n] ?? 0) + i.receivedQty - (i.damagedQty ?? 0));
       po = {
         ...po,
         items: po.items.map((i: any, n: number) => ({ ...i, qtyReceived: `${now(items[n], n)}` })),
       };
     };
-    const colleague = (qty: number) => receiveAtServer([{ receivedQty: qty, receivedBefore: 0 }]);
+    const colleague = (...qty: number[]) =>
+      receiveAtServer(qty.map((receivedQty) => ({ receivedQty, receivedBefore: 0 })));
     const val = (name: string) => (screen.getByLabelText(name) as HTMLInputElement).value;
     const type = (name: string, value: string) =>
       fireEvent.change(screen.getByLabelText(name), { target: { value } });
     const press = async () => {
+      toast.mockClear();
       fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
-      await waitFor(() => expect(toast).toHaveBeenCalled());
+      await answered();
     };
     const receipts = () => post.mock.calls.filter(([url]) => !/charges/.test(url));
-    const open = async (pack?: number) => {
+    const open = async (pack?: number, ...others: string[]) => {
       const item = { ...plainPo.items[0], packSize: pack ?? null };
-      po = { ...plainPo, status: "PARTIAL", items: [item] };
+      const more = others.map((name) => ({
+        ...item,
+        id: name,
+        productId: name,
+        product: { ...item.product, id: name, name },
+      }));
+      po = { ...plainPo, status: "PARTIAL", items: [item, ...more] };
       show();
       await screen.findByText("Receive PO-0007");
     };
@@ -875,7 +910,7 @@ describe("ReceivePurchaseOrder", () => {
 
     beforeEach(() => {
       realRead = true;
-      stock = 0;
+      stock = [];
       get.mockReset();
       get.mockImplementation(async () => ({ data: po }));
       post.mockImplementation(async (url: string, body: any) => {
@@ -895,9 +930,9 @@ describe("ReceivePurchaseOrder", () => {
       await reRead();
       await left(/, 0 left/);
       await press();
-      expect(stock).toBe(12);
+      expect(stock).toEqual([12]);
       expect(val("Arriving Widget")).toBe("0");
-      expect(toast.mock.calls[0][0].title).toMatch(/received .*just now/i);
+      expect(resetNote()).toHaveTextContent("Widget");
     });
 
     it("only damaged typed before the order is read again: the count beside it is as old", async () => {
@@ -907,7 +942,7 @@ describe("ReceivePurchaseOrder", () => {
       await reconnect();
       await left(/, 0 left/);
       await press();
-      expect(stock).toBe(10);
+      expect(stock).toEqual([10]);
     });
 
     it("scans before and after it make one count, which is as old as its first scan", async () => {
@@ -918,7 +953,7 @@ describe("ReceivePurchaseOrder", () => {
       await left(/, 0 left/);
       fireEvent.click(screen.getByText("scan on order"));
       await press();
-      expect(stock).toBe(10);
+      expect(stock).toEqual([10]);
       expect(val("Arriving Widget")).toBe("0");
     });
 
@@ -930,22 +965,79 @@ describe("ReceivePurchaseOrder", () => {
       await left(/, 0 .*left/);
       type("Arriving pieces Widget", "1");
       await press();
-      expect(stock).toBe(12);
+      expect(stock).toEqual([12]);
     });
+
+    it.each([
+      ["12 corrected to 13", undefined, "Arriving Widget", "12", "13", "1", 13],
+      ["a 1 typed before, the 2 of 12 after", undefined, "Arriving Widget", "1", "12", "1", 13],
+      ["6 before, 2 after", undefined, "Arriving Widget", "6", "2", "2", 14],
+      ["6 boxes corrected to 7", 2, "Arriving boxes Widget", "6", "7", "1", 14],
+    ])(
+      "%s: a count started before it is refused once, then goes in on purpose",
+      async (_n, pack, field, before, after, onPurpose, inAll) => {
+        await open(pack);
+        type(field, before);
+        colleague(12);
+        await reconnect();
+        await left(/, 0 .*left/);
+        type(field, after);
+        await press();
+        expect(stock).toEqual([12]);
+        expect(val(field)).toBe("0");
+        type(field, onPurpose);
+        await press();
+        expect(stock).toEqual([inAll]);
+      },
+    );
 
     it.each([
       ["a piece line", undefined, "Arriving Widget", "2"],
       ["a box line", 2, "Arriving boxes Widget", "1"],
-    ])("%s: a count typed after it goes in with one press", async (_n, pack, field, value) => {
+    ])("%s: a count started after it goes in with one press", async (_n, pack, field, value) => {
       await open(pack);
-      type(field, "6");
       colleague(12);
       await reconnect();
       await left(/, 0 .*left/);
       type(field, value);
       await press();
       expect(receipts()).toHaveLength(1);
-      expect(stock).toBe(14);
+      expect(stock).toEqual([14]);
+    });
+
+    it.each([
+      ["0", 3],
+      ["1", 2],
+    ])(
+      "a colleague receives the Widget, 3 Gadget counted with %s damaged: they stay and book %i",
+      async (damaged, accepted) => {
+        await open(undefined, "Gadget");
+        type("Arriving Gadget", "3");
+        type("Damaged Gadget", damaged);
+        colleague(10, 0);
+        await press();
+        expect(stock).toEqual([10, 0]);
+        expect([val("Arriving Widget"), val("Arriving Gadget"), val("Damaged Gadget")]).toEqual([
+          "0",
+          "3",
+          damaged,
+        ]);
+        expect(resetNote()).toHaveTextContent("Widget");
+        expect(resetNote()).not.toHaveTextContent("Gadget");
+        await press();
+        expect(stock).toEqual([10, accepted]);
+      },
+    );
+
+    it("the sentence about a reset stays on the page until a count changes", async () => {
+      await open(undefined, "Gadget");
+      type("Arriving Widget", "12");
+      colleague(12, 0);
+      await press();
+      type("Notes", "Pallet 2");
+      expect(resetNote()).toHaveAttribute("role", "alert");
+      type("Arriving Gadget", "4");
+      expect(resetNote()).toBeNull();
     });
 
     it("a lost answer never reads the colleague's receipt as this one", async () => {
@@ -966,7 +1058,7 @@ describe("ReceivePurchaseOrder", () => {
       await addCost();
       await press();
       expect(receipts()).toHaveLength(1);
-      expect(stock).toBe(12);
+      expect(stock).toEqual([12]);
     });
   });
 

@@ -23,7 +23,7 @@ export interface ReceiveLine {
 export interface ReceiveEntry {
   arriving: number;
   damaged: number;
-  /** The line's received figure when this count was started: the order may be read again before Confirm. */
+  /** W-3632: the line's received figure when this count was started, kept until the count is reset. */
   seen?: number;
 }
 
