@@ -349,8 +349,8 @@
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderLineItemCards.tsx`: `COLLAPSE_AFTER`, `lineRowProps(li, orderStatus, fulfillPath?)`, `OrderLineItemCards(props)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderLineItemsTable.tsx`: `OrderLineItemsTable(props)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderLines.tsx`: `orderLines(cardList)`
-- `apps/web/app/(dashboard)/orders/[id]/_components/OrderOverpayNotice.tsx`: `useOrderOverpayGuard(order, editing, resave?)`
-- `apps/web/app/(dashboard)/orders/[id]/_components/OrderReturnsPanel.tsx`: `interface OrderReturnsPanelProps`, `OrderReturnsPanel({…})`
+- `apps/web/app/(dashboard)/orders/[id]/_components/OrderOverpayNotice.tsx`: `useNoticeInView(refusal)`, `useOrderOverpayGuard(order, editing, resave?)`
+- `apps/web/app/(dashboard)/orders/[id]/_components/OrderReturnsPanel.tsx`: `interface OrderReturnsPanelProps`, `orderReturnsParams(orderId?)`, `OrderReturnsPanel({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderRevisionLog.tsx`: `OrderRevisionLog({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderShipmentSection.tsx`: `showsShipment(order)`, `OrderShipmentSection({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderStaffFlags.tsx`: `type FlagLine`, `lineShortSentence(lines?)`, `notBilledSentence(status, lines?)`, `OrderStaffFlags({…})`
@@ -660,4 +660,3 @@
 - `apps/web/app/(dashboard)/settings/_components/InvoiceCcCard.tsx`: `CC_ADDRESS_RE`, `ccRowErrors(rows)`, `InvoiceCcCard()`
 - `apps/web/app/(dashboard)/settings/_components/InvoiceCopyCard.tsx`: `InvoiceCopyCard()`
 - `apps/web/app/(dashboard)/settings/_components/InvoiceLayoutCard.tsx`: `InvoiceLayoutCard({…})`
-- `apps/web/app/(dashboard)/settings/_components/InvoiceLayoutPreview.tsx`: `interface InvoiceLayoutFlags`, `InvoiceLayoutPreview({…})`

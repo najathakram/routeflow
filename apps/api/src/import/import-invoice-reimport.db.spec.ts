@@ -349,7 +349,7 @@ describeDb(
         expect(await state(inv.id)).toEqual({ status: InvoiceStatus.PAID, payments: 2 });
       }, 30_000);
 
-      it("W-1469-H1 pin: a PENDING prior payment still counts: no second, synthetic payment", async () => {
+      it("W-1469-H1 pin (W-3478): a PENDING prior payment is never written over: the row says so, nothing changes", async () => {
         const { tenantId } = await seed("ref-pending");
         const ref = `zoho-${RUN}-pending`;
         const inv = await importOpen(tenantId, ref);
@@ -359,8 +359,9 @@ describeDb(
 
         const r = await importInvoices(tenantId, numberlessCsv(ref, "0", "Paid"));
 
-        expect(r.errors).toEqual([]);
-        expect(r.updated).toBe(1);
+        expect(r.errors).toEqual([expect.stringContaining("a payment is on its way")]);
+        expect(r.updated).toBe(0);
+        expect((await state(inv.id)).status).toBe(InvoiceStatus.SENT);
         expect(
           await prisma.invoicePayment.count({ where: { invoiceId: inv.id, status: "PAID" } }),
         ).toBe(0);

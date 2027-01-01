@@ -52,6 +52,10 @@ const EXEMPT: Record<string, { labels: string[]; why: string }> = {
     labels: ["Start a new order instead"],
     why: "navigates to the new-order builder, whose Create Order / Save as Draft are gated; it writes nothing itself",
   },
+  "components/import/ImportQuestions.tsx": {
+    labels: ["Add all as new customers"],
+    why: 'it only ticks the answers on the page and writes nothing; "Finish import" sends them, and the server refuses the write while read-only',
+  },
 };
 
 function walk(dir: string, out: string[] = []): string[] {

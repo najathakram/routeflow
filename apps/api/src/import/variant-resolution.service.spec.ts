@@ -154,6 +154,24 @@ describe("VariantResolutionService", () => {
       );
     });
 
+    it.each([
+      ["a first pack is recorded as kept: stock and cost stay as they are", null, 24, 1],
+      ["a product that had a pack: nothing recorded", 12, 24, 0],
+      ["no pack sent: nothing recorded", null, undefined, 0],
+    ])("W-1999: %s", async (_case, from, to, rows) => {
+      prisma.product.findUnique.mockResolvedValue({ id: "n1", unitsPerBox: from });
+      prisma.product.update.mockResolvedValue({ id: "n1", unitsPerBox: to ?? from });
+      await service.completeSetup("n1", { unitsPerBox: to });
+      const written = prisma.auditLog.create.mock.calls.map((c: any) => c[0].data);
+      expect(written).toHaveLength(rows);
+      if (rows)
+        expect(written[0]).toMatchObject({
+          action: "product.pack_introduced",
+          entityId: "n1",
+          meta: { from: null, to: 24, reading: "kept" },
+        });
+    });
+
     it("W-2963: a confirm that sends no price writes no price line", async () => {
       const createMany = jest.fn().mockResolvedValue({ count: 1 });
       Object.assign(prisma.forTenant().auditLog, { createMany });

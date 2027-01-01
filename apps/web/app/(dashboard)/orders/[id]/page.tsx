@@ -88,7 +88,7 @@ import { ShippedOrderExits } from "./ShippedOrderExits";
 import { orderLines } from "./_components/OrderLines";
 import { createInvoiceVariant } from "./_components/create-invoice-variant";
 import { creditSelectionsFromOrder, formatDateOnly } from "./order-detail-helpers";
-import { OrderDateHeader, OrderDateRow } from "./_components/OrderDateLine";
+import { OrderDateHeader, OrderDateRows } from "./_components/OrderDateLine";
 import { ActionTier } from "./_components/ActionTier";
 import { useBelowBreakpoint } from "@/lib/hooks/useBelowBreakpoint";
 import { useScrollAfterSave } from "./_components/use-scroll-after-save";
@@ -1850,7 +1850,7 @@ export default function OrderDetailPage() {
                     onLeavePickup={setPendingPath}
                   />
                 )}
-              <OrderDateRow createdAt={order.createdAt} orderDate={order.orderDate} />
+              <OrderDateRows order={order} staff={isStaff} />
               {hasSalesAgents && (
                 <div className="flex items-center justify-between gap-3">
                   <dt className="text-navy/70">Commission</dt>
@@ -1869,14 +1869,6 @@ export default function OrderDetailPage() {
                         Edit
                       </button>
                     )}
-                  </dd>
-                </div>
-              )}
-              {order.requestedDeliveryDate && (
-                <div className="flex items-center justify-between gap-3">
-                  <dt className="text-navy/70">Delivery date</dt>
-                  <dd className="font-medium text-navy">
-                    {formatDateOnly(order.requestedDeliveryDate)}
                   </dd>
                 </div>
               )}
