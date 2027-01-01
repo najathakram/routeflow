@@ -23,7 +23,7 @@
 - `apps/api/src/invoices/correction/saved-draft-lock.ts`: `underSaleLock(prisma, inv, dto, run)`
 - `apps/api/src/invoices/correction/sibling-group.ts`: `interface SaleInvoiceFacts`, `isEditableSaleGroup(live)`, `siblingTokens(live, editedInvoiceId)`, `assertEachSiblingKeepsALine(tx, orderId, live)`
 - `apps/api/src/invoices/correction/take-back-payments.ts`: `lockInlineReturnsOfSale(tx, orderId)`, `assertNoCashRefundOfSale(tx, orderId)`, `assertSaleNotTakenBack(tx, returnId, orderId)`, `assertNoReturnCreditMemoInTx(tx, orderId)`, `assertNotAlreadyReturnedInTx(tx, orderId, productIds)`, `takeBackPaymentsInTx(tx, ctx, invoiceId, made?)`
-- `apps/api/src/invoices/correction/typed-figures.ts`: `interface TypedFigures`, `typedFiguresOf(inv, dto, live, was)`, `editedFigures(dto, user, sale, stored)`, `plansTyped(invoices, sale)`, `placeShipping(parts, orderFee, typed)`
+- `apps/api/src/invoices/correction/typed-figures.ts`: `interface TypedFigures`, `type TypedLines`, `typedFiguresOf(inv, dto, live, was, lines?)`, `asKept(rows, typed)`, `editedFigures(dto, user, sale, stored)`, `plansTyped(invoices, sale)`, `placeShipping(parts, orderFee, typed)`
 - `apps/api/src/invoices/correction/void-sale-record.ts`: `interface VoidSaleRecord`, `readVoidSaleRecord(tx, invoiceId, orderId, lines)`
 - `apps/api/src/invoices/correction/void-sale.controller.ts`: `InvoiceVoidSaleController{voidSale(id, dto, user, rawKey?)}`
   - routes: `POST /invoices/:id/void-sale voidSale`
