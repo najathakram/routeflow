@@ -123,11 +123,10 @@ export function rebaseEditItems<E extends Edit, L extends Line>(
       continue;
     }
     const was = deps.seed(baseLine);
-    // struck off, or swapped for another product or unit: a delivered line can't take that unasked
-    const swapped = ["cancelled", "substituteProductId", "unitLabel"].some((k) =>
-      differs(e, was, k),
-    );
-    if (swapped && nowDelivered(baseLine, freshLine)) {
+    // delivered since: it can't be struck off or swapped unasked, and a locked one offers no way to undo its swap
+    const nowLocked = freshLine.lineEditMode === "LOCKED" && baseLine.lineEditMode !== "LOCKED";
+    const swaps = nowLocked ? DENOMINATION_KEYS : ["cancelled", "substituteProductId", "unitLabel"];
+    if ((nowLocked || nowDelivered(baseLine, freshLine)) && swaps.some((k) => differs(e, was, k))) {
       putBack(freshLine);
       continue;
     }
@@ -209,6 +208,6 @@ export function rebaseOnReload<E extends Edit, L extends Line>(
   const { back } = lines;
   const others = lines.dropped + lines.conflicts - back.length + (feeClash ? 1 : 0) + credits;
   const said = others > 0 ? ["Someone else changed this order — re-check it"] : [];
-  if (back.length > 0) said.push(`Back on the list, already delivered: ${back.join(", ")}`);
+  if (back.length > 0) said.push(`Put back as it was, already delivered: ${back.join(", ")}`);
   return said.join(". ") || null;
 }

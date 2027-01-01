@@ -365,6 +365,7 @@ export default function OrderDetailPage() {
       fresh,
       base,
     );
+    for (const id of undoToastIds.current.splice(0)) dismiss(id); // their rows are from before
     if (title) toast({ title, variant: "error" });
   });
   const updateItems = useUpdateOrderItems({
@@ -715,7 +716,8 @@ export default function OrderDetailPage() {
         },
         onSuccess: onSaved,
         onError: (err) => {
-          setDeliveredRefused(deliveredRefusalOf(err, order!.lineItems, updates));
+          const refused = deliveredRefusalOf(err, order!.lineItems, updates);
+          setDeliveredRefused(stale.ownsToast(err) ? null : refused);
           const fail = returnSave.chainError(
             inlineReturn,
             guardError(() => handleSaveItems()),
@@ -879,7 +881,7 @@ export default function OrderDetailPage() {
       {
         onSuccess: () => {
           setLocalStatus(demoteTarget);
-          stale.adopt(); // W-3624: an open editor gets the reopened lines, as Reload gives them
+          stale.adopt(true); // W-3624: an open editor gets the reopened lines, as Reload gives them
           setDemoteTarget(null);
           setDeliveredRefused(null);
         },

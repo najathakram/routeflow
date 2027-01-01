@@ -14,6 +14,7 @@ let addons: string[] = [];
 let returns: unknown[] = [];
 const patch = jest.fn();
 const mockToast = jest.fn();
+const mockDismiss = jest.fn();
 jest.mock("next/navigation", () => ({
   useParams: () => ({ id: "o1" }),
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
@@ -26,7 +27,7 @@ jest.mock("@/components/ReAuthProvider", () => ({
 jest.mock("@/components/PlanGateNotice", () => ({ PlanGateNotice: () => null }));
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
-  useToast: () => ({ toast: mockToast, dismiss: jest.fn() }),
+  useToast: () => ({ toast: mockToast, dismiss: mockDismiss }),
 }));
 jest.mock("@/lib/api-client", () => ({
   ...jest.requireActual("@/lib/api-client"),
@@ -293,9 +294,9 @@ describe("W-1762: a refused edit of a delivered line", () => {
     const itemsSent = () =>
       patch.mock.calls.filter(([url]) => url === "/orders/o1/items").map(([, body]) => body);
 
-    const openEditor = async () => {
+    const openEditor = async (opened: object = now("DELIVERED", locked)) => {
       seedSession("TENANT_ADMIN");
-      served = () => Promise.resolve({ data: now("DELIVERED", locked) });
+      served = () => Promise.resolve({ data: opened });
       get.mockImplementation((url: string) =>
         url === "/orders/o1" ? served() : Promise.resolve({ data: [] }),
       );
@@ -364,7 +365,9 @@ describe("W-1762: a refused edit of a delivered line", () => {
 
     /** The one message Reload has, naming the lines put back. */
     const namedBack = () =>
-      mockToast.mock.calls.filter(([t]) => /^Back on the list.*Gum/.test(t.title)).length;
+      mockToast.mock.calls.filter(([t]) =>
+        /^Put back as it was, already delivered: Gum$/.test(t.title),
+      ).length;
     const bin = () => fireEvent.click(screen.getByRole("button", { name: "Remove Gum" }));
     const answer = async (word: "Take off" | "Keep") => {
       const ask = await screen.findByRole("alertdialog", { name: "Take Gum off this order?" });
@@ -393,6 +396,51 @@ describe("W-1762: a refused edit of a delivered line", () => {
         expect.objectContaining({ name: "Pallet fee", qty: 1, unitPrice: 15 }),
       );
       expect(itemsSent()[1].items).toHaveLength(2);
+    });
+
+    it("the Undo of an earlier removal goes with the reopen: the line is back already", async () => {
+      await openEditor();
+      mockToast.mockReturnValueOnce("undo-gum");
+      bin();
+      await confirmReopen(screen.getByRole("button", { name: "Reopen order" }));
+      await reopenDone();
+      expect(mockDismiss).toHaveBeenCalledWith("undo-gum");
+      expect(screen.getByRole("button", { name: "Remove Gum" })).toBeInTheDocument();
+    });
+
+    it("a colleague's change met by my own reopen is said, and Reload lays my edit on it", async () => {
+      await openEditor();
+      type(0, "3");
+      const theirs = now("CONFIRMED", correct, [order.lineItems[0], { ...gum, qty: 9 }]);
+      patch.mockImplementationOnce(() => {
+        served = () => Promise.resolve({ data: { ...theirs, revisionNumber: 2 } });
+        return served();
+      });
+      await confirmReopen(screen.getByRole("button", { name: "Reopen order" }));
+      const notice = await screen.findByTestId("order-stale-notice");
+      expect(qty(1)).toHaveValue(5);
+      fireEvent.click(within(notice).getByRole("button", { name: "Reload" }));
+      await waitFor(() => expect(qty(1)).toHaveValue(9));
+      expect(qty(0)).toHaveValue(3);
+      expect(screen.queryByTestId("order-stale-notice")).toBeNull();
+    });
+
+    it("delivered by a colleague while I edit: Reload, then the note with Reopen order", async () => {
+      await openEditor(
+        now("CONFIRMED", { lineEditMode: "EDIT", deliveredQty: 0, lockedReason: null }),
+      );
+      type(0, "3");
+      served = () => Promise.resolve({ data: now("DELIVERED", locked) });
+      save();
+      const notice = await screen.findByTestId("order-stale-notice");
+      expect(mockToast).not.toHaveBeenCalled();
+      fireEvent.click(within(notice).getByRole("button", { name: "Reload" }));
+      await waitFor(() => expect(screen.queryByTestId("order-stale-notice")).toBeNull());
+      expect(screen.queryByTestId("delivered-line-refusal")).toBeNull();
+      expect(qty(0)).toHaveValue(3);
+      save();
+      const note = await screen.findByTestId("delivered-line-refusal");
+      expect(within(note).getByRole("button", { name: "Reopen order" })).toBeInTheDocument();
     });
 
     it("a line removed before and not answered again stays: the save never takes it off", async () => {

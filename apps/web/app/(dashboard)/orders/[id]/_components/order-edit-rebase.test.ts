@@ -3,7 +3,12 @@
  * qty (it silently reverted them). The edit is judged against the lines captured at edit-open; Reload rebases.
  * Uses the page's own buildItemUpdates / buildEditItemFromLine, so the pin is on the real diff, not a copy.
  */
-import { buildEditItemFromLine, buildItemUpdates, type EditItemState } from "./order-line-edit";
+import {
+  buildEditItemFromLine,
+  buildItemUpdates,
+  editLineSubtotal,
+  type EditItemState,
+} from "./order-line-edit";
 import { rebaseEditItems, rebaseOnReload, rebasePendingDeletes } from "./order-edit-rebase";
 import type { OrderItem } from "@/lib/api/orders";
 
@@ -295,6 +300,37 @@ describe("order edit rebase (row 372 MF3)", () => {
         expect(buildItemUpdates(r.items, delivered)).toEqual([]);
       },
     );
+
+    it.each([
+      ["a substitute", { substituteProductId: "p-sub" }],
+      ["another unit", { unitLabel: "Case" }],
+      ["a box split", { qty: 30, unitsPerBox: 12, boxSplit: true }],
+    ])(
+      "W-3624: %s on a line that is locked now is undone and named, the rest stays",
+      (_n, pick) => {
+        const edits = seedAll(base);
+        edits[0] = { ...edits[0], ...pick };
+        edits[1] = { ...edits[1], unitPrice: 12 };
+        const locked = delivered.map((l) => ({ ...l, lineEditMode: "LOCKED" as const }));
+        const r = rebaseEditItems(edits, base, locked, deps);
+        expect(r.back).toEqual(["Item a"]);
+        expect(buildItemUpdates(r.items, locked)).toEqual([
+          expect.objectContaining({ id: "b", unitPrice: 12 }),
+        ]);
+      },
+    );
+
+    it("W-3647: a line's own discount survives Reload, the reopen and being put back", () => {
+      const off = (ls: OrderItem[]) => ls.map((l) => ({ ...l, lineDiscount: "4.00" }));
+      const typed = { ...seedAll(off(base))[0], qty: 6 };
+      const struck = { ...seedAll(off(base))[1], cancelled: true };
+      const repriced = off([line("a", 5, { unitPrice: 12 }), line("b", 3)]);
+      const amounts = (fresh: OrderItem[], edits = [typed, struck]) =>
+        rebaseEditItems(edits, off(base), fresh, deps).items.map(editLineSubtotal);
+      expect(amounts(repriced)).toEqual([68, 26]); // Reload: 6 x 12 - 4
+      expect(amounts(off(delivered))).toEqual([56, 26]); // the reopen; b put back: 3 x 10 - 4
+      expect(amounts(off(delivered), [typed])).toEqual([56, 26]); // b removed, put back
+    });
 
     it("a removal queued on a line that was delivered already stands", () => {
       const r = rebaseEditItems(seedAll([delivered[1]]), delivered, delivered, deps);

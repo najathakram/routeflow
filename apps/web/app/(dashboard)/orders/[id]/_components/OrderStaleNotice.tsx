@@ -14,11 +14,12 @@ import {
 /** Fixed copy: what happened and the next step. The server's own sentence is never shown. */
 export const ORDER_STALE_COPY = "This order changed since you opened it. Reload to see the latest.";
 
-const isStale = (err: unknown): boolean => {
+const isRefusal = (err: unknown, code: string): boolean => {
   const res = (err as { response?: { status?: number; data?: Record<string, unknown> } } | null)
     ?.response;
-  return res?.status === 409 && res.data?.code === API_ERROR_CODES.ORDER_REVISION_STALE;
+  return res?.status === 409 && res.data?.code === code;
 };
+const isStale = (err: unknown): boolean => isRefusal(err, API_ERROR_CODES.ORDER_REVISION_STALE);
 
 /** What an editor is based on: the revision, the lines and the shipping fee it saw. */
 export interface Snapshot<L> {
@@ -44,6 +45,8 @@ const snapshotOf = <L,>(o: OrderLike<L> | null | undefined): Snapshot<L> => ({
   })),
 });
 
+type StaleLine = { id: string; lineEditMode?: string };
+
 /**
  * Row 372 (SA-735 item 2, web half). The edit screen sends the `revisionNumber` it LOADED when edit mode opened
  * (a background refetch while typing must not move it), and a 409 ORDER_REVISION_STALE shows FIXED copy with a
@@ -51,7 +54,7 @@ const snapshotOf = <L,>(o: OrderLike<L> | null | undefined): Snapshot<L> => ({
  * state: Reload re-bases them onto the server's latest (order-edit-rebase.ts: untouched lines refresh, touched
  * lines keep the edit) and the next save is judged against it. Extracted so orders/[id]/page.tsx (pinned by size-ratchet.spec.ts) adds a hook call and a render.
  */
-export function useOrderStaleRevision<L extends { id: string } = { id: string }>(
+export function useOrderStaleRevision<L extends StaleLine = StaleLine>(
   order: (OrderLike<L> & { id: string }) | undefined,
   editing: boolean,
   /** After Reload: the FRESH snapshot and the one the editor was last based on (MF3: rebase the edit onto it). */
@@ -87,13 +90,17 @@ export function useOrderStaleRevision<L extends { id: string } = { id: string }>
   const feeChanged = (current: number, live: number | string | null | undefined): boolean =>
     Math.abs(current - (base?.fee ?? Number(live ?? 0))) > 0.0001;
 
+  /** W-3624: a line was delivered since: none was when this editor opened, and the server says one is. */
+  const deliveredSince = (err: unknown): boolean =>
+    isRefusal(err, API_ERROR_CODES.LINE_ALREADY_DELIVERED) &&
+    !!base?.lines?.every((l) => l.lineEditMode === "EDIT");
+  /** `meta.localErrorToast` predicate: skip the global toast when the notice shows. */
+  const ownsToast = (err: unknown): boolean => editing && (isStale(err) || deliveredSince(err));
   const capture = (err: unknown): boolean => {
-    if (!editing || !isStale(err)) return false;
+    if (!ownsToast(err)) return false;
     setStale(true);
     return true;
   };
-  /** `meta.localErrorToast` predicate: skip the global toast when the notice shows. */
-  const ownsToast = (err: unknown): boolean => editing && isStale(err);
 
   /**
    * Row 698: a stale 409 on a Save may be the user's OWN earlier save (its reply was lost, it was applied).
@@ -120,16 +127,18 @@ export function useOrderStaleRevision<L extends { id: string } = { id: string }>
   };
 
   /** Lays the typed edit on the order as just read: after Reload, and after this person's own reopen (W-3624). */
-  const adopt = () => {
+  const adopt = (ownReopen = false) => {
     if (!order || !editing) return;
-    // the read failed: the edit stays on the lines it has, and the notice offers the read again
-    if (qc.getQueryState(["orders", order.id])?.status === "error") return setStale(true);
     const fresh = snapshotOf(qc.getQueryData<OrderLike<L>>(["orders", order.id]));
+    // the read failed, or someone else changed the order too (a reopen writes no revision): the notice says it
+    const failed = qc.getQueryState(["orders", order.id])?.status === "error";
+    if (failed || (ownReopen && fresh.rev !== base?.rev)) return setStale(true);
     if (fresh.lines) onRebase?.(fresh, base ?? snapshotOf(undefined));
     rebased.current = fresh;
     setStale(false);
   };
-  const reload = () => qc.invalidateQueries({ queryKey: ["orders", order?.id] }).then(adopt);
+  const reload = () =>
+    qc.invalidateQueries({ queryKey: ["orders", order?.id] }).then(() => adopt());
 
   const node = stale ? (
     <div
