@@ -611,6 +611,8 @@ function SupplierRow({
   selected,
   onSelect,
   show,
+  confirmDelete,
+  setConfirmDelete,
 }: {
   supplier: Supplier;
   show: (column: string) => boolean;
@@ -623,8 +625,9 @@ function SupplierRow({
   selectMode?: boolean;
   selected?: boolean;
   onSelect?: () => void;
+  confirmDelete: boolean;
+  setConfirmDelete: (open: boolean) => void;
 }) {
-  const [confirmDelete, setConfirmDelete] = React.useState(false);
   const outstanding = supplier.outstandingBalance ?? 0;
 
   return (
@@ -720,37 +723,39 @@ function SupplierRow({
       {show("status") && <td className="px-4 py-3">{!supplier.isActive && <InactiveBadge />}</td>}
 
       {/* Actions */}
-      <td className="px-4 py-3">
-        <div className="touch-reveal flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+      <td className="px-4 py-3 align-top">
+        <div className="touch-reveal flex items-start justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
           <button
             onClick={onEdit}
-            className="rounded p-1 text-navy/70 hover:bg-surface-raised hover:text-navy transition-colors"
+            className="flex h-[22px] w-[22px] [@media(hover:none)]:h-11 [@media(hover:none)]:w-11 items-center justify-center rounded text-navy/70 hover:bg-surface-raised hover:text-navy transition-colors"
             title="Edit"
           >
             <Pencil className="h-3.5 w-3.5" />
           </button>
           {confirmDelete ? (
-            <div className="flex items-center gap-1">
+            <div className="flex w-[22px] flex-col items-end [@media(hover:none)]:w-11">
+              {/* ✕ lies where the trash was: a double tap never deletes. */}
+              <button
+                onClick={() => setConfirmDelete(false)}
+                aria-label="Cancel"
+                className="relative rounded h-[22px] w-[22px] [@media(hover:none)]:h-11 [@media(hover:none)]:w-11 text-xs text-navy/70 hover:text-navy"
+              >
+                ✕
+              </button>
               <button
                 onClick={() => {
                   setConfirmDelete(false);
                   onDelete();
                 }}
-                className="text-xs text-danger hover:underline"
+                className="text-xs text-danger hover:underline [@media(hover:none)]:h-11 [@media(hover:none)]:w-11"
               >
                 Delete
-              </button>
-              <button
-                onClick={() => setConfirmDelete(false)}
-                className="text-xs text-navy/70 hover:text-navy"
-              >
-                ✕
               </button>
             </div>
           ) : (
             <button
               onClick={() => setConfirmDelete(true)}
-              className="rounded p-1 text-navy/30 hover:bg-danger/10 hover:text-danger transition-colors"
+              className="flex h-[22px] w-[22px] [@media(hover:none)]:h-11 [@media(hover:none)]:w-11 items-center justify-center rounded text-navy/30 hover:bg-danger/10 hover:text-danger transition-colors"
               title="Delete"
             >
               <Trash2 className="h-3.5 w-3.5" />
@@ -786,6 +791,7 @@ export default function SuppliersPage() {
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
   const [isDeleting, setIsDeleting] = React.useState(false);
   const [confirmBulk, setConfirmBulk] = React.useState(false);
+  const [asking, setAsking] = React.useState<string[]>([]); // the table rows with their delete question open
 
   const createSupplier = useCreateSupplier();
   const updateSupplier = useUpdateSupplier();
@@ -908,6 +914,7 @@ export default function SuppliersPage() {
   const handleDelete = async (supplier: Supplier) => {
     try {
       await deleteSupplier.mutateAsync(supplier.id);
+      setAsking([]); // all: the row below moves up to where Delete was pressed
       toast({ title: "Supplier deleted", variant: "success" });
     } catch (err: any) {
       const msg = err?.response?.data?.message ?? "Failed to delete supplier";
@@ -1211,7 +1218,14 @@ export default function SuppliersPage() {
               </thead>
               <tbody>
                 {suppliers.map((s) => (
-                  <SupplierRow key={s.id} {...sharedRowProps(s)} />
+                  <SupplierRow
+                    key={s.id}
+                    {...sharedRowProps(s)}
+                    confirmDelete={asking.includes(s.id)}
+                    setConfirmDelete={(open) =>
+                      setAsking((ids) => (open ? [...ids, s.id] : ids.filter((id) => id !== s.id)))
+                    }
+                  />
                 ))}
               </tbody>
             </table>
