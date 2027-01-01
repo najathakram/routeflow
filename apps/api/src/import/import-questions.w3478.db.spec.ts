@@ -116,6 +116,8 @@ const NO_MATCH = `was not written: you chose \\"The same payment\\", and no othe
 /** A payment by hand that was typed on another day than its own. */
 const LATER = { createdAt: new Date("2026-09-22") };
 
+const SEP_10 = { paidAt: new Date("2026-09-10"), createdAt: new Date("2026-09-10") };
+
 /** Three equal rows; the first two name another customer. */
 const equal3 = [check("", 50, "", "Acme Deli"), check("", 50, "", "Acme Deli"), check("")];
 
@@ -1216,6 +1218,30 @@ const TABLE: [string, Step[], Right][] = [
       books: ["Acme LLC 200 PARTIAL 100"],
       says: "Row 1: $50.00 of Sep 15, 2026 (77) on INV-1 is already here",
     },
+  ],
+  [
+    "a payment by hand late on Sep 15 in the business's own zone: already here",
+    [
+      zoneOf("America/Los_Angeles"),
+      // 11 PM of Sep 15 there, Sep 16 in UTC and in New York
+      inv1({
+        paidAt: new Date("2026-09-16T06:00:00Z"),
+        createdAt: new Date("2026-09-16T06:00:00Z"),
+      }),
+      ...twice(check("")),
+    ],
+    { asked: [0, 0], books: ["Acme LLC 200 PARTIAL 50"] },
+  ],
+  [
+    "a colleague records the open row by hand before the other one is answered: still asked",
+    [
+      invOf(1000, { reference: "1042", ...SEP_10 }, { reference: "1043" }),
+      sendPays(onDay("2026-09-10", "88"), check("99")),
+      { by: (w) => w.pay("INV-1", 50, { reference: "99", createdAt: new Date() }) },
+      { press: { "payment:1": "another" }, times: 2 },
+      { press: { "payment:2": "same" }, times: 2 },
+    ],
+    { asked: [2, 1, 1, 0, 0], books: ["Acme LLC 1000 PARTIAL 200"] },
   ],
   // round 7: the order of the payments changes nothing, and an answer counts for the payments its question knew
   ...bothOrders(
