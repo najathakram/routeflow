@@ -9,6 +9,9 @@ import NewExpensePage from "./expenses/new/page";
  * jsdom has no CSS, so this pins what the press itself does: the entries exist only after it.
  */
 const mockPush = jest.fn();
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: mockPush, replace: jest.fn() }),
   usePathname: () => "/finance/payments",

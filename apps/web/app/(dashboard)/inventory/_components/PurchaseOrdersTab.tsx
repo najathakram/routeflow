@@ -15,6 +15,9 @@ import {
 import { poDisplayTotal } from "@routeflow/pricing";
 import { Cost, CostEye } from "@/components/cost/CostDisplay";
 import { HiddenCost } from "@/components/HiddenCost";
+import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
+import type { ListKitColumn } from "@/components/list-kit/useListKit";
+import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
 import {
   costHidden,
   PO_SEND_WORDS,
@@ -49,13 +52,25 @@ export function poStatusBadge(status: POStatus) {
   return <Badge variant={cfg.variant} label={cfg.label} />;
 }
 
+// W-3913: what a business may hide on this list, in the table's order.
+const PO_COLUMNS: readonly ListKitColumn[] = [
+  { id: "number", label: "PO #", hideable: false },
+  { id: "supplier", label: "Supplier", hideable: true },
+  { id: "status", label: "Status", hideable: false },
+  { id: "items", label: "Items", hideable: true },
+  { id: "total", label: "Total", hideable: true },
+  { id: "expectedDate", label: "Expected Date", hideable: true },
+];
+
 // ─── PO Detail Row ────────────────────────────────────────────────────────────
 
 function PODetailRow({
   poId,
   products,
+  span,
 }: {
   poId: string;
+  span: number;
   /** Same catalog list threaded through from the page. */
   products: {
     id: string;
@@ -72,7 +87,7 @@ function PODetailRow({
   if (isLoading) {
     return (
       <tr>
-        <td colSpan={8} className="px-6 py-4 text-center text-xs text-navy/70">
+        <td colSpan={span} className="px-6 py-4 text-center text-xs text-navy/70">
           Loading details…
         </td>
       </tr>
@@ -83,7 +98,7 @@ function PODetailRow({
 
   return (
     <tr>
-      <td colSpan={8} className="px-6 py-4 bg-surface-raised/40">
+      <td colSpan={span} className="px-6 py-4 bg-surface-raised/40">
         <div className="space-y-3">
           <PurchaseOrderReadOnlyLines
             items={po.items ?? []}
@@ -198,6 +213,10 @@ export function PurchaseOrdersTab({
     setPage(1);
   }, [highlightId]);
 
+  const columns = useBusinessColumns("purchaseOrders", PO_COLUMNS);
+  const show = columns.show;
+  const headers = [...PO_COLUMNS.filter((c) => show(c.id)).map((c) => c.label), "Actions", ""];
+
   const orders: PurchaseOrder[] = poData?.data ?? poData ?? [];
   const total: number = poData?.meta?.total ?? orders.length;
   const totalPages: number = poData?.meta?.totalPages ?? 1;
@@ -291,6 +310,7 @@ export function PurchaseOrdersTab({
             Clear filters
           </button>
         )}
+        {columns.picker && <ColumnPicker {...columns.picker} onPhone business />}
       </div>
 
       {/* Announced whenever stale rows are on screen, whether or not there is a pager. */}
@@ -298,7 +318,7 @@ export function PurchaseOrdersTab({
         {isPlaceholderData ? "Updating…" : ""}
       </p>
 
-      {isLoading ? (
+      {isLoading || columns.loading ? (
         <div className="space-y-2" aria-busy="true">
           {[...Array(5)].map((_, i) => (
             <Skeleton key={i} shape="block" height={48} />
@@ -338,16 +358,7 @@ export function PurchaseOrdersTab({
           <table className="w-full text-sm">
             <thead className="border-b border-surface-border bg-surface-raised text-xs text-navy/70">
               <tr>
-                {[
-                  "PO #",
-                  "Supplier",
-                  "Status",
-                  "Items",
-                  "Total",
-                  "Expected Date",
-                  "Actions",
-                  "",
-                ].map((h) => (
+                {headers.map((h) => (
                   <th key={h} className="px-4 py-3 text-left font-medium">
                     {h}
                   </th>
@@ -371,19 +382,27 @@ export function PurchaseOrdersTab({
                         {po.poNumber}
                       </Link>
                     </td>
-                    <td className="px-4 py-3 text-navy/70">{po.supplier?.name ?? "—"}</td>
+                    {show("supplier") && (
+                      <td className="px-4 py-3 text-navy/70">{po.supplier?.name ?? "—"}</td>
+                    )}
                     <td className="px-4 py-3">{poStatusBadge(po.status)}</td>
-                    <td className="px-4 py-3 text-navy/70">{po.items?.length ?? 0}</td>
-                    <td className="px-4 py-3 font-medium text-navy">
-                      {costHidden(po) ? (
-                        <HiddenCost />
-                      ) : (
-                        <Cost>{formatMoney(poDisplayTotal(po))}</Cost>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-navy/70">
-                      {po.expectedDate ? fmtCalendarDate(po.expectedDate) : "—"}
-                    </td>
+                    {show("items") && (
+                      <td className="px-4 py-3 text-navy/70">{po.items?.length ?? 0}</td>
+                    )}
+                    {show("total") && (
+                      <td className="px-4 py-3 font-medium text-navy">
+                        {costHidden(po) ? (
+                          <HiddenCost />
+                        ) : (
+                          <Cost>{formatMoney(poDisplayTotal(po))}</Cost>
+                        )}
+                      </td>
+                    )}
+                    {show("expectedDate") && (
+                      <td className="px-4 py-3 text-navy/70">
+                        {po.expectedDate ? fmtCalendarDate(po.expectedDate) : "—"}
+                      </td>
+                    )}
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-1">
                         <button
@@ -430,12 +449,14 @@ export function PurchaseOrdersTab({
                       </button>
                     </td>
                   </tr>
-                  {expandedId === po.id && <PODetailRow poId={po.id} products={products} />}
+                  {expandedId === po.id && (
+                    <PODetailRow poId={po.id} products={products} span={headers.length} />
+                  )}
                 </React.Fragment>
               ))}
               {orders.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="px-4 py-10 text-center text-navy/70">
+                  <td colSpan={headers.length} className="px-4 py-10 text-center text-navy/70">
                     No purchase orders found.
                   </td>
                 </tr>

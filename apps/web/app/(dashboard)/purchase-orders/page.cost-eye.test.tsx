@@ -4,6 +4,9 @@ import { CostPage } from "@/test-utils/cost-page";
 import PurchaseOrdersPage from "./page";
 
 /** W-3786: the purchase orders list, its open row and its two windows follow the page's one eye. */
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
 jest.mock("./ScanPoButton", () => ({ ScanPoButton: () => null }));
 jest.mock("@routeflow/ui/web", () => ({
