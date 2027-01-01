@@ -161,7 +161,8 @@ describe("OrderTemplatesService — buyer template reads drop lines the catalog 
       id: true,
       name: true,
       unit: true,
-      updatedAt: true, // the window sends it back (W-3898)
+      updatedAt: true, // the window sends these two back (W-3898)
+      unitsPerBox: true,
     });
     expect(restrictedProductIdsFor).toHaveBeenCalledTimes(1); // only the buyer read built a context
   });

@@ -191,11 +191,13 @@ export interface CreateRecurringInvoiceItem {
   unitLabel?: string | null;
   /** The product's `updatedAt` as the window read it (W-3898). */
   productUpdatedAt?: string;
+  /** The box size it read with it; null: none (W-3898). */
+  productUnitsPerBox?: number | null;
 }
 
 export interface RecurringInvoiceItem extends CreateRecurringInvoiceItem {
   id?: string;
-  product?: { updatedAt?: string } | null;
+  product?: { updatedAt?: string; unitsPerBox?: number | null } | null;
 }
 
 export interface CreateRecurringInvoiceDto {

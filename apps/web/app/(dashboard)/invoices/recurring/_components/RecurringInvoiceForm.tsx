@@ -282,6 +282,7 @@ interface LineItemState {
   discount: number;
   unitLabel?: string; // W-3898: "Piece" = this line counts pieces, until its product or words change
   productUpdatedAt?: string; // the product as this window read it
+  productUnitsPerBox?: number | null;
 }
 
 function createEmptyItem(): LineItemState {
@@ -310,6 +311,7 @@ function itemsFromInitial(initial?: RecurringInvoice): LineItemState[] {
     discount: Number(it.discount ?? 0),
     ...pieceMark(it),
     productUpdatedAt: it.product?.updatedAt,
+    productUnitsPerBox: it.product?.unitsPerBox,
   }));
 }
 
@@ -472,6 +474,7 @@ export function RecurringInvoiceForm({
         discount: Number(it.discount) || undefined,
         ...pieceMark(it),
         productUpdatedAt: it.productUpdatedAt,
+        productUnitsPerBox: it.productUnitsPerBox,
       })),
     };
 
@@ -617,6 +620,7 @@ export function RecurringInvoiceForm({
                       product: undefined,
                       unitLabel: undefined,
                       productUpdatedAt: undefined,
+                      productUnitsPerBox: undefined,
                     })
                   }
                   onPick={(description, product) =>
@@ -626,6 +630,7 @@ export function RecurringInvoiceForm({
                       product,
                       unitLabel: undefined,
                       productUpdatedAt: product.updatedAt as string | undefined,
+                      productUnitsPerBox: product.unitsPerBox as number | null | undefined,
                       unitPrice: suggestedPrice(product),
                       priceEdited: false,
                     })

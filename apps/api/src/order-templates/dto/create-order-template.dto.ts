@@ -22,6 +22,8 @@ export class OrderTemplateItemDto {
   @IsOptional() @IsIn([PIECE_LABEL]) unitLabel?: string;
   /** W-3898: the product's `updatedAt` as the window read it; a "for one piece" answer since then moves this line too. */
   @IsOptional() @IsISO8601() productUpdatedAt?: string;
+  /** W-3898: the box size it read with it; null: none. */
+  @IsOptional() @IsInt() productUnitsPerBox?: number | null;
 }
 
 export class CreateOrderTemplateDto {

@@ -61,7 +61,11 @@ export { RUN_SEND_FAILED_ERROR, RUN_STATUS_SUCCESS, RUN_UNFINALIZED_ERROR };
 
 /** B351: the template read joins each line's product so the archived ones can be listed live (no stored text). */
 const ITEMS_WITH_PRODUCT = {
-  include: { product: { select: { id: true, name: true, isActive: true, updatedAt: true } } },
+  include: {
+    product: {
+      select: { id: true, name: true, isActive: true, updatedAt: true, unitsPerBox: true },
+    },
+  },
 };
 
 /** B351: the template's products that are archived NOW (staff-only; read time, never what a past run billed). */

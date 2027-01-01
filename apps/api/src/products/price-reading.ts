@@ -149,8 +149,8 @@ export function linesAsStored<L extends { productId: string | null; suspendedAt?
  * because an answer "for a box" changes no line. Waits for an answer being saved.
  *
  * A window that read the product the answer replaced sends its `readAt`. An earlier time is either an older window or a save
- * that landed after the answer with a time from before it: then the line moves only when its price is one of the answer's old
- * prices and none of its new ones. Otherwise it stays as sent, so no answer is ever applied twice.
+ * that landed after the answer with a time from before it: then the line moves only when the window read another box size
+ * than the answer's new one. So no answer is ever applied twice, and a price changed by hand in between doesn't matter.
  */
 export async function linesSinceRead<
   L extends {
@@ -159,6 +159,7 @@ export async function linesSinceRead<
     unitPrice?: number;
     unitLabel?: string | null;
     productUpdatedAt?: string;
+    productUnitsPerBox?: number | null;
   },
 >(tx: any, tenantId: string | null, lines: L[]): Promise<L[]> {
   const ids = lines.flatMap((l) => (l.productId && l.productUpdatedAt ? [l.productId] : []));
@@ -172,16 +173,14 @@ export async function linesSinceRead<
   return lines.map((sent) => {
     if (!sent.productUpdatedAt) return sent;
     const read = Date.parse(sent.productUpdatedAt);
-    // a standing order line has no price, so nothing fits it
-    const price = sent.unitPrice == null ? null : roundMoney(sent.unitPrice);
+    const size = sent.productUnitsPerBox; // null: no box; undefined: not sent, so it can't tell
     let line = sent;
     let older = false; // than this answer, and so than every later one
     for (const { entityId, meta } of answers) {
       if (entityId !== sent.productId) continue;
-      const { from, to, readAt, before, after } = meta;
+      const { from, to, readAt } = meta;
       const replaced = Date.parse(readAt);
-      older ||=
-        read === replaced || (read < replaced && before.includes(price) && !after.includes(price));
+      older ||= read === replaced || (read < replaced && size !== undefined && sizeOf(size) !== to);
       if (!older) continue;
       if (!countsPieces(line)) line = { ...line, qty: line.qty * from, unitLabel: PIECE_LABEL };
       if (line.unitPrice != null)

@@ -22,7 +22,7 @@ const SODA = {
   updatedAt: "2027-01-01T10:00:00.000Z",
 };
 /** What each line says it was read at, so a box size answered since then can't change what 10 means. */
-const READ = { productUpdatedAt: SODA.updatedAt };
+const READ = { productUpdatedAt: SODA.updatedAt, productUnitsPerBox: 24 };
 jest.mock("@/lib/api/products", () => ({
   ...jest.requireActual("@/lib/api/products"),
   useProducts: () => ({ data: { data: [SODA] } }),
@@ -81,7 +81,7 @@ const line = (unitLabel: string | null, qty = 10) => ({
   qty,
   notes: null,
   unitLabel,
-  product: { id: SODA.id, name: SODA.name, unit: SODA.unit, updatedAt: SODA.updatedAt },
+  product: SODA,
 });
 
 describe("the buyer's reorder review", () => {

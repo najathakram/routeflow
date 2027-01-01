@@ -41,6 +41,7 @@ interface LineItem {
   notes?: string;
   unitLabel?: string; // W-3898: "Piece" = this line counts pieces, until it is removed
   productUpdatedAt?: string; // the product as this window read it
+  productUnitsPerBox?: number | null;
 }
 
 /**
@@ -129,6 +130,7 @@ export function StandingOrderModal({
             notes: item.notes,
             ...pieceMark(item),
             productUpdatedAt: item.product?.updatedAt,
+            productUnitsPerBox: item.product?.unitsPerBox,
           })),
         );
       } else {
@@ -161,6 +163,7 @@ export function StandingOrderModal({
         unit: product.unit ?? "each",
         qty: 1,
         productUpdatedAt: product.updatedAt,
+        productUnitsPerBox: product.unitsPerBox,
       },
     ]);
     setProductSearch("");
@@ -235,6 +238,7 @@ export function StandingOrderModal({
                   notes: li.notes,
                   ...pieceMark(li),
                   productUpdatedAt: li.productUpdatedAt,
+                  productUnitsPerBox: li.productUnitsPerBox,
                 })),
               }
             : {}),
@@ -257,6 +261,7 @@ export function StandingOrderModal({
             productId: li.productId,
             qty: li.qty,
             productUpdatedAt: li.productUpdatedAt,
+            productUnitsPerBox: li.productUnitsPerBox,
           })),
         },
         {

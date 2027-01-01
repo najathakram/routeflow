@@ -87,6 +87,15 @@ import { NOT_LIMITED_STAFF } from "../auth/access/invoices-only";
 const runKeys = new IdempotencyService();
 const RUN_SCOPE = "standing-order-run";
 
+/** The product as a staff window reads it. It sends the last two back with its line (W-3898). */
+const STAFF_TEMPLATE_PRODUCT_SELECT = {
+  id: true,
+  name: true,
+  unit: true,
+  updatedAt: true,
+  unitsPerBox: true,
+};
+
 /** What one template's run knows and already did; the second try gets the first one's. */
 interface CronRun {
   ban: { count: number; names: string } | null;
@@ -197,7 +206,7 @@ export class OrderTemplatesService {
       where: { ...(customerId ? { customerId } : {}) },
       include: {
         items: {
-          include: { product: { select: { id: true, name: true, unit: true, updatedAt: true } } },
+          include: { product: { select: STAFF_TEMPLATE_PRODUCT_SELECT } },
         },
         customer: { select: { id: true, businessName: true } },
       },
@@ -242,7 +251,7 @@ export class OrderTemplatesService {
       where: { id },
       include: {
         items: {
-          include: { product: { select: { id: true, name: true, unit: true, updatedAt: true } } },
+          include: { product: { select: STAFF_TEMPLATE_PRODUCT_SELECT } },
         },
         customer: { select: { id: true, businessName: true } },
       },
