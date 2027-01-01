@@ -207,7 +207,8 @@ export async function loadCustomerPriceHistory(
   );
 }
 
-type SizeMeta = { from: number; to: number; inUse?: boolean };
+/** usedAt: the newest price time on a line that stored `to` already; null: none did; not there: not known. */
+type SizeMeta = { from: number; to: number; usedAt?: string | null };
 type SizeChange = { action: string; createdAt: Date; meta: SizeMeta };
 const { PRODUCT_PRICES_PER_PIECE, PRODUCT_BOX_SIZE_CHANGED } = AUDIT_ACTIONS;
 
@@ -218,21 +219,28 @@ const { PRODUCT_PRICES_PER_PIECE, PRODUCT_BOX_SIZE_CHANGED } = AUDIT_ACTIONS;
 export function boxOfPrice(l: PricedLine, changes: SizeChange[]): number | null {
   const [own, made, at] = [l.unitsPerBox ?? null, l.createdAt!, pricedAtOf(l)!];
   const last = changes.at(-1)?.meta;
-  // another stored box than today's ends the price anyway (W-1871); one in use before the change may be from the sale itself
-  if (!last || (own != null && (own !== last.to || last.inUse !== false))) return own;
-  const before = changes.filter((c) => c.createdAt <= at && (at < made || c.createdAt > made));
   const later = changes.filter((c) => c.createdAt > at);
-  // "for a box" takes the price along; "for one piece" leaves it with its box
-  const follow = (box: number, { action, meta }: SizeChange) =>
-    action === PRODUCT_BOX_SIZE_CHANGED && meta.from === box ? meta.to : box;
-  // made while the product had no box: still loose pieces, unless a change since was "for a box"
-  const noBox = at >= made && before[0]?.meta.from === 1 && !l.invoiceItems?.length;
-  const start = own == null && noBox && before.reduce(follow, 1) === 1 ? 1 : later[0]?.meta.from;
-  if (start === undefined || (!noBox && before.some((c) => c.meta.from === 1))) return own;
-  // a box stored since may have come to a price for one piece
-  if (own != null && noBox && later.reduce(follow, 1) === last.to) return own;
+  // the box this line stores came later than its price: when the product got that size, no line that stored it had a price as new
+  const came = later.filter((c) => c.meta.to === own && at > new Date(c.meta.usedAt!)).at(-1);
+  // another stored box than today's ends the price anyway (W-1871)
+  if (!last || (own != null && !came)) return own;
+  const before = changes.filter((c) => c.createdAt <= at && (at < made || c.createdAt > made));
+  // "for a box" takes the price along, unless the line stores its box by then; "for one piece" leaves it with its box
+  const follow = (box: number, { action, meta, createdAt }: SizeChange) =>
+    action === PRODUCT_BOX_SIZE_CHANGED &&
+    meta.from === box &&
+    !(box === own && createdAt > came!.createdAt)
+      ? meta.to
+      : box;
+  // made (a copy: perhaps made) while the product had no box: loose pieces, unless a change since was "for a box"
+  const loose =
+    (at < made ? before : before.slice(0, 1)).some((c) => c.meta.from === 1) &&
+    before.reduce(follow, 1) === 1;
+  const pieces = loose && own == null && at >= made && !l.invoiceItems?.length;
+  const start = pieces ? 1 : later[0]?.meta.from;
+  if (start === undefined || (loose && later.reduce(follow, 1) === last.to)) return own;
   const box = later.reduce(follow, start);
-  return box === last.to ? own : box;
+  return own == null && box === last.to ? own : box;
 }
 
 /** The box each line's price was for, by product. */

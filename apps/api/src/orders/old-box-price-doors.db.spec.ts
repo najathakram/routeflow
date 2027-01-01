@@ -306,7 +306,13 @@ describeDb(
         mergeIntoNewer: async (oldId: string, how: "itself" | "hand") => {
           const newer = await order(buyer, { productId: water });
           await p.order.updateMany({ where: { tenantId }, data: { skipAutoMerge: false } });
-          await p.order.update({ where: { id: newer.id }, data: { notes: "Back door" } });
+          // the newest time wins, and two saves can fall in one millisecond: both are set here
+          const at = (ms: number) => ({ updatedAt: new Date(Date.now() + ms) });
+          await p.order.update({ where: { id: oldId }, data: at(0) });
+          await p.order.update({
+            where: { id: newer.id },
+            data: { notes: "Back door", ...at(60_000) },
+          });
           const merged: any = await as(() =>
             how === "itself"
               ? h.orders.mergeAllPendingForCustomer(buyer)
@@ -972,6 +978,21 @@ describeDb(
       await s.patchOrder(id, { boxes: 2, pieces: 0 });
       expect(await s.storedBox(id)).toBe(size);
     };
+    /** The box was 12 before, and somebody was sold one then. */
+    const older = async (s: Shop) => {
+      await s.save({ unitsPerBox: 12 });
+      await s.order(s.other, { ...oneBox, qty: 12 });
+      await s.save({ unitsPerBox: 24 });
+    };
+    /** The old order, still on its way, is saved as 2 boxes after the answer, and one more box goes to the next delivery. */
+    const copiedAsBoxes = async (s: Shop) => {
+      const { id } = await s.sell();
+      await s.status(id, "CONFIRMED");
+      await s.answer();
+      await savedAsTwoBoxes(s, id);
+      expect((await s.nextDelivery(id)).unitsPerBox).toBe(12);
+      return s.buyer;
+    };
     const MARKS: Row[] = [
       [
         "a line that stores 24, then 12 with a list price of 6.00, nobody asked",
@@ -1035,13 +1056,67 @@ describeDb(
       ],
       [
         "the old order is saved as 2 boxes, and an older sale stores 12 too",
-        12.6,
+        6,
         async (s) => {
-          await s.save({ unitsPerBox: 12 });
-          await s.order(s.other, { ...oneBox, qty: 12 });
-          await s.save({ unitsPerBox: 24 });
+          await older(s);
           const { id } = await s.sell();
           await s.answer();
+          await savedAsTwoBoxes(s, id);
+          return s.buyer;
+        },
+      ],
+      [
+        "the same, and one more box goes to the next delivery",
+        6,
+        async (s) => {
+          await older(s);
+          return copiedAsBoxes(s);
+        },
+      ],
+      [
+        "the old order is saved as 2 boxes, then 24 again",
+        12.6,
+        async (s) => {
+          const { id } = await s.sell();
+          await s.answer();
+          await savedAsTwoBoxes(s, id);
+          await s.answer(24);
+          return s.buyer;
+        },
+      ],
+      [
+        "saved as 2 boxes, one more to the next delivery, then 24 and 12 again",
+        6,
+        async (s) => {
+          await copiedAsBoxes(s);
+          await s.answer(24);
+          await s.answer(12);
+          return s.buyer;
+        },
+      ],
+      [
+        "our customer's own sale at 12 from before the marks, then 24, 12 again and the next delivery",
+        12.6,
+        async (s) => {
+          await s.unmarked({ unitsPerBox: 12 });
+          const { id } = await s.order(s.buyer, { ...oneBox, qty: 12 });
+          await s.unmarked({ unitsPerBox: 24 });
+          await s.status(id, "CONFIRMED");
+          await s.answer();
+          await s.nextDelivery(id);
+          return s.buyer;
+        },
+      ],
+      [
+        "saved as 2 boxes after an answer whose row doesn't say when 12 was used: as on master",
+        12.6,
+        async (s) => {
+          const { id } = await s.sell();
+          await s.answer();
+          await h.prisma.auditLog.updateMany({
+            where: { entityId: s.soda, action: "product.prices-per-piece" },
+            data: { meta: { from: 24, to: 12, inUse: false } },
+          });
           await savedAsTwoBoxes(s, id);
           return s.buyer;
         },
@@ -1132,6 +1207,16 @@ describeDb(
         },
       ],
     ];
+    it("a box of 4 is sold, no box, 4 again, 14.40 typed, no box, all for one piece: the order page starts at 3.50", async () => {
+      const s = await shop();
+      await s.unmarked({ unitsPerBox: 4, pricePerUnit: 14 });
+      const { id } = await s.sell(s.buyer, 14.2);
+      await s.answer(null);
+      await s.answer(4);
+      await s.patchOrder(id, { qty: 1, unitPrice: 14.4 });
+      await s.answer(null);
+      expect(await s.pageStart(s.buyer)).toBe(3.5);
+    });
     it.each(LOOSE)(
       "24 loose pieces, %s: the order page starts at %d",
       async (_name, right, play) => {

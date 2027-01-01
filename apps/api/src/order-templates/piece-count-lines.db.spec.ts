@@ -125,6 +125,8 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
 
   afterAll(async () => {
     const w = { where: { tenantId: { in: tenantIds } } };
+    await h.prisma.estimateItem.deleteMany(w);
+    await h.prisma.estimate.deleteMany(w);
     await h.prisma.orderTemplateItem.deleteMany(w);
     await h.prisma.orderTemplate.deleteMany(w);
     await h.prisma.recurringInvoiceItem.deleteMany(w);
@@ -1402,25 +1404,25 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
             orderBy: { createdAt: "asc" },
           })
         ).map((r) => {
-          const { from, to, inUse } = r.meta as Record<string, unknown>;
-          return [r.action, { from, to, inUse }, r.userId];
+          const { from, to, usedAt } = r.meta as Record<string, unknown>;
+          return [r.action, { from, to, usedAt }, r.userId];
         });
-      const mark = (from: number, to: number, inUse: boolean) => [
+      const mark = (from: number, to: number, usedAt: string | null) => [
         "product.box-size-changed",
-        { from, to, inUse },
+        { from, to, usedAt },
       ];
 
       it.each([
-        ["nobody was asked", 24, 12, {}, mark(24, 12, false)],
-        ["for a box", 24, 12, { priceAnswer: "box" }, mark(24, 12, false)],
-        ["a first size", null, 24, {}, mark(1, 24, false)],
-        ["the size is taken away", 24, null, {}, mark(24, 1, false)],
+        ["nobody was asked", 24, 12, {}, mark(24, 12, null)],
+        ["for a box", 24, 12, { priceAnswer: "box" }, mark(24, 12, null)],
+        ["a first size", null, 24, {}, mark(1, 24, null)],
+        ["the size is taken away", 24, null, {}, mark(24, 1, null)],
         [
           "for one piece: that answer's own row, and no mark",
           24,
           12,
           { priceAnswer: "piece" },
-          ["product.prices-per-piece", { from: 24, to: 12, inUse: false }],
+          ["product.prices-per-piece", { from: 24, to: 12, usedAt: null }],
         ],
       ] as const)("the product page, %s: one row", async (_name, size, next, answer, row) => {
         const s = await shop({ size, price: 12 });
@@ -1471,8 +1473,8 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
         await finish(6);
         await finish(6);
         expect((await marks(s)).map((r) => r.slice(0, 2))).toEqual([
-          mark(24, 12, false),
-          mark(12, 6, false),
+          mark(24, 12, null),
+          mark(12, 6, null),
         ]);
       });
 
@@ -1481,7 +1483,7 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
         return { size: row.unitsPerBox, rows: (await marks(s)).map((r) => r[1]) };
       };
       const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
-      const step = (from: number, to: number) => ({ from, to, inUse: false });
+      const step = (from: number, to: number) => ({ from, to, usedAt: null });
       type Shop = Awaited<ReturnType<typeof shop>>;
       type Doors = Awaited<ReturnType<typeof flavor>>;
 
@@ -1723,6 +1725,7 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
       it.each([
         ["an order line that stores 12", "order", { unitsPerBox: 12 }, true],
         ["an invoice line that stores 12", "invoice", { unitsPerBox: 12 }, true],
+        ["a quote that stores 12", "quote", { unitsPerBox: 12 }, true],
         ["an order line that stores 24", "order", { unitsPerBox: 24 }, false],
         [
           "a line in its own unit",
@@ -1730,22 +1733,40 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
           { unitsPerBox: 12, unitLabel: "Dozen", boxes: 1 },
           false,
         ],
-      ] as const)("inUse, %s: 24 to 12", async (_name, kind, data, inUse) => {
-        for (const answer of ["box", "piece"]) {
+      ] as const)("usedAt, %s: 24 to 12", async (_name, kind, line, used) => {
+        const last = new Date("2026-05-04T03:02:01.123Z");
+        const older = new Date("2026-05-03T03:02:01.123Z");
+        for (const priceAnswer of ["box", "piece"]) {
           const s = await shop({ size: 24, price: 12 });
           const other = await shop({ size: 24, price: 12 });
-          if (kind === "order") {
-            const { order } = await s.generate((await s.standing([{ qty: 1 }])).id);
-            await h.prisma.orderItem.updateMany({ where: { orderId: order.id }, data });
+          const { order } = await s.generate((await s.standing([{ qty: 1 }])).id);
+          if (kind === "quote") {
+            const { tenantId, customerId } = order;
+            const money = { subtotal: 12, total: 12 };
+            const priced = { description: "Acme Soda", qty: 1, unitPrice: 12, subtotal: 12 };
+            const item = { tenantId, productId: s.product.id, createdAt: last, ...priced, ...line };
+            const head = { tenantId, customerId, estimateNumber: "E-1", ...money };
+            await h.prisma.estimate.create({ data: { ...head, items: { create: item } } });
           } else {
             const { invoice } = await s.bill((await s.schedule([{ qty: 1 }])).id);
-            await h.prisma.invoiceItem.updateMany({ where: { invoiceId: invoice.id }, data });
+            const of = { order: { orderId: order.id }, invoice: { invoiceId: invoice.id } };
+            const sold = (pricedAt: Date) => ({ data: { ...line, pricedAt } });
+            // the other document stores it too, for an older price
+            await h.prisma.orderItem.updateMany({
+              where: of.order,
+              ...sold(kind === "order" ? last : older),
+            });
+            await h.prisma.invoiceItem.updateMany({
+              where: of.invoice,
+              ...sold(kind === "invoice" ? last : older),
+            });
           }
-          await s.save({ unitsPerBox: 12, priceAnswer: answer });
-          await other.save({ unitsPerBox: 12, priceAnswer: answer });
-          expect((await marks(s)).map((r) => r[1])).toEqual([{ from: 24, to: 12, inUse }]);
+          await s.save({ unitsPerBox: 12, priceAnswer });
+          await other.save({ unitsPerBox: 12, priceAnswer });
+          const usedAt = used ? last.toISOString() : null;
+          expect((await marks(s)).map((r) => r[1])).toEqual([{ from: 24, to: 12, usedAt }]);
           expect((await marks(other)).map((r) => r[1])).toEqual([
-            { from: 24, to: 12, inUse: false },
+            { from: 24, to: 12, usedAt: null },
           ]);
         }
       });
