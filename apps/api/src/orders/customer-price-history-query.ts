@@ -201,44 +201,51 @@ export async function loadCustomerPriceHistory(
 
 /**
  * W-3898: a line sold in whole boxes stores no pack, so its price (12.60 for 24) would outlive a box size whose prices were
- * answered "for one piece" (6.00 for 12). Priced before that answer, it was for the pack the answer replaced. An older order
- * can be priced again after the answer: its list price is then one of the answer's new prices, and none of its old ones.
+ * answered "for one piece" (6.00 for 12). W-3959: each answer wrote down the special prices sold before it. A line whose price
+ * and list price are in there is an old one or a copy of one, also on a newer order or with another customer: a price typed
+ * since carries a list price the product has had since. No customer and no date is asked, a copy has others.
  */
 async function packsBeforePieceAnswers(
   db: PriceHistoryDb,
   rows: Array<{
-    l: { productId: string | null; unitsPerBox: number | null; originalPrice: unknown };
-    at: number;
+    l: {
+      id: string;
+      productId: string | null;
+      unitsPerBox: number | null;
+      unitPrice: unknown;
+      originalPrice: unknown;
+    };
   }>,
 ): Promise<Map<string, number>> {
-  const loose = new Map(
-    rows.flatMap(({ l, at }) =>
-      l.productId && l.unitsPerBox == null
-        ? [[l.productId, { at, list: roundMoney(Number(l.originalPrice)) }]]
-        : [],
-    ),
-  );
+  const loose = rows.flatMap(({ l }) => (l.productId && l.unitsPerBox == null ? [l] : []));
   const packs = new Map<string, number>();
-  if (loose.size === 0) return packs;
-  // a client without the model (a test double) has no answers; production always has it
-  const answers = await db.auditLog?.findMany({
-    where: {
-      entityType: "Product",
-      entityId: { in: [...loose.keys()] },
-      action: AUDIT_ACTIONS.PRODUCT_PRICES_PER_PIECE,
-    },
-    orderBy: { createdAt: "desc" },
-    select: { entityId: true, createdAt: true, meta: true },
-  });
-  // newest first: the first answer after the line is the one left standing, and a line priced after one is after all older ones
-  for (const a of answers ?? []) {
-    const id = a.entityId as string;
-    const line = loose.get(id);
-    if (!line) continue;
-    const { from, before, after } = a.meta as { from: number; before: number[]; after: number[] };
-    const repriced = after.includes(line.list) && !before.includes(line.list);
-    if (line.at >= a.createdAt.getTime() || repriced) loose.delete(id);
-    else packs.set(id, from);
+  // a client without raw reads (a test double) has no answers; production always has them
+  if (loose.length === 0 || !db.$queryRaw) return packs;
+  // own: the line itself was there (asked only when its list price is also the new box's); back: its list price came back since
+  const answers = await db.$queryRaw<
+    Array<{ id: string; from: number; sold: boolean; own: boolean | null; back: boolean }>
+  >`
+    SELECT l.id, (a."meta"->>'from')::int AS "from", s.lines IS NOT NULL AS "sold",
+      CASE WHEN s.lines <> '[]' THEN s.lines @> to_jsonb(l.line) END AS "own",
+      l.list = p."pricePerUnit" OR EXISTS (
+        SELECT 1 FROM "AuditLog" h
+        WHERE h."tenantId" = a."tenantId" AND h."entityType" = 'Product' AND h."entityId" = l.id
+          AND h."createdAt" > a."createdAt" AND h."action" LIKE 'product.price%'
+          AND jsonb_path_exists(COALESCE(h."meta"->'history', h."meta"), '$.after.* ? (@ == $list)', jsonb_build_object('list', l.list))
+      ) AS "back"
+    FROM unnest(${loose.map((l) => l.productId)}::text[], ${loose.map((l) => l.id)}::text[],
+      ${loose.map((l) => String(l.unitPrice))}::numeric(10,2)[], ${loose.map((l) => String(l.originalPrice))}::numeric(10,2)[]
+    ) AS l(id, line, price, list)
+    JOIN "Product" p ON p."id" = l.id
+    JOIN "AuditLog" a ON a."tenantId" = p."tenantId" AND a."entityType" = 'Product' AND a."entityId" = l.id
+      AND a."action" = ${AUDIT_ACTIONS.PRODUCT_PRICES_PER_PIECE}
+    CROSS JOIN LATERAL (SELECT a."meta"->'sold'->(l.price || '/' || l.list) AS lines) s
+    ORDER BY a."createdAt"`;
+  // the last answer says whether the line is an old one, the first that knows its price says for which box
+  const last = new Map(answers.map((a) => [a.id, a]));
+  for (const { id, from, sold } of answers) {
+    const { own, back } = last.get(id)!;
+    if (sold && !packs.has(id) && (own ?? !back)) packs.set(id, from);
   }
   return packs;
 }

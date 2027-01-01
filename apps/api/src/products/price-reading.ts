@@ -51,7 +51,7 @@ export async function applyPiecePrices(
     if (price > PRICE_MAX) throw packConversionTooLargeError();
     return price;
   };
-  /** Each price of the old box and of the new one, for the audit row: what a line's list price is looked up in. */
+  /** Each price of the old box and of the new one, for the audit row. */
   const [before, after] = [new Set<number>(), new Set<number>()];
   await lockProductRow(tx, tenantId, productId);
   const stored = await tx.product.findUniqueOrThrow({
@@ -106,6 +106,22 @@ export async function applyPiecePrices(
       },
     });
   }
+  // W-3959: every special price sold for the old box, as "price/list price", from orders and invoices in any status (one can
+  // be reopened). The remembered price looks a line up here (`packsBeforePieceAnswers`). A list price that is also the new
+  // box's can't tell old from new, so those lines are kept by id.
+  const [{ sold }] = await tx.$queryRaw`
+    SELECT COALESCE(jsonb_object_agg(s.pair, s.lines), '{}'::jsonb) AS sold FROM (
+      SELECT l."unitPrice" || '/' || l."originalPrice" AS pair,
+        COALESCE(jsonb_agg(l."id") FILTER (WHERE l."originalPrice" = ${String(data.pricePerUnit)}::numeric), '[]'::jsonb) AS lines
+      FROM (
+        SELECT "id", "productId", "unitPrice", "originalPrice", "priceType", "unitLabel" FROM "OrderItem"
+        UNION ALL
+        SELECT "id", "productId", "unitPrice", "originalPrice", "priceType", "unitLabel" FROM "InvoiceItem"
+      ) l JOIN "Product" p ON p."id" = l."productId"
+      WHERE p."tenantId" = ${tenantId} AND p."id" = ${productId}
+        AND l."originalPrice" IS NOT NULL AND l."unitLabel" IS NULL AND l."priceType" <> 'STANDARD'
+      GROUP BY 1
+    ) s`;
   await tx.auditLog.create({
     data: {
       tenantId,
@@ -120,6 +136,7 @@ export async function applyPiecePrices(
         readAt: readAt.toISOString(),
         before: [...before],
         after: [...after],
+        sold,
         customerPrices: moves.length,
         standingLines: standing.count,
         recurringLines: recurring.length,
