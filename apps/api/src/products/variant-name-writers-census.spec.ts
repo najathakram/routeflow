@@ -11,14 +11,15 @@ import {
 } from "./variant-name-census-scan";
 
 /**
- * B1 (SA ruling) STRUCTURAL census: a variant stores its BARE label, and `product-variant-name.ts` is the ONE normaliser.
+ * B1 (SA ruling) STRUCTURAL census: `product-variant-name.ts` is the ONE place that decides what a variant stores. Since
+ * W-3743 that is a complete name with the flavor beside it (`variantNameWrite`); an old short row keeps its BARE label.
  * Every non-spec source file that WRITES a variant's name / variantName must call it (the call counts are pinned), route
  * through a service that does, or sit on the reasoned ALLOWED list. A new writer on none of the lists is red, so it cannot
  * quietly re-open the "Acme - Acme - Classic" corruption.
  *
  * A "writer file" is any non-spec file under src/ that has: (1) a `product|products` write call (create / update / upsert /
- * createMany / updateMany) whose block names `variantName` or `parentProductId`; (2) a `data.variantName =` assignment; or (3) a
- * `variantName:` object key that is not a type annotation or a `true` select flag.
+ * createMany / updateMany) whose block names `variantName` or `parentProductId`; (2) a `data.variantName =` assignment; (3) a
+ * `variantName:` object key that is not a type annotation or a `true` select flag; or (4) the rule's name, from any import.
  */
 const SRC = join(__dirname, "..");
 const API = join(SRC, "..");
@@ -41,16 +42,20 @@ function walk(dir: string, out: string[] = []): string[] {
 /** Files that call the normaliser directly: the EXACT call count is pinned. */
 const GUARDED: Record<string, { calls: number; why: string }> = {
   "products/products.service.ts": {
-    calls: 2,
-    why: "create() and update() strip dto.name / dto.variantName before the name guard and the uniqueness check; bulkAssignParent (via assignToParent), make-variant, link-existing, the web save, the mobile edit and the import create/update all reach one of the two",
+    calls: 6,
+    why: "create() and update() strip dto.name / dto.variantName before the name guard, then variantNameWrite decides name, flavor and mark; stripParentPrefix only words a refusal; bulkAssignParent (via assignToParent), make-variant, link-existing, the web save, the mobile edit and the import create/update all reach one of the two",
   },
   "products/product-families.service.ts": {
-    calls: 3,
-    why: "createFamily (the grid's variants), updateVariants add rows and update (rename) rows; variantData / variantPatch only ever see the stripped rows",
+    calls: 7,
+    why: "createFamily (the grid's variants), updateVariants add rows and update (rename) rows; variantNameWrite then gives an added row its complete name and a renamed row its name, flavor and mark (the grid's cell is the flavor); stripParentPrefix only orders the name locks",
+  },
+  "products/family-rename.ts": {
+    calls: 5,
+    why: "W-3743: planFamilyRename (the lock pass, and the write pass before and after it reads who has the new names outside the family) asks followFamily, which changes the beginning of a flavor's complete name with its family's; stripParentPrefix only words the name locks",
   },
   "inventory/inventory.service.ts": {
-    calls: 2,
-    why: "the stock split's new variant: the collision check and the created row (name and variantName) both use the bare label",
+    calls: 3,
+    why: "the stock split's new variant: the collision check and the created row both use the bare label, and variantNameWrite makes the complete name of it",
   },
 };
 
@@ -65,9 +70,11 @@ const ROUTED: Record<string, string> = {
 /** Files that match the scan but never write a variant label, each with the reason. */
 const ALLOWED: Record<string, string> = {
   "catalog-copy/catalog-copy.plan.ts":
-    "SA-1027: the pure plan builds ProductsService.create's input (a variant's bare label as name and variantName); it calls no writer and touches no database",
+    "SA-1027: the pure plan builds ProductsService.create's input (an old short row's label, or a complete name with its flavor); it calls no writer and touches no database",
   "import/import.service.ts":
-    "SA-823 PR-2: a Family row's new variant is built as a create() dto (name = variantName = the bare label from the planner) and handed to ProductsService.create; it writes no Product row itself",
+    "SA-823 PR-2: a Family row's new variant is built as a create() dto (the planner's name and flavor) and handed to ProductsService.create; it writes no Product row itself",
+  "products/product-variant-name.ts":
+    "W-3743: hands the ONE rule on from @routeflow/pricing; it touches no database",
   "buyer/buyer-catalog-where.ts": "a search filter on variantName (read)",
   "common/safe-text-cell.ts": "the field-label map for the formula-lead refusal copy",
   "common/text-cell-guards.ts": "the formula-lead guard: reads the candidate name, writes nothing",
@@ -83,14 +90,26 @@ const ALLOWED: Record<string, string> = {
     "W-2424: a product select for the requested line; the label is only read",
   "product-labels/product-labels.service.ts": "a select of variantName (read)",
   "products/dto/bulk-assign-parent.dto.ts": "the request DTO (validated, then handed to update())",
+  "products/product-family-links.service.ts":
+    "W-3743: links through bulkAssignParent and undoes through ProductsService.update(), with the names update() stored; its own writes are the heading (createFamilyContainer), an audit row, and joinNew: the names variantNameSave decides",
+  "products/family-join.service.ts":
+    "W-3743 N6: hands a new product's flavor to ProductFamilyLinksService.joinNew; writes no product row of its own",
   "products/product-parent.ts":
     "writeFamilyAssigned: variantName is AUDIT META on product.family_assigned (SA-823b); writes no product row",
   "import/product-family-import.service.ts":
-    "SA-823 PR-2: plans the import's Family rows read-only; the label comes from bareVariantLabel (the one normaliser) and is handed to assignToParent / create, so it writes no product row of its own",
+    "SA-823 PR-2: plans the import's Family rows read-only; name and flavor come from bareVariantLabel and variantNameWrite and are handed to assignToParent / create, so it writes no product row of its own",
   "products/family-price.ts":
     "propagates PRICE columns to recipes and moves named variants' PRICE columns; writes no name",
   "invoices/invoice-line-name.ts":
     "owner bug 2026-11-01: the shared Prisma select (variantName: true) and the composer for an invoice or estimate LINE description; it only reads a product's bare label through productDisplayName and writes no Product row",
+  "import/import-product-match.ts": "W-3743: the import matcher's product select and type (read)",
+  "selling-restrictions-admin/rule-target-read.ts":
+    "W-3743: composes a rule target's name through productDisplayName (read)",
+  "selling-restrictions-admin/rule-targets.service.ts": "W-3743: a select of variantName (read)",
+  "vendor-bills/product-matcher.ts":
+    "W-3743: composes a bill line's match name through productDisplayName (read)",
+  "vendor-bills/vendor-bills.service.ts":
+    "W-3743: two product selects for the bill line matcher (read); it writes no variant label",
 };
 
 describe("B1 variant-name writer census", () => {
@@ -100,6 +119,7 @@ describe("B1 variant-name writer census", () => {
   }));
 
   const isWriterFile = (text: string): boolean => {
+    if (/\b(?:variantNameWrite|variantNameSave|enterFamily)\b/.test(text)) return true;
     for (const receiver of ["product", "products"]) {
       for (const b of callBlocks(text, receiver, WRITE_METHODS)) {
         if (/variantName|parentProductId/.test(b)) return true;
@@ -117,6 +137,11 @@ describe("B1 variant-name writer census", () => {
   it("every variant-name writer file is on a list: a new one must call the normaliser or be reasoned", () => {
     const unlisted = writerFiles.map((f) => f.rel).filter((r) => !known.has(r));
     expect(unlisted).toEqual([]);
+  });
+
+  it("a file that takes the rule straight from the shared package is seen", () => {
+    const file = 'import { variantNameSave as save } from "@routeflow/pricing";';
+    expect(isWriterFile(file)).toBe(true);
   });
 
   it("no list row is stale: each listed file still matches the scan", () => {
@@ -187,13 +212,21 @@ const BLOCKS: Record<string, BlockPin> = {
       "updateVariants:create+": 1,
       "updateVariants:update+": 1,
     },
-    why: "the grid's variants (createFamily) and added and renamed rows (updateVariants); the variants this editor creates, in createFamily and as updateVariants' added rows, each write a product.family_assigned row (via family_editor, SA-823b) through writeFamilyAssigned: bareRowNames runs before each function builds its rows. createFamilyContainer is the ONE FAMILY writer: a bare container name, parentProductId null, never a variant label; its callers ran assertSafeProductNames and reserveFamilyName",
+    why: "the grid's variants (createFamily) and added and renamed rows (updateVariants); the variants this editor creates, in createFamily and as updateVariants' added rows, each write a product.family_assigned row (via family_editor, SA-823b) through writeFamilyAssigned: bareRowNames runs before each function builds its rows, and variantNameWrite gives name, flavor and mark (W-3743). createFamilyContainer is the ONE FAMILY writer: a bare container name, parentProductId null, never a variant label; its callers ran assertSafeProductNames and reserveFamilyName",
+  },
+  "src/products/product-family-links.service.ts": {
+    blocks: { "joinNew:updateMany+": 1 },
+    why: "W-3743 N6, joinNew: new products join a family: name, flavor and mark from variantNameSave, only for rows in no family",
+  },
+  "src/products/family-rename.ts": {
+    blocks: { "renameFlavors:updateMany+": 1 },
+    why: "W-3743: inside the family's own save; each name comes from planFamilyRename, which asks followFamily; flavor and mark stay as they are",
   },
   "src/inventory/inventory.service.ts": {
     blocks: {
       "createVariantRowInTx:create+": 1,
     },
-    why: "the stock split's new variant is built from bareVariantLabel; the stock / cost writes moved to inventory/stock-movements.ts (SA-927, its own entry)",
+    why: "the stock split's new variant is built from bareVariantLabel and variantNameWrite; the stock / cost writes moved to inventory/stock-movements.ts (SA-927, its own entry)",
   },
   "src/products/family-price.ts": {
     blocks: { "propagateFamilyPrice:updateMany": 1 },
@@ -281,7 +314,7 @@ const BLOCKS: Record<string, BlockPin> = {
   },
   "scripts/demo-seed.js": {
     blocks: { "copyProducts:update": 1, "copyProducts:createMany": 1 },
-    why: "copies a source tenant's STORED name / variantName verbatim (rows are already bare) and re-links the parent; it composes nothing",
+    why: "copies a source tenant's STORED name / variantName / nameIsWhole verbatim and re-links the parent; it composes nothing",
   },
 };
 

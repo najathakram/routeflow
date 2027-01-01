@@ -42,3 +42,16 @@ export type OrderReadGateFields = OrderCancelBlockedField &
   OrderFulfillPathLockField &
   OrderEditItemsLockField &
   OrderEditRevertsSentField;
+
+/**
+ * W-3761: `GET /orders/:id` for staff: a reopened order can go back to Delivered on `day` (YYYY-MM-DD). Null when it was
+ * never delivered. `recorded` = the reopen wrote the day down, so it is fixed; `orderDate` = the order's own date; `none` =
+ * nothing says it and `day` is the day the order was made. The last two can be changed, from `min` to `max`.
+ * W-3828: `shipped` = still with the carrier; `day` is empty until the person picks the day it arrived.
+ */
+export interface BackToDeliveredView {
+  day: string;
+  basis: "recorded" | "orderDate" | "none" | "shipped";
+  min: string;
+  max: string;
+}

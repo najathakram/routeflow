@@ -17,6 +17,7 @@ import {
   NotFoundException,
   Optional,
 } from "@nestjs/common";
+import { InvoiceStatus } from "@prisma/client";
 import { renderToBuffer } from "@react-pdf/renderer";
 import { PrismaService } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
@@ -29,6 +30,7 @@ import {
   classifyInvoiceForSlip,
   PACKING_SLIP_INVOICE_LINE_SELECT,
   PACKING_SLIP_LINE_SELECT,
+  PACKING_SLIP_ORDERED_SELECT,
   type PackingSlipDocument,
   type PackingSlipInvoiceLike,
   type PackingSlipOrderLike,
@@ -84,6 +86,8 @@ export class PackingSlipService {
             fulfillPath: true,
             shippingCarrier: true,
             shippingTrackingNumber: true,
+            notes: true,
+            invoices: { where: { status: { not: InvoiceStatus.VOID } }, select: { shipTo: true } }, // W-3703
             customer: {
               select: {
                 businessName: true,
@@ -161,7 +165,13 @@ export class PackingSlipService {
     } catch (err) {
       this.logger.warn(`Packing slip prints without "Total by product": ${String(err)}`);
     }
-    const pages = buildSlipPages(include, cfg ?? {}, totals);
+    // W-3737: absent policies read as the default, no notes
+    const notesMode =
+      tenantId &&
+      this.policies &&
+      (await this.policies.resolve(tenantId, "orders.packingSlipNotes", {}));
+    const notes = notesMode === "show";
+    const pages = buildSlipPages(include, cfg ?? {}, { ...totals, notes });
     let pdf: Buffer;
     try {
       pdf = await renderToBuffer(
@@ -193,7 +203,8 @@ export class PackingSlipService {
         status: true,
         shippingCarrier: true,
         shippingTrackingNumber: true,
-        order: { select: { fulfillPath: true } },
+        shipTo: true,
+        order: { select: { fulfillPath: true, status: true, notes: true } },
         customer: {
           select: {
             businessName: true,
@@ -212,7 +223,13 @@ export class PackingSlipService {
             },
           },
         },
-        items: { orderBy: ORDER_LINE_ORDER_BY, select: PACKING_SLIP_INVOICE_LINE_SELECT },
+        items: {
+          orderBy: ORDER_LINE_ORDER_BY,
+          select: {
+            ...PACKING_SLIP_INVOICE_LINE_SELECT,
+            orderItem: { select: PACKING_SLIP_ORDERED_SELECT },
+          },
+        },
       },
     })) as unknown as PackingSlipInvoiceLike[];
     const byId = new Map(rows.map((r) => [r.id, r]));

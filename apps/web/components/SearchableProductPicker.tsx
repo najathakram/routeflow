@@ -90,6 +90,8 @@ interface SearchableProductPickerProps {
    * long composed names never need truncating. Defaults to on.
    */
   preview?: boolean;
+  /** Changes when a scan was taken out of the field (`useLineScans`): it shows its product again. */
+  taken?: object;
 }
 
 // A stable empty default: a fresh `[]` per render would change `sourceProducts` every render and
@@ -123,6 +125,7 @@ export function SearchableProductPicker({
   async: asyncMode,
   selectedLabel,
   preview = true,
+  taken,
 }: SearchableProductPickerProps) {
   const [open, setOpen] = React.useState(false);
   const [search, setSearch] = React.useState("");
@@ -223,7 +226,6 @@ export function SearchableProductPicker({
     idPrefix: "product-picker",
   });
   const highlight = nav.highlight;
-  const setHighlight = nav.setHighlight;
 
   // Floating preview panel position, recomputed whenever the open/highlighted
   // option changes. `position: fixed` so it escapes the `overflow-y-auto`
@@ -267,6 +269,7 @@ export function SearchableProductPicker({
     !!asyncMode &&
     (typing.current || search !== debouncedSearch || isLoading || lookupNote === LOOKUP_FAILED);
   React.useEffect(() => () => void (pickersGone++, lookup.current++), []);
+  React.useEffect(() => void (taken && (setSearch(""), setOpen(false))), [taken]);
   const selectRef = React.useRef(handleSelect); // the newest onChange: the row may change while we wait
   selectRef.current = handleSelect;
   // `named`: the row this Enter already picked. Only an exact code for another product takes its place.
@@ -440,7 +443,7 @@ export function SearchableProductPicker({
                     e.preventDefault();
                     handleSelect(p);
                   }}
-                  onMouseEnter={() => setHighlight(idx)}
+                  {...nav.rowMouse(idx)}
                   className={cn(
                     "flex cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-sm transition-colors",
                     idx === highlight

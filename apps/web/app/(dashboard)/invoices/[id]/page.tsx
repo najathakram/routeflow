@@ -5,6 +5,8 @@ import {
   isSendOutOfStep,
   sendFailedCopy,
   sendOutOfStepToast,
+  emailedNotRecordedToast,
+  isEmailedNotRecorded,
   useSendErrorClaim,
 } from "@/lib/invoice-send-refusal";
 import * as React from "react";
@@ -134,7 +136,7 @@ import { InvoiceDisplayRows, displayQtyText } from "@/components/InvoiceDisplayR
 import { CHECK_TRANSITIONS, PAYMENT_NO_LONGER_FITS_COPY, withRecordAnyway } from "@routeflow/types";
 import type { PaymentVoidClientReason, VoidInvoiceResult } from "@routeflow/types";
 import { unvoidedNote, type UnvoidInvoiceResult } from "@routeflow/types";
-import { InvoiceTotalsSummary } from "./InvoiceTotalsSummary";
+import { InvoiceTotalsSummary, StaffAccountRows } from "./InvoiceTotalsSummary";
 import { InvoiceLineAmount } from "./InvoiceLineAmount";
 import { InvoiceLinePrice } from "./InvoiceLinePrice";
 import { TenantInvoiceRevisionMarks } from "@/components/InvoiceRevisionMarks";
@@ -142,6 +144,7 @@ import { RemoveCreditButton } from "./RemoveCreditButton";
 import { MarkBouncedModal } from "./MarkBouncedModal";
 import { AdjustPricesPanel } from "./AdjustPricesPanel";
 import { BarEditLink } from "./_components/BarEditLink";
+import { editOnOrder, useEditOnOrder } from "./_components/EditOnOrder";
 import {
   PAYMENT_METHOD_COLORS,
   paymentSourceLabel,
@@ -155,6 +158,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useCreditLimitGuard } from "@/components/CreditLimitGuardDialog";
 import { useTenant } from "@/components/tenant-provider";
 import { isAccountAdmin } from "@/lib/auth";
+import { InvoiceAddress } from "./_components/InvoiceAddress";
 import { InvoiceNotes } from "./_components/InvoiceNotes";
 import { useAuth } from "@/lib/auth-context";
 import { ReviewFlagNotice } from "@/components/ReviewFlagNotice";
@@ -204,7 +208,7 @@ import {
 } from "@/lib/payment-submit-key";
 import { usePaymentStatusCheck } from "@/lib/use-payment-status-check";
 import { LineNote } from "@/components/LineNote";
-import { withCcNote, withCopyNote } from "@/lib/invoice-email-copy";
+import { alreadyEmailedToast, withCcNote, withCopyNote } from "@/lib/invoice-email-copy";
 import { useInvoiceCc } from "@/lib/api/invoice-cc"; // IF-8b
 import { CONTACT_NOT_RECORDED } from "@/lib/recent-contact";
 
@@ -495,6 +499,7 @@ export default function InvoiceDetailPage() {
   const [showOther, setShowOther] = React.useState(false);
   // IF-2.13: the history read needs FINANCE or ORDERS; with both off the row is not offered.
   const deniedGroups = useDeniedGroups();
+  const financeAllowed = !deniedGroups.includes("FINANCE");
   const revisionRowAllowed = !(deniedGroups.includes("FINANCE") && deniedGroups.includes("ORDERS"));
   const savedIssued = useSearchParams()?.get("saved") === "issued"; // IF-2.13: just saved an issued edit
   const { setTitle } = usePageTitle();
@@ -537,6 +542,7 @@ export default function InvoiceDetailPage() {
   const isStaff = seesStaffControls(user?.role);
   const invoiceFirst = useInvoiceFirstBusiness({ enabled: isStaff }); // W-2557: hides order words only
   const invoiceLed = useInvoiceLedSwitch({ enabled: isStaff });
+  const orderWay = useEditOnOrder(invoice, isStaff);
   const saleUi = useIssueDraftSale(invoice, { invoiceFirst, rw, credit }); // W-2627, and Void sale
   const tenantDay = useTenantToday(isStaff); // W-1470 PR-3: the header badge's day count (staff only read /settings)
   const invoiceCc = useInvoiceCc({ enabled: isStaff }); // IF-8b: only staff read /settings (a customer viewing this page does not)
@@ -794,6 +800,7 @@ export default function InvoiceDetailPage() {
       {
         onSettled: () => (sending.current = false),
         onSuccess: (res) => {
+          if (res.alreadyEmailed) return toast(alreadyEmailedToast(res.sentTo));
           // Resend rescued a tenant-SMTP failure — this is still a success (the
           // invoice went out), but the operator needs to know their OWN mail is
           // broken and that the From address silently changed. Distinct from the
@@ -824,6 +831,7 @@ export default function InvoiceDetailPage() {
           if (credit.caught(e)) return;
           if (isSendOutOfStep(e)) return toast(sendOutOfStepToast());
           if (isInvoiceStale(e)) return toast(SEND_STOPPED_TOAST);
+          if (isEmailedNotRecorded(e)) return toast(emailedNotRecordedToast(e, status === "DRAFT"));
           // R5: the API refuses to claim "sent" when email isn't set up or the send failed.
           const code = e?.response?.data?.code;
           if (code === "EMAIL_NOT_CONFIGURED") {
@@ -1279,10 +1287,7 @@ export default function InvoiceDetailPage() {
       : issuedEditOn && invoice.editAction === "EDIT"
         ? { label: "Edit", href: `/invoices/${invoice.id}/edit` }
         : issuedEditOn && invoice.editAction === "EDIT_ORDER"
-          ? {
-              label: "Edit on order",
-              href: `/orders/${invoice.editBlocked?.orderId ?? invoice.orderId}?edit=invoice&invoice=${encodeURIComponent(invoice.invoiceNumber)}`,
-            }
+          ? editOnOrder(invoice)
           : null;
   // Revert to draft: an open invoice (the shared open statuses) that is not PARTIAL, with no payment rows at all.
   const showRevert =
@@ -1295,6 +1300,14 @@ export default function InvoiceDetailPage() {
   const rawInvoiceEmail = invoice.customer?.email;
   const noEmailOnRecord = !rawInvoiceEmail || isInternalEmail(rawInvoiceEmail);
   const reloadNotice = <FailedReloadNotice query={query} />;
+
+  const accountRows = (
+    <StaffAccountRows
+      rows={invoice.accountBlock}
+      isDraft={status === "DRAFT"}
+      customerId={invoice.customerId}
+    />
+  );
 
   return (
     <div className="space-y-4 p-6">
@@ -1560,6 +1573,9 @@ export default function InvoiceDetailPage() {
                       onAdjust: () => setShowAdjustPanel((v) => !v),
                     })
                   : []),
+                ...(orderWay && barEdit?.label === "Edit"
+                  ? [{ label: orderWay.label, onSelect: () => router.push(orderWay.href) }]
+                  : []),
                 // B13: apply a customer's advance-payment wallet balance (web had no way; only mobile did). Same gate as
                 // Record payment; the server also refuses a settled/dead/forgiven invoice (CREDIT_NOT_APPLICABLE).
                 ...(canRecordPayment && invoice.customerId
@@ -1768,11 +1784,13 @@ export default function InvoiceDetailPage() {
                 {invoice.customer?.contactName && (
                   <p className="text-sm text-navy/70">{invoice.customer.contactName}</p>
                 )}
-                {invoice.customer?.address && (
-                  <p className="mt-1 text-xs text-navy/70 whitespace-pre-line">
-                    {invoice.customer.address}
-                  </p>
-                )}
+                <InvoiceAddress invoice={invoice} kind="billTo" mayEdit={financeAllowed} />
+                <InvoiceAddress
+                  invoice={invoice}
+                  kind="shipTo"
+                  title="Ship To"
+                  mayEdit={financeAllowed}
+                />
               </div>
               <div className="text-right space-y-1">
                 <p className="eyebrow-label mb-1.5">Invoice Details</p>
@@ -1819,6 +1837,11 @@ export default function InvoiceDetailPage() {
                 )}
               </div>
             </div>
+
+            {/* W-3739: the business may print the open balance top right or bottom left instead. */}
+            {invoice.accountPlace === "top" && (
+              <div className="mb-3 ml-auto max-w-72 text-sm">{accountRows}</div>
+            )}
 
             {/* Line items table — Ledger surface header */}
             <div className="-mx-4 overflow-x-auto sm:-mx-8">
@@ -1970,7 +1993,10 @@ export default function InvoiceDetailPage() {
             <CategorySummary invoice={invoice} />
 
             {/* Totals footer */}
-            <div className="mt-4 flex justify-end">
+            <div className="mt-4 flex flex-wrap items-end justify-end gap-4">
+              {invoice.accountPlace === "bottom" && (
+                <div className="mr-auto w-72 text-sm">{accountRows}</div>
+              )}
               <InvoiceTotalsSummary
                 subtotal={Number(invoice.subtotal)}
                 discount={discount}
@@ -1983,7 +2009,7 @@ export default function InvoiceDetailPage() {
                 balanceDue={balanceDue}
                 isDraft={status === "DRAFT"}
                 itemCount={formatInvoiceLineCounts(invoice.items ?? [])}
-                accountBlock={invoice.accountBlock}
+                accountBlock={(invoice.accountPlace ?? "due") === "due" ? invoice.accountBlock : []}
                 customerId={invoice.customerId}
               />
             </div>

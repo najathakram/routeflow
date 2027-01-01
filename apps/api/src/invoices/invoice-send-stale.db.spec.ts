@@ -248,12 +248,12 @@ describeDb("W-3455 a send of a changed invoice stops, real Postgres", () => {
     expect(email.sendInvoice).toHaveBeenCalledTimes(1);
   }, 120_000);
 
-  it("a lost answer: the same send repeated with the first version does not email twice", async () => {
+  it("a lost answer: the same send repeated with the first version is told it went, and does not email twice", async () => {
     const { tenantId, id } = await seed();
     const shown = await version(id);
     await send(tenantId, id, shown);
 
-    await expect(send(tenantId, id, shown)).rejects.toMatchObject(STALE);
+    await expect(send(tenantId, id, shown)).resolves.toMatchObject({ alreadyEmailed: true });
 
     expect(email.sendInvoice).toHaveBeenCalledTimes(1);
   }, 120_000);

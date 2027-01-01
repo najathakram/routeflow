@@ -15,6 +15,7 @@ import { formatDate, formatMoney } from "@/lib/format";
 import { fmtCalendarDate } from "@/lib/formatting";
 import { newClientId } from "@/lib/new-client-id";
 import { orderBuilderTotals } from "@/lib/order-builder-totals";
+import { CostEye } from "@/components/cost/CostDisplay";
 import { PENDING, TotalsSummary } from "@/components/money/TotalsSummary";
 import { useProducts } from "@/lib/api/products";
 import { useNewOrderLineStock } from "@/lib/api/stock-availability";
@@ -144,7 +145,8 @@ import { CustomerSearchPicker } from "./CustomerSearchPicker";
 import { useNewCustomerDoor } from "./useNewCustomerDoor";
 import { STALE_CREDIT_COPY, isStaleCreditRefusal } from "./stale-credit-refusal";
 import { useCustomerChangeUndo } from "./use-customer-change-undo";
-import { useListboxNav } from "@/lib/use-listbox-nav";
+import { revealOpenedList, useListboxNav } from "@/lib/use-listbox-nav";
+import { keepScreenFillingWindow } from "@/lib/keep-screen-filling-window";
 import { useAuth } from "@/lib/auth-context";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { PRICE_RIGHTS_COPY } from "@/lib/price-rights-copy";
@@ -639,20 +641,6 @@ export function CreateOrderModal({
     (tempId: string) => setFloorAcked((prev) => new Set(prev).add(tempId)),
     [],
   );
-  // Cost eye: lines whose cost/margin the operator revealed. OFF by default on
-  // every line and NEVER serialized into parked drafts — privacy at the counter.
-  const [costRevealed, setCostRevealed] = React.useState<Set<string>>(new Set());
-  const toggleCostRevealed = React.useCallback(
-    (tempId: string) =>
-      setCostRevealed((prev) => {
-        const next = new Set(prev);
-        if (next.has(tempId)) next.delete(tempId);
-        else next.add(tempId);
-        return next;
-      }),
-    [],
-  );
-
   // Debounce customer search
   React.useEffect(() => {
     const t = setTimeout(() => setDebouncedCustomerSearch(customerSearch), 300);
@@ -1755,7 +1743,7 @@ export function CreateOrderModal({
       const parkedId = autosave.getDraftId();
       toast({
         title: "Draft saved",
-        description: "Tap the parked draft chip, bottom left, to resume.",
+        description: "Tap Drafts at the top of the page to resume.",
         variant: "success",
         ...(parkedId
           ? {
@@ -2417,7 +2405,6 @@ export function CreateOrderModal({
       category={lineCategory(li) ?? null}
       marginFloor={floorForCategory(marginConfig, li.category)}
       floorAcked={floorAcked.has(li.tempId)}
-      costRevealed={costRevealed.has(li.tempId)}
       // the remembered price is a PACK price (the server excludes unit lines from it, B606)
       priceHistoryEntry={li.unitLabel ? undefined : priceHistory?.[li.productId]}
       // Main list only. The scan screen has its own window-level Escape handler that would close
@@ -2457,7 +2444,6 @@ export function CreateOrderModal({
       onSetDiscountedPrice={(value) => familyPrice.typed(li.tempId, value ?? NaN)}
       onSetToFloor={(floorPrice) => familyPrice.used(li.tempId, floorPrice)}
       onAckFloor={() => ackFloor(li.tempId)}
-      onToggleCostRevealed={() => toggleCostRevealed(li.tempId)}
       below={familyPrice.under(li.tempId)}
       onToggleNoteOpen={() => toggleNoteOpen(li.tempId)}
       onSetNote={(note) => setLineNote(li.tempId, note)}
@@ -2491,7 +2477,6 @@ export function CreateOrderModal({
       line={li}
       marginFloor={floorForCategory(marginConfig, li.category)}
       floorAcked={floorAcked.has(li.tempId)}
-      costRevealed={costRevealed.has(li.tempId)}
       priceHistoryEntry={priceHistory?.[li.productId]}
       pendingUnit={pendingUnitOf(li)}
       onQtyDelta={(delta) => updateQty(li.tempId, delta)}
@@ -2502,7 +2487,6 @@ export function CreateOrderModal({
       onSetDiscountedPrice={(value) => familyPrice.typed(li.tempId, value ?? NaN)}
       onSetToFloor={(floorPrice) => familyPrice.typed(li.tempId, floorPrice)}
       onAckFloor={() => ackFloor(li.tempId)}
-      onToggleCostRevealed={() => toggleCostRevealed(li.tempId)}
       onClose={close}
       onLeave={familyPrice.leave}
       onSetOverrideReason={(reason) => setOverrideReason(li.tempId, reason)}
@@ -2517,9 +2501,10 @@ export function CreateOrderModal({
   const handleProductCreated = (product: any) => {
     addLineItem({
       id: product.id,
-      // A just-created variant's `name` is the bare flavor — compose
-      // "Parent - Flavor" so the line label matches picked products.
+      // the full name, so the line label matches picked products
       name: displayProductName(product),
+      variantName: product.variantName,
+      nameIsWhole: product.nameIsWhole,
       parentProductId: product.parentProductId,
       parent: product.parent,
       sku: product.sku,
@@ -2541,16 +2526,17 @@ export function CreateOrderModal({
 
   const dialog = (
     <Modal
-      scroll={false} // B1444: CLIP
       open={isOpen && !scanScreenActive}
       onClose={handleDismiss}
+      onInteractOutside={keepScreenFillingWindow}
+      anchor="top" // W-2975: held by its top edge, so it stays still while its lists open in the flow
       onEscapeKeyDown={handleEscape}
       onKeyDownCapture={handleBuilderKeyDownCapture}
       title={resumeDraftId ? "Resume draft" : storeOnlyPos ? POS_COPY.builderTitle : "Create Order"}
       description={
         storeOnlyPos ? POS_COPY.builderSubtitle : "Create a new order on behalf of a customer."
       }
-      className="max-w-2xl"
+      className="max-w-2xl supports-[height:100dvh]:top-[4dvh] supports-[height:100dvh]:max-h-[92dvh]"
       // Q08: the X is the one Close (the footer used to repeat it); Minimize sits beside it. Both are 44 px targets below lg.
       closeClassName="max-lg:flex max-lg:h-11 max-lg:w-11 max-lg:items-center max-lg:justify-center"
       headerActions={
@@ -2701,7 +2687,7 @@ export function CreateOrderModal({
             e.preventDefault();
           }
         }}
-        className="max-h-[65vh] overflow-y-auto pr-1"
+        className="overflow-y-auto pr-1"
       >
         <div className="space-y-5">
           {/* Resume hydration state */}
@@ -2814,6 +2800,7 @@ export function CreateOrderModal({
             ) : (
               <>
                 <CustomerSearchPicker
+                  listInFlow
                   inputRef={customerUndo.searchInputRef}
                   value={customerSearch}
                   onValueChange={(v) => {
@@ -2909,10 +2896,15 @@ export function CreateOrderModal({
 
           {/* ── Products / Line Items ── */}
           <section className="space-y-2">
-            <p className="text-xs font-semibold uppercase tracking-wider text-navy/70">Products</p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold uppercase tracking-wider text-navy/70">
+                Products
+              </p>
+              {lineItems.some((l) => l.unitCost != null) && <CostEye />}
+            </div>
 
             {/* Product search */}
-            <div className="relative flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <input
                 ref={productSearchRef}
                 type="search"
@@ -2949,14 +2941,16 @@ export function CreateOrderModal({
                     : "border-surface-border focus:border-transparent",
                 )}
               />
-              {/* Results render BEFORE the Scan button (absolutely positioned — no visual change) so a
+              {/* Results render BEFORE the Scan button (`order-last` draws them on the line below it) so a
                   first Tab from the search reaches result 1, like the customer search (PKG-4 F10). */}
               {productSearch &&
                 (filteredProducts.length > 0 || debouncedProductSearch.length > 0) && (
                   <ProductSearchList
+                    key={String(filteredProducts.length > 0)} // results after the loading line open anew
                     products={filteredProducts}
                     index={productSearchIndex}
                     nav={productNav}
+                    listRef={revealOpenedList}
                     expandedParentId={expandedParentId}
                     autoExpandedIds={productGroups.expandedIds}
                     isAdded={(id) => lineItems.some((li) => li.productId === id)}
@@ -2964,7 +2958,7 @@ export function CreateOrderModal({
                     onPick={addPicked}
                     showEmpty={debouncedProductSearch.length > 0}
                     create={{ term: debouncedProductSearch, onCreate: openCreateProduct }}
-                    className="absolute left-0 right-0 top-full z-10 mt-1 overflow-hidden rounded-lg border border-surface-border bg-white shadow-dropdown"
+                    className="order-last basis-full overflow-hidden rounded-lg border border-surface-border bg-white shadow-dropdown"
                   />
                 )}
               <BarcodeScannerButton

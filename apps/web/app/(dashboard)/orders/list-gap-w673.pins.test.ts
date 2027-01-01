@@ -5,9 +5,9 @@ import { join } from "path";
  * W-673 (order-flow recheck Q03): at phone width the gap under the search/Filters row was 0 px or ~160 px depending on state.
  *  - 0 px: the list wrapper was `display: contents`, so the page's `space-y-5` margin landed on a box-less element and the
  *    first card sat flush against the search row (every width).
- *  - 160 px: a B823 top spacer (`h-40`) rendered whenever a draft was parked. The DraftDock is pinned to the BOTTOM of the
- *    screen (`absolute bottom-24`) and collapses to a pill on narrow screens since B668, so the top spacer cleared nothing;
- *    the BOTTOM spacer (the last card clears the dock) stays.
+ *  - 160 px: a B823 top spacer (`h-40`) rendered whenever a draft was parked. The drafts button floated at the BOTTOM of
+ *    the screen, so the top spacer cleared nothing. Since W-1765 the button sits in the header and the bottom spacer is
+ *    gone too.
  * Now: one fixed gap, the page's own `space-y-5` rhythm, whatever the draft state. The pixels are measured at 1440/768/390.
  */
 const src = readFileSync(join(__dirname, "page.tsx"), "utf8");
@@ -18,12 +18,8 @@ describe("W-673: one fixed gap under the orders search/Filters row", () => {
     expect(src).not.toMatch(/id="orders-list" className="contents"/);
   });
 
-  it("no top-of-list spacer for the draft dock; the bottom clearance stays (one)", () => {
-    expect(
-      src.match(/\{hasDrafts && <div className="h-40 md:hidden" aria-hidden \/>\}/g)?.length ?? 0,
-    ).toBe(1);
-    const listStart = src.indexOf('id="orders-list"');
-    const ulStart = src.indexOf('<ul className="space-y-3 md:hidden">', listStart);
-    expect(src.slice(listStart, ulStart)).not.toMatch(/h-40/);
+  it("no spacer for the drafts button, above or below the list (it sits in the header)", () => {
+    expect(src).not.toMatch(/h-40/);
+    expect(src).not.toMatch(/hasDrafts/);
   });
 });

@@ -1,4 +1,5 @@
 import * as React from "react";
+import { type HeldSplitLine, storedUnitSplit } from "@routeflow/pricing";
 import { useLineStockViews } from "@/lib/api/stock-availability";
 import { stockPiecesOf, type StockLine } from "@/lib/line-stock";
 
@@ -15,7 +16,7 @@ export interface EditStockItem {
   isNew?: boolean;
   isUnlisted?: boolean;
   cancelled: boolean;
-  /** SA-388: a locked unit line has no derivable count; it is left out. */
+  /** SA-388: a locked unit line has no derivable count; it is left out unless it says its pieces ("0 Cases + 8 pcs"). */
   countLocked?: boolean;
   productId: string;
   originalProductId: string;
@@ -28,9 +29,17 @@ export interface EditStockItem {
   unitLabel?: string;
   originalUnitLabel?: string;
   unit?: string;
+  /** A unit line's quantity as stored. */
+  storedLine?: HeldSplitLine;
 }
 
-const eligible = (it: EditStockItem) => !it.isUnlisted && !it.countLocked;
+/** W-3685: the pieces a unit line keeps at this count and unit, by the save's own rule (`storedUnitSplit`). */
+const keptPieces = (it: EditStockItem, qty: number, unitLabel?: string) =>
+  storedUnitSplit({ qty, unitLabel }, it.storedLine)?.qty;
+
+const eligible = (it: EditStockItem) =>
+  !it.isUnlisted &&
+  (!it.countLocked || keptPieces(it, it.originalQty, it.originalUnitLabel) != null);
 
 /** A live edit line as the save will read it: a box-split line already holds pieces; a plain one holds its own unit. */
 export function stockLineOfEditItem(it: EditStockItem): StockLine {
@@ -44,6 +53,7 @@ export function stockLineOfEditItem(it: EditStockItem): StockLine {
     unitLabel: it.unitLabel,
     // A stored unit line keeps its unit's factor in `unitsPerBox` (its `qty` is the count).
     unitFactor: it.unitLabel ? it.unitsPerBox : undefined,
+    keptPieces: keptPieces(it, it.qty, it.unitLabel),
     unit: it.unit,
   };
 }
@@ -61,6 +71,7 @@ export function savedPiecesByProduct(items: EditStockItem[]): Map<string, number
       unitsPerBox: it.originalUnitsPerBox,
       unitLabel: it.originalUnitLabel,
       unitFactor: it.originalUnitLabel ? it.originalUnitsPerBox : undefined,
+      keptPieces: keptPieces(it, it.originalQty, it.originalUnitLabel),
     });
     saved.set(
       it.originalProductId,

@@ -971,6 +971,7 @@ async function copyProducts(sourceProducts, descriptions, catMap, subMap) {
         : null,
       parentProductId: parentCopied ? idFor(p.parentProductId) : null,
       variantName: parentCopied ? p.variantName : null,
+      nameIsWhole: parentCopied && p.nameIsWhole,
       isActive: true,
       // A deterministic sprinkle so the storefront's Featured / New / Deal rails
       // are not empty.

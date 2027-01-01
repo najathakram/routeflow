@@ -601,6 +601,30 @@ describe("ReceivePurchaseOrder", () => {
     await waitFor(() => expect(replace).toHaveBeenCalled());
   });
 
+  it.each(["CLOSED", "CANCELLED"])("W-3632: a %s order names Reopen, which it offers", (status) => {
+    po = { ...plainPo, status };
+    show();
+    expect(
+      screen.getByText(
+        `PO-0007 is ${status.toLowerCase()}; open the order and press Reopen first.`,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Back to the order" })).toBeInTheDocument();
+  });
+
+  it("W-3632: a closed order with nothing left to come does not name Reopen", () => {
+    po = {
+      ...plainPo,
+      status: "CLOSED",
+      items: [{ ...plainPo.items[0], qtyReceived: "10" }],
+    };
+    show();
+    expect(screen.getByText("This order is already fully received.")).toBeInTheDocument();
+    expect(
+      screen.getByText("PO-0007 is closed; only a sent or partly received order takes goods in."),
+    ).toBeInTheDocument();
+  });
+
   it("the page heading is the only h1-level title (the top bar owns h1) and inputs are 44px tall", () => {
     const { container } = show();
     expect(container.querySelector("h1")).toBeNull();

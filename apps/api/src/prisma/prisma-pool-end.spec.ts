@@ -9,7 +9,7 @@ jest.mock("pg", () => {
   return {
     ...actual,
     Pool: jest.fn().mockImplementation(() => {
-      const pool = { end: jest.fn().mockResolvedValue(undefined), on: jest.fn() };
+      const pool = { end: jest.fn().mockResolvedValue(undefined), on: jest.fn(), query: jest.fn() };
       mockPools.push(pool);
       return pool;
     }),
@@ -26,9 +26,9 @@ describe("W-720 PrismaService ends the pg.Pool it built", () => {
 
   it("$disconnect() ends the service's own pool", async () => {
     const svc = new PrismaService();
-    expect(mockPools).toHaveLength(1);
+    expect(mockPools).toHaveLength(2); // W-3880: the second one serves reads beside a transaction
     await svc.$disconnect();
-    expect(mockPools[0].end).toHaveBeenCalledTimes(1);
+    for (const pool of mockPools) expect(pool.end).toHaveBeenCalledTimes(1);
   });
 
   it("onModuleDestroy() keeps the pool open: Nest closes HTTP/ws (dispose) only AFTER destroy hooks", async () => {
@@ -36,7 +36,7 @@ describe("W-720 PrismaService ends the pg.Pool it built", () => {
     // ending it here would turn every in-flight request of a redeploy into a 500.
     const svc = new PrismaService();
     await svc.onModuleDestroy();
-    expect(mockPools[0].end).not.toHaveBeenCalled();
+    for (const pool of mockPools) expect(pool.end).not.toHaveBeenCalled();
   });
 
   it("the service has no onApplicationShutdown: Bull queues close in theirs, maybe after it, and their running jobs still query", () => {
@@ -55,27 +55,27 @@ describe("W-720 PrismaService ends the pg.Pool it built", () => {
   it("a full Nest close() (every lifecycle hook) never ends the pool; only an explicit $disconnect does", async () => {
     const mod = await Test.createTestingModule({ providers: [PrismaService] }).compile();
     const svc = mod.get(PrismaService);
-    const pool = mockPools[mockPools.length - 1];
+    expect(mockPools).toHaveLength(2);
     await mod.close();
-    expect(pool.end).not.toHaveBeenCalled();
+    for (const pool of mockPools) expect(pool.end).not.toHaveBeenCalled();
     await svc.$disconnect();
-    expect(pool.end).toHaveBeenCalledTimes(1);
+    for (const pool of mockPools) expect(pool.end).toHaveBeenCalledTimes(1);
   });
 
   it("a second $disconnect() never ends the pool twice (pg throws on a double end)", async () => {
     const svc = new PrismaService();
     await svc.$disconnect();
     await svc.$disconnect();
-    expect(mockPools[0].end).toHaveBeenCalledTimes(1);
+    for (const pool of mockPools) expect(pool.end).toHaveBeenCalledTimes(1);
   });
 
-  it("each service ends only its own pool", async () => {
+  it("each service ends only its own pools", async () => {
     const a = new PrismaService();
     const b = new PrismaService();
     await a.$disconnect();
-    expect(mockPools[0].end).toHaveBeenCalledTimes(1);
-    expect(mockPools[1].end).not.toHaveBeenCalled();
+    const ended = () => mockPools.map((p) => p.end.mock.calls.length);
+    expect(ended()).toEqual([1, 1, 0, 0]);
     await b.$disconnect();
-    expect(mockPools[1].end).toHaveBeenCalledTimes(1);
+    expect(ended()).toEqual([1, 1, 1, 1]);
   });
 });

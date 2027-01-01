@@ -37,6 +37,8 @@ export interface StockLine {
    * factor has no honest piece count and shows nothing.
    */
   unitFactor?: number | null;
+  /** The pieces a stored unit line keeps while its count stays (its loose ones included); they win over the count. */
+  keptPieces?: number | null;
   /** The product's pack word, for a plain line's "left" count. */
   unit?: string;
   packLabel?: string | null;
@@ -80,8 +82,12 @@ const isNamedUnit = (line: Pick<StockLine, "unitLabel">) => (line.unitLabel ?? "
  * with no known factor the answer is NaN, which poisons its product's total so nothing is shown for it.
  */
 export function stockPiecesOf(
-  line: Pick<StockLine, "qty" | "boxes" | "pieces" | "unitsPerBox" | "unitLabel" | "unitFactor">,
+  line: Pick<
+    StockLine,
+    "qty" | "boxes" | "pieces" | "unitsPerBox" | "unitLabel" | "unitFactor" | "keptPieces"
+  >,
 ) {
+  if (line.keptPieces != null) return line.keptPieces;
   let qty = line.qty;
   if (isNamedUnit(line)) {
     const factor = Number(line.unitFactor);

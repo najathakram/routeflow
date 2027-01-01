@@ -629,6 +629,119 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     120_000,
   );
 
+  /** A draft of 100.00: 80 pieces of A at 24.00 a Case, stored as 3 Cases of 24, and 5 B at 4.00. */
+  const seedEighty = async () => {
+    const s = await seed({ unit: true });
+    const p: any = h.prisma;
+    const mine = { where: { tenantId: s.tenantId, productId: s.pA.id } };
+    const eighty = { qty: 80, subtotal: 80 };
+    await p.orderItem.updateMany({ ...mine, data: { ...eighty, invoicedQty: 80 } });
+    await p.invoiceItem.updateMany({ ...mine, data: eighty });
+    await p.stockMovement.updateMany({ ...mine, data: { quantity: -80 } });
+    for (const model of ["order", "invoice"])
+      await p[model].updateMany({
+        where: { tenantId: s.tenantId },
+        data: { subtotal: 100, total: 100 },
+      });
+    return s;
+  };
+
+  it.each<[string, Change, number, number, number]>([
+    ["a note on it keeps 80.00 of 100.00", { a: { notes: "Top shelf" } }, 80, 100, 0],
+    ["another line changed keeps its 80.00", { b: { qty: 4 } }, 80, 96, 0],
+    ["4 Cases are 96.00", { a: { qty: 4 } }, 96, 116, -16],
+  ])(
+    "W-3832: 80 pieces stored as 3 Cases of 24: %s",
+    async (_name, change, amount, total, shelf) => {
+      const s = await seedEighty();
+      const p: any = h.prisma;
+      const onShelf = async () =>
+        Number((await p.product.findUnique({ where: { id: s.pA.id } })).currentStock);
+      const before = await onShelf();
+      await byInvoice(s, change);
+      const { invoices, order } = await book(s);
+      const line = invoices[0].items.find((r: any) => r.p === "A");
+      expect([line.qty, line.price, line.subtotal]).toEqual([amount, 24, amount]);
+      expect([invoices[0].total, order.total]).toEqual([total, total]);
+      expect((await onShelf()) - before).toBe(shelf);
+    },
+    90_000,
+  );
+
+  it.each<[string, object, number]>([
+    ["no size stored", { unitsPerBox: null }, 80],
+    ["stored at 72.00", { subtotal: 72 }, 72],
+  ])(
+    "W-3832: a note on 80 pieces stored as 3 Cases of 24, %s: its amount stays",
+    async (_name, stored, amount) => {
+      const s = await seedEighty();
+      const p: any = h.prisma;
+      const mine = { where: { tenantId: s.tenantId, productId: s.pA.id }, data: stored };
+      await p.invoiceItem.updateMany(mine);
+      await p.orderItem.updateMany(mine);
+      await byInvoice(s, { a: { notes: "Top shelf" } });
+      const { invoices, order } = await book(s);
+      const line = invoices[0].items.find((r: any) => r.p === "A");
+      expect([line.qty, line.subtotal]).toEqual([80, amount]);
+      expect([invoices[0].total, order.total]).toEqual([amount + 20, amount + 20]);
+    },
+    90_000,
+  );
+
+  it("W-3832: 80 pieces billed 40 and 40 on two drafts, a note on one: the order and the other draft stay as they are", async () => {
+    const s = await seedEighty();
+    const p: any = h.prisma;
+    const mine = { where: { tenantId: s.tenantId, productId: s.pA.id } };
+    const forty = { qty: 40, boxes: 1, pieces: 16, subtotal: 40 };
+    await p.invoiceItem.updateMany({ ...mine, data: forty });
+    await p.invoice.update({ where: { id: s.invoice.id }, data: { subtotal: 60, total: 60 } });
+    const [row] = await p.invoiceItem.findMany(mine);
+    const { id: _row, invoiceId: _on, ...line } = row;
+    const { id: _id, items: _items, ...inv } = s.invoice as any;
+    const other = { ...inv, invoiceNumber: `${inv.invoiceNumber}-2`, subtotal: 40, total: 40 };
+    const second = await p.invoice.create({ data: other });
+    await p.invoiceItem.create({ data: { ...line, invoiceId: second.id } });
+    const start = await book(s);
+    expect(start.invoices.map((i: any) => i.total)).toEqual([60, 40]);
+    await outcome(byInvoice(s, { a: { notes: "Top shelf" } }));
+    expect(await book(s)).toEqual(start);
+  }, 90_000);
+
+  it.each<[string, Change, string, number | "refused"]>([
+    [
+      "5 B to 6, over the limit of 100.00: the true total is 104.00",
+      { b: { qty: 6 } },
+      "100.00",
+      "refused",
+    ],
+    ["5 B to 6, at a limit of 104.00", { b: { qty: 6 } }, "104.00", 104],
+    ["a note on it, at the limit of 100.00", { a: { notes: "Top shelf" } }, "100.00", 100],
+    ["a note on it, over the limit of 90.00", { a: { notes: "Top shelf" } }, "90.00", 100],
+  ])(
+    "W-3832: 80 pieces stored as 3 Cases of 24, credit limit: %s",
+    async (_name, change, creditLimit, total) => {
+      const s = await seedEighty();
+      const p: any = h.prisma;
+      await p.customer.updateMany({ where: { tenantId: s.tenantId }, data: { creditLimit } });
+      const start = await book(s);
+      const said = await outcome(byInvoice(s, change));
+      const after = await book(s);
+      if (total === "refused") {
+        expect(said).toMatchObject({
+          status: 409,
+          message: expect.stringMatching(/credit limit/i),
+        });
+        expect(after).toEqual(start);
+      } else {
+        expect(said).toBe("saved");
+        const line = after.invoices[0].items.find((r: any) => r.p === "A");
+        expect([line.qty, line.subtotal, after.invoices[0].total]).toEqual([80, 80, total]);
+        expect(after.order.total).toBe(total);
+      }
+    },
+    90_000,
+  );
+
   it.each<["order" | "invoice"]>([["order"], ["invoice"]])(
     "a hand-added fee on one draft of a split stays, saved from the %s: $50, the fee row still there",
     async (door) => {
@@ -965,8 +1078,6 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     ["on a run that has left", { status: "CONFIRMED", path: "ROUTE", run: "IN_PROGRESS" }],
     ["a carrier order", { status: "CONFIRMED", path: "SHIP" }],
     ["a delivered line held", { status: "CONFIRMED", path: "ROUTE", deliveredB: true }],
-    ["no mode row", { mode: null }],
-    ["the mode row off", { mode: "off" }],
     ["a product row that names no order line", { loose: "unlinked" }],
     ["a draft that bills less than its order", { loose: "short" }],
   ])(
@@ -981,6 +1092,30 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       });
       expect(await everything(s)).toEqual(before);
       expect(await offered(s)).toBe(false);
+    },
+    60_000,
+  );
+
+  it.each<[string, Shape]>([
+    ["no mode row", { mode: null }],
+    ["the mode row off", { mode: "off" }],
+  ])(
+    "%s (W-3773): the admin's cut is the order's own, an operator the policy leaves out gets today's 400",
+    async (_n, shape) => {
+      const [s, order] = [await seed(shape), await seed(shape)];
+      const operator = s.principal("OPERATOR");
+      const dto = await bodyOf(s, { a: { qty: 8 } });
+      const before = await everything(s);
+      expect(await outcome(save(s, dto, operator))).toMatchObject({
+        status: 400,
+        message: expect.stringMatching(LOCKED_400),
+      });
+      expect(await offered(s, operator)).toBe(false);
+      expect(await everything(s)).toEqual(before);
+      expect(await offered(s)).toBe(true);
+      expect(await outcome(save(s, dto))).toBe("saved");
+      await byOrder(order, { a: { qty: 8 } });
+      expect(await book(s)).toEqual(await book(order));
     },
     60_000,
   );

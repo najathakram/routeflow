@@ -102,4 +102,15 @@ describe("QuickRestockModal - fuzzy single match (B1219)", () => {
     await waitFor(() => expect(selected()).not.toBeNull());
     expect(screen.queryByRole("group", { name: /did you mean/i })).toBeNull();
   });
+
+  it("a family heading is never offered nor selected (B1216)", async () => {
+    const HEADING = { ...FUZZY, id: "fam", name: "Fuzzy", kind: "FAMILY" };
+    mockResolve.mockResolvedValue({ ...suggestion, product: HEADING, matches: [HEADING] });
+    renderModal();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /scan barcode/i }));
+    });
+    expect(await screen.findByText("No product for that code")).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: /did you mean/i })).toBeNull();
+  });
 });

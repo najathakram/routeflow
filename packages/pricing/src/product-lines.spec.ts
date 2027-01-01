@@ -780,5 +780,119 @@ describe("flavorGroups (W-3657)", () => {
     expect(flavorGroups([mint, { ...lime, parentProductId: "fam" }]).size).toBe(0);
     const child = product("Acme Cola", { parentProductId: mint.id });
     expect(flavorGroups([mint, lime, child]).size).toBe(0);
+    // the price question sends an unlinked product with its own name as the parent's: still one group
+    const alone = [mint, lime].map((p) => ({
+      ...p,
+      parentProductId: null,
+      parent: { name: p.name },
+    }));
+    expect(flavorGroups(alone)).toEqual(flavorGroups([mint, lime]));
+    expect(flavorGroups(alone).size).toBe(2);
+  });
+});
+
+describe("findProductLines with families (W-3743)", () => {
+  const FAMILY = "Acme Bar 15K 5CT";
+  const inFamily = (name: string, id = "fam", family = FAMILY) => ({
+    ...product(name, { parentProductId: id, pricePerUnit: 10, unitsPerBox: 5 }),
+    parent: { name: family },
+    nameIsWhole: true,
+  });
+  const three = ["Mint", "Lime", "Kiwi"].map((f) => inFamily(`${FAMILY} - ${f}`));
+  const grape = priced([`${FAMILY} - Grape`]);
+  const find = (catalog: Parameters<typeof findProductLines>[0]) =>
+    findProductLines(catalog, [], { families: true });
+
+  it.each([
+    ["another product of a brand with a number is not offered its family", "Acme 7 Broom", []],
+    ["a flavor of such a brand is", "Acme 7 Cola Lime", ["Acme 7 Cola"]],
+  ])("%s", (_c, name, families) => {
+    const colas = ["Zero", "Cherry"].map((f) => inFamily(`Acme 7 Cola ${f}`, "c", "Acme 7 Cola"));
+    const found = find([...colas, ...priced([name])]);
+    expect(found.flatMap((l) => l.families.map((f) => f.name))).toEqual(families);
+  });
+
+  it("a family a person gave a longer name than its flavors have still gets new ones", () => {
+    const old = ["Mint", "Lime"].map((f) =>
+      inFamily(`Acme 5000 - ${f}`, "p", "Acme 5000 Puff Bars"),
+    );
+    expect(find([...old, ...priced(["Acme 5000 - Grape"])])[0].families).toHaveLength(1);
+  });
+
+  it.each([
+    ["Acme 7 Tea", ["- Tea Mint", "- Tea Lime"], "Acme 7 - Steak Knife"],
+    ["Acme 7 Cola", ["- Cola Zero", "- Cola Cherry"], "Acme 7 - Chocolate"],
+  ])("a part of a word is not the family's word: %s", (family, old, name) => {
+    const known = old.map((f) => inFamily(`Acme 7 ${f}`, "f", family));
+    expect(find([...known, ...priced([name])])).toEqual([]);
+  });
+
+  it("a family with only the brand's name, or most of whose flavors begin another way, is offered with a doubt", () => {
+    const why = (old: string[], family: string, name: string) =>
+      find([...old.map((f) => inFamily(f, "f", family)), ...priced([name])]).map((l) => [
+        l.families.length,
+        l.doubts.map((d) => d.why),
+      ]);
+    const brand = ["Acme - Mint", "Acme - Lime", "Acme - Kiwi"];
+    expect(why(brand, "Acme", "Acme - Lighter")).toEqual([[1, ["brand"]]]);
+    const mints = ["Acme Bar 15K - Mint", "Zed 9 - Mint"];
+    expect(why(mints, "All Mints", "Acme Bar 15K - Grape")).toEqual([[1, ["few"]]]);
+    expect(why(mints, "All Mints", "Zed 9 - Lemon")).toEqual([[1, ["few"]]]);
+    const most = [...mints, "Acme Bar 15K - Lime"];
+    expect(why(most, "All Mints", "Acme Bar 15K - Grape")).toEqual([[1, []]]);
+  });
+
+  it("offers a new flavor to the family its line is in, by id", () => {
+    const [found, ...more] = find([...three, ...grape]);
+    expect(more).toEqual([]);
+    expect(found).toEqual({
+      name: FAMILY,
+      known: true,
+      families: [{ id: "fam", name: FAMILY }],
+      products: [{ id: `${FAMILY} - Grape`, name: `${FAMILY} - Grape`, text: "Grape" }],
+      doubts: [],
+    });
+    // a page that didn't ask gets no offer it can't save: as before
+    expect(findProductLines([...three, ...grape], [])).toEqual([]);
+  });
+
+  it("knows an old short row by its family, and never offers a heading or a full family", () => {
+    const short = { ...inFamily("Mint"), nameIsWhole: false };
+    expect(find([short, ...grape])[0].families).toEqual([{ id: "fam", name: FAMILY }]);
+    expect(find(three)).toEqual([]);
+    const heading = { ...product(FAMILY), kind: "FAMILY" };
+    expect(find([heading, ...grape])).toEqual([]);
+  });
+
+  it("measures by the family, and doubts when two fit", () => {
+    const dear = priced([`${FAMILY} - Grape`, `${FAMILY} - Plum`, `${FAMILY} - Rose`], 12);
+    expect(find([three[0], ...dear])[0].doubts).toEqual([
+      { why: "price", odd: ["Grape", "Plum", "Rose"] },
+    ]);
+    const other = inFamily(`${FAMILY} China - Mint`, "cn", `${FAMILY} China`);
+    const [found] = find([other, ...three, ...grape]);
+    expect(found.families.map((f) => f.id)).toEqual(["fam", "cn"]);
+    expect(found.doubts).toEqual([{ why: "families", odd: [FAMILY, `${FAMILY} China`] }]);
+  });
+});
+
+describe("findProductLines: a country alone, and a bracket", () => {
+  it.each([
+    [["Acme 30K 5-CT China Assorted", "Acme 30K 5-CT Indonesia Assorted"], 0],
+    [["Acme 30K 5-CT - Assorted (China)", "Acme 30K 5-CT - Assorted (Indo)"], 0],
+    [["Acme 30K 5-CT INDONASIA Mint", "Acme 30K 5-CT Indonesia Mint"], 0],
+    [["Mint (China)", "Mint (Indo)", "Grape (China)"].map((f) => `Acme 30K 5-CT - ${f}`), 3],
+  ])("a country never makes a family: %j", (names, offered) => {
+    expect(findProductLines(priced(names), []).flatMap((l) => l.products)).toHaveLength(offered);
+  });
+
+  it.each([
+    ["Acme Premium 2CT (25 unit) @", "Acme Premium 2CT (25 unit)"],
+    ["Acme Cones ( 60 PK 4 CT) @", "Acme Cones ( 60 PK 4 CT)"],
+    ["Acme Bar 15K (@ Ice 5)", "Acme Bar 15K 5"],
+    ["Acme Bar 15K (5 @)", "Acme Bar 15K 5"],
+  ])("a name is never cut inside a bracket: %s", (name, line) => {
+    const names = ["Assorted", "Brown", "Mint"].map((f) => name.replace("@", f));
+    expect(findProductLines(priced(names), []).map((l) => l.name)).toEqual([line]);
   });
 });

@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Button, useToast } from "@routeflow/ui/web";
+import { displayProductName, type FamilyRef } from "@routeflow/types";
 import { useAuth } from "@/lib/auth-context";
 import { useUpdateFamilyVariants } from "@/lib/api/product-families";
 import { getFamilyConflicts, familyCellKey } from "@/lib/family-conflicts";
@@ -20,6 +21,7 @@ export interface FamilyVariantSource {
   id: string;
   name: string;
   variantName?: string | null;
+  nameIsWhole?: boolean;
   sku?: string | null;
   barcode?: string | null;
   unitSku?: string | null;
@@ -31,10 +33,12 @@ export interface FamilyVariantSource {
 
 const str = (v: unknown) => (v == null ? "" : String(v));
 
-export function variantToRow(v: FamilyVariantSource): GridRow {
+export function variantToRow(v: FamilyVariantSource, familyId: string): GridRow {
+  const { name, variantName, nameIsWhole } = v;
   return {
     key: v.id,
     id: v.id,
+    stored: { name, variantName, nameIsWhole, parentProductId: familyId },
     name: v.variantName ?? v.name,
     sku: str(v.sku),
     barcode: str(v.barcode),
@@ -53,9 +57,13 @@ export function variantToRow(v: FamilyVariantSource): GridRow {
 export function FamilyVariantsEditor({
   familyId,
   variants,
+  familyName,
+  onTakeOut,
 }: {
   familyId: string;
   variants: FamilyVariantSource[];
+  familyName?: string;
+  onTakeOut?: (id: string, family: FamilyRef) => void;
 }) {
   const { user } = useAuth();
   const { toast } = useToast();
@@ -66,8 +74,8 @@ export function FamilyVariantsEditor({
     setFocusId(new URLSearchParams(window.location.search).get("variant") ?? undefined);
   }, []);
   const live = React.useMemo(
-    () => variants.filter((v) => v.isActive !== false).map(variantToRow),
-    [variants],
+    () => variants.filter((v) => v.isActive !== false).map((v) => variantToRow(v, familyId)),
+    [variants, familyId],
   );
   const [editing, setEditing] = React.useState(false);
   // Taken when Edit is clicked: a refetch mid-edit must not make a variant added elsewhere look removed.
@@ -82,9 +90,17 @@ export function FamilyVariantsEditor({
   const canEdit = user?.role === "OPERATOR" || user?.role === "TENANT_ADMIN";
   const request = React.useMemo(() => diffVariantUpdates(original, rows), [original, rows]);
   const changed = Object.keys(request).length > 0;
+  const parent = { name: familyName ?? "" };
+  const switchedOff = original
+    .filter((r) => r.id && request.deactivate?.includes(r.id))
+    .map((r) => displayProductName({ ...r.stored, name: r.stored?.name ?? r.name, parent }));
+  const [count, they, them] =
+    switchedOff.length === 1
+      ? ["1 product", "It", "it"]
+      : [`${switchedOff.length} products`, "They", "them"];
   const validation = React.useMemo(
-    () => validateRows(rows, { original: baseline, capRows: false }),
-    [rows, baseline],
+    () => validateRows(rows, { original: baseline, capRows: false, family: familyName }),
+    [rows, baseline, familyName],
   );
 
   const begin = () => {
@@ -227,8 +243,15 @@ export function FamilyVariantsEditor({
           {validation.formError}
         </p>
       )}
+      {editing && (
+        <p role="status" className="text-sm text-navy">
+          {switchedOff.length > 0 &&
+            `Saving switches off ${count}: ${switchedOff.join(", ")}. ${they} can't be sold any more. To only take ${them} out of the family, press Cancel, then Take out of family.`}
+        </p>
+      )}
       <FamilyVariantsGrid
         focusId={focusId}
+        familyName={familyName}
         rows={editing ? rows : live}
         showCostHint={false}
         maxRows={Infinity}
@@ -236,6 +259,11 @@ export function FamilyVariantsEditor({
         cellMessages={editing ? cellMessages : {}}
         readOnly={!editing}
         disabled={update.isPending}
+        onTakeOut={
+          canEdit && !editing && onTakeOut
+            ? (id) => onTakeOut(id, { id: familyId, name: familyName ?? "" })
+            : undefined
+        }
       />
     </div>
   );

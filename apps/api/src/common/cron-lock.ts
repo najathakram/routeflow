@@ -29,24 +29,23 @@
  * (the lock pool could not hand out a connection) logs at warn and skips. Anything the BODY
  * throws propagates unchanged — the scheduler's own try/catch logs it, exactly as before.
  *
- * WHAT A SKIPPED TICK ACTUALLY COSTS — it is NOT uniformly "one interval". Eleven of the thirteen
+ * WHAT A SKIPPED TICK ACTUALLY COSTS — it is NOT uniformly "one interval". Twelve of the thirteen
  * jobs re-derive their work from state on every tick, so a lost one self-repairs on the next:
  * `billing-cron.rollCycles` (any subscription whose `periodEnd` has passed is still selected),
  * `commission-reconciliation.reconcileCommissions` (a 25 h look-back deliberately overlapping its
  * hourly cadence), `recurring-invoices.generateDueRecurringInvoices` (`nextRunAt` stays `lte now`
  * until an invoice is actually generated), `regulated-filing.autoPrepareClosedFilings` (a DAILY
- * tick targeting a monthly/quarterly/annual closed period, so many ticks cover each period), and
- * the due-date sweeps — `billing-cron.expireTrials`/`expireGrace`/`applyScheduledDowngrades`/
+ * tick targeting a monthly/quarterly/annual closed period, so many ticks cover each period),
+ * `order-templates.generateDailyOrders` (W-3673: each business's own run is caught up by the later
+ * runs of the same UTC day, 12:00 being the last; a day whose every run is lost stays lost), and the
+ * due-date sweeps — `billing-cron.expireTrials`/`expireGrace`/`applyScheduledDowngrades`/
  * `applyScheduledCancellations`, `billing.reconcileCanceledSubscriptions`,
  * `authorization-expiry.runExpirySweep`, `orders.cronSweepPendingOrders`.
  *
- * TWO DO NOT self-repair. `tobacco-report.generateMonthlyReports` generates exactly `now − 1
- * month` and fires once a month, and `order-templates.generateDailyOrders` generates only TODAY's
- * weekday (its idempotency check is also scoped to today). A tick either loses is a missed MONTH
- * of regulatory reports / a missed DAY of template orders that no later tick reproduces — it
- * needs a manual re-run. FOLLOW-ON: give those two a catch-up window (generate every unreported
- * period / every un-generated day since the last run) instead of a single-period query, and the
- * asymmetry disappears.
+ * ONE DOES NOT self-repair. `tobacco-report.generateMonthlyReports` generates exactly `now − 1
+ * month` and fires once a month. A tick it loses is a missed MONTH of regulatory reports that no
+ * later tick reproduces — it needs a manual re-run. FOLLOW-ON: give it a catch-up window (generate
+ * every unreported period since the last run) instead of a single-period query.
  *
  * RESIDUAL, DELIBERATE: a tick whose body never settles pins the lock indefinitely, and every
  * replica then skips that job until the process ends. A hold cap is deliberately REJECTED —
@@ -112,7 +111,7 @@ export function LeaderCron(
       } catch (e) {
         // A cron must never take the process down because the lock pool was momentarily
         // exhausted. What the skip costs depends on the job — see the header's "WHAT A SKIPPED
-        // TICK ACTUALLY COSTS"; for the two jobs that do not self-repair it is a missed period,
+        // TICK ACTUALLY COSTS"; for the one job that does not self-repair it is a missed period,
         // which is still preferable to crashing the process.
         if (e instanceof LockUnavailableError) {
           logger.warn(`cron ${name}: lock connection unavailable — tick skipped`);

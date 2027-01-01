@@ -13,6 +13,12 @@ import { CommissionEngineService } from "../sales-agents/commission-engine.servi
 import { createMockPrisma } from "../testing/prisma-mock";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 
+// W-3827: the number itself is proved on a real database (customers/customer-number.db.spec.ts)
+jest.mock("./customer-number", () => ({
+  ...jest.requireActual("./customer-number"),
+  nextCustomerNumber: async () => "1001",
+}));
+
 /**
  * B981: the two customer-create refusals carry a stable `body.code`, so clients map copy by code and not by
  * an exact server string. The message stays for logs and API callers.

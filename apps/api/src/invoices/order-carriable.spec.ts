@@ -1,3 +1,5 @@
+import { readFileSync } from "fs";
+import { join } from "path";
 import { BadRequestException } from "@nestjs/common";
 import { toOrderEdit } from "./correction/invoice-line-to-order-edit";
 import { sentPieces, uncarriedFigures } from "./order-carriable";
@@ -106,19 +108,33 @@ describe("uncarriedFigures: the one list, asked directly", () => {
   });
 });
 
+const unchanged: { row: object; rows: { name: string; pieces: number }[] } = JSON.parse(
+  readFileSync(join(__dirname, "unchanged-line.table.json"), "utf8"),
+);
+
 describe("sentPieces (W-2580, W-2801): what a line counts, in pieces", () => {
   const part = { unitLabel: "Case", boxes: 3, pieces: 8, unitsPerBox: 12, qty: "44" };
   const whole = { ...part, pieces: 0, qty: "36" };
+  const off = { ...part, qty: "40", unitPrice: "24" };
   it.each([
     ["an unchanged count keeps the 8 loose pieces", 3, "Case", part, 44], // before: 36, asked about as a cut
     ["a changed count is whole Cases", 4, "Case", part, 48],
     ["a smaller count is whole Cases", 2, "Case", part, 24],
     ["no loose pieces: 3 Cases", 3, "Case", whole, 36],
     ["another unit is counted, never kept", 3, "Pack", part, 36],
-    ["a split that disagrees with its own qty is counted", 3, "Case", { ...part, qty: "40" }, 36],
+    ["W-3832: a split that disagrees, unchanged: the row's own 40", 3, "Case", off, 40],
+    ["W-3832: a split that disagrees, now 4 Cases", 4, "Case", off, 48],
     ["no unit named: already pieces", 40, undefined, part, 40],
     ["a line not on the invoice yet", 3, "Case", undefined, 3],
   ])("%s", (_what, qty, unitLabel, row, pieces) => {
     expect(sentPieces({ qty, unitLabel }, row)).toBe(pieces);
   });
+  it("W-3832: at a new price that line is counted again, as the order counts it", () => {
+    const pieces = (unitPrice: number) => sentPieces({ qty: 3, unitLabel: "Case", unitPrice }, off);
+    expect([pieces(24), pieces(25)]).toEqual([40, 36]);
+  });
+  // the invoice form shows its amounts by the same table (page.unchanged-line.test.tsx)
+  it.each(unchanged.rows.map((r) => [r.name, r] as const))("W-3832, as the form: %s", (_n, r) =>
+    expect(sentPieces({ ...r, unitLabel: "Case" }, unchanged.row)).toBe(r.pieces),
+  );
 });

@@ -15,7 +15,7 @@ export const CUSTOMER_MOVE_LINKS: Readonly<Record<string, CustomerMoveLink>> = {
   Order: "MOVES",
   Invoice: "MOVES",
   DeliveryBatch: "MOVES",
-  RouteRunStop: "MOVES", // a finished stop; an order not delivered on a run or stop refuses ORDER_STATUS until PR 2
+  RouteRunStop: "MOVES", // a finished stop; an undelivered order leaves its stop instead (customer-move-run.ts)
   CommissionAccrual: "MOVES", // unclaimed; a claimed one refuses COMMISSION_CLAIMED until PR 4
 
   // No customer on the row: read through its order or invoice, so there is nothing to write.

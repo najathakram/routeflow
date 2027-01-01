@@ -59,6 +59,8 @@ import type { AuditService } from "../../audit/audit.service";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import type { CounterSaleDto } from "./counter-sale.dto";
 import { CounterSaleService } from "./counter-sale.service";
+import { OrdersController } from "../orders.controller";
+import type { CreateSaleDto } from "../dto/create-sale.dto";
 import type { WalkInCustomerService } from "./walk-in-customer";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -83,6 +85,8 @@ describeDb("W-863 — a counter sale with an inline return, the real chain on Po
   let prisma: PrismaService;
   let tenantCtx: TenantContextService;
   let service: CounterSaleService;
+  let door: OrdersController; // W-3736: POST /orders/sell over the same real services
+  let held = ["ORDERS"]; // the caller's permission groups at that door
   let inlineSvcRef: InlineReturnsService; // case (g) stubs its dry-run pricing
   let addonOn = true;
   let tenantId = "";
@@ -218,7 +222,17 @@ describeDb("W-863 — a counter sale with an inline return, the real chain on Po
       invoicesService: invoices,
       inlineReturns: inlineSvc,
       policies: new PolicyService(prisma),
+      featureConfig: { getEffectiveMode: async () => "on" }, // invoice-led: the only business offered "Save as draft"
     }) as OrdersService;
+    door = Object.assign(Object.create(OrdersController.prototype), {
+      ordersService: orders,
+      logger: new Logger(OrdersController.name),
+      permissions: {
+        mode: () => "live",
+        hasAny: async (_u: unknown, groups: string[]) => groups.some((g) => held.includes(g)),
+        effective: async () => ({ groups: held }),
+      },
+    });
     service = new CounterSaleService(
       orders,
       invoices,
@@ -544,4 +558,104 @@ describeDb("W-863 — a counter sale with an inline return, the real chain on Po
     expect(f.returns).toHaveLength(0);
     expect(await raw.creditNote.count({ where: { tenantId } })).toBe(before);
   }, 60_000);
+
+  // ---- W-3736: the same return typed in New sale (POST /orders/sell) ----
+  const sell = (key: string, extra: Partial<CreateSaleDto>, to = customerId) =>
+    tenantCtx.run(tenantId, () =>
+      door.sell(
+        {
+          customerId: to,
+          items: [{ productId: big, qty: 1 }],
+          deliveredNow: true,
+          ...extra,
+        } as CreateSaleDto,
+        staff(),
+        key,
+      ),
+    );
+  const credits = () => raw.creditNote.findMany({ where: { tenantId } });
+  /** The credit this sale's return minted, and how much of it the sale used. */
+  async function minted(key: string) {
+    const f = await footprint(key);
+    const cn = await raw.creditNote.findMany({
+      where: { id: { in: f.returns.flatMap((r) => (r.creditNoteId ? [r.creditNoteId] : [])) } },
+    });
+    return { ...f, cn, used: cn.reduce((s, c) => s + Number(c.amountUsed), 0) };
+  }
+
+  it.each([
+    ["none", undefined, 0, 0, 0],
+    ["less than the sale", "snack", 1, 4, 4],
+    ["equal to the sale", "big", 1, 10, 10],
+    ["more than the sale", "large", 1, 12, 10],
+  ])(
+    "W-3736 New sale, delivered now, return %s: one sale, its return and its credit; the same request again adds nothing",
+    async (_l, what, returns, credit, used) => {
+      const key = randomUUID();
+      const back = what ? { snack, big, large }[what] : undefined;
+      const extra = back ? { inlineReturn: returnOf(back, `rk-${key}`) as never } : {};
+      const first = await sell(key, extra);
+      const again = await sell(key, extra);
+      expect(again.id).toBe(first.id);
+      const f = await minted(key);
+      expect([f.orders.length, f.invoices.length, f.returns.length]).toEqual([1, 1, returns]);
+      expect(Number(f.invoices[0].total)).toBeCloseTo(10, 2);
+      expect(f.cn).toHaveLength(returns);
+      expect(sum(f.cn)).toBeCloseTo(credit, 2);
+      expect(f.used).toBeCloseTo(used, 2);
+      expect(sum(f.payments.filter((p) => p.status !== "VOID"))).toBeCloseTo(used, 2);
+    },
+    60_000,
+  );
+
+  it("W-3736 deliver later: one waiting order, one return, one credit held for it", async () => {
+    const key = randomUUID();
+    const extra = { deliveredNow: false, inlineReturn: returnOf(snack, `rk-${key}`) as never };
+    await sell(key, extra);
+    await sell(key, extra);
+    const f = await minted(key);
+    expect(f.orders.map((o) => o.status)).toEqual(["PENDING"]);
+    expect([f.returns.length, f.cn.length]).toEqual([1, 1]);
+    expect(await raw.orderCreditNote.count({ where: { orderId: f.orders[0].id } })).toBe(1);
+  }, 60_000);
+
+  it("W-3736 a second sale that carries a return already recorded is refused and writes nothing", async () => {
+    const [key, next] = [randomUUID(), randomUUID()];
+    const inlineReturn = returnOf(snack, `rk-${key}`) as never;
+    await sell(key, { inlineReturn });
+    const before = (await credits()).length;
+    await expect(sell(next, { inlineReturn })).rejects.toMatchObject({
+      response: { code: "INLINE_RETURN_KEY_TAKEN" },
+    });
+    expect((await footprint(next)).orders).toHaveLength(0);
+    expect(await credits()).toHaveLength(before);
+  }, 60_000);
+
+  it.each([
+    ["a draft", { asDraft: true, deliveredNow: false }, ["ORDERS"], false, "SALE_DRAFT_HAS_RETURN"],
+    ["billing alone", {}, ["FINANCE"], false, "PERMISSION_DENIED"],
+    ["the walk-in account", {}, ["ORDERS"], true, "WALK_IN_STORE_CREDIT_REFUSED"],
+  ])(
+    "W-3736 %s with a return is refused before any write",
+    async (_l, extra, groups, walkIn, code) => {
+      const key = randomUUID();
+      const before = (await credits()).length;
+      held = groups;
+      await raw.customer.update({ where: { id: customerId }, data: { isWalkIn: walkIn } });
+      const res = await sell(key, {
+        ...extra,
+        inlineReturn: returnOf(snack, `rk-${key}`) as never,
+      }).catch((e) => e);
+      held = ["ORDERS"];
+      await raw.customer.update({ where: { id: customerId }, data: { isWalkIn: false } });
+      const f = await footprint(key);
+      expect({
+        code: res?.response?.code,
+        orders: f.orders.length,
+        returns: f.returns.length,
+        credits: (await credits()).length - before,
+      }).toEqual({ code, orders: 0, returns: 0, credits: 0 });
+    },
+    60_000,
+  );
 });

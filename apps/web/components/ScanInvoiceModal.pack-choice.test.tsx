@@ -43,7 +43,10 @@ jest.mock("@/lib/api-client", () => ({
           ? {
               id: "p1",
               name: "Acme Cola",
-              variants: [{ id: "p2", name: "Acme Lime", variantName: "Lime" }],
+              variants: [
+                { id: "p2", name: "Acme Lime", variantName: "Lime", nameIsWhole: true },
+                { id: "p3", name: "Acme Pod - Lime", variantName: "Lime", nameIsWhole: true },
+              ],
             }
           : {},
     })),
@@ -151,7 +154,9 @@ describe("ScanInvoiceModal pack choice (W-2149)", () => {
     mockProducts = { data: boxed, isLoading: false, isError: false };
     await openReview();
     fireEvent.click(await screen.findByText(/Split by variety/));
-    await screen.findByText(/Split across 2 varieties/);
+    await screen.findByText(/Split across 3 varieties/);
+    // W-3743: two flavors of one label are told apart by their complete names
+    for (const name of ["Acme Lime", "Acme Pod - Lime"]) screen.getByText(name);
     expect(createButton()).toBeDisabled();
     expect(screen.getByText(/1 line needs Boxes or\s+Pieces/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Pieces" }));

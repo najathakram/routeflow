@@ -43,6 +43,7 @@ function build(costVisible: boolean) {
     voidPoCharge: jest.fn().mockResolvedValue({ id: "c1", amount: 25, taxAmount: 0 }),
     closePurchaseOrder: jest.fn().mockResolvedValue(po()),
     cancelPurchaseOrder: jest.fn().mockResolvedValue(po()),
+    reopenPurchaseOrder: jest.fn().mockResolvedValue(po()),
     recordPurchase: jest.fn().mockResolvedValue({
       id: "m9",
       quantity: "5",
@@ -86,7 +87,7 @@ describe.each([
     expect(r.items[0].qtyOrdered).toBe("24");
   };
 
-  it("list, detail, create, patch, send, receive, close and cancel", async () => {
+  it("list, detail, create, patch, send, receive, close, cancel and reopen", async () => {
     const { c } = build(visible);
     const page: any = await c.listPOs({} as never, admin);
     expect(page.costVisible).toBe(visible);
@@ -98,6 +99,7 @@ describe.each([
     check(await c.receivePO("po1", {} as never, admin));
     check(await c.closePO("po1", admin));
     check(await c.cancelPO("po1", admin));
+    check(await c.reopenPO("po1", admin));
   });
 
   it("charges", async () => {

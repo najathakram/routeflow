@@ -53,7 +53,6 @@ function setup(li: LineItemRowItem, over: Partial<PriceEditorProps> = {}) {
     line: li,
     marginFloor: 0.15,
     floorAcked: false,
-    costRevealed: true,
     onQtyDelta: jest.fn(),
     onSetBoxes: jest.fn(),
     onSetPieces: jest.fn(),
@@ -62,7 +61,6 @@ function setup(li: LineItemRowItem, over: Partial<PriceEditorProps> = {}) {
     onSetDiscountedPrice: jest.fn(),
     onSetToFloor: jest.fn(),
     onAckFloor: jest.fn(),
-    onToggleCostRevealed: jest.fn(),
     onClose: jest.fn(),
     ...over,
   };
@@ -290,7 +288,6 @@ describe("PriceEditor", () => {
         floor: 0.2,
         acked: true,
         productId: "p1",
-        concealed: false, // costRevealed: true
       });
     });
 
@@ -303,15 +300,8 @@ describe("PriceEditor", () => {
       const props = setup(line());
       marginHintProps.onSetToFloor(9.5);
       marginHintProps.onSellAnyway();
-      marginHintProps.onToggleConcealed();
       expect(props.onSetToFloor).toHaveBeenCalledWith(9.5);
       expect(props.onAckFloor).toHaveBeenCalledTimes(1);
-      expect(props.onToggleCostRevealed).toHaveBeenCalledTimes(1);
-    });
-
-    it("keeps the cost concealed until revealed", () => {
-      setup(line(), { costRevealed: false });
-      expect(marginHintProps.concealed).toBe(true);
     });
   });
 

@@ -16,6 +16,6 @@
 - `apps/api/src/order-templates/order-templates.module.ts`: `OrderTemplatesModule`
 - `apps/api/src/order-templates/order-templates.service.ts`: `OrderTemplatesService{findAll(customerId?), findAllForBuyer(customerId), findAllForUser(user, customerId?), findOne(id), findOneForUser(id, user), createForUser(dto, user), updateForUser(id, dto, user), removeForUser(id, user), create(dto, creator?), update(id, dto, editor?), liftItemSuspension(templateId, itemId, user), remove(id), addItem(templateId, dto, editor?), removeItem(templateId, itemId, editor?), generateOrder(templateId, isStaffRole, allowOversell?, outcome?, staffRun?), addItemForUser(templateId, dto, user), removeItemForUser(templateId, itemId, user), generateOrderForUser(templateId, user, ack?), runDailyOrders(), generateDailyOrders(tick?)}`
 - `apps/api/src/order-templates/standing-credit.ts`: `StandingCredit{static judge(svc, p), inTx(tx), flag(tx, order), record(prisma, orderId)}`
-- `apps/api/src/order-templates/standing-run.ts`: `STANDING_RUN_HOURS`, `runHourFor(day, zone)`
+- `apps/api/src/order-templates/standing-run.ts`: `STANDING_RUN_HOURS`, `STANDING_CATCH_UP_HOUR`, `runHourFor(day, zone)`, `runTurn(tick, zone)`, `runDayKey(templateId, day)`
 - `apps/api/src/order-templates/template-qty.ts`: `assertPositiveTemplateQty(items)`
 - `apps/api/src/order-templates/template-restriction-gate.ts`: `interface TemplateStaffRun`, `type TemplateDecision`, `manualArgs(a)`, `scheduledArgs(a)`, `stampOrder(tx, decision, orderId)`

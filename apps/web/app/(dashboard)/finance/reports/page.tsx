@@ -1778,7 +1778,7 @@ function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
           </p>
         </div>
       </div>
-      <div className="rounded-xl border border-surface-border bg-white overflow-hidden">
+      <div className="rounded-xl border border-surface-border bg-white overflow-x-auto print:overflow-visible">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-surface-border bg-gray-50 text-navy/70">
@@ -2534,7 +2534,7 @@ function FinanceReportsContent() {
               {/* Report content */}
               <div
                 id="report-content-area"
-                className="rounded-xl border border-surface-border bg-white overflow-hidden"
+                className="rounded-xl border border-surface-border bg-white overflow-x-auto print:overflow-visible"
               >
                 <ReportViewer
                   reportId={activeReport}

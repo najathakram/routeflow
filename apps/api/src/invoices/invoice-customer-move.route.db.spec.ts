@@ -7,6 +7,7 @@ import { readAuditHistory } from "../audit/audit-history-query";
 import { describeDb, routeMoveDbHarness } from "./testing/route-move-world.db.spec";
 
 const ROAD = "This order is still on the road. Move it after it's delivered.";
+const AT_STOP = "The driver is at this stop now. Try again when they finish.";
 
 describeDb("W-1913 PR-B: move a delivered route order - real Postgres", () => {
   const { h, seed, deliver, finishRun, move } = routeMoveDbHarness(
@@ -28,10 +29,28 @@ describeDb("W-1913 PR-B: move a delivered route order - real Postgres", () => {
   });
 
   it.each([
-    ["PARTIALLY_DELIVERED", "PARTIALLY_DELIVERED", "IN_PROGRESS", "COMPLETED"],
-    ["a stop still IN_PROGRESS", "DELIVERED", "IN_PROGRESS", "COMPLETED"],
-    ["a run still IN_PROGRESS", "DELIVERED", "COMPLETED", "IN_PROGRESS"],
-  ])("TB1: %s refuses with the on-the-road sentence and writes nothing", async (_l, os, ss, rs) => {
+    [
+      "PARTIALLY_DELIVERED",
+      "PARTIALLY_DELIVERED",
+      "COMPLETED",
+      "IN_PROGRESS",
+      { onRoad: true, message: ROAD },
+    ],
+    [
+      "DELIVERED, its stop still waiting",
+      "DELIVERED",
+      "PENDING",
+      "IN_PROGRESS",
+      { onRoad: true, message: ROAD },
+    ],
+    [
+      "a stop still IN_PROGRESS",
+      "DELIVERED",
+      "IN_PROGRESS",
+      "COMPLETED",
+      { atStop: true, message: AT_STOP },
+    ],
+  ])("TB1: %s refuses with its sentence and writes nothing", async (_l, os, ss, rs, said) => {
     const s = await seed("tb1r");
     await h.prisma.order.update({
       where: { id: s.rows[0].orderId },
@@ -44,7 +63,7 @@ describeDb("W-1913 PR-B: move a delivered route order - real Postgres", () => {
     await h.prisma.routeRun.update({ where: { id: s.run.id }, data: { status: rs as never } });
     const before = await h.prisma.order.findUniqueOrThrow({ where: { id: s.rows[0].orderId } });
     await expect(move(s)).rejects.toMatchObject({
-      response: { reason: "ORDER_LINKED", onRoad: true, message: ROAD },
+      response: { reason: "ORDER_LINKED", ...said },
     });
     const after = await h.prisma.order.findUniqueOrThrow({ where: { id: s.rows[0].orderId } });
     expect(after.customerId).toBe(before.customerId);

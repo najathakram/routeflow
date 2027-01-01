@@ -59,6 +59,8 @@ export function ProductCombobox({
   onCreateNew,
   escapeCloseRef,
   errorId,
+  camera,
+  taken,
 }: {
   value: ProductComboboxValue;
   onChange: (update: Partial<ProductComboboxValue>) => void;
@@ -66,15 +68,19 @@ export function ProductCombobox({
   escapeCloseRef?: React.MutableRefObject<(() => boolean) | null>;
   /** Id of the message under the field while it is wrong. */
   errorId?: string;
+  /** Where a scan with the line's button goes (`useLineScans`); without it, on this line. */
+  camera?: (product: ProductOption) => void;
+  taken?: object; // new when a scan was taken out of the field
 }) {
   const { toast } = useToast();
   const [search, setSearch] = React.useState(value.description);
   // Follow a change from outside: a scan, the create window, or a line above removed (lines are keyed by position).
   React.useEffect(() => {
     setSearch(value.description);
-  }, [value.productId, value.description]);
+  }, [value.productId, value.description, taken]);
   const [open, setOpen] = React.useState(false);
   const barcodeInputRef = React.useRef<HTMLInputElement>(null);
+  React.useEffect(() => void (taken && setOpen(false)), [taken]);
   const containerRef = React.useRef<HTMLDivElement>(null);
 
   // includeVariants: a family's own name finds its variants; the family itself is never a line (B1215 C7).
@@ -135,12 +141,11 @@ export function ProductCombobox({
     return () => document.removeEventListener("mousedown", handleClick);
   }, []);
 
-  const handleBarcodeScanned = async (code: string) => {
+  const handleBarcodeScanned = async (code: string, source?: "field") => {
+    // Typed into a line without a product: the code is its text now, and the product takes its place.
+    const put = camera && !(source && !value.productId) ? camera : handleSelect;
     const { product, matches, miss } = await resolveBillScan(code);
-    if (product) {
-      handleSelect(product);
-      return;
-    }
+    if (product) return put(product);
     toast({ title: miss, variant: "error" });
     if (!matches) return; // archived, or the lookup failed: nothing to choose or create
     // Unknown code: list the near ones, never pick one (W-2561)
@@ -157,7 +162,9 @@ export function ProductCombobox({
         value={search}
         onChange={(e) => {
           setSearch(e.target.value);
-          if (!value.productId) onChange({ description: e.target.value });
+          // Emptied, the product is off the line, as on a saved bill: what is typed then is the line's text.
+          if (!e.target.value) onChange({ description: "", productId: "" });
+          else if (!value.productId) onChange({ description: e.target.value });
           setOpen(true);
         }}
         // The focus a refused Create sets leaves the list shut, so the message under the field can be read.
@@ -165,7 +172,11 @@ export function ProductCombobox({
         onClick={() => setOpen(true)}
         aria-invalid={errorId ? true : undefined}
         aria-describedby={errorId}
-        onBlur={leave.inputProps.onBlur}
+        onBlur={(e) => {
+          leave.inputProps.onBlur(e);
+          // Left without a pick: it shows the product that is sent. Another window in front is no leaving.
+          if (value.productId && document.activeElement !== e.target) setSearch(value.description);
+        }}
         onKeyDown={(e) => {
           leave.inputProps.onKeyDown(e); // Tab closes
           if (e.key === "ArrowDown") setOpen(true);

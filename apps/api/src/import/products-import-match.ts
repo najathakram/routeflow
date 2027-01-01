@@ -6,7 +6,8 @@
  * - I1: a name hit whose product carries a different SKU is never rewritten through the name.
  * - An inactive product matches as before (the inactive-product policy is owner box 1, pending).
  * `keepName` / `keepSku` name the cells the row must not rewrite: an ID-matched row never rewrites
- * SKU or name, a SKU hit differs from the stored SKU at most in case, and a composed
+ * the SKU, nor the name unless its Family cell moves it (then the file's Item Name is the name, W-3743,
+ * product-family-import.service.ts), a SKU hit differs from the stored SKU at most in case, and a composed
  * `Family - Variant` name is a key, not the variant's new name.
  */
 import type { PrismaService } from "../prisma/prisma.service";

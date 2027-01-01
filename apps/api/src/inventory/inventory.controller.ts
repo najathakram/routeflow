@@ -30,11 +30,16 @@ import { InventoryService } from "./inventory.service";
 import {
   CostRead,
   costNeededForDocument,
+  redactCount,
+  redactCountLine,
+  redactCountsPage,
   redactMovement,
   redactMovementsPage,
   redactPoCharge,
+  redactProductRow,
   redactPurchaseOrder,
   redactPurchaseOrderPage,
+  redactVariantAssign,
 } from "../common/cost-fields";
 import { InventoryMovementsExportService } from "./inventory-movements-export.service";
 import { streamCsv } from "../products/products-export.stream";
@@ -168,6 +173,7 @@ export class InventoryController {
   }
 
   // ── Variant assignment (PR-D): generic → variants, one transaction ──
+  @CostRead(redactVariantAssign)
   @Post("variant-assign")
   @Roles(UserRole.OPERATOR)
   assignToVariants(@Body() dto: VariantAssignDto, @CurrentUser() user: { id: string }) {
@@ -183,11 +189,13 @@ export class InventoryController {
     return this.inventoryService.startStockCountSession(dto, user);
   }
 
+  @CostRead(redactCountsPage)
   @Get("stock-counts")
   listStockCountSessions(@Query() query: ListStockCountSessionsDto) {
     return this.inventoryService.listStockCountSessions(query);
   }
 
+  @CostRead(redactCount)
   @Get("stock-counts/:id")
   getStockCountSession(@Param("id") id: string) {
     return this.inventoryService.getStockCountSession(id);
@@ -200,11 +208,12 @@ export class InventoryController {
   }
 
   /** Autosave one counted line. Idempotent per (session, product). */
+  @CostRead(redactCountLine)
   @Put("stock-counts/:id/lines")
   upsertStockCountLine(
     @Param("id") id: string,
     @Body() dto: UpsertStockCountLineDto,
-    @CurrentUser() user: { sub: string },
+    @CurrentUser() user: JwtPayload,
   ) {
     return this.inventoryService.upsertStockCountLine(id, dto, user);
   }
@@ -422,6 +431,13 @@ export class InventoryController {
     return redactPurchaseOrder(cancelled, await this.inventoryService.costVisibleFor(user));
   }
 
+  /** W-3632: take back a close or a cancel; an order that is already open comes back as it is. */
+  @Post("purchase-orders/:id/reopen")
+  async reopenPO(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
+    const reopened = await this.inventoryService.reopenPurchaseOrder(id);
+    return redactPurchaseOrder(reopened, await this.inventoryService.costVisibleFor(user));
+  }
+
   // ── Forecasting ── gated on flag.forecasting; everything else on this controller is core inventory.
   @Get("forecasting")
   @UseGuards(PlanFlagGuard)
@@ -430,6 +446,7 @@ export class InventoryController {
     return this.inventoryService.getForecasting();
   }
 
+  @CostRead(redactProductRow)
   @Patch("products/:productId/reorder-settings")
   @UseGuards(PlanFlagGuard)
   @RequirePlanFlag("flag.forecasting")

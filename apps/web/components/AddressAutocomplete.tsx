@@ -4,6 +4,8 @@ import * as React from "react";
 import { MapPin, Loader2 } from "lucide-react";
 import { cn } from "@routeflow/ui/web";
 import { apiClient } from "../lib/api-client";
+import { useDismissOnLeave } from "../lib/use-dismiss-on-leave";
+import { AnchoredList, isInsideAnchoredList } from "./AnchoredList";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -55,6 +57,14 @@ export function AddressAutocomplete({
   const containerRef = React.useRef<HTMLDivElement>(null);
   // B891: unique per instance (two address fields on one form no longer share an id).
   const inputId = React.useId();
+  const leave = useDismissOnLeave(setIsOpen);
+
+  // keep the highlighted row in view: the list scrolls when the screen is short
+  React.useEffect(() => {
+    leave.listProps.ref.current
+      ?.querySelector('[aria-selected="true"]')
+      ?.scrollIntoView?.({ block: "nearest" });
+  }, [activeIndex]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Fetch suggestions from backend proxy ─────────────────────────────────
 
@@ -72,7 +82,8 @@ export function AddressAutocomplete({
       );
       const list = data.suggestions ?? [];
       setSuggestions(list);
-      setIsOpen(list.length > 0);
+      // an answer that lands after the field was left waits for the next focus
+      setIsOpen(list.length > 0 && !!containerRef.current?.contains(document.activeElement));
     } catch (err) {
       console.error("[AddressAutocomplete] autocomplete fetch failed:", err);
       setSuggestions([]);
@@ -123,6 +134,7 @@ export function AddressAutocomplete({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    leave.inputProps.onKeyDown(e); // Tab closes
     if (!isOpen || suggestions.length === 0) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
@@ -143,7 +155,7 @@ export function AddressAutocomplete({
 
   React.useEffect(() => {
     const handler = (e: MouseEvent) => {
-      if (!containerRef.current?.contains(e.target as Node)) {
+      if (!containerRef.current?.contains(e.target as Node) && !isInsideAnchoredList(e.target)) {
         setIsOpen(false);
       }
     };
@@ -175,6 +187,7 @@ export function AddressAutocomplete({
           value={value}
           onChange={handleChange}
           onKeyDown={handleKeyDown}
+          onBlur={leave.inputProps.onBlur}
           onFocus={() => suggestions.length > 0 && setIsOpen(true)}
           placeholder={placeholder}
           autoComplete="off"
@@ -199,38 +212,42 @@ export function AddressAutocomplete({
 
       {error && <p className="text-xs text-danger">{error}</p>}
 
-      {isOpen && suggestions.length > 0 && (
-        <ul
-          role="listbox"
-          className="absolute left-0 top-full z-[100] mt-1 w-full overflow-hidden rounded-lg border border-surface-border bg-white shadow-xl"
-        >
-          {suggestions.map((s, i) => (
-            <li
-              key={s.placeId}
-              role="option"
-              aria-selected={i === activeIndex}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                handleSelect(s);
-              }}
-              onMouseEnter={() => setActiveIndex(i)}
-              className={cn(
-                "flex cursor-pointer items-start gap-2 px-3 py-2.5 text-sm transition-colors",
-                i === activeIndex
-                  ? "bg-brand-50 text-brand-700"
-                  : "text-navy hover:bg-surface-raised",
-                i > 0 && "border-t border-surface-border",
-              )}
-            >
-              <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand-400" />
-              <span className="leading-snug">
-                <span className="font-medium">{s.mainText}</span>
-                {s.secondaryText && <span className="text-navy/70"> {s.secondaryText}</span>}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
+      {/* W-2975: portalled, so a window's scroll body cannot clip it */}
+      <AnchoredList
+        anchorRef={containerRef}
+        open={isOpen && suggestions.length > 0}
+        maxHeight={320}
+      >
+        <div {...leave.listProps}>
+          <ul role="listbox">
+            {suggestions.map((s, i) => (
+              <li
+                key={s.placeId}
+                role="option"
+                aria-selected={i === activeIndex}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  handleSelect(s);
+                }}
+                onMouseEnter={() => setActiveIndex(i)}
+                className={cn(
+                  "flex cursor-pointer items-start gap-2 px-3 py-2.5 text-sm transition-colors",
+                  i === activeIndex
+                    ? "bg-brand-50 text-brand-700"
+                    : "text-navy hover:bg-surface-raised",
+                  i > 0 && "border-t border-surface-border",
+                )}
+              >
+                <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand-400" />
+                <span className="leading-snug">
+                  <span className="font-medium">{s.mainText}</span>
+                  {s.secondaryText && <span className="text-navy/70"> {s.secondaryText}</span>}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </AnchoredList>
     </div>
   );
 }

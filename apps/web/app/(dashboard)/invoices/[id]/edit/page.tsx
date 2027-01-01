@@ -31,6 +31,7 @@ import type { MemoHold } from "./_components/CreditMemoForDifference";
 import { InvoiceNotEditable } from "./_components/InvoiceNotEditable";
 import { EmptyDraftNotice, LastLineNotice } from "./_components/LastLineNotice";
 import { DOOR_LINK } from "./_components/RefusalNotice";
+import { EditOnOrderLink } from "../_components/EditOnOrder";
 import { useStartCarry } from "./_components/useStartCarry";
 import { lineChangesOf, lineWords } from "./_components/line-changes";
 import { ChargeNameField } from "./_components/ChargeNameField";
@@ -59,7 +60,7 @@ import {
   type MirrorStop,
   mirrorState,
 } from "./_components/mirror-edit";
-import { hasUnitLine, isUnitLine, unitLabelsOf } from "@/lib/invoice-line-unit";
+import { hasUnitLine, isUnitLine, unitLabelsOf, unitLinesOpen } from "@/lib/invoice-line-unit";
 import {
   useCustomers,
   useCustomer,
@@ -68,6 +69,7 @@ import {
 } from "@/lib/api/customers";
 import { useProducts } from "@/lib/api/products";
 import { useCustomerPriceLayer } from "@/lib/api/useCustomerPriceLayer";
+import { CostEye } from "@/components/cost/CostDisplay";
 import { PriceReason } from "@/components/PriceReason";
 import { PRICE_LAYER_FAILED_COPY, PriceLayerNotice } from "@/components/PriceLayerNotice";
 import { customerPricingGate, gateNoticeLayer } from "@/lib/customer-pricing-gate";
@@ -80,7 +82,6 @@ import { EDIT_LINE_GRID, EDIT_LINE_GRID_SHORT } from "../../new/row-grid";
 import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
 import { SoldUnitQty } from "./SoldUnitQty";
 import { LockedPackInput } from "./LockedPackInput";
-import { DraftDockSlot } from "@/components/DraftDockSlot";
 import { editTotalsLines } from "./_components/edit-totals-lines";
 import { EditedTotals } from "@/components/ProductTotals";
 import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
@@ -123,6 +124,7 @@ import {
   unitWords,
   roundMoney,
   storedUnitSplit,
+  unitLineCount,
   TAX_PERCENT_DECIMALS,
   taxFractionToPercent,
   taxPercentToFraction,
@@ -403,6 +405,19 @@ function ProductSearchInput({
   );
 }
 
+/** W-3832: a unit line nobody changed keeps its row's quantity and amount, whatever its split says: `sentPieces` on the server. */
+function unchangedLine({ storedLine: row, ...it }: LineItemState) {
+  if (row?.subtotal == null || it.unitLabel !== row.unitLabel?.trim()) return null;
+  // the count the form opened with: with no size stored, the row's own
+  const count = row.unitsPerBox == null ? Number(row.boxes ?? row.qty) : (unitLineCount(row) ?? 0);
+  if (Number(it.qty) !== count || it.discount !== Number(row.discount ?? 0)) return null;
+  if (roundMoney(Number(it.unitPrice)) !== roundMoney(Number(row.unitPrice))) return null;
+  const unitsPerBox = Number(row.unitsPerBox) || null;
+  const line = { qty: Number(row.qty), boxes: row.boxes, pieces: row.pieces, unitsPerBox };
+  const priced = computeInvoiceLineTotal({ ...line, unitPrice: it.unitPrice });
+  return { ...line, freeUnits: 0, discount: roundMoney(priced - Number(row.subtotal)) };
+}
+
 /** The pricing-helper view of a line: boxed split, BUY_N_GET_M free units, discount, tax rate. */
 function toTotalsLine(it: LineItemState): InvoiceTotalsLine {
   // W-2801: 3 Cases + 8 pcs is priced on its 44 pieces while its count stays, as the server stores it.
@@ -416,6 +431,7 @@ function toTotalsLine(it: LineItemState): InvoiceTotalsLine {
     discount: Number(it.discount),
     taxRate: Number(it.taxRate),
     isNsf: isNsfLine(it), // SA-1141 R1: a fee line is not goods
+    ...unchangedLine(it),
   };
 }
 
@@ -677,6 +693,8 @@ export default function EditInvoicePage() {
   const savedDraft = !!(seeded ?? live)?.draft; // W-2672
   // Its lines read and lock as a sent sale's do (unit lines count their unit).
   const orderLines = saleEdit || mirror;
+  const unitRefused =
+    !!invoice && !orderLines && hasUnitLine(invoice.items) && !unitLinesOpen(invoice);
   const orderNo = invoice?.order?.orderNumber ?? "";
   // A credit memo picked on the order settles after the save: the dry run's balance can't count it.
   const { data: order } = useOrder(mirror && !limited ? (invoice?.orderId ?? "") : "");
@@ -829,7 +847,7 @@ export default function EditInvoicePage() {
       openedUpdatedAt.current = invoice.updatedAt;
       opened.current = serverState(invoice);
       setSeeded(mirrorState(invoice));
-      const form = hydrateForm(invoice, orderLines);
+      const form = hydrateForm(invoice, orderLines || unitLinesOpen(invoice));
       applyForm(form.lines.length > 0 ? form : { ...form, lines: [createEmptyItem()] });
       setInitialized(true);
     }
@@ -1497,7 +1515,7 @@ export default function EditInvoicePage() {
     !isLoading &&
     !!invoice &&
     (invoice.status === "DRAFT" || (!!invoice.issuedEditOn && invoice.editAction === "EDIT")) &&
-    (orderLines || !hasUnitLine(invoice.items)) &&
+    !unitRefused &&
     (!review || quiet);
   const invoiceNumber = invoice?.invoiceNumber ?? "Edit invoice";
   React.useEffect(() => {
@@ -1510,10 +1528,6 @@ export default function EditInvoicePage() {
     return (
       <div className="flex items-center justify-center p-12">
         <Loader2 className="h-8 w-8 animate-spin text-navy/70" />
-        {/* Hold the parked-drafts button here, out of sight, so the dock does not float and then jump into the bar. */}
-        <div className="hidden">
-          <DraftDockSlot />
-        </div>
       </div>
     );
   }
@@ -1560,10 +1574,8 @@ export default function EditInvoicePage() {
     );
   }
 
-  // units_v1, FAIL CLOSED (B641): update() refuses a unit line (4c-2 is not built) and this form holds no
-  // unit state, so re-saving would silently store the line as a PACK line — 3 Cases (864 pieces) become
-  // 72 pieces while the money still reads $1,440. Refuse visibly instead of converting.
-  if (!orderLines && hasUnitLine(invoice.items)) {
+  // W-3623: what the server refuses, or the count alone would change, is said before anything is typed.
+  if (unitRefused) {
     return (
       <div className="mx-auto flex max-w-xl flex-col items-center gap-4 p-12 text-center">
         {noticeBox}
@@ -1572,8 +1584,9 @@ export default function EditInvoicePage() {
           can&apos;t be edited here yet.
         </p>
         <p className="text-sm text-navy/70">
-          Saving from this form would turn that line into a pack line and change its quantity. Open
-          the invoice to review it, or delete this draft and create it again.
+          {invoice.status === "DRAFT"
+            ? "Saving from this form would turn that line into a pack line and change its quantity. Open the invoice to review it, or delete this draft and create it again."
+            : `${invoiceEditRefusalCopy("UNIT_LINE")} Add a credit memo or a new invoice to change what is owed.`}
         </p>
         <Button variant="secondary" href={`/invoices/${id}`}>
           Back to invoice
@@ -1586,6 +1599,7 @@ export default function EditInvoicePage() {
     const reviewStep = (
       <IssuedEditReview
         preview={review.preview}
+        orderWay={<EditOnOrderLink invoice={invoice} />}
         emailed={emailedOf(invoice.sendState)}
         body={review.dto}
         orderNumber={orderNo}
@@ -1803,6 +1817,11 @@ export default function EditInvoicePage() {
                     Open order #{orderNo}
                   </Link>
                 </p>
+              )}
+              {!limited && aids.hasCost && (
+                <div className="flex justify-end">
+                  <CostEye />
+                </div>
               )}
               {/* A disabled fieldset switches off every field and button of the lines at once. */}
               <fieldset disabled={mirror && !mirrorEdit} className="min-w-0 space-y-2">

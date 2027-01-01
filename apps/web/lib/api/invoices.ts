@@ -1,6 +1,7 @@
 import type {
   ChangeInvoiceCustomerRequest,
   InvoiceAccountRow,
+  InvoiceAddressSnapshot,
   InvoiceDisplayUnitView,
   InvoiceItemSystemKind,
   InvoiceRestated,
@@ -244,7 +245,12 @@ export interface InvoicePayment {
 
 export interface Invoice extends Pick<
   InvoiceEditFields,
-  "issueSaleOffered" | "orderRevisionNumber" | "deliverLater" | "voidCancelsSale" | "goodsStillOut"
+  | "issueSaleOffered"
+  | "orderRevisionNumber"
+  | "deliverLater"
+  | "voidCancelsSale"
+  | "goodsStillOut"
+  | "addressesEditable"
 > {
   id: string;
   invoiceNumber: string;
@@ -290,10 +296,16 @@ export interface Invoice extends Pick<
     phone?: string;
     mobile?: string;
     email?: string;
-    address?: string;
+    /** The customer's saved addresses, to pick from (staff only). */
+    addresses?: Array<
+      { id: string; label?: string | null; addressType?: string | null } & InvoiceAddressSnapshot
+    >;
     /** The shared Walk-in customer (a counter sale); the invoice read selects it. */
     isWalkIn?: boolean;
   };
+  /** W-3703, staff only: billed to the address stored on it, else the customer's; shipped to a stored one, else null. */
+  billTo?: InvoiceAddressSnapshot | null;
+  shipTo?: InvoiceAddressSnapshot | null;
   status: InvoiceStatus;
   dueDate?: string;
   issueDate?: string;
@@ -334,6 +346,8 @@ export interface Invoice extends Pick<
   /** Null for a legacy write-off with no timestamp (the column is nullable and the detail endpoint returns it as is). */
   writtenOffAt?: string | null;
   orderId?: string;
+  /** Shared by the invoices one order was split into; null on a single one. */
+  invoiceGroupId?: string | null;
   /** Set on per-batch delivery invoices; null/absent on the order-level "pending mirror" draft. */
   deliveryBatchId?: string | null;
   /** Linked order summary (present on the detail endpoint) — used to gate the pending-mirror draft. */
@@ -363,6 +377,8 @@ export interface Invoice extends Pick<
   pendingAmount?: number;
   /** SA-1197: the server's account rows (open balance on the statement's basis); printed as given, never summed. */
   accountBlock?: InvoiceAccountRow[];
+  /** W-3739: where those rows print; absent = under Balance Due. */
+  accountPlace?: "due" | "top" | "bottom";
   /**
    * Server-computed (SA-770): an open (SENT/VIEWED/PARTIAL/OVERDUE) invoice that still owes AND whose due day
    * has ended in the tenant's zone. The one overdue rule, so a client never re-derives it from `status`.
@@ -673,7 +689,7 @@ export function useUpdateInvoice({
 export function useChangeInvoiceCustomer() {
   const qc = useQueryClient();
   return useMutation<
-    Invoice & { customerMoveId?: string | null },
+    Invoice & { customerMoveId?: string | null; needsStop?: boolean },
     Error,
     { id: string } & ChangeInvoiceCustomerRequest
   >({
@@ -753,6 +769,24 @@ export function useSaveInvoiceNote() {
   });
 }
 
+/** W-3703: one of this invoice's two addresses, on any status. It moves no figure. */
+export function useSaveInvoiceAddress() {
+  const qc = useQueryClient();
+  return useMutation<
+    unknown,
+    Error,
+    { id: string } & Partial<Record<"billTo" | "shipTo", InvoiceAddressSnapshot | null>>
+  >({
+    networkMode: "always", // offline it fails at once, never a save later by itself
+    meta: { localErrorToast: true }, // the address dialog words the error
+    mutationFn: ({ id, ...dto }) => apiClient.patch(`/invoices/${id}/addresses`, dto),
+    onSuccess: (_, { id }) => {
+      qc.invalidateQueries({ queryKey: ["invoices"] });
+      qc.invalidateQueries({ queryKey: auditHistoryKey("invoice", id) });
+    },
+  });
+}
+
 // W-3455: a send names the version the person was shown. INVOICE_STALE = nothing went out: the latest is read (the open
 // page shows it), and the send repeats itself, once, only when nothing the person was shown has changed.
 async function sendAsShown<T>(
@@ -824,13 +858,17 @@ export function useSendInvoiceEmail(options?: LocalErrorToastOption) {
           .post(`/invoices/${shown.id}/send-email`, {
             variant,
             expectedUpdatedAt,
+            // W-3664: the last email the person was shown, so the server can tell a repeat from a wanted second email
+            shownLastSentAt: shown.sendState ? shown.sendState.lastSentAt : undefined,
             // IF-8b: the CC addresses staff dropped in the send dialog, for this one send
             ...(ccRemove?.length ? { ccRemove } : {}),
           })
           .then((r) => r.data),
       ),
-    onSuccess: (_, { shown }) => {
+    onSuccess: async (res, { shown }) => {
       invalidateInvoiceMoney(qc, shown.id);
+      // W-3664: busy until the email they did not know of is read, so the next press is a wanted second one
+      if (res.alreadyEmailed) await qc.prefetchQuery({ ...invoiceQuery(shown.id), staleTime: 0 });
     },
   });
 }
@@ -1143,9 +1181,10 @@ export function useDeleteInvoicePayment() {
  * payments anchor on the group id server-side, so uploading against any
  * allocation row's paymentId makes the image visible from all of them.
  */
-export function useUploadPaymentImage() {
+export function useUploadPaymentImage(options?: LocalErrorToastOption) {
   const qc = useQueryClient();
   return useMutation<{ url: string }, Error, { paymentId: string; file: File }>({
+    meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
     mutationFn: ({ paymentId, file }) => {
       const form = new FormData();
       form.append("file", file);
@@ -1297,6 +1336,7 @@ export function useSetCheckStatus() {
 
 export function useExportPayments() {
   return useMutation<void, Error, PaymentListParams>({
+    meta: { localErrorToast: true }, // the page says it
     mutationFn: async (params) => {
       const response = await apiClient.get("/invoices/payments/export", {
         params,

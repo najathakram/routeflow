@@ -1,14 +1,18 @@
+import { PRODUCT_NAME_SEPARATOR, sameName } from "@routeflow/pricing";
+
 /**
  * H6 (qa-azm 2026-10-13): the API twin of web/mobile `displayProductName`. A family variant stores only its own
  * label in `name`/`variantName` ("Classic"), which means nothing on its own, so every customer-facing read composes
  * "<Parent> - <Variant>". A standalone product returns its name unchanged. Same separator and the same guard against
  * a legacy row whose stored name already carries the parent prefix.
  */
-export const PRODUCT_NAME_SEPARATOR = " - ";
+export { PRODUCT_NAME_SEPARATOR, sameName };
 
 export interface DisplayNameProduct {
   name: string;
   variantName?: string | null;
+  /** W-3743: `name` is already complete. Required, so a typed read that forgets it fails the type check. */
+  nameIsWhole: boolean;
   parentProductId?: string | null;
 }
 
@@ -16,6 +20,10 @@ export function productDisplayName(
   product: DisplayNameProduct,
   parentName?: string | null,
 ): string {
+  // W-3743: a complete name is shown as stored. Only a name that is just the flavor still gets the family's name.
+  if (product.nameIsWhole && !sameName(product.variantName, product.name)) {
+    return product.name;
+  }
   if (!product.parentProductId) return product.name;
   const variantPart = (product.variantName ?? product.name).trim();
   if (!variantPart) return product.name;

@@ -46,6 +46,8 @@ const EXEMPT: Record<string, string> = {
     "re-sends the SAME rung sale (same key, the remembered dto that succeeded, which already carries any restriction ack) only to record its refused payment",
   "app/(dashboard)/orders/[id]/_components/StampedLineAnswers.tsx":
     "W-2172: a line-answer write (customerHas / deliveredTo with a note) that adds no line and sells nothing, so no restriction can apply",
+  "app/(dashboard)/orders/[id]/_components/BackToDeliveredTier.tsx":
+    "W-3761: CONFIRMED back to DELIVERED only: the server judges restrictions when a draft is confirmed, never on this step (back-to-delivered.db.spec.ts pins it)",
   "lib/counter-last-sale.ts":
     "names useCreateCounterSale in a comment only: it stores the last sale for the Record-anyway resend and calls no hook",
 };

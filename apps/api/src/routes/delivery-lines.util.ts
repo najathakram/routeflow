@@ -177,6 +177,16 @@ export async function claimStopStatusChangeOnLiveRun(
 ): Promise<void> {
   await prisma.tenantTransaction(async (tx) => {
     await claimStopStatusChange(tx, stopId, data); // stop row FIRST (house order)
+    // W-3620: only the office writes a `skipReason`, when it takes the stop's last order off; an old page may still start it.
+    const stop = await tx.routeRunStop.findUnique({
+      where: { id: stopId },
+      select: { skipReason: true, orders: { where: { status: { not: "CANCELLED" } }, take: 1 } },
+    });
+    if (data.status === "IN_PROGRESS" && stop?.skipReason && !stop.orders?.length)
+      throw new ConflictException({
+        code: API_ERROR_CODES.STOP_SKIPPED,
+        message: "The office took the orders off this stop. Nothing to deliver here.",
+      });
     await tx.$executeRaw`SELECT id FROM "RouteRun" WHERE id = ${runId} FOR UPDATE`;
     const run = await tx.routeRun.findFirst({ where: { id: runId }, select: { status: true } });
     if (!run) throw new NotFoundException("Route run not found");

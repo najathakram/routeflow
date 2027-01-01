@@ -40,6 +40,7 @@ export const CUSTOMER_ORDER_FIELDS = [
   "tax",
   "total",
   "discountAmount",
+  "shippingFee",
   "editWindow",
   // How the order reaches the buyer and, once shipped, its carrier details (the shipment card).
   "fulfillPath",
@@ -104,6 +105,7 @@ export const CUSTOMER_INVOICE_FIELDS = [
   "revisedAt", // SA-763r P-3: derived, the latest invoice.revised audit row (null when never revised)
   "paidAtSale", // row 401: derived boolean (isPaidAtSale), so the buyer copy shows no due date / terms on a till sale
   "accountBlock", // SA-1228 D5: the detail read's account rows (SA-1197), as given; [] when the switch is off
+  "accountPlace", // W-3739: where the business prints those rows
 ] as const;
 
 /** Invoice line scalars a buyer screen reads. `product`, `components` and the category NAME are projected below; the
@@ -154,6 +156,7 @@ const CUSTOMER_PRODUCT_FIELDS = [
   "unitsPerBox",
   // W-2424: what a line needs to read "<Family> - <Variant>"; the parent goes out as its name only
   "variantName",
+  "nameIsWhole",
   "parentProductId",
 ] as const;
 const CUSTOMER_COMPONENT_FIELDS = [

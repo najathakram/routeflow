@@ -141,6 +141,71 @@ describe("buyer order detail - polish (P29-P35)", () => {
     expect(within(card).getByText("-$3.00")).toBeInTheDocument();
   });
 
+  describe("W-3878: the rows of the summary card add up to the Total", () => {
+    const LEVIED = { ...PLAIN, qty: 6, subtotal: 60, categoryTaxAmount: 2 };
+    const REDUCED = { ...PLAIN, id: "li-5", productId: "p-5", qty: 5, subtotal: 40 };
+    const TAKEN_OFF = { ...GONE, qty: 0, subtotal: 0, categoryTaxAmount: 3 };
+    const FIGURES = { subtotal: 100, discountAmount: 10, tax: 7.43, shippingFee: 5, total: 104.43 };
+    const cancelled = (l: object) => ({ ...l, status: "CANCELLED" });
+
+    /** Every row of the card as [label, amount], as a person reads them. */
+    function rows(lines: unknown[], over: Record<string, unknown> = {}) {
+      mockOrder = order(lines, { ...FIGURES, ...over });
+      renderWithProviders(<BuyerOrderDetailPage />);
+      const card = screen.getByTestId("order-summary");
+      const amounts = within(card).getAllByRole("definition");
+      return within(card)
+        .getAllByRole("term")
+        .map((dt, i) => [dt.textContent, Number(amounts[i].textContent!.replace(/[$,]/g, ""))]) as [
+        string,
+        number,
+      ][];
+    }
+    const sum = (r: [string, number][]) =>
+      Number(
+        r
+          .filter(([label]) => label !== "Total")
+          .reduce((n, [, amount]) => n + amount, 0)
+          .toFixed(2),
+      );
+
+    it("discount, tax, category tax and shipping are all rows, Total last", () => {
+      const r = rows([LEVIED, REDUCED]);
+      expect(sum(r)).toBe(104.43);
+      expect(r).toEqual([
+        ["Subtotal", 100],
+        ["Tax", 7.43],
+        ["Other taxes and fees", 2],
+        ["Discount", -10],
+        ["Shipping", 5],
+        ["Total", 104.43],
+      ]);
+    });
+
+    it("a cancelled order keeps its category tax row", () => {
+      const r = rows([cancelled(LEVIED), cancelled(REDUCED)], { status: "CANCELLED" });
+      expect(sum(r)).toBe(104.43);
+      expect(r).toContainEqual(["Other taxes and fees", 2]);
+    });
+
+    it.each(["PENDING", "CANCELLED"])(
+      "a line taken off earlier adds nothing to a %s order",
+      (status) => {
+        const live = [LEVIED, REDUCED].map((l) => (status === "CANCELLED" ? cancelled(l) : l));
+        expect(sum(rows([...live, TAKEN_OFF], { status }))).toBe(104.43);
+      },
+    );
+
+    it.each([
+      ["0", 0],
+      ["not sent by an older server", undefined],
+    ])("shipping %s: no Shipping row, and the rows still add up", (_name, shippingFee) => {
+      const r = rows([LEVIED, REDUCED], { shippingFee, total: 99.43 });
+      expect(r.map(([label]) => label)).not.toContain("Shipping");
+      expect(sum(r)).toBe(99.43);
+    });
+  });
+
   it("P32: at phone width only the current timeline step keeps its label", () => {
     mockOrder = order([PLAIN]);
     renderWithProviders(<BuyerOrderDetailPage />);

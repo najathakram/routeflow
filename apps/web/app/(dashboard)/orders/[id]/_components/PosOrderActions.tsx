@@ -22,7 +22,7 @@ import { useOrderStatusLabel } from "@/components/OrderStatusBadge";
 import { ActionTier } from "./ActionTier";
 import { PickupHandOverButton } from "./PickupHandOver";
 
-type PosOrder = Pick<Order, "invoices"> & { fulfillPath?: string | null };
+type PosOrder = Pick<Order, "invoices" | "backToDelivered"> & { fulfillPath?: string | null };
 
 /** A VOID invoice is not an invoice for the order's purposes (no step done, nothing to pay or print). */
 const invoicesOf = (order: PosOrder) => (order.invoices ?? []).filter((i) => i.status !== "VOID");
@@ -30,7 +30,7 @@ const invoicesOf = (order: PosOrder) => (order.invoices ?? []).filter((i) => i.s
 /** The Invoice card's Generate Invoice button, which the Invoice step in the progress row takes you to (SA-1066 F01). */
 export const GENERATE_INVOICE_ID = "generate-invoice-button";
 
-/** The Invoice card itself: where the step lands when no Generate Invoice button is drawn (only a voided invoice exists). */
+/** The Invoice card itself: where the step lands when no Generate Invoice button is drawn (e.g. no right to bill). */
 export const INVOICE_CARD_ID = "invoice-card";
 
 export function goToGenerateInvoice() {
@@ -313,10 +313,10 @@ export function PosOrderActions({
     return (
       <>
         {firstInvoice ? (
-          handOver(true)
+          handOver(!order.backToDelivered)
         ) : (
           <>
-            {createInvoiceTier(true)}
+            {createInvoiceTier(!order.backToDelivered)}
             {handOver(false)}
           </>
         )}

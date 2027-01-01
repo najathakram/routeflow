@@ -215,6 +215,7 @@ describe("V8: the bar at 1440, 768 and 390", () => {
   const MASTER: Record<string, string[]> = {
     DRAFT: [
       ...COMMON,
+      "Edit on order", // W-3773
       "Adjust prices",
       "Change",
       "Sell again",

@@ -4,8 +4,11 @@ import { useCatalogWhenOpen } from "@/lib/api/catalog-when-open";
 import * as React from "react";
 import { X, GitBranch, AlertCircle, ArrowRight } from "lucide-react";
 import { Button, useToast } from "@routeflow/ui/web";
-import { keptLabelsNoteForBulk } from "@/lib/kept-labels-copy";
+import { groupNote } from "@/lib/kept-labels-copy";
 import { useBulkAssignParent, type BulkAssignParentResult } from "@/lib/api/products";
+import { activeInFamily, nameAfterSave } from "@/lib/name-after-save";
+import { PRODUCT_NAME_SEPARATOR, displayProductName } from "@/lib/product-display";
+import { NameAfterSave } from "./family/NameAfterSave";
 import { SearchableProductPicker } from "./SearchableProductPicker";
 import { localToastForSafeTextRefusal } from "@/lib/local-error-toast";
 import { groupAssignErrorCopy } from "@/lib/group-assign-error-copy";
@@ -16,6 +19,7 @@ interface ProductLite {
   sku?: string;
   parentProductId?: string | null;
   variantName?: string | null;
+  nameIsWhole?: boolean;
   isActive?: boolean;
 }
 
@@ -33,17 +37,22 @@ interface GroupAsVariantsModalProps {
  * parent. Lets the operator fix a catalog where each flavor was entered as
  * its own standalone product, without re-creating anything.
  *
- * For each selected product, we suggest a `variantName` by stripping the
- * parent's name + a separator from the start of the product's name. The
+ * For each selected product, we suggest a `variantName`: what follows the
+ * parent's name, else the name's last " - " part, else a one-word name. A name
+ * without a readable flavor gets a blank one and stays as it is (W-3743). The
  * operator can override per-row before saving.
  */
 const SEPARATORS = [" - ", " — ", " – ", ": ", " "];
 
 function suggestVariantName(productName: string, parentName: string): string {
-  if (!parentName) return productName;
+  if (!parentName) return "";
   const lcName = productName.toLowerCase();
   const lcParent = parentName.toLowerCase();
-  if (!lcName.startsWith(lcParent)) return productName;
+  if (!lcName.startsWith(lcParent)) {
+    const parts = productName.trim().split(PRODUCT_NAME_SEPARATOR);
+    const last = (parts.pop() ?? "").trim();
+    return parts.length > 0 || !/\s/.test(last) ? last : "";
+  }
   const remainder = productName.slice(parentName.length);
   // Strip the leading separator if present
   for (const sep of SEPARATORS) {
@@ -51,7 +60,7 @@ function suggestVariantName(productName: string, parentName: string): string {
       return remainder.slice(sep.length).trim();
     }
   }
-  return remainder.trim() || productName;
+  return remainder.trim();
 }
 
 export function GroupAsVariantsModal({
@@ -81,6 +90,16 @@ export function GroupAsVariantsModal({
   const selectedProducts = allProducts.filter((p) => selectedIds.includes(p.id));
   const parent = allProducts.find((p) => p.id === parentId);
 
+  const flavorOf = (p: ProductLite) =>
+    overrides[p.id] ?? p.variantName ?? suggestVariantName(p.name, parent?.name ?? "");
+  /** What the save sends for this product; the line under its field is made from the same. */
+  const bodyOf = (p: ProductLite) => ({ variantName: flavorOf(p).trim() });
+  const members = activeInFamily(allProducts, parentId);
+  const changesName = (p: ProductLite) =>
+    !!parent &&
+    nameAfterSave(p, parent.name, bodyOf(p), p.parentProductId !== parentId, members) !==
+      displayProductName(p, allProducts);
+
   // The picker should hide products that are themselves children of another
   // parent (can't be a parent), and the products we're about to move.
   const standaloneCandidates = allProducts.filter((p) => !p.parentProductId);
@@ -102,11 +121,7 @@ export function GroupAsVariantsModal({
       });
       return;
     }
-    const assignments = selectedProducts.map((p) => ({
-      id: p.id,
-      variantName:
-        overrides[p.id]?.trim() || suggestVariantName(p.name, parent?.name ?? "") || p.name,
-    }));
+    const assignments = selectedProducts.map((p) => ({ id: p.id, ...bodyOf(p) }));
     let result: BulkAssignParentResult;
     try {
       result = await bulkAssign.mutateAsync({
@@ -123,10 +138,7 @@ export function GroupAsVariantsModal({
     if (result.failed.length === 0) {
       toast({
         title: `Grouped ${result.succeeded.length} product${result.succeeded.length === 1 ? "" : "s"}`,
-        description: [
-          `All now appear as variants of "${parent?.name}".`,
-          keptLabelsNoteForBulk(result.keptLabels),
-        ]
+        description: [`All now appear as variants of "${parent?.name}".`, groupNote(result)]
           .filter(Boolean)
           .join(" "),
         variant: "success",
@@ -141,7 +153,7 @@ export function GroupAsVariantsModal({
             .slice(0, 3)
             .map((f) => f.reason)
             .join("; "),
-          keptLabelsNoteForBulk(result.keptLabels),
+          groupNote(result),
         ]
           .filter(Boolean)
           .join(" "),
@@ -234,8 +246,6 @@ export function GroupAsVariantsModal({
                   </tr>
                 ) : (
                   selectedProducts.map((p) => {
-                    const suggested = suggestVariantName(p.name, parent?.name ?? "");
-                    const value = overrides[p.id] ?? suggested;
                     return (
                       <tr key={p.id} className="align-top">
                         <td className="px-3 py-2">
@@ -250,7 +260,8 @@ export function GroupAsVariantsModal({
                         <td className="px-3 py-2">
                           <input
                             type="text"
-                            value={value}
+                            aria-label={`Variant name of ${p.name}`}
+                            value={flavorOf(p)}
                             onChange={(e) =>
                               setOverrides((prev) => ({
                                 ...prev,
@@ -260,6 +271,16 @@ export function GroupAsVariantsModal({
                             placeholder="e.g. Strawberry"
                             className="w-full rounded border border-surface-border px-2 py-1 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
                           />
+                          {changesName(p) && (
+                            <NameAfterSave
+                              stored={p}
+                              family={parent?.name}
+                              flavor={flavorOf(p)}
+                              body={bodyOf(p)}
+                              enters={p.parentProductId !== parentId}
+                              members={members}
+                            />
+                          )}
                         </td>
                       </tr>
                     );
@@ -270,11 +291,10 @@ export function GroupAsVariantsModal({
           </div>
 
           <p className="mt-3 text-xs text-navy/70">
-            The product name itself isn&apos;t renamed — only the
-            <span className="mx-1 font-mono text-navy">parentProductId</span>
-            and
-            <span className="mx-1 font-mono text-navy">variantName</span>
-            fields are set. You can revert any of these from the product detail page later.
+            {selectedProducts.some(changesName)
+              ? "Each product keeps its price and stock. Where no new name is shown, it keeps its name too."
+              : "Each product keeps its name, price and stock."}{" "}
+            The group is only a heading above them. You can take a product out again on its page.
           </p>
         </div>
 

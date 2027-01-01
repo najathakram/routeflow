@@ -197,13 +197,16 @@ describe("a line's own field is as before", () => {
     expect(shown()).toEqual(["Freight in | 1 |  | "]);
   });
 
-  it("a code scanned in it takes the line; Create does not wait for it", async () => {
+  it("a code scanned in it takes the line; the next one counts, and Create waits for it (W-3584)", async () => {
     await open();
     scan(fields()[0], "BAG-01");
     await answer();
     expect(shown()).toEqual(["Acme Bag | 1 |  | 2.5000"]);
     scan(fields()[0], "COLA-CASE");
     create();
+    expect(mockCreateBill).not.toHaveBeenCalled();
+    await answer();
+    expect(sent()).toEqual(["bag 1 x 2.5", "cola 1 x 41.25 pack 5"]);
     expect(mockCreateBill).toHaveBeenCalledTimes(1);
   });
 });
@@ -1188,5 +1191,56 @@ describe("a scanner that sends no end key", () => {
     await replyAll();
     expect(mockCreateBill).toHaveBeenCalledTimes(1);
     expect(left(`${unknown.join("")}1055`)).toHaveLength(1);
+  });
+});
+
+describe("a scan that starts in no field (W-3584)", () => {
+  /** A key goes to the element with the cursor; what it types lands where the cursor is after it. */
+  const key = (text: string) => fireEvent.keyDown(document.activeElement!, { key: text });
+  const at = (el: HTMLElement) => act(() => el.focus());
+
+  it("a key on a button moves the cursor to the scan box; the window over it keeps its own", async () => {
+    await open();
+    at(button("Add Item"));
+    key("7");
+    expect(document.activeElement).toBe(box());
+    at(button("Add Item"));
+    const dialog = screen.getByRole("dialog");
+    dialog.setAttribute("aria-hidden", "true"); // as under another window
+    key("7");
+    expect(document.activeElement).not.toBe(box());
+    dialog.removeAttribute("aria-hidden");
+  });
+
+  it("a key in Notes stays there, and Enter and shortcuts stay with a button", async () => {
+    const dialog = await open();
+    const notes = dialog.querySelector("textarea")!;
+    at(notes);
+    key("7");
+    expect(document.activeElement).toBe(notes);
+    const add = button("Add Item");
+    at(add);
+    key("Enter");
+    fireEvent.keyDown(add, { key: "c", ctrlKey: true });
+    expect(document.activeElement).toBe(add);
+  });
+
+  it("a scan in a date goes to the scan box and the date is put back; 8 digits by hand stay", async () => {
+    await open();
+    const date = screen.getByLabelText<HTMLInputElement>("Bill date");
+    const was = date.value;
+    at(date);
+    for (const digit of "73300000") {
+      key(digit);
+      await act(() => new Promise((next) => setTimeout(next, 60))); // slower than any scanner
+    }
+    expect(document.activeElement).toBe(date);
+    await act(() => new Promise((next) => setTimeout(next, 400)));
+    key("7");
+    fireEvent.change(date, { target: { value: "2026-07-01" } }); // what the browser makes of the 7
+    for (const digit of "3300000") key(digit);
+    expect(document.activeElement).toBe(box());
+    expect(box().value).toBe("73300000");
+    expect(date.value).toBe(was);
   });
 });
