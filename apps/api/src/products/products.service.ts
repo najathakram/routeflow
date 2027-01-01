@@ -1912,7 +1912,8 @@ export class ProductsService {
         return tx.product.findUnique({ where: { id } });
       }
       // SA-946: judged on the pack read under its lock, and only when the pack is still in this write.
-      if (isPackIntroduction(packBefore, data.unitsPerBox)) {
+      const firstPack = isPackIntroduction(packBefore, data.unitsPerBox);
+      if (firstPack) {
         await applyPackIntroduction(tx, {
           tenantId: tenantId as string,
           productId: id,
@@ -1994,6 +1995,7 @@ export class ProductsService {
             impersonatedBy: options.impersonatedBy ?? null,
             via: options.costVia,
           },
+          packSave: firstPack && dto.packReading === "box",
         });
       }
       // Sync from the row the UPDATE returned (the post-write values, under its row lock), not from

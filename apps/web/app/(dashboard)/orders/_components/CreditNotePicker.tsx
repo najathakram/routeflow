@@ -129,13 +129,9 @@ export function CreditNotePicker({
     // inside a closure, and a credit note is always customer-scoped.
     if (!customerId) return;
     const amount = createAmount ?? 0;
-    const reason = createReason.trim();
+    const reason = createReason.trim() || undefined;
     if (!(amount > 0)) {
       setCreateError("Enter an amount greater than $0.");
-      return;
-    }
-    if (!reason) {
-      setCreateError("Enter a reason.");
       return;
     }
     // Same rule the server enforces (CreditNotesService.create rejects
@@ -218,8 +214,14 @@ export function CreditNotePicker({
               </span>
             </div>
             <div className="min-w-[160px] flex-1 space-y-1">
-              <label className="block text-[10px] font-medium text-navy/70">Reason</label>
+              <label
+                htmlFor="picker-memo-reason"
+                className="block text-[10px] font-medium text-navy/70"
+              >
+                Reason <span className="font-normal text-navy/50">(optional)</span>
+              </label>
               <input
+                id="picker-memo-reason"
                 type="text"
                 value={createReason}
                 onChange={(e) => setCreateReason(e.target.value)}

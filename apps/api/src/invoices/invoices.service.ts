@@ -9,6 +9,9 @@ import {
 import { sendAfterCommit } from "./send-after-commit";
 import { unkeyed } from "../common/keyed-create";
 import { SAVED_INVOICE } from "./invoice-door-replay";
+import * as share from "./line-discount-share";
+import type { LineDiscounts } from "./line-discount-share";
+import { billShare, ended, type BillOpts } from "../orders/line-discounts";
 import { invoiceCompositionFields } from "./invoice-line-composition";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
 import { afterIssuedEditInTx, primeIssuedDisplay, writeIfFigureFree } from "./issued-invoice-edit";
@@ -48,6 +51,7 @@ import {
 } from "./payment-image";
 import {
   computeLineSubtotal,
+  keptDiscounts,
   roundMoney,
   normalizeBoxesPieces,
   effectiveDepositPercent,
@@ -94,7 +98,7 @@ import { PolicyService } from "../policy/policy.service";
 import { EntitlementAuthority } from "../billing/entitlement-authority.service";
 import { exportPayments, findPaymentById, listAllPayments } from "./payment-list-query";
 import { settledAtShipment } from "../orders/order-status-invoicing";
-import type { OverpayJudgeScope } from "../orders/edit-overpay-judge";
+import type { OverpayJudgeScope, Projected } from "../orders/edit-overpay-judge";
 import { billedCountOf, type HeldCounts } from "../orders/merge-idempotency";
 import { assertCarrierLinesUnchanged, invoiceOrderWithCarrier } from "./invoice-carrier-lock";
 import { assertOrderReviewed, hasOpenReviewBlock } from "../orders/offline/order-review-gate";
@@ -152,7 +156,9 @@ import {
 import {
   applyBulkPriceAdjustment,
   bulkWriteOrder,
+  BULK_TARGETS,
   bulkChangedPrices,
+  leavePaid,
   assertAdjustedTotalsSane,
   buildPriceAdjustmentUpdates,
   commitPriceAdjustment,
@@ -173,7 +179,7 @@ import {
 } from "./invoice-line-position";
 import {
   LINE_NAME_PRODUCT_SELECT,
-  ORDER_LINE_INCLUDE,
+  orderToBill,
   displayLineDescription,
   orderLineInvoiceDescription,
 } from "./invoice-line-name";
@@ -202,6 +208,7 @@ import { assertSalesNotLockedForEdit } from "../regulated/filing-lock";
 import {
   applyPartialPriceFollow,
   hasLiveOrderInvoice,
+  followFigures,
   noFollow,
   planPartialPriceFollow,
   type FollowDeps,
@@ -338,7 +345,7 @@ import {
   type InvoiceDraftReturnDeps,
 } from "./invoice-draft-return";
 import { assertNoWriteOffHistory } from "./invoice-write-off-history";
-import { revertLinkedInvoicesToDraft } from "./order-edit-revert-set";
+import { paidByDiscounts, revertLinkedInvoicesToDraft } from "./order-edit-revert-set";
 import { assertNoCashRefundOnInvoice } from "./invoice-cash-refund-guard";
 import { assertInvoiceDeletable } from "./invoice-delete-guard";
 import { assertPartialRequestShape, bumpInvoicedQtyCas } from "./partial-invoice-cas";
@@ -647,12 +654,7 @@ export class InvoicesService {
   ) {
     const db = txClient ?? this.prisma;
 
-    const order = await db.order.findUnique({
-      where: { id: orderId },
-      include: {
-        lineItems: { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE },
-      },
-    });
+    const order = await orderToBill(db, { id: orderId });
     if (!order) throw new NotFoundException("Order not found");
 
     // B760/SA-113(ii): remaining = min(qty, delivered basis) - invoicedQty via the ONE shared
@@ -833,12 +835,7 @@ export class InvoicesService {
    * worth) so the prorated money agrees with the partial's whole-unit free
    * allocation — see the comment at the proration itself.
    */
-  private buildInvoiceItemData(
-    li: any,
-    billQty: number,
-    tenantId: string | null,
-    opts?: { priorBilledQty?: number; priorPack?: number | null },
-  ) {
+  private buildInvoiceItemData(li: any, billQty: number, tenantId: string | null, opts?: BillOpts) {
     const orderQty = Number(li.qty) || 0;
     const storedSubtotal = li.subtotal != null ? Number(li.subtotal) : null;
     const unitPrice = Number(li.unitPrice);
@@ -884,6 +881,8 @@ export class InvoicesService {
     const billedThrough = (cumQty: number) =>
       onPaidBasis ? cumQty - freeUnitsThrough(cumQty) * freeUnitSize : cumQty;
 
+    const share = billShare(li, billQty, opts); // W-3647
+    const goods = share.goods;
     let subtotal: number;
     if (storedSubtotal == null || orderQty <= 0) {
       // Legacy/degenerate line with no stored money: fall back to the shared helper
@@ -911,9 +910,8 @@ export class InvoicesService {
       // basisQty then); a full bill (prior 0, billQty orderQty) still copies the
       // stored subtotal back verbatim since billedThrough(orderQty) === basisQty.
       subtotal = roundMoney(
-        roundMoney(
-          (storedSubtotal * Math.min(billedThrough(prior + billQty), basisQty)) / basisQty,
-        ) - roundMoney((storedSubtotal * Math.min(billedThrough(prior), basisQty)) / basisQty),
+        roundMoney((goods * Math.min(billedThrough(prior + billQty), basisQty)) / basisQty) -
+          roundMoney((goods * Math.min(billedThrough(prior), basisQty)) / basisQty),
       );
     }
 
@@ -956,8 +954,8 @@ export class InvoicesService {
       // `unitPrice` is ALREADY the net (post-override) price: the order stores the override as a reduced unitPrice
       // plus `originalPrice` for the strikethrough. Re-deriving a `discount` from originalPrice double-counts it:
       // every invoice consumer computes `computeLineSubtotal(unitPrice) - discount`, so {unitPrice 90, discount 10}
-      // would bill 80 for a 100→90 override. Keep discount 0; `originalPrice` shows the savings (mirrors the order).
-      discount: 0,
+      // would bill 80 for a 100→90 override. W-3647: a bill of the whole line records the line's discount (`less`).
+      ...share.less(subtotal),
       originalPrice: li.originalPrice != null ? Number(li.originalPrice) : null,
       priceType: li.priceType ?? "STANDARD",
       overrideReason: li.overrideReason ?? null, // H3b: verbatim with the override price; STAFF-ONLY
@@ -969,7 +967,6 @@ export class InvoicesService {
       // applyPriceAdjustment's `Σ li.subtotal * li.taxRate` recompute silently
       // zero the regular tax on any order-derived invoice.
       taxRate: 0,
-      subtotal,
       // Phase 4 (W4): carry the line's regulated category onto the invoice line so the split can group by it
       // and reporting/ledger can read it. B297 row 373 (SA-734r2 r-note 8): the order line's own snapshot,
       // VERBATIM. An uncategorised line stays uncategorised (with its stored levy), whatever its product's
@@ -1391,7 +1388,7 @@ export class InvoicesService {
     tx: any,
     orderId: string,
     scope: OverpayJudgeScope,
-  ): Promise<Array<{ invoiceId: string; projectedTotal: number; lines?: any[]; given?: number }>> {
+  ): Promise<Projected[]> {
     if (scope.draft)
       return planOrderDraft(
         {
@@ -1411,7 +1408,7 @@ export class InvoicesService {
     }
     if (!scope.partials) return [];
     const follow = await planPartialPriceFollow(this.followDeps(), tx, orderId);
-    return follow.drafts.map((d) => ({ invoiceId: d.invoiceId, projectedTotal: d.total }));
+    return follow.drafts.map(followFigures);
   }
 
   /** W-2667: what the counter hand-over will bill and ask for, planned by the writers it runs. */
@@ -1437,7 +1434,8 @@ export class InvoicesService {
     const split = await drafts.reconcileSplitOrderDrafts(this.splitDeps(), orderId, opts, db);
     if (split) return split;
 
-    const target = await soleDraftTarget(db, orderId, await this.findOpenOrderDraft(orderId, db));
+    const open = await this.findOpenOrderDraft(orderId, db);
+    const target = await soleDraftTarget(db, orderId, open, opts.paidDeposit);
     if (!target) return null;
     const { draft, isDepositMirror } = target;
     if (target.partial) return RECONCILE_PARTIALS; // SA-681
@@ -1455,12 +1453,7 @@ export class InvoicesService {
         categoryTaxAmount: true,
       },
     });
-    const order = await db.order.findUnique({
-      where: { id: orderId },
-      include: {
-        lineItems: { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE },
-      },
-    });
+    const order = await orderToBill(db, { id: orderId });
     if (!order) return null;
     const priorPackByLine = priorUnitsPerBoxMap(priorItems, order.lineItems);
     const tenantId = this.prisma.getTenantId();
@@ -1482,7 +1475,10 @@ export class InvoicesService {
       .filter((x: any) => x.billQty > 0.001);
 
     const itemsData = billable.map(({ li, billQty }: any) =>
-      this.buildInvoiceItemData(li, billQty, tenantId, { priorPack: priorPackByLine.get(li.id) }),
+      this.buildInvoiceItemData(li, billQty, tenantId, {
+        priorPack: priorPackByLine.get(li.id),
+        invoiceId: draft.id,
+      }),
     );
     stampFromOrder(itemsData, order.lineItems); // W-1187: the order's order
     grouping.carryProductCategoryLabels(itemsData, priorItems); // W-1485: a line keeps its label
@@ -1604,7 +1600,7 @@ export class InvoicesService {
     for (const ol of allLines) {
       await db.orderItem.update({
         where: { id: ol.id },
-        data: { invoicedQty: billMap.get(ol.id) ?? 0 },
+        data: { invoicedQty: billMap.get(ol.id) ?? 0, lineDiscount: ended(itemsData, ol.id) },
       });
     }
 
@@ -1675,12 +1671,7 @@ export class InvoicesService {
     if (!isCleanDraftPartition(orderRows)) return null;
     const newlyReached = !isCleanDraftPartition(invoices); // W-2757: see keepDraftsIfItWouldStop
 
-    const order = await db.order.findUnique({
-      where: { id: orderId },
-      include: {
-        lineItems: { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE },
-      },
-    });
+    const order = await orderToBill(db, { id: orderId });
     if (!order) return null;
 
     const rebuild = async () => {
@@ -1770,12 +1761,7 @@ export class InvoicesService {
       return null;
     }
 
-    const order = await db.order.findUnique({
-      where: { id: orderId },
-      include: {
-        lineItems: { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE },
-      },
-    });
+    const order = await orderToBill(db, { id: orderId });
     if (!order) return null;
     // Keyed on the BILLING MOMENT: an order settled at SHIPMENT (and really shipped) is not restated at DELIVERED.
     if (await settledAtShipment(this.featureConfig, this.prisma.getTenantId(), order)) return null;
@@ -1887,7 +1873,10 @@ export class InvoicesService {
         .map((li: any) => ({ li, billQty: billQtyOf(li) }))
         .filter((x: any) => x.billQty > 0.001);
       const itemsData = billable.map(({ li, billQty }: any) =>
-        this.buildInvoiceItemData(li, billQty, tenantId, { priorPack: priorPackByLine.get(li.id) }),
+        this.buildInvoiceItemData(li, billQty, tenantId, {
+          priorPack: priorPackByLine.get(li.id),
+          invoiceId: draft.id,
+        }),
       );
       stampFromOrder(itemsData, order.lineItems); // W-1187: the order's order, per draft
       // B294: stamp the order's effective regular-tax rate onto every line so a
@@ -1910,6 +1899,7 @@ export class InvoicesService {
         feeIds: feeIds ?? [], // B1659 PR-K: hand-added fee rows kept with their tax
         nsf: NO_KEPT as KeptLines, // #2242: set per draft below
         given: undefined as number | undefined, // W-3086: how far the total falls only by more discount
+        kept: 0, // W-3647: by its line discounts
       };
     });
     // Snapshot MSRP on every sibling draft's rebuilt lines.
@@ -1966,6 +1956,7 @@ export class InvoicesService {
       pd.subtotal = roundMoney(pd.subtotal + pd.nsf.keptSubtotal);
       pd.total = roundMoney(pd.subtotal - pd.discount + pd.shippingFee + pd.taxAmount);
       pd.given = moreGiven(pd.draft, pd.discount, pd.taxAmount);
+      pd.kept = keptDiscounts(pd.itemsData, { isTaxExempt });
     }
 
     // SA-763r P-3: the overpay judge asks "what would this re-sync write?", never writing (one builder).
@@ -1993,7 +1984,7 @@ export class InvoicesService {
           "NOT_PAID",
         );
       }
-      await opts?.sale?.assertEditable(db, pd.draft, pd.total); // B1593 (R3): the sale profile, in-tx, before any row
+      await opts?.sale?.assertEditable(db, pd.draft, pd.total + pd.kept); // B1593 (R3): the sale profile, in-tx; W-3647
       // B297 PR4: a line whose rebuilt data equals the stored row is KEPT as the same row (kept-invoice-lines.ts).
       const createLines = await rebuildKeptItems(db, pd.draft.id, pd.nsf.keepIds, pd.itemsData);
       await restampKeptTail(db, pd.nsf.keptRows, pd.itemsData.length); // W-1187: the kept NSF fee follows
@@ -2047,7 +2038,7 @@ export class InvoicesService {
       for (const li of pd.lines) {
         await db.orderItem.update({
           where: { id: li.id },
-          data: { invoicedQty: billMap.get(li.id) ?? 0 },
+          data: { invoicedQty: billMap.get(li.id) ?? 0, lineDiscount: ended(pd.itemsData, li.id) },
         });
       }
     }
@@ -2153,12 +2144,18 @@ export class InvoicesService {
    * BACKWARD SYNC (inverse of reconcileOrderDraftInvoice): see order-backsync.ts (R-1711 PR-1: moved there verbatim;
    * this delegate keeps the name and signature every caller uses).
    */
-  async recomputeOrderFromInvoices(orderId: string, tx?: any, actorId?: string | null) {
+  async recomputeOrderFromInvoices(
+    orderId: string,
+    tx?: any,
+    by?: string | null,
+    lines?: LineDiscounts,
+  ) {
     return recomputeOrderFromInvoices(
       { prisma: this.prisma, logger: this.logger, featureConfig: this.featureConfig },
       orderId,
       tx,
-      actorId,
+      by,
+      lines,
     );
   }
 
@@ -2185,12 +2182,8 @@ export class InvoicesService {
       planned?: ReadonlyArray<PlannedInvoice>;
     } = {},
   ): Promise<any[]> {
-    const order = await this.prisma.order.findFirst({
-      where: { id: orderId, ...(tenantId ? { tenantId } : {}) },
-      include: {
-        lineItems: { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE },
-      },
-    });
+    const where = { id: orderId, ...(tenantId ? { tenantId } : {}) };
+    const order = await orderToBill(this.prisma, where, "findFirst");
     if (!order) throw new NotFoundException("Order not found");
 
     const held = await readRouteHeldBasis(this.prisma, orderId, tenantId, opts.handOver);
@@ -2386,16 +2379,11 @@ export class InvoicesService {
     },
     keyed = unkeyed,
   ) {
-    const order = await this.prisma.forTenant().order.findUnique({
-      where: { id: orderId },
-      include: {
-        lineItems: { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE },
-      },
-    });
+    const order = await orderToBill(this.prisma.forTenant(), { id: orderId });
     if (!order) throw new NotFoundException("Order not found");
     await assertInvoicesInStep(this.prisma.forTenant(), orderId, { rule: "billing" }); // SA-687: no 3rd bill
 
-    const itemById = new Map(order.lineItems.map((li: any) => [li.id, li]));
+    const itemById = new Map<string, any>(order.lineItems.map((li: any) => [li.id, li]));
 
     // Validate every requested item exists on the order and qty is within remaining.
     assertPartialRequestShape(dto.items); // #2070 / SA-523: no duplicate lines, qty > 0
@@ -2663,6 +2651,9 @@ export class InvoicesService {
     const viaSale = await this.saleEditor?.edit(inv, dto, actor); // IF-1S PR 3: an invoice-led sale edits as one order edit
     if (viaSale) return viaSale as Awaited<ReturnType<InvoicesService["findOne"]>>;
     assertNoUnitLineOnIssuedEdit(dto.items, inv); // units_v1 (VU-4a, D3), after the sale edit; the IF-2p preview asks it too
+    // W-3647: a discount sent without the lines moves a line that gave way to it
+    const gaveWay = await share.gaveWayLines(this.prisma.forTenant(), inv, dto);
+    if (gaveWay) dto = { ...dto, items: gaveWay };
     // IF-2c: who may edit an issued invoice, read live once before the transaction (a DRAFT never asks).
     const mayEdit =
       inv.status !== InvoiceStatus.DRAFT &&
@@ -2722,23 +2713,21 @@ export class InvoicesService {
       });
       await assertOrderItemIdsBelongToOrder(this.prisma.forTenant(), inv.orderId, items); // SA-093a rd6
       // Products (pack + regulated snapshot) and section tax config for the edited lines (mirrors create()).
-      const { productMap, categoryMap, unitsByProduct } = await loadEditCatalog(
-        this.prisma.forTenant(),
-        items,
-        { isStaff: true, prisma: this.prisma, entitlements: this.entitlements },
-      );
+      const staff = { isStaff: true, prisma: this.prisma, entitlements: this.entitlements };
+      let catalog = await loadEditCatalog(this.prisma.forTenant(), items, staff);
       const override = await loadOverride(
         this.prisma,
         { ...inv, items },
-        unitsByProduct,
+        catalog.unitsByProduct,
         actor,
         "request",
         this.entitlements,
       );
       await primeIssuedDisplay(this.prisma, edit, inv, items, this.entitlements); // A1-M1
 
+      const ownLines: LineDiscounts = { typed: false }; // W-3647
       const syncOrder = async (tx: any) =>
-        inv.orderId && this.recomputeOrderFromInvoices(inv.orderId, tx, actor?.sub);
+        inv.orderId && this.recomputeOrderFromInvoices(inv.orderId, tx, actor?.sub, ownLines);
       const { updated } = await saveWithOrder(this.prisma, syncOrder, async (tx: any) => {
         // Serialize concurrent saves of this invoice: rows are read AFTER the lock, so a second save
         // sees the first's rows and totals instead of writing over them (no P2025, total = its lines).
@@ -2747,6 +2736,10 @@ export class InvoicesService {
           check: creditCheck,
           tenantId: edit.tenantId,
         });
+        // W-3647: the lines as they are now: another save may have landed since they were read
+        const items = gaveWay ? share.asSent(locked.storedRows) : dto.items!;
+        if (gaveWay) catalog = await loadEditCatalog(tx, items, staff);
+        const { productMap, categoryMap, unitsByProduct } = catalog;
         assertModeUnderLock(locked.invoice, mode, dto.expectedUpdatedAt); // r87: the mode re-checked under the lock
         assertSameOrderLink(locked.invoice, inv); // the pre-read order is the one we locked
         // SA-816: a NaN sibling refuses BEFORE any write; A's own surviving columns are guarded in buildEditedLines.
@@ -2763,7 +2756,7 @@ export class InvoicesService {
         // SA-184/186: match the payload to THIS invoice's stored rows (by id, tenant-scoped; never by
         // productId), keep untouched rows verbatim and in place, re-price only changed lines. Rules
         // and reasoning: invoice-edit-plan.ts.
-        const { storedRows, isTaxExempt, invoice: cur } = locked;
+        const { isTaxExempt, invoice: cur, storedRows } = locked;
         // IF-2p: the line build is ONE body with the "What changes" preview (invoice-edit-figures.ts); the refusals that
         // judge the matches run first, before any line is built and before any write.
         const { matches, editLines } = await planEditedLines({
@@ -2775,6 +2768,9 @@ export class InvoicesService {
           categoryMap,
           unitsByProduct,
           override,
+          off: inv.orderId
+            ? [Number(cur.discount), Number(dto.discount ?? cur.discount)]
+            : undefined,
           warn: (m) => this.logger.warn(`update(): invoiceId ${id} ${m}`),
           beforeBuild: (m) => {
             if (carrierLocked) assertCarrierLinesUnchanged(items, m, storedRows);
@@ -2874,6 +2870,7 @@ export class InvoicesService {
             payments: true,
           },
         });
+        ownLines.typed = await share.saveTyped(tx, cur.customerId, editLines);
         await overridden?.stamp(tx, id);
         const said = await moveCut(tx, { ...cur, items: storedRows }, u, cut); // W-3086
         const syncLines = orderSyncLines(editLines, storedRows, cur, invDiscount, shipping);
@@ -3410,7 +3407,7 @@ export class InvoicesService {
   async revertLinkedInvoicesForOrderEdit(
     orderId: string,
     tx?: any,
-    opts?: { lockRows?: boolean; preflightOnly?: boolean; requireAck?: boolean }, // B1372 N2: requireAck
+    opts?: Parameters<typeof revertLinkedInvoicesToDraft>[2], // B1372 N2: requireAck
   ): Promise<string[]> {
     const db = tx ?? this.prisma.forTenant();
     const reverted = await revertLinkedInvoicesToDraft(db, orderId, opts);
@@ -4021,7 +4018,7 @@ export class InvoicesService {
 
     // Block adjustments on fully PAID invoices — create a credit note instead
     if (
-      invoice.status === InvoiceStatus.PAID ||
+      (invoice.status === InvoiceStatus.PAID && !paidByDiscounts(invoice)) ||
       invoice.status === InvoiceStatus.WRITTEN_OFF ||
       invoice.status === InvoiceStatus.VOID
     ) {
@@ -4053,6 +4050,7 @@ export class InvoicesService {
 
     const priceMap = new Map(dto.items.map((i) => [i.itemId, i.newUnitPrice]));
 
+    let notice: string | undefined; // W-3647
     // Helper: update items on a single invoice and recalculate totals
     const applyToInvoice = async (
       inv: typeof invoice,
@@ -4093,6 +4091,7 @@ export class InvoicesService {
           unitsPerBoxByProduct,
           isTaxExempt,
           invoiceStatus: live.status,
+          off: live.discount,
           warn: (m) => this.logger.warn(m),
         });
         if (itemUpdates.length === 0 && onCommitted) return; // W-2012: a bulk repeat finds it already priced: no audit row
@@ -4146,16 +4145,15 @@ export class InvoicesService {
           customerId: invoice.customerId,
           // W-3064: from that day's midnight in the business's zone, not UTC's
           createdAt: { gte: tenantCalendarDayStart(new Date(dto.sinceDate).toISOString(), tz) },
-          status: {
-            notIn: [InvoiceStatus.PAID, InvoiceStatus.VOID, InvoiceStatus.WRITTEN_OFF],
-          },
+          // W-3647: this invoice passed the check above, also when only its line discounts made it paid
+          OR: [{ id: invoice.id }, ...BULK_TARGETS],
         },
         // F03/R4: CONFIRMED (PAID) payments only — feeds the status recompute below.
         include: { items: true, payments: { where: CONFIRMED_PAYMENT }, ...DISCOUNT_SOURCE_SELECT },
         orderBy: [{ createdAt: "asc" }, { id: "asc" }], // B1058: applied / skipped follow a stable order
       });
 
-      const plans: Array<{ inv: typeof invoice; localMap: Map<string, number> }> = [];
+      const matched: Array<{ inv: typeof invoice; localMap: Map<string, number> }> = [];
       for (const inv of targetInvoices) {
         const localMap = new Map<string, number>(inv.id === invoice.id ? byLine : []);
         for (const item of inv.items) {
@@ -4168,8 +4166,10 @@ export class InvoicesService {
             localMap.set(item.id, productPriceMap.get(item.productId)!);
           }
         }
-        if (localMap.size > 0) plans.push({ inv, localMap });
+        if (localMap.size > 0) matched.push({ inv, localMap });
       }
+      const { plans, ...left } = leavePaid(matched, invoice.id);
+      notice = left.notice;
       // W-2012: the source commits LAST, so a stop earlier leaves its price "changed" and a repeat finishes the rest.
       plans.sort((a, b) => Number(a.inv.id === invoice.id) - Number(b.inv.id === invoice.id));
       const leaveOut = new Set(dto.leaveOutInvoiceIds); // W-3095
@@ -4204,6 +4204,7 @@ export class InvoicesService {
       include: { items: true, customer: { select: { id: true, businessName: true } } },
     });
     // W-2012: the "from" date left this invoice out while others matched; the panel says so.
-    return sourceInScope ? result : { ...result, bulkSourceNotChanged: true };
+    const left = sourceInScope ? {} : { bulkSourceNotChanged: true };
+    return { ...result, ...(notice && { notice }), ...left };
   }
 }

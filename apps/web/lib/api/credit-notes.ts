@@ -115,7 +115,7 @@ export interface CreateCreditNoteDto {
   customerId: string;
   invoiceId?: string;
   amount: number;
-  reason: string;
+  reason?: string;
   /**
    * @deprecated Neither field has a `CreditNote` column and the server accepts-and-ignores
    * both purely so in-flight old bundles don't 400 under `forbidNonWhitelisted`. Optional

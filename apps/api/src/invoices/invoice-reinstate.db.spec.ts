@@ -15,7 +15,7 @@ import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { loadActivityInvoices } from "../customers/customer-statement";
 import { buildStatementView } from "../customers/statement-view";
 import { StatementService } from "../buyer/statement.service";
-import { ensureWriteOffEvent } from "./invoice-write-off";
+import { bookedLossOf, ensureWriteOffEvent } from "./invoice-write-off";
 import { buildWrittenOffWorld } from "../../test/written-off-db-harness";
 
 const NOT_DATE = [
@@ -317,8 +317,12 @@ describeDb("W-3625: a write-off taken back", () => {
     await i.s.run(() =>
       w.prisma.tenantTransaction((tx) => ensureWriteOffEvent({ prisma: w.prisma }, tx, i.id)),
     );
+    // what the take-back's dialog reads: nothing was counted yet, then the returned check's 50.00
+    const booked = () => i.s.run(() => bookedLossOf(w.prisma, i.id));
+    expect(await booked()).toBe(0);
     on("2026-02-10");
     await i.s.run(() => w.invoices.voidPayment(i.id, check.id, i.s.jwt, { ackWriteOffGrow: true }));
+    expect(await booked()).toBe(50);
     on("2026-03-10");
     await i.takeBack();
     jest.useRealTimers();

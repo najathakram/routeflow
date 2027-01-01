@@ -36,6 +36,7 @@ const held = {
   unitsPerBox: 24,
   deliveredQty: 72,
   unitPrice: 24,
+  invoiceItems: [],
 };
 const CORRECT: LineEditDecision = { mode: "CORRECT", basis: "OFFICE" };
 const BILL_ONLY: LineEditDecision = { mode: "BILL_ONLY" };

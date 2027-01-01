@@ -1,3 +1,7 @@
+import { roundMoney } from "@routeflow/pricing";
+import { taxRateFractionFrom } from "../common/tax-rate";
+import { LINE_INVOICE_ROWS } from "../orders/line-discounts";
+import { taxedGoods } from "../orders/order-totals";
 import { productDisplayName, type DisplayNameProduct } from "../products/product-display-name";
 
 /**
@@ -63,7 +67,31 @@ export const ORDER_LINE_INCLUDE = {
   components: { orderBy: { position: "asc" as const } },
   product: { select: ORDER_LINE_PRODUCT_SELECT },
   trackedCategory: { select: { name: true, invoiceTreatment: true } },
+  invoiceItems: LINE_INVOICE_ROWS, // W-3647: the discount its earlier bills already gave
 } as const;
+
+/** THE read of an order whose lines are billed: its live lines as the copier needs them (W-3647). */
+export async function orderToBill(
+  db: any,
+  where: { id: string; tenantId?: string },
+  how: "findUnique" | "findFirst" = "findUnique",
+): Promise<any> {
+  const lineItems = { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE };
+  const order = await db.order[how]({ where, include: { lineItems } });
+  return statedTaxRate(db, order);
+}
+
+/** W-3647: a tax of 0.00 on goods worth less than a cent of tax states no rate: the tenant's then, as the order page takes. */
+export async function statedTaxRate(db: any, order: any): Promise<any> {
+  // an old line (no discount recorded) keeps the order's 0.00
+  if (order && !Number(order.tax) && order.lineItems.every((l: any) => l.lineDiscount != null)) {
+    const { tenantId } = order;
+    const set = await db.systemConfig?.findFirst({ where: { tenantId, key: "settings.taxRate" } });
+    const rate = taxRateFractionFrom(set?.value ?? null);
+    if (!roundMoney(Math.max(0, taxedGoods(order)) * rate)) order.statedTaxRate = rate;
+  }
+  return order;
+}
 
 export interface LineNameProduct extends DisplayNameProduct {
   tenantId?: string | null;

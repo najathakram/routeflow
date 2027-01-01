@@ -76,9 +76,12 @@ export const WRITTEN_OFF_DOORS = [
 ] as const;
 export type WrittenOffDoor = (typeof WRITTEN_OFF_DOORS)[number];
 
+/** W-3625: the way out every refusal ends with. Pinned to `TAKE_BACK_WRITE_OFF_FIRST` in packages/types/payment-refusal-copy.ts. */
+export const TAKE_BACK_FIRST = "To change that, take the write-off back on the invoice first.";
+
 /**
- * The one copy table (owner box 2, approved as written). `next` is the empty slot reinstate (662) fills with the way
- * out; no sentence says Reinstate, "yet" or "record a return".
+ * The one copy table (owner box 2, approved as written). `next` is the way out (W-3625); no sentence says Reinstate,
+ * "yet" or "record a return".
  */
 export const WRITTEN_OFF_DOOR_COPY: Record<
   WrittenOffDoor,
@@ -86,69 +89,69 @@ export const WRITTEN_OFF_DOOR_COPY: Record<
 > = {
   "invoice-void": {
     sentence: (n) => `Invoice ${n} was written off, so it can't be voided.`,
-    next: "",
+    next: TAKE_BACK_FIRST,
   },
   "payment-void": {
     sentence: (n) =>
       `This payment is on invoice ${n}, which was written off, so it can't be voided. The payment stays as recorded.`,
-    next: "",
+    next: TAKE_BACK_FIRST,
   },
   "payment-delete": {
     sentence: (n) =>
       `This payment is on invoice ${n}, which was written off, so it can't be removed. The payment stays as recorded.`,
-    next: "",
+    next: TAKE_BACK_FIRST,
   },
   "payment-edit": {
     sentence: (n) => `Invoice ${n} was written off, so its payments can't be changed.`,
-    next: "",
+    next: TAKE_BACK_FIRST,
   },
   bounce: {
     sentence: (n) =>
       `Invoice ${n} was written off, so this check can't be marked bounced here. It stays recorded as received.`,
-    next: "",
+    next: TAKE_BACK_FIRST,
   },
   "bounce-fee": {
     sentence: (n) => `Invoice ${n} was written off, so a bank fee can't be added to it.`,
-    next: "",
+    next: TAKE_BACK_FIRST,
   },
   "remove-credit": {
     sentence: (n) =>
       `Invoice ${n} was written off, so its credit stays on it and can't be removed.`,
-    next: "",
+    next: TAKE_BACK_FIRST,
   },
   "credit-note-void": {
     sentence: (n) =>
       `This credit paid invoice ${n}, which was written off, so the credit memo can't be voided.`,
-    next: "",
+    next: TAKE_BACK_FIRST,
   },
   "order-cancel": {
     sentence: (n) =>
       `Invoice ${n} was written off, so this order can't be cancelled. Add anything missed on a new order.`,
-    next: "",
+    next: TAKE_BACK_FIRST,
   },
   "reopen-stop": {
     sentence: (n) =>
       `Invoice ${n} for this stop was written off, so the stop can't be reopened. Add anything missed on a new order.`,
-    next: "",
+    next: TAKE_BACK_FIRST,
   },
   "counter-void": {
     sentence: (n) =>
       `Sale ${n} was written off, so it can't be voided. Ring up anything new as a new sale.`,
-    next: "",
+    next: TAKE_BACK_FIRST,
   },
   "return-cancel": {
     sentence: (n) =>
       `This return's credit paid invoice ${n}, which was written off, so the return can't be cancelled.`,
-    next: "",
+    next: TAKE_BACK_FIRST,
   },
   unvoid: {
     sentence: (n) => `Invoice ${n} was written off before it was voided, so it can't be restored.`,
-    next: "",
+    next: "", // that invoice is void now: there is no write-off on it to take back
   },
   "order-edit": {
     sentence: (n) =>
       `Invoice ${n} was written off, so this order is closed. Add anything missed on a new order.`,
-    next: "",
+    next: TAKE_BACK_FIRST,
   },
 };
 
@@ -168,9 +171,10 @@ export function writtenOffRefusal(
   extra: { amount?: number } = {},
 ): WrittenOffRefusalBody {
   const number = invoiceNumber ?? "";
+  const { sentence, next } = WRITTEN_OFF_DOOR_COPY[door];
   return {
     code: API_ERROR_CODES.INVOICE_WRITTEN_OFF_LOCKED,
-    message: WRITTEN_OFF_DOOR_COPY[door].sentence(number),
+    message: next ? `${sentence(number)} ${next}` : sentence(number),
     door,
     invoiceNumber: number,
     ...(extra.amount != null ? { amount: extra.amount } : {}),

@@ -1,12 +1,13 @@
 import { BadRequestException, Logger } from "@nestjs/common";
-import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
+import { orderToBill } from "./invoice-line-name";
+import type { BillOpts } from "../orders/line-discounts";
 import { InvoiceStatus } from "@prisma/client";
 import { draftBillsLessThanOrder } from "./invoice-partition";
 import { isNsfLine } from "./nsf-line";
 import { REVISION_SELECT } from "./invoice-audit";
 import { auditDiscount, handBack, shiftDiscount, unbilledDiscount } from "./order-discount-share";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
-import { roundMoney, type DiscountTaxBase } from "@routeflow/pricing";
+import { keptDiscounts, roundMoney, type DiscountTaxBase } from "@routeflow/pricing";
 import { discountModeOf } from "../common/discount-tax-mode";
 import { sumInvoiceTotalsStrict } from "../common/money-invariants.util";
 import { UnitLineSplitError } from "../orders/unit-line-split";
@@ -33,12 +34,7 @@ const logger = new Logger("PartialPriceFollow");
  */
 export interface FollowDeps {
   /** InvoicesService.buildInvoiceItemData, bound. */
-  buildItem(
-    li: any,
-    qty: number,
-    tenantId: string | null,
-    opts: { priorBilledQty: number; priorPack?: number | null },
-  ): any;
+  buildItem(li: any, qty: number, tenantId: string | null, opts: BillOpts): any;
   /** InvoicesService.orderDerivedTaxRate, bound. */
   taxRateOf(
     order: { tax?: unknown; subtotal?: unknown; discountAmount?: unknown },
@@ -138,17 +134,13 @@ export async function planPartialPriceFollow(
           categoryTaxAmount: true,
           taxRate: true, // W-3748: a charge added by hand has its own
           systemKind: true,
+          lineDiscount: true, // W-3647
         },
       },
     },
   });
   if (invoices.length === 0) return none;
-  const order = await db.order.findUnique({
-    where: { id: orderId },
-    include: {
-      lineItems: { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE },
-    },
-  });
+  const order = await orderToBill(db, { id: orderId });
   if (!order) return none;
   const lineById = new Map<string, any>(order.lineItems.map((li: any) => [li.id, li]));
   if (invoices.length === 1 && !draftBillsLessThanOrder(invoices[0].items, order.lineItems))
@@ -178,6 +170,7 @@ export async function planPartialPriceFollow(
       try {
         f = deps.buildItem(li, Number(it.qty), deps.tenantId, {
           priorBilledQty: priorOf(it.orderItemId),
+          invoiceId: inv.id,
           priorPack: it.unitsPerBox,
         });
       } catch (err) {
@@ -218,6 +211,7 @@ export async function planPartialPriceFollow(
             overrideReason: f.overrideReason,
             overriddenBy: f.overriddenBy,
             discount: f.discount,
+            lineDiscount: f.lineDiscount,
             subtotal: f.subtotal,
             taxRate: rate,
             categoryTaxAmount: isTaxExempt ? 0 : f.categoryTaxAmount,
@@ -270,6 +264,13 @@ export async function planPartialPriceFollow(
   }
   return plan;
 }
+
+/** A draft the follow writes, for the order edit's judge; `kept`: the line discounts it bills (W-3647). */
+export const followFigures = (d: FollowPlan["drafts"][number]) => {
+  const next = new Map<string, object>(d.itemUpdates.map((u) => [u.id, u.data]));
+  const kept = keptDiscounts(d.storedRows.map((r) => ({ ...r, ...next.get(r.id) })));
+  return { invoiceId: d.invoiceId, projectedTotal: d.total, kept };
+};
 
 /** Write the DRAFT partials' plan (price fields and totals only) and report the issued ones left alone. */
 export async function applyPartialPriceFollow(

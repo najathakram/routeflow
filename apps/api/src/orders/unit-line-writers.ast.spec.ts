@@ -477,6 +477,7 @@ const FREE_WRITER_FILES = [
 /** Pre-existing free-function line writers under orders/ that predate this scan (shrink-only; classify one to remove it). */
 const KNOWN_UNSCANNED_FREE_WRITERS = [
   "orders/line-composition.ts::syncLineCompositions",
+  "orders/line-discounts.ts::refit",
   "orders/merge-lock-recheck.ts::deleteLoserGuarded",
   "orders/merge-unlisted-lines.ts::createUnlistedLoserLine",
   "orders/order-edit-composition.ts::restoreCarriedComposition",
@@ -534,6 +535,7 @@ const FREE_WRITER_DATA_KEYS: Record<string, string[]> = {
     "boxes",
     "categoryTaxAmount",
     "invoicedQty",
+    "lineDiscount",
     "orderId",
     "pieces",
     "position",
@@ -572,7 +574,11 @@ const FREE_WRITER_DATA_KEYS: Record<string, string[]> = {
   "orders/held-short-counts.ts::carryBilledCounts": ["invoicedQty"],
   "orders/note-alone.ts::saveNotesAlone": ["notes"],
   "orders/office-evidence-completion.ts::completeOfficeEvidencedLines": ["deliveredQty"],
-  "orders/settle-split-free-units.ts::settleSplitFreeUnits": ["promoFreeUnits", "subtotal"],
+  "orders/settle-split-free-units.ts::settleSplitFreeUnits": [
+    "lineDiscount",
+    "promoFreeUnits",
+    "subtotal",
+  ],
   "orders/line-position.ts::densifyOrderLines": ["position"],
   "orders/line-position.ts::restampKeptLines": ["position"],
   "orders/order-line-order.ts::reorderOrderLines": ["position"],
@@ -585,6 +591,7 @@ const FREE_WRITER_DATA_KEYS: Record<string, string[]> = {
     "categoryPriceIncludesTax",
     "categoryTaxRate",
     "categoryTaxType",
+    "lineDiscount",
     "notes",
     "orderId",
     "originalPrice",
@@ -614,6 +621,7 @@ const FREE_WRITER_DATA_KEYS: Record<string, string[]> = {
     "categoryPriceIncludesTax",
     "categoryTaxRate",
     "categoryTaxType",
+    "lineDiscount",
     "notes",
     "orderId",
     "originalPrice",
@@ -1139,6 +1147,8 @@ interface RevisionRow {
   why: string;
   /** COVERED only: the BUMPS writer whose tx this one runs in. */
   via?: string;
+  /** COVERED only, when `via` does not call the writer itself: the save that runs both in one tx. */
+  caller?: string;
   /** COVERED only: the step of `via` that calls this one, when `via` does not call it itself. */
   step?: string;
   /** STATUS_ONLY only, REQUIRED when the row writes line `status`: why it cannot revive a CANCELLED line. */
@@ -1157,6 +1167,7 @@ const REVISION_CALLS = [
  * writes `status` must carry a `lineStatus` reason saying why it cannot revive a line under an open editor.
  */
 const STATUS_COLUMNS = new Set([
+  "lineDiscount", // W-3647: alone it moves no amount; whoever writes `subtotal` with it is not STATUS_ONLY
   "deliveredQty",
   "invoicedQty",
   "backorderedPieces",
@@ -1212,6 +1223,17 @@ const REVISIONS: Record<string, RevisionRow> = {
   "invoices/finalize-order-recompute.ts::finalizeOrderRecompute": covered(
     RECOMPUTE,
     "cancels orphan lines; reports `touched` so the caller bumps",
+  ),
+  "invoices/line-discount-share.ts::saveTyped": {
+    ...covered(
+      RECOMPUTE,
+      "W-3647: a discount typed on a draft invoice; the save's back-sync is told (`typed`) and bumps, but beside a part bill the revision stays, as above",
+    ),
+    caller: "invoices/invoices.service.ts::InvoicesService.update",
+  },
+  "orders/line-discounts.ts::refit": covered(
+    UPDATE_ITEMS,
+    "W-3647: line amounts settled in the edit's tx; approveChangeRequestAtStop calls it too and bumps the same way",
   ),
   "orders/order-line-removal.ts::writeLineRemoval": covered(
     UPDATE_ITEMS,
@@ -1481,13 +1503,17 @@ describe("every order-lines writer moves the order revision or is classified (ro
         bad.push(`${k}: via ${r.via} is not a BUMPS writer`);
         continue;
       }
-      const chain = [r.via!, ...(r.step ? [r.step] : []), k]; // each one references the next
-      for (const [i, next] of chain.slice(1).entries()) {
-        const file = chain[i].split("::")[0];
-        const node = namedUnits(file, sourceFiles.get(file)!).get(chain[i])!;
-        const name = next.split("::")[1].split(".").pop()!;
+      // `caller` runs both this one and `via`; else each one of the chain references the next
+      const chain = [r.via!, ...(r.step ? [r.step] : []), k];
+      const pairs = r.caller
+        ? [k, r.via!].map((callee) => [r.caller!, callee])
+        : chain.slice(1).map((next, i) => [chain[i], next]);
+      for (const [from, callee] of pairs) {
+        const file = from.split("::")[0];
+        const node = namedUnits(file, sourceFiles.get(file)!).get(from)!;
+        const name = callee.split("::")[1].split(".").pop()!;
         if (!references(node, name, { callOnly: false }))
-          bad.push(`${k}: ${chain[i]} never references ${name}`);
+          bad.push(`${k}: ${from} never references ${name}`);
       }
     }
     expect(bad).toEqual([]);

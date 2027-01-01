@@ -1,5 +1,5 @@
 import * as React from "react";
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { renderWithProviders, screen } from "@/test-utils/render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SplitInvoiceModal } from "@/app/(dashboard)/orders/_components/SplitInvoiceModal";
@@ -24,8 +24,14 @@ let dropNext = false;
 /** Pieces the server still has to bill. */
 let left = Infinity;
 
+let asked = 0;
+let answered = 0;
+const mockPost = async (...a: Parameters<typeof answer>) => {
+  asked += 1;
+  return answer(...a).finally(() => (answered += 1));
+};
 /** The server of #6222: the same key and body answer the first paper, another body 409, no key a new paper each time. */
-async function mockPost(url: string, body?: Sent, config?: { headers?: Record<string, string> }) {
+async function answer(url: string, body?: Sent, config?: { headers?: Record<string, string> }) {
   const key = config?.headers?.["Idempotency-Key"];
   const text = JSON.stringify(body);
   if (dropNext) {
@@ -54,13 +60,13 @@ async function mockPost(url: string, body?: Sent, config?: { headers?: Record<st
   if (refuseAfter)
     throw { response: { status: 409, data: { code: "ISSUE_REFUSED", invoiceId: paper.id } } };
   // a repeat's own status is not to be trusted: it says Draft
-  const answer = {
+  const row = {
     id: paper.id,
     amount: paper.sent.amount,
     invoiceNumber: `INV-${paper.id}`,
     status: "DRAFT",
   };
-  return { data: { ...answer, ...(first && { replayed: true, changedSince: !!touched }) } };
+  return { data: { ...row, ...(first && { replayed: true, changedSince: !!touched }) } };
 }
 /** An invoice at $5 a piece, or the statement with its payouts. */
 const mockGet = jest.fn(async (url: string) => {
@@ -128,11 +134,23 @@ const DOORS = [
 ];
 const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
 const saved = () => mockToast.mock.calls.map(([t]) => t).filter((t) => t.variant === "success");
-const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))));
-const press = async (name: string, lose = false) => {
+/** Goes on when the server has answered every request and the page has said so, in a message or in the form. */
+const said = async (go: () => void) => {
+  const [asks, toasts, was] = [asked, mockToast.mock.calls.length, screen.queryByRole("alert")];
+  act(go);
+  await waitFor(() => {
+    expect(asked).toBeGreaterThan(asks);
+    expect(answered).toBe(asked);
+    const now = screen.queryByRole("alert");
+    expect(mockToast.mock.calls.length > toasts || (now && now !== was)).toBe(true);
+  });
+};
+const press = async (name: string, lose = false, times = 1) => {
+  await waitFor(() => expect(button(name)).toBeEnabled());
   loseNext = lose;
-  act(() => button(name).click());
-  await settle();
+  await said(() => {
+    for (let i = 0; i < times; i++) button(name).click();
+  });
 };
 const type = (el: HTMLElement, value: string) => {
   const { fireEvent } = jest.requireActual("@testing-library/react");
@@ -157,18 +175,14 @@ describe.each(DOORS)("$name", ({ name: door, el, button: name, field }) => {
   it("the lost answer says that pressing again is safe, never to refresh and check", async () => {
     renderWithProviders(el(8));
     await press(name, true);
-    const said = JSON.stringify(mockToast.mock.calls);
-    expect(said).toContain(`Press ${name} again`);
-    expect(said).not.toContain("Refresh and check");
+    const text = JSON.stringify(mockToast.mock.calls);
+    expect(text).toContain(`Press ${name} again`);
+    expect(text).not.toContain("Refresh and check");
   });
 
   it("two fast presses: one paper, and success once", async () => {
     renderWithProviders(el(8));
-    act(() => {
-      button(name).click();
-      button(name).click();
-    });
-    await settle();
+    await press(name, false, 2);
     expect(papers).toHaveLength(1);
     expect(mockToast.mock.calls.map(([t]) => t.variant)).toEqual(["success"]);
   });
@@ -278,9 +292,8 @@ it("payout: a day after a lost answer the form reads the statement and shows wha
   const later = Date.now() + 25 * 60 * 60 * 1000;
   jest.spyOn(Date, "now").mockReturnValue(later);
   rerender(payout(4));
-  await settle();
-  expect(mockGet.mock.calls.length).toBeGreaterThan(read);
-  expect(screen.getByRole("alert")).toHaveTextContent("$40.00 of $80.00 is paid");
+  await waitFor(() => expect(mockGet.mock.calls.length).toBeGreaterThan(read));
+  expect(await screen.findByRole("alert")).toHaveTextContent("$40.00 of $80.00 is paid");
   expect(button("Record payout").disabled).toBe(false); // it informs, it doesn't refuse
 });
 
@@ -296,10 +309,9 @@ it("payout: answer lost, the page loaded again, pressed again: one payout", asyn
     const view = rtl.renderWithProviders(<Window {...payout(8).props} />);
     return async (lose = false) => {
       loseNext = lose;
-      await rtl.act(async () => {
-        button("Record payout").click();
-        await new Promise((r) => setTimeout(r, 20));
-      });
+      const toasts = mockToast.mock.calls.length;
+      rtl.act(() => button("Record payout").click());
+      await rtl.waitFor(() => expect(mockToast.mock.calls.length).toBeGreaterThan(toasts));
       view.unmount();
     };
   };
@@ -324,8 +336,7 @@ describe("doors with nothing to type", () => {
     const { result } = renderHook(() => useDuplicateInvoiceAction(), { wrapper });
     const copy = async (lose = false) => {
       loseNext = lose;
-      act(() => result.current.duplicate(`inv-${n}`));
-      await settle();
+      await said(() => result.current.duplicate(`inv-${n}`));
     };
     await copy(true);
     expect(JSON.stringify(mockToast.mock.calls)).toContain("Press Duplicate again");

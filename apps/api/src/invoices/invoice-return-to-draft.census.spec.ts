@@ -70,9 +70,12 @@ describe("returnToDraftInTx census (W-1909 PR-3)", () => {
       move.indexOf("private async writeMove("),
       move.indexOf("private async restampMsrp("),
     );
+    // W-3910: the refusal runs over every invoice of the sale.
+    const judge = move.slice(move.indexOf("function judgeMovingSale("));
+    expect(judge.slice(0, judge.indexOf("\n}"))).toContain("customerMoveRefusal(facts)");
     const at = [
       "lockInvoiceRow(",
-      "customerMoveRefusal(now.facts)",
+      "judgeMovingSale(sale);",
       "returnToDraftInTx(",
       "tx.invoice.update(",
       "syncInvoiceCommissionSafe(",

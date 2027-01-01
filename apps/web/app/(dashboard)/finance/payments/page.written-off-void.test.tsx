@@ -85,11 +85,12 @@ const render = () =>
     queryClient: queryClientWithGlobalErrorToast(mockGlobalToast),
   });
 const openVoidConfirm = async () => {
-  fireEvent.click(screen.getByRole("button", { name: "Void" }));
+  fireEvent.keyDown(screen.getByRole("button", { name: /^More actions for/ }), { key: "Enter" });
+  fireEvent.click(screen.getByRole("menuitem", { name: "Void" }));
   fireEvent.click(await screen.findByRole("button", { name: "Void payment" }));
 };
 const SENTENCE =
-  "This payment is on invoice INV-1, which was written off, so it can't be voided. The payment stays as recorded.";
+  "This payment is on invoice INV-1, which was written off, so it can't be voided. The payment stays as recorded. To change that, take the write-off back on the invoice first.";
 const CONFIRM =
   "Invoice INV-1 is written off, so the 40.00 goes onto its write-off. The customer will not owe it again.";
 

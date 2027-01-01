@@ -382,6 +382,36 @@ export function editPaymentCap(
   return Math.max(0, remainingCapacity(total, others));
 }
 
+/**
+ * W-3647: may this payment be saved on the invoice? The one rule of the server and the web form. A live payment kept or
+ * lowered, and not newly confirmed, always may. One put back, or a waiting one confirmed, at or below its stored amount may
+ * use the discounts the lines keep (`kept`, see `keptDiscounts`): that money was taken before a price change left less
+ * than it. A new or raised payment is judged on the total alone. `others` are the invoice's other rows.
+ */
+export function mayHold(p: {
+  total: number;
+  kept: number;
+  others: ReadonlyArray<Pick<ConfirmablePaymentRow, "amount" | "status">> | null | undefined;
+  amount: number;
+  /** The status it is saved in. */
+  to: string;
+  /** The row as it stands; none for a new payment. */
+  stored?: { amount: unknown; status?: string | null } | null;
+}): boolean {
+  const { stored, others, amount, to } = p;
+  const known = !!stored && amount <= roundMoney(Number(stored.amount));
+  const confirms = to === CONFIRMED_STATUS && stored?.status !== CONFIRMED_STATUS;
+  if (known && !confirms && consumesCapacity(stored.status)) return true;
+  const total = roundMoney(p.total + (known ? p.kept : 0));
+  return !capacityRefusal({
+    total,
+    existing: others,
+    amount,
+    status: to,
+    overpay: "CONFIRMED_BASIS",
+  });
+}
+
 /** An unconfirmed (DRAFT / PENDING) row: consumes capacity but is not confirmed money. */
 function isUnconfirmed(status: string | null | undefined): boolean {
   return consumesCapacity(status) && status !== CONFIRMED_STATUS;

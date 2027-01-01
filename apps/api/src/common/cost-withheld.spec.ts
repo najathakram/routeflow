@@ -150,6 +150,43 @@ it("says nothing about a standard cost that was never read, or to a person who s
   expect(redactProductCost({ standardCost: "3.9" }, true)).toEqual({ standardCost: "3.9" });
 });
 
+// W-3902: Set cost tells a person who may not see the figure whether one is saved; 0 is a saved cost.
+describe.each([
+  ["AVCO", null, "3.9000", false],
+  ["AVCO", "0.0000", null, true],
+  ["FIFO", "6.0000", null, true],
+  ["STANDARD", null, null, false],
+  ["STANDARD", null, "0.0000", true],
+  ["STANDARD", "6.0000", null, true], // valued at the average until a standard cost is typed
+])(
+  "hasCost, %s with average %s and standard %s: %s",
+  (costingMethod, averageCost, standardCost, has) => {
+    const stored = { id: "p1", costingMethod, averageCost, standardCost };
+    it("is on the withheld row and its variants, without a figure", () => {
+      const body = redactProductCost({ ...stored, variants: [{ ...stored, id: "v1" }] }, false);
+      expect(body).toEqual({
+        ...stored,
+        ...hiddenRow,
+        hasStandardCost: Number(standardCost) > 0,
+        hasCost: has,
+        variants: [{ ...stored, ...noCosts, id: "v1", hasCost: has }],
+      });
+      expect(JSON.stringify(body)).not.toMatch(/6\.0|3\.9|0\.0/);
+    });
+    it("is not said to a person who sees the cost itself", () => {
+      expect(redactProductCost(stored, true)).toEqual(stored);
+    });
+  },
+);
+it.each(["costingMethod", "averageCost", "standardCost"])(
+  "hasCost is left out where %s was not read",
+  (missing) => {
+    const row: Record<string, unknown> = { costingMethod: "AVCO", ...costs };
+    delete row[missing];
+    expect(redactProductCost(row, false)).not.toHaveProperty("hasCost");
+  },
+);
+
 const COUNT_NOTE = "Stock count STOCK_COUNT-3f2b8c1e-5d47-4a90-9c6e-7b1d2e8f4a05";
 describe.each([
   ["COST_BASIS", "5.23 → 4.1", true],
