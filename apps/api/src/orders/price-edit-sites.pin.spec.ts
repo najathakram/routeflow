@@ -73,6 +73,7 @@ const CUSTOM_ASSERT_COUNTS: Record<string, number> = {
 const COMPUTE_COUNTS: Record<string, number> = {
   "orders/orders.service.ts": 2, // create, updateOrderItems (each once, before its transaction)
   "invoices/invoice-line-override.ts": 1, // loadOverride: invoice create and edit
+  "orders/typed-prices.ts": 1, // stampTypedPrices: whose word on a price counts; after the save, moves no amount
   "returns/inline-returns-quote.service.ts": 1, // priceInlineReturn: the quote and the capture's credit price
   "estimates/estimates.service.ts": 1, // priceEstimate (create + draft edit)
   "recurring-invoices/recurring-invoices.service.ts": 1, // assertAuthoredPricesAllowed (template create + update)

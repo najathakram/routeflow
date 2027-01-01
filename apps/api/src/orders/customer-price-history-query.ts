@@ -66,6 +66,8 @@ export async function loadCustomerPriceHistory(
     pricedAt: true,
     createdAt: true,
   } as const;
+  const invoiceItems = { where: { unitsPerBox: { gt: 1 } }, select: { id: true } } as const;
+  const order = { select: { orderDate: true, createdAt: true } } as const;
   // Which sale is the newest is settled by ONE comparator below, on the tenant's sale DAY. A read ordered by a raw date
   // column cannot do that (an invoice's `issueDate` is a day stamp OR a real instant, an order's `orderDate` may be null or
   // dated ahead), so each source is read in two steps:
@@ -101,7 +103,7 @@ export async function loadCustomerPriceHistory(
       where: { order: orderParent, ...line },
       orderBy: [{ order: { createdAt: "desc" } }, { id: "desc" }],
       distinct: ["productId"],
-      select: { ...select, order: { select: { orderDate: true, createdAt: true } } },
+      select: { ...select, invoiceItems, order },
     }),
     db.invoiceItem.findMany({
       where: { invoice: invoiceParent, ...line },
@@ -143,7 +145,7 @@ export async function loadCustomerPriceHistory(
               order: { createdAt: { gte: w.from } },
             })),
           },
-          select: { ...select, order: { select: { orderDate: true, createdAt: true } } },
+          select: { ...select, invoiceItems, order },
         })
       : [],
     invoiceWindows.length
@@ -205,37 +207,48 @@ export async function loadCustomerPriceHistory(
   );
 }
 
+type SizeMeta = { from: number; to: number; inUse?: boolean };
+type SizeChange = { action: string; createdAt: Date; meta: SizeMeta };
+const { PRODUCT_PRICES_PER_PIECE, PRODUCT_BOX_SIZE_CHANGED } = AUDIT_ACTIONS;
+
 /**
- * The pack each line's price was chosen for. W-3898: a line sold in whole boxes stores none, so its price (12.60 for 24) would
- * outlive a box size whose prices were answered "for one piece" (6.00 for 12). Chosen before such an answer (W-3965: by the
- * line's own time), it was for the pack the answer replaced, whatever a copy made later stores.
+ * W-3965: the box a line's price was for, by the product's size changes, oldest first. A whole box stores none, so 12.60 for 24
+ * would outlive a change to 12 whose prices were "for one piece" (6.00). What the changes can't prove stays as stored.
  */
-async function packsOfPrices(
-  db: PriceHistoryDb,
-  lines: Array<PricedLine & { createdAt: Date; unitsPerBox: number | null }>,
-): Promise<Map<string, number | null>> {
-  const packs = new Map(lines.map((l) => [l.productId as string, l.unitsPerBox]));
-  if (packs.size === 0) return packs;
-  // a client without the model (a test double) has no answers; production always has it
-  const answers = await db.auditLog?.findMany({
-    where: {
-      entityType: "Product",
-      entityId: { in: [...packs.keys()] },
-      action: AUDIT_ACTIONS.PRODUCT_PRICES_PER_PIECE,
-    },
-    orderBy: { createdAt: "desc" },
-    select: { entityId: true, createdAt: true, meta: true },
+export function boxOfPrice(l: PricedLine, changes: SizeChange[]): number | null {
+  const [own, made, at] = [l.unitsPerBox ?? null, l.createdAt!, pricedAtOf(l)!];
+  const last = changes.at(-1)?.meta;
+  // another stored box than today's ends the price anyway (W-1871); one in use before the change may be from the sale itself
+  if (!last || (own != null && (own !== last.to || last.inUse !== false))) return own;
+  const before = changes.filter((c) => c.createdAt <= at && (at < made || c.createdAt > made));
+  const later = changes.filter((c) => c.createdAt > at);
+  // "for a box" takes the price along; "for one piece" leaves it with its box
+  const follow = (box: number, { action, meta }: SizeChange) =>
+    action === PRODUCT_BOX_SIZE_CHANGED && meta.from === box ? meta.to : box;
+  // made while the product had no box: still loose pieces, unless a change since was "for a box"
+  const noBox = at >= made && before[0]?.meta.from === 1 && !l.invoiceItems?.length;
+  const start = own == null && noBox && before.reduce(follow, 1) === 1 ? 1 : later[0]?.meta.from;
+  if (start === undefined || (!noBox && before.some((c) => c.meta.from === 1))) return own;
+  // a box stored since may have come to a price for one piece
+  if (own != null && noBox && later.reduce(follow, 1) === last.to) return own;
+  const box = later.reduce(follow, start);
+  return box === last.to ? own : box;
+}
+
+/** The box each line's price was for, by product. */
+async function packsOfPrices(db: PriceHistoryDb, lines: PricedLine[]) {
+  const action = { in: [PRODUCT_PRICES_PER_PIECE, PRODUCT_BOX_SIZE_CHANGED] };
+  const entityId = { in: lines.map((l) => l.productId as string) };
+  if (!lines.length) return new Map<string, number | null>();
+  // a client without the model (a test double) has no changes; production always has it
+  const rows = await db.auditLog?.findMany({
+    where: { entityType: "Product", entityId, action },
+    orderBy: { createdAt: "asc" },
+    select: { entityId: true, action: true, createdAt: true, meta: true },
   });
-  for (const l of lines) {
-    const id = l.productId as string;
-    // newest first, so the last one found is the first answer after the price
-    const next = (answers ?? [])
-      .filter((a) => a.entityId === id && a.createdAt > pricedAtOf(l)!)
-      .at(-1);
-    if (next && (l.unitsPerBox == null || l.createdAt > next.createdAt))
-      packs.set(id, (next.meta as { from?: number }).from ?? null);
-  }
-  return packs;
+  const changesOf = (id: unknown) =>
+    (rows ?? []).filter((c) => c.entityId === id) as unknown as SizeChange[];
+  return new Map(lines.map((l) => [l.productId, boxOfPrice(l, changesOf(l.productId))]));
 }
 
 /** The tenant's zone, read through the customer's tenant (UTC when it has none), so callers keep their shape. */

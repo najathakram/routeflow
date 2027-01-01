@@ -2,6 +2,7 @@ import { OmitType, PartialType } from "@nestjs/mapped-types";
 import {
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsISO8601,
@@ -54,6 +55,8 @@ export class UpdateInvoiceItemDto extends CreateInvoiceItemDto {
   declare qty: number;
   @IsOptional() @IsUUID() id?: string;
   @IsOptional() @IsInt() @Min(2) unitsPerBox?: number;
+  /** W-3965: somebody typed this price, be it the same again. Only its time is kept; it moves no figure and refuses nothing. */
+  @IsOptional() @IsBoolean() priceTyped?: boolean;
 }
 
 /** IF-1S PR 3: one shipped line's answer on an invoice-led sale correction (see `UpdateInvoiceDto.shippedLines`). */
