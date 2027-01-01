@@ -36,6 +36,7 @@ import {
   editedItemsTotals,
   isFigureFreeEdit,
   planEditedLines,
+  splitPaidBack,
 } from "./invoice-edit-figures";
 import { assertEditAuthoredPrices, editedIssueDate, loadEditCatalog } from "./invoice-edit-plan";
 import { assertIssuedRaiseCredit, issuedEditCreditCheck } from "./invoice-credit-gate";
@@ -83,9 +84,7 @@ export async function previewInvoiceEdit(
   dto: UpdateInvoiceDto,
   actor: { sub?: string; role?: string | null; tenantId?: string | null } | undefined,
 ): Promise<InvoiceEditPreview> {
-  const items = dto.items;
-  if (!items?.length)
-    throw new BadRequestException("Send the invoice's lines to see what the edit changes.");
+  const items = dto.items ?? [];
   // The save's refusals, from the save's own checks and in its order: the preview is a dry run of the save, so the same
   // body gets the same answer (only the save's below-paid 409 becomes the credit-note route, by design).
   assertFiniteInvoiceInput(dto); // N4
@@ -97,7 +96,8 @@ export async function previewInvoiceEdit(
   assertNoCustomerChangeInEdit(invoice, dto); // W-1850 F4: the save's own 400
   // IF-1S.4 PR 4a: an invoice-led sale edit is priced by the order engine's own dry run (rolled back), never planned here.
   // Asked first, as the save does (W-2580): the sale edit asks who may edit itself and takes a line by its own unit.
-  const sale = invoice.orderId ? await deps.saleEditor?.preview(invoice, dto, actor) : null;
+  const sale =
+    invoice.orderId && items.length ? await deps.saleEditor?.preview(invoice, dto, actor) : null;
   if (!sale) assertNoUnitLineOnIssuedEdit(items, invoice); // units_v1 (VU-4a, D3)
   // IF-2c: the preview states edit consequences (the filed period, the ledger resync, credit and stock), so it answers
   // only a caller the save would let edit this issued invoice, asked once before any line, payment or catalog read. The
@@ -112,6 +112,9 @@ export async function previewInvoiceEdit(
       ...(invoice.orderId ? { orderId: invoice.orderId, orderNumber: null } : {}),
     });
   const storedRows: any[] = await db.invoiceItem.findMany({ where: { invoiceId: id } });
+  // W-3415: only an invoice that has none (a shipping fee alone) is checked without lines
+  if (!items.length && (invoice.orderId || storedRows.length))
+    throw new BadRequestException("Send the invoice's lines to see what the edit changes.");
   const payments = await db.invoicePayment.findMany({
     where: { invoiceId: id },
     select: { amount: true, status: true, method: true },
@@ -218,6 +221,7 @@ export async function previewInvoiceEdit(
     tax: taxBefore,
     total: totalBefore,
   };
+  let split: ReturnType<typeof splitPaidBack> = null;
   if (!figureFree) {
     // The save's tax step, then its totals (one body, invoice-edit-figures.ts).
     if (invoice.status === "DRAFT")
@@ -236,12 +240,15 @@ export async function previewInvoiceEdit(
     else restampEditLines(editLines, storedRows, recompute?.restampRate);
     // B1026: the save's discount-exceeds-line guard over the lines the edit writes (changed or new)
     assertNoNegativeLineSubtotal(editLines.filter((l) => !l.untouched).map((l) => l.data as any));
-    const t = editedItemsTotals(
-      editLines.map((l) => l.data),
-      invoice,
-      dto,
-      isTaxExempt,
-    );
+    split = splitPaidBack({ invoice, storedRows, isTaxExempt }, editLines, dto); // W-3415: the save's own split
+    const t =
+      split?.sum ??
+      editedItemsTotals(
+        editLines.map((l) => l.data),
+        invoice,
+        dto,
+        isTaxExempt,
+      );
     // B1030 / SA-651: not worse than stored
     assertInvoiceTotalsSane(
       { discount: t.discount, subtotal: t.subtotal, total: t.total },
@@ -262,9 +269,10 @@ export async function previewInvoiceEdit(
             issueDate: editedIssueDate(dto.issueDate, invoice.issueDate),
             due: dueDateStamps(dto),
           },
-          change: figureFree
-            ? { money: false }
-            : { money: true, newTotal: figures.total, newTax: figures.tax, lines: editLines },
+          change:
+            figureFree || split?.sameBill
+              ? { money: false }
+              : { money: true, newTotal: figures.total, newTax: figures.tax, lines: editLines },
         });
   const filedPeriodKey = figureFree ? null : await lockedPeriodOf(db, tenantId, id);
   const zone = await tenantTimeZone(
@@ -279,26 +287,31 @@ export async function previewInvoiceEdit(
   });
   const raw = correctionRoute({ orderId: null, filedPeriodKey, paid, newTotal: figures.total });
   // W-2600: the save keeps the part paid over the new total as customer credit, so nothing is left to memo.
+  // W-3415: judged on what stays on this invoice; what goes on its own invoice is owed there.
+  const own = split?.own?.total ?? figures.total;
+  const goods = split?.goods?.total ?? 0;
   const plan =
-    raw.route === "credit_note" && !refused
-      ? await planOrderlessCut(db, invoice, payments, figures.total, tenantId)
+    raw.route !== "dated_note" && !refused
+      ? await planOrderlessCut(db, invoice, payments, own, tenantId, goods)
       : null;
   // W-3353: a payment changed instead leaves no credit; figures that no longer hold are what the save would ask again
   const answer = await paidCutAnswerOf(deps.prisma, actor as any, dto.paidCut);
-  const corrected = await correctsPayment(db, { answer, pending: plan ? [plan] : [] }).catch(
-    (e) => {
-      if (!(e instanceof ConflictException)) throw e;
-      return { reason: String((e.getResponse() as { code?: string }).code) };
-    },
-  );
+  const corrected = await correctsPayment(db, {
+    answer,
+    pending: plan?.move ? [plan.move] : [],
+  }).catch((e) => {
+    if (!(e instanceof ConflictException)) throw e;
+    return { reason: String((e.getResponse() as { code?: string }).code) };
+  });
   const refusal = typeof corrected === "object" ? corrected : refused;
   const move = refusal ? null : plan;
+  if (corrected === true) delete move?.said.creditCreated;
   const route = move
-    ? {
-        ...{ ...raw, route: "in_place" as const, excess: 0 },
-        ...(corrected ? {} : { creditCreated: move.excess }),
-      }
+    ? { ...raw, route: "in_place" as const, excess: 0, ...move.said }
     : { ...raw, excess: uncreditedExcess({ payments, total: figures.total, ownNotes }) };
+  // What this invoice becomes; the goods' own invoice is said beside it. A save sent another way is judged on both.
+  const two = route.route === "in_place" ? split?.own : undefined;
+  const shown = two ?? figures;
   const regulated = (r: any) => !!r?.trackedCategoryId;
   const moved = editLines.filter((l) => !l.untouched);
   const keptIds = new Set(editLines.flatMap((l) => (l.rowId ? [l.rowId] : [])));
@@ -318,18 +331,21 @@ export async function previewInvoiceEdit(
     periodKey: filedPeriodKey,
     // W-2707: after a move the payments are lower by what became credit.
     statusAfter: statusFromPayments(
-      move ? roundMoney(paid - move.excess) : paid,
-      figures.total,
+      move ? own : paid,
+      own,
       dueDate,
       invoice.status,
       zone,
       "NOT_PAID",
     ),
-    totalAfter: figures.total,
-    subtotalAfter: figures.subtotal,
-    taxAfter: figures.tax,
-    taxDifference: roundMoney(figures.tax - taxBefore),
-    balanceAfter: Math.max(0, roundMoney(figures.total - paid)),
+    totalAfter: shown.total,
+    subtotalAfter: shown.subtotal,
+    taxAfter: shown.tax,
+    taxDifference: roundMoney(shown.tax - taxBefore),
+    balanceAfter: roundMoney(Math.max(0, own - paid) + (two ? 0 : goods)),
+    ...(two
+      ? { goodsInvoice: { total: goods, owed: roundMoney(goods - (move?.moved ?? 0)) } }
+      : {}),
     resyncs: {
       commission: route.route === "in_place" && roundMoney(figures.total - totalBefore) !== 0,
       ledger:

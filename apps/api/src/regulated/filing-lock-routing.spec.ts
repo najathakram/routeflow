@@ -221,7 +221,7 @@ describe("W-965 is unreachable while FILING_LOCK_READY is false (pin)", () => {
     expect(callers.sort((a, b) => a.file.localeCompare(b.file))).toEqual([
       { file: "estimates/estimates.service.ts", mode: "BOOK_CURRENT" },
       { file: "invoices/invoices.service.ts", mode: "BOOK_CURRENT" },
-      { file: "invoices/invoices.service.ts", mode: "REFUSE" },
+      { file: "invoices/pack-at-sale.ts", mode: "REFUSE" },
       { file: "regulated/regulated-ledger.service.ts", mode: 'soldAt ? "BOOK_CURRENT" : "REFUSE"' },
     ]);
   });
