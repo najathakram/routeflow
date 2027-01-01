@@ -277,21 +277,19 @@ describe("OrdersService.create — B587 order-number generation", () => {
     prisma.order.create.mockResolvedValue(NEW_ORDER);
     withQueryRaw(queryRawImpl);
   };
-  // The transaction client the service receives carries its own $queryRaw — wire ours into it.
-  // B562 PR-2: the stock decrement is also a `$queryRaw` (UPDATE … RETURNING); it is answered with
-  // no rows here so `qr` sees only the order-number query this spec is about.
-  const isStockUpdate = (args: any[]) =>
-    JSON.stringify(args[0]?.sql ?? args[0] ?? "").includes("currentStock");
-  const withQueryRaw = (qr: jest.Mock) =>
+  // W-2959: the number is asked on the plain client, before the order transaction opens; the transaction's own
+  // $queryRaw (the stock decrement, B562 PR-2) is answered with no rows, so a number asked there would show.
+  // Only the stand-in moved from the transaction to the client; no expected figure changed.
+  const withQueryRaw = (qr: jest.Mock) => {
+    (prisma as any).$queryRaw = qr;
     (prisma.tenantTransaction as jest.Mock).mockImplementation((fn: any) =>
       fn({
         ...prisma,
-        $queryRaw: stock.queryRaw((...args: any[]) =>
-          isStockUpdate(args) ? Promise.resolve([]) : qr(...args),
-        ),
+        $queryRaw: stock.queryRaw(() => Promise.resolve([])),
         $executeRaw: jest.fn().mockResolvedValue(0),
       }),
     );
+  };
   const created = () => prisma.order.create.mock.calls.map((c: any) => c[0].data.orderNumber);
 
   it("a SEEDED tenant (ORD-SEED-1 sorts above every numeric number) gets the next numeric number, not a collision", async () => {

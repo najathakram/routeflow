@@ -20,6 +20,7 @@ import { customerPricing, stickyFor } from "../orders/units-prices-v2";
 import { resolveFulfilPath } from "../orders/fulfil-path-resolver";
 import { syncOrderLineCompositions } from "../orders/order-composition";
 import { orderTotalsOf } from "../orders/order-totals";
+import { nextOrderNumberFor } from "../orders/order-number";
 import { standingOrderLine } from "../orders/order-status-lines";
 import { stripHtml } from "../common/transforms/strip-html.transform";
 import { stampDiscountMode } from "../common/discount-tax-mode";
@@ -1008,13 +1009,15 @@ export class OrderTemplatesService {
     }
   }
 
-  /** W-3962: one transaction with its `ORD-<ms>`; when another order has that number, all of it again with the next one. */
+  /** One transaction with its order number, taken before it opens; a number in use after all: again with a fresh one, 3 tries. */
   private async numberedTx<T>(run: (tx: any, orderNumber: string) => Promise<T>): Promise<T> {
-    for (let ms = Date.now(); ; ms++) {
+    for (let left = 2; ; left--) {
+      const orderNumber = await nextOrderNumberFor(this.prisma, this.prisma.getTenantId());
       try {
-        return await this.prisma.tenantTransaction((tx) => run(tx, `ORD-${ms}`), STOCK_TX_OPTIONS);
+        return await this.prisma.tenantTransaction((tx) => run(tx, orderNumber), STOCK_TX_OPTIONS);
       } catch (err) {
-        if (!uniqueViolationOn(err, "Order_tenantId_orderNumber_key", { exact: true })) throw err;
+        if (!left || !uniqueViolationOn(err, "Order_tenantId_orderNumber_key", { exact: true }))
+          throw err;
       }
     }
   }
