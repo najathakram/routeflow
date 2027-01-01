@@ -1048,78 +1048,74 @@ describe("ImportService — import robustness (F17)", () => {
       expect(paymentStore).toHaveLength(2);
     });
 
-    it("REG-B99 (T-B99): a row whose InvoicePayment ID is already a payment reference on the invoice is SKIPPED by the reference check, not counted as an amount/date duplicate", async () => {
-      // ID-bearing rows take the reference branch. The row below ALSO collides with
-      // history on amount/method/date, so if that branch were bypassed the fallback
-      // would classify it as a `duplicates` hit instead — a different tally the
-      // operator reads on the import summary.
-      const invoice = {
-        id: "inv-zoho",
-        invoiceNumber: "INV-9301",
-        total: 1000,
-        status: InvoiceStatus.PARTIAL,
-        dueDate: null,
-        paidAt: null,
-      };
-      prisma.invoice.findFirst.mockResolvedValue(invoice);
+    it.each(["PAID", "PENDING", "DRAFT"])(
+      "REG-B99 (T-B99): a row whose InvoicePayment ID is already a payment reference on the invoice is SKIPPED by the reference check, not counted as an amount/date duplicate (%s)",
+      async (status) => {
+        // ID-bearing rows take the reference branch. The row below ALSO collides with
+        // history on amount/method/date, so if that branch were bypassed the fallback
+        // would classify it as a `duplicates` hit instead — a different tally the
+        // operator reads on the import summary.
+        const invoice = {
+          id: "inv-zoho",
+          invoiceNumber: "INV-9301",
+          total: 1000,
+          status: InvoiceStatus.PARTIAL,
+          dueDate: null,
+          paidAt: null,
+        };
+        prisma.invoice.findFirst.mockResolvedValue(invoice);
 
-      const existing = {
-        id: "pay-zoho-history",
-        invoiceId: "inv-zoho",
-        amount: 500,
-        method: "CASH",
-        reference: "PAY-778899",
-        status: "PAID",
-        createdAt: new Date("2026-08-01"),
-      };
-      const paymentStore: any[] = [existing];
-      prisma.invoicePayment.findMany.mockImplementation(async ({ where }: any) =>
-        paymentStore.filter(
-          (p) =>
-            p.invoiceId === where.invoiceId &&
-            (where.reference === undefined || p.reference === where.reference),
-        ),
-      );
-      prisma.invoicePayment.findFirst.mockImplementation(
-        async ({ where }: any) =>
-          // W-1573: honour the query's `status` filter the way Postgres would.
-          paymentStore.find(
+        const existing = {
+          id: "pay-zoho-history",
+          invoiceId: "inv-zoho",
+          amount: 500,
+          method: "CASH",
+          reference: "PAY-778899",
+          status,
+          createdAt: new Date("2026-08-01"),
+        };
+        const paymentStore: any[] = [existing];
+        prisma.invoicePayment.findMany.mockImplementation(async ({ where }: any) =>
+          paymentStore.filter(
             (p) =>
               p.invoiceId === where.invoiceId &&
-              p.reference === where.reference &&
-              statusMatches(where.status, p.status),
-          ) ?? null,
-      );
-      prisma.invoicePayment.create.mockImplementation(async ({ data }: any) => {
-        const rec = { id: `pay-${paymentStore.length + 1}`, status: "PAID", ...data };
-        paymentStore.push(rec);
-        return rec;
-      });
-      prisma.invoice.findMany.mockResolvedValue([]); // status recalc is not under test here
+              (where.reference === undefined || p.reference === where.reference),
+          ),
+        );
+        prisma.invoicePayment.findFirst.mockImplementation(
+          async ({ where }: any) =>
+            // W-1573: honour the query's `status` filter the way Postgres would.
+            paymentStore.find(
+              (p) =>
+                p.invoiceId === where.invoiceId &&
+                p.reference === where.reference &&
+                statusMatches(where.status, p.status),
+            ) ?? null,
+        );
+        prisma.invoicePayment.create.mockImplementation(async ({ data }: any) => {
+          const rec = { id: `pay-${paymentStore.length + 1}`, status: "PAID", ...data };
+          paymentStore.push(rec);
+          return rec;
+        });
+        prisma.invoice.findMany.mockResolvedValue([]); // status recalc is not under test here
 
-      const csv =
-        "Invoice Number,InvoicePayment ID,Amount Applied to Invoice,Mode,Date\n" +
-        "INV-9301,PAY-778899,500.00,Cash,2026-08-01\n";
+        const csv =
+          "Invoice Number,InvoicePayment ID,Amount Applied to Invoice,Mode,Date\n" +
+          "INV-9301,PAY-778899,500.00,Cash,2026-08-01\n";
 
-      const result = await service.importPayments(Buffer.from(csv), "user-1", TEST_RECORDER);
+        const result = await service.importPayments(Buffer.from(csv), "user-1", TEST_RECORDER);
 
-      // The reference branch increments `skipped`, NOT `duplicates`.
-      expect(result.skipped).toBe(1);
-      expect(result.duplicates).toBe(0);
-      expect(result.imported).toBe(0);
-      expect(prisma.invoicePayment.create).not.toHaveBeenCalled();
-      // W-1469 H-1: the dedupe reads non-VOID rows only (row 498 DEDUPE_STATUSES). W-1573: the
-      // set is pinned, not the order DEDUPE_STATUSES happens to list it in.
-      expect(prisma.invoicePayment.findFirst).toHaveBeenCalledTimes(1);
-      const { where: dupWhere } = (prisma.invoicePayment.findFirst.mock.calls[0] as any)[0];
-      expect(dupWhere).toEqual({
-        invoiceId: "inv-zoho",
-        reference: "PAY-778899",
-        status: { in: expect.any(Array) },
-      });
-      expect([...dupWhere.status.in].sort()).toEqual(["DRAFT", "PAID", "PENDING"]);
-      expect(paymentStore).toHaveLength(1);
-    });
+        // The reference branch increments `skipped`, NOT `duplicates`.
+        expect(result.skipped).toBe(1);
+        expect(result.duplicates).toBe(0);
+        expect(result.imported).toBe(0);
+        expect(prisma.invoicePayment.create).not.toHaveBeenCalled();
+        // W-1469 H-1, W-1573: every status of DEDUPE_STATUSES blocks the row; the next test has VOID, which doesn't.
+        // W-3478: the payments of an invoice are read once, and the importer filters them.
+        expect(prisma.invoicePayment.findMany).toHaveBeenCalledTimes(1);
+        expect(paymentStore).toHaveLength(1);
+      },
+    );
 
     it("REG-W1573 (T-B99): an ID-bearing row whose InvoicePayment ID is only on a VOID row imports (the reference check reads DEDUPE_STATUSES)", async () => {
       // The fake honours `status`, so a reference check that dropped its status filter would find

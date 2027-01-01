@@ -48,8 +48,8 @@ export type RowPlan<P> =
 // How a row and a payment fit. OVER: two imported payments with two numbers are two payments, unless the invoice is then overpaid.
 const [NO, OVER, ASK, LOOSE, NEAR, EXACT, ID] = [0, 1, 2, 3, 4, 5, 6];
 const CREDITS = ["CREDIT_NOTE", "ADVANCE"];
-/** The methods a file can name: its "Other" may be any of the rest (card, bank). */
-const SPELLED = ["CASH", "CHECK", "ZELLE", "OTHER"];
+/** The import reads "Credit Card" and "Bank Transfer" as OTHER: a file's "Other" may be one of these. */
+const READ_AS_OTHER = ["CREDIT_CARD", "ACH"];
 
 const byHand = (p: PlanPayment) => !!p.recordedVia && p.recordedVia !== "IMPORT";
 // an import keeps the file's number in the note: `reference` may hold the source's own payment ID
@@ -92,7 +92,7 @@ function fit(
   if (imported || differ) return NO;
   // one thing doesn't fit: the day (another day of the payment does, or the numbers are equal), or the method
   if (sameMethod) return on(p.createdAt, p.paidAt) <= 1 || (named && /\d/.test(ref)) ? ASK : NO;
-  return r.method === "OTHER" && off <= 1 && (named || !SPELLED.includes(p.method)) ? ASK : NO;
+  return r.method === "OTHER" && off <= 1 && (named || READ_AS_OTHER.includes(p.method)) ? ASK : NO;
 }
 
 /**
