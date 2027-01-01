@@ -6,7 +6,7 @@ import {
   Logger,
   NotFoundException,
 } from "@nestjs/common";
-import { ImportFileStatus } from "@prisma/client";
+import { ImportFileStatus, type ImportQueueItem, type VendorBill } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import { PrismaService } from "../prisma/prisma.service";
 import { billLinesTotal } from "../vendor-bills/bill-lines-total";
@@ -53,13 +53,14 @@ interface ExtractedInvoice {
   notDuplicateOf?: string[];
 }
 
-type HeldBill = { id: string; billNumber: string; supplierInvoiceNumber: string | null };
+type HeldBill = Pick<VendorBill, "id" | "billNumber" | "supplierInvoiceNumber" | "taxAmount">;
+type HeldRow = Pick<ImportQueueItem, "invoiceNumber" | "supplierMatchId" | "duplicateOfInvoiceId">;
 
 /** The bills that held rows point at. */
 async function heldBills(prisma: PrismaService, ids: Array<string | null | undefined>) {
   const rows: HeldBill[] = await prisma.forTenant().vendorBill.findMany({
     where: { id: { in: ids.filter((id): id is string => !!id) } },
-    select: { id: true, billNumber: true, supplierInvoiceNumber: true },
+    select: { id: true, billNumber: true, supplierInvoiceNumber: true, taxAmount: true },
   });
   return new Map(rows.map((b) => [b.id, b]));
 }
@@ -72,6 +73,12 @@ function canDismiss(invoiceNumber: string | null, bill: HeldBill | undefined): b
   if (!invoiceNumber) return true;
   const number = normalizeInvoiceNumber(invoiceNumber);
   return !!bill && normalizeInvoiceNumber(bill.supplierInvoiceNumber) !== number;
+}
+
+/** W-3478: with no supplier, number and total matched. A bill that now holds its tax newly matches: one press frees it. */
+function canFree(row: HeldRow, bill: HeldBill | undefined): boolean {
+  const newlyHeld = bill ? Number(bill.taxAmount) > 0 : !!row.duplicateOfInvoiceId;
+  return canDismiss(row.invoiceNumber, bill) || (!row.supplierMatchId && newlyHeld);
 }
 
 /**
@@ -359,7 +366,7 @@ export class BatchImportService {
         return {
           ...this.annotateItem(item),
           duplicateBillNumber: bill?.billNumber,
-          canDismiss: isHeld(item) && canDismiss(item.invoiceNumber, bill),
+          canDismiss: isHeld(item) && canFree(item, bill),
         };
       }),
     };
@@ -477,7 +484,7 @@ export class BatchImportService {
     const unmatchedLines = lines.filter((l) => !l.matchedProductId).length;
     if (item.status === "DUPLICATE") {
       const bills = await heldBills(this.prisma, [item.duplicateOfInvoiceId]);
-      if (!canDismiss(item.invoiceNumber, bills.get(item.duplicateOfInvoiceId!))) {
+      if (!canFree(item, bills.get(item.duplicateOfInvoiceId!))) {
         throw new BadRequestException(
           "This item matches an existing vendor bill — resolve the duplicate first.",
         );

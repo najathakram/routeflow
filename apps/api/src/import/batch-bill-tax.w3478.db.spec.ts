@@ -243,11 +243,27 @@ describeDb("W-3478 scanned bills: the tax, and one refused bill", () => {
           },
         });
       },
-      post: () => run(() => batches.postBatch(batch.id)),
-      scan: () =>
-        run(() =>
-          batches.scanAndRecord(batch.id, [{ buffer: Buffer.from(""), mimeType: "image/jpeg" }]),
-        ),
+      post: (into = batch.id) => run(() => batches.postBatch(into)),
+      newBatch: async () =>
+        (await prisma.importBatch.create({ data: { tenantId, kind: "BATCH_BILLS" } })).id,
+      /** A paper of 100 and 8 of tax through the real scan check; `printed` is what this reading differs in. */
+      scan: async (into: string, printed: Record<string, unknown>) => {
+        jest.spyOn(bills, "scanInvoice").mockResolvedValueOnce({
+          ...{ supplier: "Acme Foods", invoiceDate: "2026-03-10", tax: 8, total: 108 },
+          items: [
+            {
+              ...{ extractedName: "Acme Cola", matchedProductId: goods.id },
+              ...{ confidence: "high", qty: 10, unitCost: 10 },
+            },
+          ],
+          ...printed,
+        } as never);
+        return run(() =>
+          batches.scanAndRecord(into, [{ buffer: Buffer.from(""), mimeType: "image/jpeg" }]),
+        );
+      },
+      held: async (into: string) =>
+        (await run(() => batches.getBatch(into))).items.map((i) => [i.status, i.canDismiss]),
       run,
       rows: () =>
         prisma.importQueueItem.findMany({
@@ -435,24 +451,56 @@ describeDb("W-3478 scanned bills: the tax, and one refused bill", () => {
     expect((await w.bills()).map((b) => Number(b.totalOwed))).toEqual([108]);
   });
 
-  it("the same paper scanned again, no number: one question, one press, a second bill of 108", async () => {
-    const w = await world();
-    jest.spyOn(bills, "scanInvoice").mockResolvedValue({
-      ...{ supplier: "Acme Foods", invoiceDate: "2026-03-10", tax: 8, total: 108 },
-      items: [
-        {
-          ...{ extractedName: "Acme Cola", matchedProductId: w.goods.id },
-          ...{ confidence: "high", qty: 10, unitCost: 10 },
-        },
-      ],
-    } as never);
-    expect(await w.scan()).toMatchObject({ status: "CLEAN" });
-    await expect(w.post()).resolves.toMatchObject({ posted: 1 });
-    const again = await w.scan();
-    expect(again.status).toBe("DUPLICATE");
-    await w.run(() => batches.resolveItem(again.id));
-    await expect(w.post()).resolves.toMatchObject({ posted: 1, duplicates: 0, failed: 0 });
-    expect((await w.bills()).map((b) => Number(b.totalOwed))).toEqual([108, 108]);
+  describe("a paper scanned again in a new batch, its first bill posted with the tax", () => {
+    const numbered = { supplier: null, invoiceNumber: "A-77" };
+    it.each<[string, Record<string, unknown>, Record<string, unknown>, number]>([
+      ["supplier known, no number", {}, { invoiceDate: "2026-03-11" }, 108],
+      ["a number, no supplier", numbered, {}, 108],
+      ["a number, no supplier, its tax not read", numbered, { tax: null }, 100],
+    ])("%s: held, one press, posts as its own bill", async (_name, paper, second, owed) => {
+      const w = await world();
+      const first = await w.newBatch();
+      expect(await w.scan(first, paper)).toMatchObject({ status: "CLEAN" });
+      await expect(w.post(first)).resolves.toMatchObject({ posted: 1 });
+
+      const next = await w.newBatch();
+      const { id } = await w.scan(next, { ...paper, ...second });
+      expect(await w.held(next)).toEqual([["DUPLICATE", true]]);
+      // Nobody presses: it stays one bill.
+      await expect(w.post(next)).resolves.toMatchObject({ posted: 0, adopted: 0 });
+      expect(await w.bills()).toHaveLength(1);
+
+      await w.run(() => batches.resolveItem(id));
+      expect(await w.held(next)).toEqual([["CLEAN", false]]);
+      await expect(w.post(next)).resolves.toMatchObject({ posted: 1, duplicates: 0, failed: 0 });
+      expect((await w.bills()).map((b) => Number(b.totalOwed)).sort()).toEqual([owed, 108].sort());
+      expect(await w.lots()).toHaveLength(2);
+    });
+
+    it("a number, no supplier, the first bill still a draft and deleted since: one press frees it", async () => {
+      const w = await world();
+      const [first, next] = [await w.newBatch(), await w.newBatch()];
+      await w.scan(first, numbered);
+      jest
+        .spyOn(bills, "receive")
+        .mockRejectedValueOnce(new ConflictException("The month is filed"));
+      await expect(w.post(first)).rejects.toThrow("The month is filed");
+      const { id } = await w.scan(next, numbered);
+      const [draft] = await w.bills();
+      await w.run(() => bills.delete(draft.id));
+      expect(await w.held(next)).toEqual([["DUPLICATE", true]]);
+      await w.run(() => batches.resolveItem(id));
+      await expect(w.post(next)).resolves.toMatchObject({ posted: 1, failed: 0 });
+      expect((await w.bills()).map((b) => Number(b.totalOwed))).toEqual([108]);
+    });
+
+    it("both scanned before either is posted: both post, as on master", async () => {
+      const w = await world();
+      const two = [await w.newBatch(), await w.newBatch()];
+      for (const into of two) expect(await w.scan(into, {})).toMatchObject({ status: "CLEAN" });
+      for (const into of two) await expect(w.post(into)).resolves.toMatchObject({ posted: 1 });
+      expect((await w.bills()).map((b) => Number(b.totalOwed))).toEqual([108, 108]);
+    });
   });
 
   it("the same invoice posted before its tax was added is linked, not made twice", async () => {
