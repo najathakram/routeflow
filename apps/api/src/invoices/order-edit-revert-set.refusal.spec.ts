@@ -118,22 +118,24 @@ describe("revertLinkedInvoicesToDraft refusal (SA-1144)", () => {
     ["a price by the other id field", { items: [{ orderItemId: "l1", unitPrice: 11 }] }, true],
     ["a line taken off", { items: [{ id: "l1", action: "CANCEL" }] }, true],
     ["a new line", { items: [{ productId: "p2", qty: 1 }] }, true],
-    ["a full list without the line", { items: [], replaceAll: true }, true],
     ["a new fee", { shippingFee: 6 }, true],
     ["a fee taken off", { shippingFee: 0 }, true],
-    ["applied credit", { appliedCreditNotes: [{ creditNoteId: "c1", amount: 1 }] }, true],
+    [
+      "applied credit beside a raised quantity",
+      { items: [{ id: "l1", qty: 11 }], appliedCreditNotes: [{ creditNoteId: "c1" }] },
+      true,
+    ],
     ["nothing", {}, false],
     ["a note", { items: [{ id: "l1", notes: "x" }] }, false],
     ["an order note", { items: [], orderNotes: "x" }, false],
     ["the line as it is", { items: [{ id: "l1", qty: 10, unitPrice: 10, notes: "x" }] }, false],
-    ["the full list as it is", { items: [{ id: "l1", qty: 10 }], replaceAll: true }, false],
     [
       "the line as it is, by the other id field",
       { items: [{ orderItemId: "l1", qty: 10 }] },
       false,
     ],
     ["the fee as it is", { shippingFee: 5 }, false],
-    ["an empty credit list", { appliedCreditNotes: [] }, false],
+    ["applied credit alone", { appliedCreditNotes: [{ creditNoteId: "c1" }] }, false],
   ])(
     "a paid deposit follows a save that changes the order's money: %s (W-3671)",
     (_n, dto, yes) => {

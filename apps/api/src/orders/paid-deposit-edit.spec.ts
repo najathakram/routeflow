@@ -116,6 +116,12 @@ describe("W-3671: a paid deposit invoice follows its undelivered order", () => {
     ],
     ["an order note alone", () => [], { orderNotes: "Call first" }, "saved"],
     ["a price reason alone", (w) => line(w, { overrideReason: "Regular" }), {}, REFUSED],
+    [
+      "the same credit list",
+      () => [],
+      { appliedCreditNotes: [{ creditNoteId: "cn1", amount: 50 }] },
+      REFUSED,
+    ],
     ["the same count and price, no note", (w) => at(w, 10), {}, REFUSED],
     ["the same count and delivery fee", (w) => line(w, { qty: 10 }), { shippingFee: 0 }, REFUSED],
   ])(
