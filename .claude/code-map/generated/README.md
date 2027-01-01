@@ -4,13 +4,13 @@
 > One file per module: every source file with its exports, public methods and routes. Use it to find
 > the file before opening anything; the hand-written area files explain WHY. Source sha: `_meta.json` `generated.sha`.
 
-4674 files in 140 modules.
+4681 files in 140 modules.
 
 - api `apps/api/src/`: 6 files, [_root](api/_root.md)
 - api `apps/api/src/analytics/`: 4 files, [analytics](api/analytics.md)
 - api `apps/api/src/app-links/`: 2 files, [app-links](api/app-links.md)
 - api `apps/api/src/audit/`: 16 files, [audit](api/audit.md)
-- api `apps/api/src/auth/`: 63 files, [auth](api/auth.md)
+- api `apps/api/src/auth/`: 64 files, [auth](api/auth.md)
 - api `apps/api/src/authorizations/`: 13 files, [authorizations](api/authorizations.md)
 - api `apps/api/src/billing/`: 184 files, [billing](api/billing.md)
 - api `apps/api/src/bookkeeping/`: 12 files, [bookkeeping](api/bookkeeping.md)
@@ -80,10 +80,10 @@
 - api `apps/api/src/units/`: 9 files, [units](api/units.md)
 - api `apps/api/src/uploads/`: 3 files, [uploads](api/uploads.md)
 - api `apps/api/src/users/`: 15 files, [users](api/users.md)
-- api `apps/api/src/vendor-bills/`: 30 files, [vendor-bills](api/vendor-bills.md)
+- api `apps/api/src/vendor-bills/`: 32 files, [vendor-bills](api/vendor-bills.md)
 - web `apps/web/app/`: 6 files, [app](web/app.md)
 - web `apps/web/app/(auth)/`: 14 files, [app-auth](web/app-auth.md)
-- web `apps/web/app/(dashboard)/`: 753 files, [app-dashboard](web/app-dashboard.md), [part 2](web/app-dashboard-2.md)
+- web `apps/web/app/(dashboard)/`: 756 files, [app-dashboard](web/app-dashboard.md), [part 2](web/app-dashboard-2.md)
 - web `apps/web/app/(marketing)/`: 9 files, [app-marketing](web/app-marketing.md)
 - web `apps/web/app/(platform-admin)/`: 90 files, [app-platform-admin](web/app-platform-admin.md)
 - web `apps/web/app/api/`: 1 files, [app-api](web/app-api.md)
@@ -141,7 +141,7 @@
 - mobile `apps/mobile/lib/web-shell/`: 5 files, [lib-web-shell](mobile/lib-web-shell.md)
 - packages `packages/config/`: 3 files, [config](packages/config.md)
 - packages `packages/eslint-config/`: 3 files, [eslint-config](packages/eslint-config.md)
-- packages `packages/pricing/`: 114 files, [pricing](packages/pricing.md)
+- packages `packages/pricing/`: 115 files, [pricing](packages/pricing.md)
 - packages `packages/returns/`: 4 files, [returns](packages/returns.md)
 - packages `packages/scanning/`: 13 files, [scanning](packages/scanning.md)
 - packages `packages/types/`: 171 files, [types](packages/types.md)

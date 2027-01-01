@@ -96,6 +96,14 @@ describe("W-3671: a paid deposit invoice follows its undelivered order", () => {
     expect(after.invoiceItem.map((i) => [Number(i.qty), Number(i.unitPrice)])).toEqual([[10, 8]]);
   });
 
+  it("a note and a new count in one save, from the order page", async () => {
+    const w = await world(FULL);
+    expect(await saved(w, line(w, { qty: 11, notes: "Back door" }))).toBe(
+      "saved: order 110.00 | PARTIAL 110.00 paid 100.00 owes 10.00",
+    );
+    expect((await w.rows()).orderItem[0].notes).toBe("Back door");
+  });
+
   it("an invoice that stops being paid in full loses its paid date", async () => {
     const w = await world(FULL);
     await w.p.invoice.update({ where: { id: w.invoice.id }, data: { paidAt: new Date() } });
@@ -123,6 +131,12 @@ describe("W-3671: a paid deposit invoice follows its undelivered order", () => {
       REFUSED,
     ],
     ["the same count and price, no note", (w) => at(w, 10), {}, REFUSED],
+    [
+      "the full list without line ids",
+      (w) => [{ productId: w.product.id, qty: 10, unitPrice: 10 }],
+      { replaceAll: true },
+      REFUSED,
+    ],
     ["the same count and delivery fee", (w) => line(w, { qty: 10 }), { shippingFee: 0 }, REFUSED],
   ])(
     "the tax went from 8%% to 10%%: %s leaves a paid invoice alone",

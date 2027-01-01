@@ -138,7 +138,7 @@ describe("finance/payments/[id]: Void on a written-off invoice (W-1797)", () => 
     await expectOnlyThePageToasted(mockToast, mockGlobalToast, {
       title: "Failed to void payment",
       description:
-        "This payment is on invoice INV-1042, which was written off, so it can't be voided. The payment stays as recorded.",
+        "This payment is on invoice INV-1042, which was written off, so it can't be voided. The payment stays as recorded. To change that, take the write-off back on the invoice first.",
     });
   });
 });
@@ -194,7 +194,7 @@ describe("finance/payments/[id]: the invoice was written off after the page load
     await expectOnlyThePageToasted(mockToast, mockGlobalToast, {
       title: "Failed to void payment",
       description:
-        "This payment is on invoice INV-1042, which was written off, so it can't be voided. The payment stays as recorded.",
+        "This payment is on invoice INV-1042, which was written off, so it can't be voided. The payment stays as recorded. To change that, take the write-off back on the invoice first.",
     });
     expect(mockPatch).toHaveBeenCalledTimes(1);
   });

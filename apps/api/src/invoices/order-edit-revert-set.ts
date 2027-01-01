@@ -11,6 +11,7 @@ import {
   type DeliveredLockEntry,
   type DeliveredLockLine,
 } from "../orders/delivered-line-lock";
+import { TAKE_BACK_FIRST } from "./written-off-rule";
 /** SA-1506 PR-1a (B4): the held lines the routing rule reads; REQUIRED so no caller can leave them out. */
 type HeldLinesForRouting = {
   lineItems: ReadonlyArray<{ status?: unknown; deliveredQty?: unknown }>;
@@ -24,6 +25,11 @@ export const paidByDiscounts = (inv: any): boolean => {
   const kept = inv.status === InvoiceStatus.PAID ? keptDiscounts(inv.items ?? []) : 0;
   return kept > 0 && roundMoney(Number(inv.total) + kept) > sumConfirmed(inv.payments ?? []);
 };
+
+/** Which fully PAID deposit invoice follows a change of its order: `true` one paid by its discounts, "any" one paid with money too. */
+export type PaidDeposit = boolean | "any";
+export const paidDepositFollows = (inv: any, take?: PaidDeposit): boolean =>
+  inv.status === InvoiceStatus.PAID && (take === "any" || (!!take && paidByDiscounts(inv)));
 
 /**
  * #2178 — the ONE selection of the invoices an UNDELIVERED order edit reverts to DRAFT
@@ -122,14 +128,14 @@ export interface EditBlockingInvoice extends EditRevertCandidate {
  * SA-1144 (W-871 reopened, Decision 7): the order's own invoices a pre-delivery edit must refuse on: the SAME where-fragment the merge
  * filter reads (`EDIT_BLOCKING_INVOICE_WHERE`: non-VOID, non-batch, PAID / PARTIAL / WRITTEN_OFF, or carrying a live payment), minus the
  * WP-D1 fence: a deposit mirror that is the order's sole non-void invoice stays exempt while it is neither PAID nor WRITTEN_OFF (the
- * widened reconcile keeps it in step; the deposit flow). A fully PAID one is exempt only with `paidDeposit` (W-3671: an office item
- * edit, which `assertPaidDepositCovered` then judges on the new total). One query, plus the fence reads only when such a deposit
+ * widened reconcile keeps it in step; the deposit flow). A fully PAID one is exempt only as `paidDepositFollows` says; the office's
+ * own edit is then judged on the new total by `assertPaidDepositCovered`. One query, plus the fence reads only when such a deposit
  * invoice is in play.
  */
 export async function selectEditBlockingInvoices(
   db: RevertSetDb,
   orderId: string,
-  paidDeposit?: boolean,
+  paidDeposit: PaidDeposit = true,
 ): Promise<EditBlockingInvoice[]> {
   const held: EditBlockingInvoice[] = await db.invoice.findMany({
     where: { orderId, ...EDIT_BLOCKING_INVOICE_WHERE },
@@ -148,8 +154,7 @@ export async function selectEditBlockingInvoices(
     inv.depositPercent != null &&
     (inv.status === InvoiceStatus.DRAFT ||
       DEPOSIT_MIRROR_STATUSES.includes(inv.status as InvoiceStatus) ||
-      (paidDeposit && inv.status === InvoiceStatus.PAID) ||
-      paidByDiscounts(inv));
+      paidDepositFollows(inv, paidDeposit));
   if (!held.some(fenceCandidate)) return held;
   return (await depositMirrorExempt(db, orderId))
     ? held.filter((inv) => !fenceCandidate(inv))
@@ -165,7 +170,7 @@ function hasPaymentsRefusal(first: { invoiceNumber: string; status: string }) {
         `Void the invoice or remove its payments first.`
       : first.status === InvoiceStatus.WRITTEN_OFF
         ? `Invoice ${first.invoiceNumber} is written off, so this order's items can't change here. ` +
-          `Put the extra items on a new order.`
+          `Put the extra items on a new order. ${TAKE_BACK_FIRST}`
         : `Invoice ${first.invoiceNumber} has payments recorded, so this order's items can't change here. ` +
           `Remove its payments first, or put the extra items on a new order.`,
   });
@@ -255,47 +260,57 @@ export function sentRevertNeedsAck(
 }
 
 /**
- * W-3671: THE list of what an edit can change about an order's money; a new money field of the edit belongs here. A save of
- * notes or applied credit (a payment), or of lines and a fee sent back as they are, changes none of it and never brings
- * today's tax onto a paid invoice.
+/**
+ * W-3647, W-3671: THE list of what an order save can change about what its invoice bills: goods and the delivery fee; a new money
+ * field of the edit belongs here. Notes, a reason, a credit list (a payment), or lines and a fee sent back as they are change
+ * nothing, and never bring today's tax onto a paid invoice. In a full list a line without an id is the order's only line of that
+ * product.
  */
 function changesOrderMoney(
-  dto: {
-    items?: readonly DeliveredLockEntry[];
-    shippingFee?: number;
-  },
+  dto: { items?: readonly DeliveredLockEntry[]; replaceAll?: boolean; shippingFee?: number },
   order: {
     shippingFee?: unknown;
-    lineItems: readonly DeliveredLockLine[];
+    lineItems: ReadonlyArray<DeliveredLockLine & { status?: unknown }>;
   },
 ): boolean {
-  const touched = (dto.items ?? []).some((e) => {
-    const line = order.lineItems.find((l) => l.id === (e.id ?? e.orderItemId));
-    return !line || entryTouchesLine(e, line);
-  });
+  const live = order.lineItems.filter((l) => l.status !== "CANCELLED");
+  const lineOf = (e: DeliveredLockEntry) => {
+    const id = e.id ?? e.orderItemId;
+    if (id || !dto.replaceAll) return order.lineItems.find((l) => l.id === id);
+    const same = live.filter((l) => e.productId != null && l.productId === e.productId);
+    return same.length === 1 ? same[0] : undefined;
+  };
+  const named = (dto.items ?? []).map((e) => ({ e, line: lineOf(e) }));
+  const touched = named.some(
+    ({ e, line }, i) =>
+      !line || entryTouchesLine(e, line) || named.findIndex((n) => n.line === line) !== i,
+  );
+  const dropped = !!dto.replaceAll && live.some((l) => !named.some((n) => n.line === l));
   const fee = roundMoney(Number(order.shippingFee ?? 0));
   const newFee = dto.shippingFee != null && roundMoney(dto.shippingFee) !== fee;
-  return touched || newFee;
+  return touched || dropped || newFee;
 }
 
 /**
- * What an items edit may do to its order's invoices. `paidDeposit` (W-3671): only the office's own save (or its total, asked)
- * that changes the order's money takes a fully paid deposit invoice along. A buyer, a driver, a merge, a correction and a save
- * that carries a return or an invoice update are refused as before.
+ * What an items edit may do to its order's invoices. `paidDeposit`: a save that changes the order's money takes along a deposit
+ * invoice paid by its discounts (W-3647), and the office's own save (or its total, asked) one paid with money too (W-3671). A
+ * buyer, a driver, a merge, a correction and a save that carries a return or an invoice update are refused on that one.
  */
 export function editRevertRules(
   user: Parameters<typeof sentRevertNeedsAck>[0],
   dto: { ackSentRevert?: boolean; inlineReturn?: unknown; invoiceUpdate?: unknown } & Parameters<
     typeof changesOrderMoney
   >[0],
-  opts: { isCreateMerge?: boolean; askOnly?: unknown } | undefined,
+  opts: { isCreateMerge?: boolean; askOnly?: unknown; keepSent?: boolean } | undefined,
   order: Parameters<typeof changesOrderMoney>[1],
-) {
+): { requireAck: boolean; paidDeposit: PaidDeposit } {
   const staff = user?.role === UserRole.OPERATOR || user?.role === UserRole.TENANT_ADMIN;
-  const own = (!opts || !!opts.askOnly) && !dto.inlineReturn && !dto.invoiceUpdate;
+  // the order page's save; `keepSent` (W-3887) is its save with a note
+  const own = !opts || !!opts.askOnly || !!opts.keepSent;
+  const office = staff && own && !dto.inlineReturn && !dto.invoiceUpdate;
   return {
     requireAck: sentRevertNeedsAck(user, dto, opts),
-    ...(staff && own && changesOrderMoney(dto, order) ? { paidDeposit: true } : {}),
+    paidDeposit: changesOrderMoney(dto, order) && (office ? "any" : true),
   };
 }
 
@@ -354,7 +369,7 @@ export async function revertLinkedInvoicesToDraft(
     lockRows?: boolean;
     preflightOnly?: boolean;
     requireAck?: boolean;
-    paidDeposit?: boolean;
+    paidDeposit?: PaidDeposit;
   },
 ): Promise<string[]> {
   // SA-1144 (Decision 1): under the caller's tx the order's invoices are locked FIRST (the lock `recordPayment` takes), and both

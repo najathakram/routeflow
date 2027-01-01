@@ -254,6 +254,7 @@ describeDb("SA-946 / SA-961: a product's first units per box", () => {
       stockAfter: 500,
       costBefore: 2,
       costAfter: 0.2,
+      marksCost: true,
     });
   });
 
@@ -278,6 +279,7 @@ describeDb("SA-946 / SA-961: a product's first units per box", () => {
       stockAfter: 50,
       costBefore: 2,
       costAfter: 2,
+      marksCost: true,
     });
   });
 

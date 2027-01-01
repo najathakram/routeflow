@@ -187,6 +187,8 @@ export interface CreateRecurringInvoiceItem {
   unitPrice: number;
   discount?: number;
   taxRate?: number;
+  /** "Piece" when the line counts pieces, whatever box size the product has now (W-3898). A save sends it back with its line. */
+  unitLabel?: string | null;
 }
 
 export interface RecurringInvoiceItem extends CreateRecurringInvoiceItem {

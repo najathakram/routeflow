@@ -236,7 +236,7 @@ describe("W-3647: a line's discount through any two or three saves", () => {
         { do: "bill", units: 10 },
         { do: "page", bill: 0, price: 2 },
       ],
-      "0.00 [null] = 0.00",
+      "0.00 [30] = 0.00",
     ],
     [
       "a whole bill voided, the order's price to 18.00, billed again",

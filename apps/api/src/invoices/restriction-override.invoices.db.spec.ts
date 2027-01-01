@@ -126,7 +126,9 @@ describeDb(
           taxAmount: 0,
           total: 0,
           items: {
-            create: lines.map((l) => ({
+            create: lines.map((l, i) => ({
+              // one apart: lines of one write share a createdAt, so a read by it may return them in any order
+              createdAt: new Date(Date.now() - (lines.length - i) * 1000),
               tenantId: w.tenantId,
               productId: l.productId,
               description: `line ${l.productId}`,

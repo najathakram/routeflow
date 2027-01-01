@@ -576,6 +576,7 @@ export async function forceConsolidateCustomerImpl(
             after,
             held,
             owed: true,
+            paidDeposit: true, // W-3647: the merge adds goods
           });
         });
 

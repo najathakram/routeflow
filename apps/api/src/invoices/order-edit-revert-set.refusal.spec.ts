@@ -11,7 +11,7 @@ import { SETTLE_ADJUSTED_PAYMENT_WHERE } from "./settle-adjusted-payment";
 describe("revertLinkedInvoicesToDraft refusal (SA-1144)", () => {
   /** The blocking read carries the shared fragment's OR; the revert read has status.in (SENT...); the lock read has neither. */
   const db = (
-    held: Array<{ status: string; depositPercent?: number | null }>,
+    held: Array<{ status: string; depositPercent?: number | null; [more: string]: unknown }>,
     sent: unknown[] = [],
   ) => {
     const calls: string[] = [];
@@ -79,7 +79,7 @@ describe("revertLinkedInvoicesToDraft refusal (SA-1144)", () => {
     await expect(revertLinkedInvoicesToDraft(paid, "o1")).rejects.toBeInstanceOf(
       BadRequestException,
     );
-    const office = { paidDeposit: true };
+    const office = { paidDeposit: "any" as const };
     expect(await revertLinkedInvoicesToDraft(paid, "o1", office)).toEqual([]);
     expect(paid.invoice.update).not.toHaveBeenCalled();
     for (const [other, count] of [
@@ -93,10 +93,20 @@ describe("revertLinkedInvoicesToDraft refusal (SA-1144)", () => {
     }
   });
 
+  it("a deposit paid by its discounts follows any save that changes the goods, and no other (W-3647)", async () => {
+    const lines = [{ subtotal: 0, discount: 20 }];
+    const d = db([{ status: "PAID", depositPercent: 30, total: 0, items: lines, payments: [] }]);
+    d.invoice.count.mockResolvedValue(1);
+    expect(await revertLinkedInvoicesToDraft(d, "o1", { paidDeposit: true })).toEqual([]);
+    await expect(revertLinkedInvoicesToDraft(d, "o1", { paidDeposit: false })).rejects.toThrow(
+      /INV-0/,
+    );
+  });
+
   const HELD = { id: "l1", productId: "p1", qty: 10, unitPrice: 10, status: "PENDING" };
   const ORDER = { shippingFee: 5, lineItems: [HELD, { ...HELD, id: "l2", status: "CANCELLED" }] };
   const takes = (user: object | undefined, dto: object, opts?: object) =>
-    !!editRevertRules(user, dto, opts, ORDER).paidDeposit;
+    editRevertRules(user, dto, opts, ORDER).paidDeposit === "any";
 
   it("only the office's own save takes a paid deposit along (W-3671)", () => {
     const office = { role: "OPERATOR" };
@@ -106,10 +116,19 @@ describe("revertLinkedInvoicesToDraft refusal (SA-1144)", () => {
     for (const role of ["CUSTOMER", "DRIVER", "SUPER_ADMIN"])
       expect(takes({ role }, up)).toBe(false);
     expect(takes(undefined, up)).toBe(false);
+    expect(takes(office, up, { keepSent: true })).toBe(true); // its save with a note (W-3887)
     expect(takes(office, up, { isCreateMerge: true })).toBe(false);
     expect(takes(office, up, { correction: {} })).toBe(false);
     expect(takes(office, { ...up, inlineReturn: { lines: [] } })).toBe(false);
     expect(takes(office, { ...up, invoiceUpdate: { invoiceId: "i1" } })).toBe(false);
+    // everyone's save that changes the goods takes one paid by its discounts (W-3647); one that changes nothing takes none
+    for (const [user, opts] of [
+      [{ role: "CUSTOMER" }],
+      [office, { isCreateMerge: true }],
+    ] as const) {
+      expect(editRevertRules(user, up, opts, ORDER).paidDeposit).toBe(true);
+      expect(editRevertRules(user, { shippingFee: 5 }, opts, ORDER).paidDeposit).toBe(false);
+    }
   });
 
   it.each<[string, object, boolean]>([
@@ -135,6 +154,30 @@ describe("revertLinkedInvoicesToDraft refusal (SA-1144)", () => {
       false,
     ],
     ["the fee as it is", { shippingFee: 5 }, false],
+    ["a full list as it is", { replaceAll: true, items: [{ id: "l1", qty: 10 }] }, false],
+    [
+      "a full list as it is, without ids",
+      { replaceAll: true, items: [{ productId: "p1", qty: 10, unitPrice: 10 }] },
+      false,
+    ],
+    [
+      "a full list without ids, one more",
+      { replaceAll: true, items: [{ productId: "p1", qty: 11 }] },
+      true,
+    ],
+    [
+      "a full list that names one line twice",
+      {
+        replaceAll: true,
+        items: [
+          { productId: "p1", qty: 10 },
+          { productId: "p1", qty: 10 },
+        ],
+      },
+      true,
+    ],
+    ["a full list that leaves the line out", { replaceAll: true, items: [] }, true],
+    ["the same goods again, not a full list", { items: [{ productId: "p1", qty: 10 }] }, true],
     ["applied credit alone", { appliedCreditNotes: [{ creditNoteId: "c1" }] }, false],
   ])(
     "a paid deposit follows a save that changes the order's money: %s (W-3671)",

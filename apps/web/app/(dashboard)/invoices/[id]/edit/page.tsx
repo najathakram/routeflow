@@ -84,7 +84,7 @@ import { SoldUnitQty } from "./SoldUnitQty";
 import { LockedPackInput } from "./LockedPackInput";
 import { DiscountUsed } from "@/components/DiscountUsed";
 import { editTotalsLines } from "./_components/edit-totals-lines";
-import { toTotalsLine } from "./_components/totals-line";
+import { overDiscounted, toTotalsLine } from "./_components/totals-line";
 import { EditedTotals } from "@/components/ProductTotals";
 import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
 
@@ -476,6 +476,7 @@ function hydrateLine(
     discount,
     keepsDiscount,
     fullDiscount: it.orderItemId ? discount : undefined,
+    savedBelow: Number(it.subtotal) < 0 ? discount : undefined,
     unitsPerBox: isBoxSplit && upb > 1 ? upb : undefined,
     storedPack: upb > 1 ? upb : undefined,
     notes: it.notes ?? undefined,
@@ -986,7 +987,7 @@ export default function EditInvoicePage() {
       }
       // The server refuses a negative line; refuse it here, before the footer shows a total the
       // saved invoice can never have.
-      if (lineTotal(it) < 0) {
+      if (overDiscounted(it)) {
         errs.items = "Line discount cannot exceed the line total.";
         break;
       }
@@ -2127,6 +2128,7 @@ export default function EditInvoicePage() {
                             <DiscountUsed
                               discount={item.discount === item.fullDiscount ? item.discount : 0}
                               worth={lineTotal({ ...item, discount: 0 })}
+                              over={overDiscounted(item)}
                             />
                           </MobileField>
                         )}

@@ -7,7 +7,7 @@ import { DEPOSIT_MIRROR_STATUSES } from "./invoice-status-sets";
 import { invoicesNeedReview, isSoleBillingDraftIn } from "./invoice-partition";
 import { readRouteHeldBasis, remainingToBill } from "./remaining-to-bill";
 import { handFeeIds } from "./resync-plan";
-import { paidByDiscounts } from "./order-edit-revert-set";
+import { paidDepositFollows, type PaidDeposit } from "./order-edit-revert-set";
 import {
   readOnlySplitDeps,
   splitDraftPairs,
@@ -18,13 +18,13 @@ import {
 /**
  * Which one invoice the pre-delivery reconcile rebuilds when there is no split: the open draft, else a sole issued
  * deposit mirror. `partial`: it is not the order's only billing draft, so it keeps its lines and fee. NULL: none.
- * The writer and the credit floor's plan both ask here (W-2635). `paidDeposit` (W-3671): a fully paid mirror too.
+ * The writer and the credit floor's plan both ask here (W-2635). `paidDeposit`: `paidDepositFollows`.
  */
 export async function soleDraftTarget(
   db: any,
   orderId: string,
   openDraft: any,
-  paidDeposit?: boolean,
+  paidDeposit?: PaidDeposit,
 ) {
   let draft = openDraft;
   let isDepositMirror = false;
@@ -43,8 +43,7 @@ export async function soleDraftTarget(
         nonVoid[0].deliveryBatchId == null &&
         nonVoid[0].depositPercent != null &&
         (DEPOSIT_MIRROR_STATUSES.includes(nonVoid[0].status) ||
-          (paidDeposit && nonVoid[0].status === InvoiceStatus.PAID) ||
-          paidByDiscounts(nonVoid[0]))
+          paidDepositFollows(nonVoid[0], paidDeposit))
       ) {
         draft = nonVoid[0];
         isDepositMirror = true;
@@ -94,13 +93,8 @@ export async function planOrderDraft(
   let plan: { order: any; pairs: Array<{ draft: any; lines: any[] }> } | null =
     await splitDraftPairs(deps, orderId, db);
   if (!plan) {
-    // W-3671: a paid mirror gets this far only in an edit that takes it along
-    const target = await soleDraftTarget(
-      db,
-      orderId,
-      await deps.findOpenOrderDraft(orderId, db),
-      true,
-    );
+    const open = await deps.findOpenOrderDraft(orderId, db);
+    const target = await soleDraftTarget(db, orderId, open, "any"); // a paid one gets here only in a save that takes it along
     if (!target || target.partial) return []; // nothing is rebuilt
     const order = await orderToBill(db, { id: orderId });
     const draft = await db.invoice.findUnique({

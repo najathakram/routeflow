@@ -29,8 +29,15 @@ import {
   billCashPaidRefusal,
   isCashBillPayment,
   isPostedBill,
-  type BillPaymentLike,
 } from "./bill-cash-guard";
+import type { CorrectBillPaymentDto } from "./dto/correct-bill-payment.dto";
+import {
+  billPaymentImpact,
+  correctBillPayment,
+  loadCashPayment,
+  settleBill,
+  sharedPaymentGroups,
+} from "./supplier-payment-correction";
 import { billLinesTotal } from "./bill-lines-total";
 import { markTakenOut, takenOutOfStock } from "./bill-taken-out";
 import {
@@ -728,14 +735,18 @@ export class VendorBillsService {
     // otherwise every plausible bill would be blocked.
     if (!dto.allowDuplicate && (supplierInvoiceNumber || (supplierId && billDate))) {
       let match: VendorBillDuplicateMatch | null = null;
-      for (const issueDate of lookAround ?? [billDate]) {
-        match ??= await this.duplicateMatch.findVendorBillDuplicate({
-          supplierId,
-          number: supplierInvoiceNumber,
-          total: totalOwed,
-          issueDate,
-          excludeId: notDuplicateOf,
-        });
+      // W-3478: batch import once left the tax out, so its earlier bill can hold the lines alone.
+      for (const total of new Set([totalOwed, notDuplicateOf ? preTaxOwed : totalOwed])) {
+        for (const issueDate of lookAround ?? [billDate]) {
+          match ??= await this.duplicateMatch.findVendorBillDuplicate({
+            supplierId,
+            number: supplierInvoiceNumber,
+            total,
+            linesTotal: notDuplicateOf && preTaxOwed,
+            issueDate,
+            excludeId: notDuplicateOf,
+          });
+        }
       }
       // A number match is document identity; a fuzzy match (supplier + date +
       // total, no number) is only a hint for a human — two separate same-day
@@ -756,7 +767,9 @@ export class VendorBillsService {
     }
 
     if (!dto.allowDuplicate) {
-      await this.assertNoPostedLineMatch(dto, totalOwed, supplierId ?? null, notDuplicateOf);
+      // A batch row is compared without its tax, as before W-3478: a repeat order asks nothing new.
+      const compared = notDuplicateOf ? preTaxOwed : totalOwed;
+      await this.assertNoPostedLineMatch(dto, compared, supplierId ?? null, notDuplicateOf);
     }
 
     // Wrapped in a transaction (not the plain forTenant() write this used to
@@ -2921,6 +2934,10 @@ export class VendorBillsService {
     for (const { product } of bill.items ?? [])
       if (product)
         (product as { parent: unknown }).parent = tenantSafeParentView(product.parent, tenantId);
+    const shared = await sharedPaymentGroups(this.prisma.forTenant(), bill.payments ?? []);
+    for (const p of bill.payments ?? [])
+      (p as { correctable?: boolean }).correctable =
+        isCashBillPayment(p) && !shared.has(p.paymentGroupId ?? "");
     return markTakenOut(withSupplierNumber(bill), await takenOutOfStock(this.prisma, [bill]));
   }
 
@@ -3731,7 +3748,7 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
       gone: {
         code: API_ERROR_CODES.SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED,
         message:
-          "The payment from your first try was moved to supplier credit, so nothing was recorded this time. Check the supplier's credit before you pay again.",
+          "The payment from your first try has since been removed or moved to supplier credit, so nothing was recorded this time. Check the bill and the supplier's credit before you pay again.",
       },
     };
   }
@@ -3753,23 +3770,7 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
   async movePaymentToSupplierCredit(billId: string, paymentId: string, performedById?: string) {
     return this.prisma.tenantTransaction(async (tx) => {
       await lockBillRows(tx, this.prisma.getTenantId(), [billId]);
-      const bill = await tx.vendorBill.findUnique({
-        where: { id: billId },
-        include: {
-          payments: true,
-          items: { select: { id: true, qty: true, qtyReceived: true, productId: true } },
-        },
-      });
-      if (!bill) throw new NotFoundException("Bill not found");
-      const payment = bill.payments.find((p) => p.id === paymentId);
-      if (!payment) throw new NotFoundException("Payment not found");
-      if (!isCashBillPayment(payment)) {
-        throw new ConflictException({
-          code: API_ERROR_CODES.BILL_PAYMENT_NOT_CASH,
-          message:
-            "This payment is a draw of supplier credit. Voiding or deleting the bill hands it back to the credit.",
-        });
-      }
+      const { bill, payment } = await loadCashPayment(tx, billId, paymentId);
       if (!bill.supplierId) {
         throw new ConflictException({
           code: API_ERROR_CODES.BILL_PAYMENT_NO_SUPPLIER,
@@ -3800,17 +3801,11 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
         });
       }
       const remaining = bill.payments.filter((p) => p.id !== payment.id);
-      const totalPaid = roundMoney(remaining.reduce((sum, p) => sum + Number(p.amount), 0));
-      const statusAfter = this.statusAfterPaymentRemoved(bill, totalPaid, remaining);
-      const updated = await tx.vendorBill.update({
-        where: { id: billId },
-        data: { totalPaid, status: statusAfter as any },
-        include: {
-          supplier: { select: { id: true, name: true } },
-          payments: { orderBy: { createdAt: "desc" } },
-          items: {
-            include: { product: { select: { id: true, name: true, sku: true, unit: true } } },
-          },
+      const updated = await settleBill(tx, bill, remaining, {
+        supplier: { select: { id: true, name: true } },
+        payments: { orderBy: { createdAt: "desc" } },
+        items: {
+          include: { product: { select: { id: true, name: true, sku: true, unit: true } } },
         },
       });
       // W-1504 R8 / SA-Q3: the row keeps its stored action and gains the v1 envelope; its old keys move to `extra`.
@@ -3833,37 +3828,25 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
           paidAt: payment.paidAt,
           method: payment.method,
           statusBefore: bill.status,
-          statusAfter,
+          statusAfter: updated.status,
         },
       });
       return { bill: updated, supplierCredit: credit };
     });
   }
 
-  /** The status a bill takes once a payment leaves it: paid-ness is arithmetic, the rest is the receipt lifecycle. */
-  private statusAfterPaymentRemoved(
-    bill: {
-      status: string;
-      totalOwed: unknown;
-      receivedDate: Date | null;
-      items: {
-        qty: Prisma.Decimal;
-        qtyReceived: Prisma.Decimal | null;
-        productId: string | null;
-      }[];
-    },
-    totalPaid: number,
-    remaining: BillPaymentLike[],
-  ): string {
-    if (bill.status === "VOID") return "VOID";
-    // A never-received bill whose cash is gone is a draft again (credit draws never moved a DRAFT).
-    if (bill.receivedDate == null && !remaining.some((p) => isCashBillPayment(p))) return "DRAFT";
-    if (totalPaid >= Number(bill.totalOwed) - 0.001 && totalPaid > 0.001) return "PAID";
-    if (totalPaid > 0.001) return "PARTIAL";
-    const fullyReceived = bill.items
-      .filter((i) => i.productId)
-      .every((i) => lineReceivedQty(bill, i).gte(new Prisma.Decimal(i.qty)));
-    return fullyReceived ? "RECEIVED" : "PARTIAL";
+  billPaymentImpact(billId: string, paymentId: string, amount?: number) {
+    return billPaymentImpact(this.prisma, billId, paymentId, amount);
+  }
+
+  /** W-3629: a payment typed wrong is changed, or removed when `dto` is null. */
+  correctBillPayment(
+    billId: string,
+    paymentId: string,
+    dto: CorrectBillPaymentDto | null,
+    performedById?: string,
+  ) {
+    return correctBillPayment(this.prisma, billId, paymentId, dto, performedById);
   }
 
   /**
@@ -4175,6 +4158,7 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
 
     let creditBalance = 0;
     for (const credit of credits) {
+      if (Number(credit.amount) === 0) continue; // W-3629: made by a payment typed wrong, since corrected
       creditBalance = roundMoney(creditBalance + Number(credit.balance));
       rows.push({
         id: credit.id,

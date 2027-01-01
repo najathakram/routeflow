@@ -7,6 +7,8 @@ import { AUDIT_HISTORY_SINCE } from "@routeflow/types";
 import { Button, Card, badgeStatusLabel } from "@routeflow/ui/web";
 import { useAuditHistory } from "@/lib/api/audit";
 import { useCostDisplay } from "@/components/cost/CostDisplay";
+import type { ApiProduct } from "@/lib/api/products";
+import { pieceMoney } from "@/lib/cost-entry";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import { fmtCalendarDate } from "@/lib/formatting";
 import { paymentMethodLabel } from "@/lib/payment-methods";
@@ -14,6 +16,7 @@ import { useTierLabels } from "@/lib/api/tier-labels";
 import { tierLabel } from "@/lib/tier-label";
 import { invoiceMoveHistoryLine } from "@/components/invoices/invoice-move-copy";
 import { PAYMENT_VOID_REASON_COPY } from "@routeflow/types/payment-void-reason-copy";
+import { PutBackCost } from "./PutBackCost";
 
 /**
  * W-1504 R16 / T37: one record's History (invoice, credit note; more placements in PR-8b). Rows come from
@@ -146,6 +149,48 @@ function billDetailLines({ before, after }: AuditHistoryEntry): string[] {
     );
 }
 
+/** W-3629: a supplier payment that was corrected (what changed) or removed (what it was), and the bills that owe again. */
+function paymentLines(
+  { action, before, after, refs }: AuditHistoryEntry,
+  hideMoney: boolean,
+): string[] {
+  const text = (key: string, v: unknown) =>
+    !v
+      ? "empty"
+      : key === "amount"
+        ? formatMoney(v as number)
+        : key === "method"
+          ? paymentMethodLabel(String(v))
+          : key === "paidAt"
+            ? fmtCalendarDate(String(v))
+            : String(v);
+  const changed = action === "supplier-bill.payment-edited" ? (after ?? {}) : null;
+  return (
+    Object.entries({
+      amount: "Amount",
+      method: "Method",
+      paidAt: "Payment date",
+      reference: "Reference",
+      notes: "Note",
+    })
+      .filter(([key]) => !(hideMoney && key === "amount"))
+      .flatMap(([key, label]) => {
+        if (changed)
+          return key in changed
+            ? `${label} changed from ${text(key, before?.[key])} to ${text(key, changed[key])}`
+            : [];
+        return before?.[key] ? `${label}: ${text(key, before[key])}` : [];
+      })
+      // the first ref is the bill itself
+      .concat(
+        refs
+          .slice(1)
+          .filter((r) => r.type === "VendorBill")
+          .map((r) => `Bill ${r.label} owes again`),
+      )
+  );
+}
+
 function valueLines(entry: AuditHistoryEntry, hideMoney = false): string[] {
   const facts = factLines(entry);
   if (facts) return facts;
@@ -153,6 +198,8 @@ function valueLines(entry: AuditHistoryEntry, hideMoney = false): string[] {
   if (isPriceLine(entry.action)) return priceLines(entry);
   if (entry.action === "invoice.revised") return dateLines(entry);
   if (entry.action === "supplier-bill.details-edited") return billDetailLines(entry);
+  if (/^supplier-bill\.payment-(edited|removed)$/.test(entry.action))
+    return paymentLines(entry, hideMoney);
   if (entry.legacy) return [];
   const before: AuditSnapshot = entry.before ?? {};
   const after: AuditSnapshot = entry.after ?? {};
@@ -182,6 +229,34 @@ function TierChangeLines({ entry, own }: { entry: AuditHistoryEntry; own?: boole
         {`Price tier: ${tier(entry.before)} → ${tier(entry.after)}`}
       </p>
     </>
+  );
+}
+
+type CostProduct = Pick<ApiProduct, "id" | "name" | "kind" | "costingMethod">;
+
+/**
+ * W-3902: the old and the new cost, while the page's eye shows costs; "per piece" only where the API says they are.
+ * `product` (its own page) offers the API's put-back figure, but only where Set cost writes the same cost the line is
+ * about: the standard cost on STANDARD, else the average.
+ */
+function CostChange({ entry, product }: { entry: AuditHistoryEntry; product?: CostProduct }) {
+  const { shown } = useCostDisplay();
+  const key = ["averageCost", "standardCost"].find((k) => k in (entry.after ?? {}));
+  if (!shown || !key) return null;
+  const was = entry.before?.[key];
+  const now = entry.after?.[key];
+  const back = entry.cost?.putBack;
+  const unit = entry.cost?.perPiece ? " per piece" : "";
+  const writes = product?.costingMethod === "STANDARD" ? "standardCost" : "averageCost";
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <p className="money text-xs text-navy/70">
+        {`Cost: ${was == null ? "none" : pieceMoney(Number(was))} → ${now == null ? "none" : `${pieceMoney(Number(now))}${unit}`}`}
+      </p>
+      {product?.costingMethod && product.kind !== "FAMILY" && key === writes && back != null && (
+        <PutBackCost productId={product.id} name={product.name} lineId={entry.id} cost={back} />
+      )}
+    </div>
   );
 }
 
@@ -247,10 +322,12 @@ export function HistoryRow({
   entry,
   own,
   hideMoney,
+  product,
 }: {
   entry: AuditHistoryEntry;
   own?: boolean;
   hideMoney?: boolean;
+  product?: CostProduct;
 }) {
   return (
     <li className="space-y-0.5 border-b border-navy/10 py-2 text-sm [overflow-wrap:anywhere] last:border-b-0">
@@ -277,6 +354,7 @@ export function HistoryRow({
       {entry.action === "customer.price-tier-changed" && (
         <TierChangeLines entry={entry} own={own} />
       )}
+      {entry.action === "product.cost-changed" && <CostChange entry={entry} product={product} />}
       {valueLines(entry, hideMoney).map((line) => (
         <p key={line} className="money text-xs text-navy/70">
           {line}
@@ -291,6 +369,8 @@ export function AuditHistoryPanel(props: {
   entityId: string;
   /** A short first page for a crowded screen; "Show more" still pages by the same size. */
   pageSize?: number;
+  /** The product's own page: an old cost can be put back. */
+  product?: CostProduct;
 }) {
   const q = useAuditHistory(props.entityType, props.entityId, props.pageSize);
   // A supplier bill's amounts are what the business paid: they follow the page's eye
@@ -326,7 +406,7 @@ export function AuditHistoryPanel(props: {
         <>
           <ul>
             {entries.map((e) => (
-              <HistoryRow key={e.id} entry={e} own hideMoney={hideMoney} />
+              <HistoryRow key={e.id} entry={e} own hideMoney={hideMoney} product={props.product} />
             ))}
           </ul>
           {q.hasNextPage && (

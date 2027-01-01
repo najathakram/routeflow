@@ -275,7 +275,8 @@ export function buildPriceAdjustmentUpdates(args: {
     const discount = roundMoney(worth - newSubtotal);
     const data: Record<string, any> = { unitPrice: newPrice, subtotal: newSubtotal };
     if (discount !== Number(item.discount ?? 0)) data.discount = discount;
-    if (moved && item.lineDiscount != null) data.lineDiscount = full;
+    // recorded from the move that can't take all of it, so it comes back with the price
+    if (moved && (item.lineDiscount != null || discount < full)) data.lineDiscount = full;
     if (item.trackedCategoryId && isTaxExempt) {
       data.categoryTaxAmount = 0; // A4: the price-adjust path zeroes for an exempt customer (the order path does not)
     } else if (item.trackedCategoryId) {

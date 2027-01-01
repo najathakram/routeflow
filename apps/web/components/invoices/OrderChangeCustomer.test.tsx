@@ -31,6 +31,10 @@ jest.mock("@/lib/api/invoices", () => ({
     isPending: false,
   }),
 }));
+jest.mock("@/lib/api/orders", () => ({
+  ...jest.requireActual("@/lib/api/orders"),
+  useOrder: () => ({ isFetching: false }),
+}));
 jest.mock("@/lib/api/customers", () => ({
   useCustomers: () => ({ data: { data: [{ id: "c-new", businessName: "Acme New" }] } }),
 }));
@@ -65,20 +69,18 @@ describe("OrderChangeCustomer (W-1854)", () => {
   it.each([
     ["a sent invoice", order({ invoices: [{ id: "inv-1", status: "SENT" }] })],
     ["no invoice", order({ invoices: [] })],
-    [
-      "two live invoices",
-      order({
-        invoices: [
-          { id: "a", status: "DRAFT" },
-          { id: "b", status: "SENT" },
-        ],
-      }),
-    ],
-    ["a part-delivered order", order({ status: "PARTIALLY_DELIVERED" })],
     ["a counter sale", order({ counterSale: true })],
   ])("is hidden for %s", (_label, o) => {
     renderWithProviders(<OrderChangeCustomer order={o} />);
     expect(screen.queryByRole("button", { name: "Change customer" })).toBeNull();
+  });
+
+  it("W-3910: is shown for a part-delivered order, and for several invoices when one is a draft", () => {
+    const invoices = [
+      { id: "b", status: "SENT" },
+      { id: "a", status: "DRAFT" },
+    ];
+    expect(movableDraftOf(order({ status: "PARTIALLY_DELIVERED", invoices }))).toBe("a");
   });
 
   it("a VOID sibling does not count; staff without FINANCE never see it", () => {
@@ -108,7 +110,7 @@ describe("OrderChangeCustomer (W-1854)", () => {
     renderWithProviders(<OrderChangeCustomer order={order()} />);
     fireEvent.click(screen.getByRole("button", { name: "Change customer" }));
     fireEvent.change(screen.getByLabelText("Search customers"), { target: { value: "Acme" } });
-    fireEvent.click(await screen.findByRole("button", { name: "Acme New" }, { timeout: 2000 }));
+    fireEvent.click(await screen.findByRole("button", { name: "Acme New" }));
     fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
     expect(screen.getByRole("alert")).toHaveTextContent(
       "This order went out on a route, so its customer can't change here. Open the invoice to void it and bill the right customer.",
@@ -130,7 +132,7 @@ describe("OrderChangeCustomer (W-1854)", () => {
     expect(screen.getByRole("button", { name: "Change customer" })).toBeInTheDocument();
   });
 
-  it("W-1913 PR-B: a route order's entry is for admins only; an operator never sees it, an admin does and must give a reason", () => {
+  it("W-1913 PR-B: a route order's entry is for admins only; an operator never sees it, an admin does and may give a reason", () => {
     const routed = order({ routeRunStopId: "stop-1" });
     mockRole = "OPERATOR";
     const { unmount } = renderWithProviders(<OrderChangeCustomer order={routed} />);
@@ -139,6 +141,6 @@ describe("OrderChangeCustomer (W-1854)", () => {
     mockRole = "TENANT_ADMIN";
     renderWithProviders(<OrderChangeCustomer order={routed} />);
     fireEvent.click(screen.getByRole("button", { name: "Change customer" }));
-    expect(screen.getByLabelText("Reason")).toBeInTheDocument();
+    expect(screen.getByLabelText("Reason (optional)")).toBeInTheDocument();
   });
 });

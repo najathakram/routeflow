@@ -210,6 +210,7 @@ export async function applyPackIntroduction(
           ),
           via: "STAFF",
         },
+        packSave: true,
       });
     }
   }
@@ -229,6 +230,7 @@ export async function applyPackIntroduction(
         stockAfter,
         costBefore,
         costAfter,
+        marksCost: true, // W-3902: this save marks the cost line it writes (oldCostToday)
         ...(input.costAnswer ? { costAnswer: input.costAnswer, costPinned: pin } : {}),
       },
     },

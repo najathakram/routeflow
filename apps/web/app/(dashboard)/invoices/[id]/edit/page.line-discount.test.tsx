@@ -190,6 +190,8 @@ describe("W-3647 T20: a line discount on a sent sale", () => {
     await typePrice("0.5");
     await user.click(screen.getAllByRole("button", { name: /save/i }).at(-1)!);
     expect(await screen.findByText(/discount cannot exceed/i)).toBeInTheDocument();
+    figures("$0.00");
+    expect(screen.getByText("Discount can be $5.00 at most")).toBeInTheDocument();
   });
 });
 
@@ -208,6 +210,34 @@ describe("W-3647: the same line on a draft's own page", () => {
     await typePrice("0.5");
     figures("$0.00");
     expect(await saved()).toMatchObject({ unitPrice: 0.5, discount: 10 });
+  });
+
+  it.each(["oi-1", null])(
+    "250.00 typed on a line of 200.00: never below 0.00, the box says what is possible (%s)",
+    async (orderItemId) => {
+      draft({ orderItemId });
+      const box = screen.getByLabelText("Disc. $");
+      await user.clear(box);
+      await user.type(box, "250");
+      await user.tab();
+      figures("$0.00");
+      expect(screen.queryByText(/-\$|\$-/)).toBeNull();
+      expect(screen.getByText("Discount can be $200.00 at most")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: /save/i }));
+      expect(await screen.findByText(/discount cannot exceed/i)).toBeInTheDocument();
+      expect(updateMutate).not.toHaveBeenCalled();
+      await user.clear(box);
+      await user.type(box, "200");
+      await user.tab();
+      expect(screen.queryByText(/at most/)).toBeNull();
+      expect(await saved()).toMatchObject({ discount: 200 });
+    },
+  );
+
+  it("billed again after a void, nothing recorded: the box shows 10.00 and the Total 190.00", async () => {
+    draft({ lineDiscount: null });
+    expect(screen.getByLabelText("Disc. $")).toHaveValue("10.00");
+    figures("$190.00");
   });
 
   it("a row whose discount gave way, the price back: the box shows it in full", async () => {
