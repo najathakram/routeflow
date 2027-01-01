@@ -3,7 +3,9 @@ import { InvoiceStatus } from "@prisma/client";
 import { allocateCentsLargestRemainder, roundMoney, toCents } from "@routeflow/pricing";
 import type { InvoiceRevisionSource } from "@routeflow/types";
 import { discountModeOf } from "../common/discount-tax-mode";
+import { assertMoneyInvariantsOrThrow } from "../common/money-invariants.util";
 import { currentRequestUserId } from "../tenant/impersonation-context";
+import type { TypedFigures } from "./correction/typed-figures";
 import { auditRestatement, countLinesChanged } from "./invoice-audit";
 import {
   assertEditableUnderLock,
@@ -75,7 +77,12 @@ function qtyByLine(items: any[]): Map<string, number> {
 }
 
 /** The order's live invoices, and what each has had of its discount. */
-async function discountGiven(db: any, order: any, planned: ReadonlyArray<PlannedInvoice> = []) {
+async function discountGiven(
+  db: any,
+  order: any,
+  planned: ReadonlyArray<PlannedInvoice> = [],
+  typed?: TypedFigures,
+) {
   const lines = new Map<string, any>(
     order.lineItems.filter((l: any) => l.status !== "CANCELLED").map((l: any) => [l.id, l]),
   );
@@ -92,6 +99,8 @@ async function discountGiven(db: any, order: any, planned: ReadonlyArray<Planned
     include: { items: true },
   });
   const live = stored.map((i) => {
+    if (typed?.discount !== undefined && i.id === typed.invoiceId)
+      return { ...i, discount: typed.discount, typedOver: i };
     const next = planned.find((p) => p.id === i.id);
     return next ? { ...i, ...next, items: next.lines } : i;
   });
@@ -164,6 +173,7 @@ export async function handBack(db: any, live: any[], goods: ReadonlyMap<string, 
  * The discount of each of these invoices, and `taxed`: the order's tax for the goods of new ones together (the last goods
  * take what the others leave of it), in the shape the tax allocators read. `shift`: what moves over the other drafts.
  * `stored`: each part's row before the save, and what is `moved` onto it. `unbilled`: what `unbilledDiscount` said before it.
+ * `typed`: a person set the discount of one of them (W-3150): that stands, and more than its goods is refused as on a new one.
  */
 export async function orderDiscountShare(
   db: any,
@@ -171,6 +181,7 @@ export async function orderDiscountShare(
   parts: DiscountPart[],
   planned?: ReadonlyArray<PlannedInvoice>,
   unbilled = 0,
+  typed?: TypedFigures,
 ): Promise<{
   discounts: number[];
   shift: Shift;
@@ -178,7 +189,7 @@ export async function orderDiscountShare(
   siblings: number;
   stored: any[];
 }> {
-  const { worth, value, live, had, open, freed } = await discountGiven(db, order, planned);
+  const { worth, value, live, had, open, freed } = await discountGiven(db, order, planned, typed);
   const all = num(order.discountAmount);
   const stored = parts.map((p) => live.find((i) => i.id === p.id));
   const others = live.filter((i) => !stored.includes(i));
@@ -194,6 +205,9 @@ export async function orderDiscountShare(
   const hand = await handBack(db, live, new Map(parts.map((p, i) => [p.id ?? "", most[i]])));
   const back = parts.map((p) => hand.get(p.id ?? "") ?? 0);
   const now = stored.map((i, n) => roundMoney(num(i?.discount) + back[n]));
+  for (const [i, subtotal] of most.entries())
+    if (stored[i]?.typedOver)
+      assertMoneyInvariantsOrThrow({ subtotal, discount: now[i], total: subtotal - now[i] });
   const fresh = parts.map((p, i) => {
     if (!stored[i]) return p.goods;
     const before = qtyByLine(stored[i].items);
@@ -215,7 +229,11 @@ export async function orderDiscountShare(
   const cut = roundMoney(sum(cuts) + free - sum(more));
   const shift = { cut, own: Math.min(cut, free), hand };
   for (const [i, onto] of largestFirst(sum(cuts), room).entries())
-    if (stored[i]) stored[i] = { ...stored[i], moved: roundMoney(back[i] - cuts[i] + onto) };
+    if (stored[i])
+      stored[i] = stored[i].typedOver ?? {
+        ...stored[i],
+        moved: roundMoney(back[i] - cuts[i] + onto),
+      };
 
   const goods = roundMoney(sum(parts.map((p) => p.goods)));
   const taxed = { tax: num(order.tax), subtotal: num(order.subtotal) || 1 };
@@ -254,7 +272,7 @@ export function rebuiltTaxes(
   isTaxExempt: boolean,
 ): number[] {
   const all = discountModeOf(order) === "PRE_TAX" ? num(order.discountAmount) : 0;
-  const perGoods = sum(discounts) < all ? all / (num(order.subtotal) || 1) : 0;
+  const perGoods = roundMoney(sum(discounts)) < all ? all / (num(order.subtotal) || 1) : 0;
   const net = parts.map(({ goods }, i) =>
     Math.max(0, goods - (all && (discounts[i] || goods * perGoods))),
   );
@@ -336,7 +354,7 @@ export async function auditDiscount(tx: any, was: any, now: any, source?: Invoic
     ...revisionSides(was, was.items, now),
     linesChanged: countLinesChanged(was.items, now.items),
     paid: 0,
-    extra: { moved: num(was.moved), ...(source && { source }) },
+    extra: { moved: was.moved, ...(source && { source }) }, // none: a person typed it
   });
 }
 

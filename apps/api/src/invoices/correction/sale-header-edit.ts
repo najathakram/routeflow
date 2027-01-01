@@ -1,5 +1,4 @@
-import { NotFoundException } from "@nestjs/common"; // discount-source: exempt (writes no money; the stored discount is only compared with the one sent back)
-import { roundMoney } from "@routeflow/pricing";
+import { NotFoundException } from "@nestjs/common"; // discount-source: exempt (writes no money; reads the invoice for its details only)
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { addCalendarDays } from "../../common/calendar-date";
 import type { PrismaService } from "../../prisma/prisma.service";
@@ -36,10 +35,6 @@ function refusedDetails(inv: Record<string, any>, dto: UpdateInvoiceDto): string
   const ask = (key: string, name: string, same: (a: unknown, b: unknown) => boolean) => {
     if (d[key] !== undefined && !same(d[key], inv[key]) && !out.includes(name)) out.push(name);
   };
-  const sameMoney = (a: unknown, b: unknown) =>
-    a === null || roundMoney(num(a)) === roundMoney(num(b));
-  ask("discount", "discount", sameMoney);
-  ask("shippingFee", "shipping", sameMoney);
   if (inv.status === "DRAFT") ask("issueDate", "invoice date", (a, b) => day(a) === day(b));
   ask("depositPercent", "deposit", (a, b) => num(a) === num(b));
   ask("depositDueDate", "deposit", (a, b) => day(a) === day(b));

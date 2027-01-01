@@ -489,6 +489,8 @@ function hydrateLine(
   };
 }
 
+/** An amount as the form first shows it, so a typed 4 is the stored 4.00 (W-3150). */
+const cents = (v: unknown) => roundMoney(Number(v) || 0).toFixed(2);
 /** The stored invoice as the form first shows it. */
 const hydrateForm = (invoice: Invoice, sale: boolean, keeps = sale) => ({
   header: {
@@ -496,8 +498,8 @@ const hydrateForm = (invoice: Invoice, sale: boolean, keeps = sale) => ({
       ? invoice.issueDate.slice(0, 10)
       : new Date().toISOString().slice(0, 10),
     dueDate: invoice.dueDate ? invoice.dueDate.slice(0, 10) : "",
-    discount: roundMoney(Number(invoice.discount ?? 0)).toFixed(2),
-    shippingFee: roundMoney(Number(invoice.shippingFee ?? 0)).toFixed(2),
+    discount: cents(invoice.discount),
+    shippingFee: cents(invoice.shippingFee),
     notes: invoice.notes ?? "",
     terms: invoice.terms ?? "",
     paymentTermsLabel: invoice.paymentTermsLabel ?? "",
@@ -675,7 +677,7 @@ export default function EditInvoicePage() {
     !!invoice && !orderLines && hasUnitLine(invoice.items) && !unitLinesOpen(invoice);
   const orderNo = invoice?.order?.orderNumber ?? "";
   // A credit memo picked on the order settles after the save: the dry run's balance can't count it.
-  const { data: order } = useOrder(mirror && !limited ? (invoice?.orderId ?? "") : "");
+  const { data: order } = useOrder(orderLines && !limited ? (invoice?.orderId ?? "") : "");
   const hideBalance = mirror && !(order && !order.orderCreditNotes?.length);
   // A pickup order is handed over, never delivered (SA-1066 M3).
   const untilMoment = savedDraft
@@ -952,6 +954,13 @@ export default function EditInvoicePage() {
   // a refused Review must not look dead
   React.useEffect(() => (errors.issueDate ? issueRef : itemsErrorRef).current?.focus(), [errors]);
 
+  /** W-3150: a line, the discount or the shipping is not as opened, so the order changes too. */
+  function saleMoved() {
+    const { lines, header } = opened.current ?? {};
+    const was = [lines, header?.discount, header?.shippingFee];
+    return JSON.stringify([items, discount, shippingFee]) !== JSON.stringify(was);
+  }
+
   // ── Validation ────────────────────────────────────────────────────────────────
 
   function validate() {
@@ -1021,6 +1030,8 @@ export default function EditInvoicePage() {
   // W-3138: one price for a family; this page's own writers move it.
   const typePrice = (key: string, unitPrice: number) =>
     updateItem(key, { unitPrice, startedFrom: undefined, priceEdited: true });
+  // The order as read when the price was typed: an answer that comes later changes nothing in an open question.
+  const [asked, setAsked] = React.useState<typeof order>();
   const fam = useFamilyPriceOffer({
     lines: items.map((it) =>
       storedFamilyLine({
@@ -1047,7 +1058,13 @@ export default function EditInvoicePage() {
             : undefined,
         amount: invoice?.items
           ?.filter((x) => x.id === it.id)
-          .map((x) => ({ ...x, kept: orderLines ? 0 : x.discount }))[0],
+          .map((x) => ({
+            ...x,
+            // W-3670: a sale's line keeps what the server said its order line keeps
+            kept: orderLines
+              ? asked?.lineItems?.find((l) => l.id === x.orderItemId)?.lineDiscount
+              : (x.lineDiscount ?? x.discount),
+          }))[0],
         credited: !!invoice?.creditedLineIds?.includes(it.id!),
         layerOf: priceLayer.layerOf,
         customerPrices: customerPricesData,
@@ -1057,7 +1074,10 @@ export default function EditInvoicePage() {
     hold: priceBlocked || tierPricingPending || !mayPrice || (mirror && !mirrorEdit),
     customerId: invoice?.customerId,
     write: {
-      typed: typePrice,
+      typed: (key, unitPrice) => {
+        setAsked(order);
+        typePrice(key, unitPrice);
+      },
       move: (keys, unitPrice) => keys.forEach((key) => typePrice(key, unitPrice)),
       restore: (was) =>
         setItems((prev) =>
@@ -1106,8 +1126,8 @@ export default function EditInvoicePage() {
     if (mirror) {
       // W-2672: issued since this page opened: reload, never save the sent invoice unreviewed
       if (savedDraft && invoice?.status !== "DRAFT") return setStale(true);
-      // Lines untouched (or not editable here): the invoice's own details save alone, with no review.
-      if (!mirrorEdit || JSON.stringify(items) === JSON.stringify(opened.current?.lines)) {
+      // Lines, discount and shipping untouched (or not editable here): the invoice's own details save alone, with no review.
+      if (!mirrorEdit || !saleMoved()) {
         return saveDto(headerOnlyBody(dto));
       }
       const body = { ...dto, expectedOrderRevisionNumber: seeded?.revision };
@@ -1298,7 +1318,6 @@ export default function EditInvoicePage() {
           if (invoice) rememberSavedCredit(id, invoice.customerId, before, saved);
           // only a mirror's line save carries the order's revision
           const orderToo = !savedDraft && dto.expectedOrderRevisionNumber !== undefined;
-          const linesMoved = JSON.stringify(items) !== JSON.stringify(opened.current?.lines);
           const status = String(saved?.status ?? "");
           const said = [
             status && status !== invoice?.status
@@ -1311,7 +1330,7 @@ export default function EditInvoicePage() {
           const done = {
             title: orderToo
               ? "Saved. The order changed too."
-              : saleEdit && linesMoved
+              : saleEdit && saleMoved()
                 ? "Invoice updated. The order changed too."
                 : "Invoice updated",
             description: orderToo
@@ -1417,6 +1436,8 @@ export default function EditInvoicePage() {
     }
     const now = serverState(fresh);
     const { items: lines, ...header } = formRef.current;
+    header.discount = cents(header.discount);
+    header.shippingFee = cents(header.shippingFee);
     const outcome = rebaseInvoiceEdit(opened.current, { header, lines }, now, unanswered.current);
     // Once the invoice has moved, a request still on its way can no longer land.
     if (now.updatedAt !== opened.current.updatedAt) unanswered.current = false;
@@ -2359,7 +2380,7 @@ export default function EditInvoicePage() {
                     <label className="mb-1.5 block text-sm font-medium text-navy/80">{label}</label>
                     <input
                       aria-label={label}
-                      disabled={saleEdit || mirror}
+                      disabled={mirror && !mirrorEdit}
                       type="number"
                       min={0}
                       step={0.01}
@@ -2367,10 +2388,7 @@ export default function EditInvoicePage() {
                       onChange={(e) => setValue(e.target.value)}
                       className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
                     />
-                    {saleEdit && (
-                      <ReadOnlyWhy>{what} is fixed once the sale is issued.</ReadOnlyWhy>
-                    )}
-                    {mirror && (
+                    {mirror && !mirrorEdit && (
                       <ReadOnlyWhy>
                         {what} can&apos;t be changed {untilMoment}.
                       </ReadOnlyWhy>

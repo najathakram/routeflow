@@ -260,10 +260,10 @@ export function sentRevertNeedsAck(
 }
 
 /**
- * W-3647, W-3671: THE list of what an order save can change about what its invoice bills: goods and the delivery fee; a new money
- * field of the edit belongs here. Notes, a reason, a credit list (a payment), or lines and a fee sent back as they are change
- * nothing, and never bring today's tax onto a paid invoice. In a full list a line without an id is the order's only line of that
- * product.
+ * W-3647, W-3671: THE list of what an order save can change about what its invoice bills: goods, the delivery fee, and a discount
+ * or shipping typed on the invoice (`typed`, W-3150); a new money field of the edit belongs here. Notes, a reason, a credit list
+ * (a payment), or lines and a fee sent back as they are change nothing, and never bring today's tax onto a paid invoice. In a full
+ * list a line without an id is the order's only line of that product.
  */
 function changesOrderMoney(
   dto: { items?: readonly DeliveredLockEntry[]; replaceAll?: boolean; shippingFee?: number },
@@ -271,6 +271,7 @@ function changesOrderMoney(
     shippingFee?: unknown;
     lineItems: ReadonlyArray<DeliveredLockLine & { status?: unknown }>;
   },
+  typed?: unknown,
 ): boolean {
   const live = order.lineItems.filter((l) => l.status !== "CANCELLED");
   const lineOf = (e: DeliveredLockEntry) => {
@@ -287,7 +288,7 @@ function changesOrderMoney(
   const dropped = !!dto.replaceAll && live.some((l) => !named.some((n) => n.line === l));
   const fee = roundMoney(Number(order.shippingFee ?? 0));
   const newFee = dto.shippingFee != null && roundMoney(dto.shippingFee) !== fee;
-  return touched || dropped || newFee;
+  return touched || dropped || newFee || !!typed;
 }
 
 /**
@@ -300,7 +301,9 @@ export function editRevertRules(
   dto: { ackSentRevert?: boolean; inlineReturn?: unknown; invoiceUpdate?: unknown } & Parameters<
     typeof changesOrderMoney
   >[0],
-  opts: { isCreateMerge?: boolean; askOnly?: unknown; keepSent?: boolean } | undefined,
+  opts:
+    | { isCreateMerge?: boolean; askOnly?: unknown; keepSent?: boolean; sale?: { typed?: unknown } }
+    | undefined,
   order: Parameters<typeof changesOrderMoney>[1],
 ): { requireAck: boolean; paidDeposit: PaidDeposit } {
   const staff = user?.role === UserRole.OPERATOR || user?.role === UserRole.TENANT_ADMIN;
@@ -309,7 +312,7 @@ export function editRevertRules(
   const office = staff && own && !dto.inlineReturn && !dto.invoiceUpdate;
   return {
     requireAck: sentRevertNeedsAck(user, dto, opts),
-    paidDeposit: changesOrderMoney(dto, order) && (office ? "any" : true),
+    paidDeposit: changesOrderMoney(dto, order, opts?.sale?.typed) && (office ? "any" : true),
   };
 }
 

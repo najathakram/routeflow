@@ -9,6 +9,7 @@ import { creditByLineOf } from "./invoice-edit-policy";
 import type { PaidDeposit } from "./order-edit-revert-set";
 import { isOpenOrderDraft } from "./invoice-partition";
 import { handFeeIds, loadResyncInputs } from "./resync-plan";
+import type { TypedFigures } from "./correction/typed-figures";
 
 /**
  * Extracted verbatim from InvoicesService (SA-760 R-1 / SA-763r P-3: invoices.service.ts is held under its
@@ -48,6 +49,8 @@ export interface DraftReconcileOpts {
   paidDeposit?: PaidDeposit;
   /** W-2846: the order is finished (delivered, picked up, shipped): its lone short draft takes what isn't billed yet. */
   finish?: { handOver: boolean } | false;
+  /** W-3150: typed on one of the drafts by the save this rebuild follows. */
+  typed?: TypedFigures;
 }
 
 /**
