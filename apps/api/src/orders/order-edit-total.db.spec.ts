@@ -1441,6 +1441,38 @@ describeDb("W-3683: the answer is what the Save stores", () => {
         c.release();
       }
     };
+    /**
+     * Notes what an edit that holds a connection asks for beside it: a statement on the plain client, or a transaction of
+     * its own. Ten of those at once used up the pool (5.3 s). Counted, not timed: a busy machine is slow without them too.
+     */
+    const noteSecondConnections = () => {
+      const db = w.prisma as any;
+      const pool = db.pgPool;
+      const { query, connect } = pool;
+      const { tenantTransaction } = db;
+      const inTx = new AsyncLocalStorage<boolean>();
+      const second = new Set<string>();
+      const limit = Error.stackTraceLimit;
+      Error.stackTraceLimit = 60;
+      const noted = (run: any, what: (a: any[]) => string) =>
+        function (...a: any[]) {
+          if (inTx.getStore()) {
+            const at = (new Error().stack ?? "").split("\n").filter((l) => /api.src/.test(l));
+            second.add(`${what(a)} ${at[1] ?? ""}`);
+          }
+          return run.apply(pool, a);
+        };
+      db.tenantTransaction = (fn: any, o: any) =>
+        tenantTransaction.call(db, (tx: any) => inTx.run(true, () => fn(tx)), o);
+      pool.query = noted(query, (a) => String(a[0]?.text ?? a[0]).slice(0, 90));
+      pool.connect = noted(connect, () => "another transaction");
+      const stop = () => {
+        Object.assign(pool, { query, connect });
+        db.tenantTransaction = tenantTransaction;
+        Error.stackTraceLimit = limit;
+      };
+      return { second, stop };
+    };
     it("ten asks and a Save on one order: the Save lands, the next ask is right", async () => {
       const { o, id } = await open();
       const all = await whileHeld(o, () => [
@@ -1460,15 +1492,52 @@ describeDb("W-3683: the answer is what the Save stores", () => {
         open10.push(made);
       }
       const other = await open();
+      const { second, stop } = noteSecondConnections();
       const all = open10.map(({ o, id }) => ask(o, { items: [{ id, qty: 7 }] }).catch((e) => e));
+      const answers = Promise.all(all).finally(stop);
       await new Promise((done) => setTimeout(done, 60));
       const from = Date.now();
       await save(other.o, { items: [{ id: other.id, qty: 3 }] });
       const took = Date.now() - from;
       process.stdout.write(`W-3683 timing: a Save beside ten asks ${took} ms\n`);
-      expect((await Promise.all(all)).map((a) => a.total ?? a.message)).toEqual(Array(10).fill(70));
-      expect(took).toBeLessThan(3_000); // 5.3 s when an ask waited for a second connection
+      expect((await answers).map((a) => a.total ?? a.message)).toEqual(Array(10).fill(70));
+      expect([...second]).toEqual([]);
     });
+    it.each([
+      ["a quantity", { qty: 7 }],
+      ["a price", { unitPrice: 12, overrideReason: "Agreed" }],
+    ])(
+      "an ask about %s on a delivered, sent order makes no more statements than before W-3353",
+      async (_what, change) => {
+        const client = await (w.prisma as any).pgPool.connect();
+        const wire = Object.getPrototypeOf(client);
+        client.release();
+        const query = wire.query;
+        let sent: string[] = [];
+        try {
+          for (const _ of ["settings read", "counted"]) {
+            const { o, id } = await open();
+            const delivered: any = { status: "DELIVERED", deliveredQty: 1 };
+            await w.prisma.order.update({ where: { id: o }, data: { status: "DELIVERED" } });
+            await w.prisma.orderItem.updateMany({ where: { orderId: o }, data: delivered });
+            await bill(o, [id], { status: "SENT", sentAt: new Date() });
+            sent = [];
+            wire.query = function (...a: any[]) {
+              sent.push(String(a[0]?.text ?? a[0]));
+              return query.apply(this, a);
+            };
+            await ask(o, { items: [{ id, ...change }] });
+            wire.query = query;
+          }
+        } finally {
+          wire.query = query;
+        }
+        const inside = sent.slice(sent.indexOf("BEGIN") + 1, sent.lastIndexOf("ROLLBACK"));
+        expect(inside.length).toBeGreaterThan(50); // the edit's own transaction was seen
+        expect(sent.length).toBeLessThanOrEqual(168); // master 209080e530 sends the same 168
+        expect(inside.length).toBeLessThanOrEqual(150); // the order is locked while these run
+      },
+    );
     /** The settings as the API builds them, caches empty: what the stubs of `beforeAll` hide (W-3683 cold start). */
     const coldSettings = () => {
       const db = w.prisma;
@@ -1509,22 +1578,8 @@ describeDb("W-3683: the answer is what the Save stores", () => {
       const orders = w.orders as Row;
       const before = [{ ...orders }, { ...invoices }];
       const keys = Object.keys(coldSettings());
-      const pool = (w.prisma as any).pgPool;
-      const query = pool.query;
-      const inTx = new AsyncLocalStorage<boolean>();
-      const tenantTransaction = w.prisma.tenantTransaction;
-      const second = new Set<string>();
+      const { second, stop } = noteSecondConnections();
       try {
-        (w.prisma as any).tenantTransaction = (fn: any, o: any) =>
-          tenantTransaction.call(w.prisma, (tx: any) => inTx.run(true, () => fn(tx)), o);
-        pool.query = (...a: any[]) => {
-          if (inTx.getStore()) {
-            const at = (new Error().stack ?? "").split("\n").filter((l) => /api.src/.test(l));
-            second.add(`${String(a[0]?.text ?? a[0]).slice(0, 90)} ${at[0] ?? ""}`);
-          }
-          return query.apply(pool, a);
-        };
-        Error.stackTraceLimit = 60;
         const one = coldSettings();
         Object.assign(orders, one);
         Object.assign(invoices, one);
@@ -1544,7 +1599,6 @@ describeDb("W-3683: the answer is what the Save stores", () => {
         process.stdout.write(`W-3683 timing: cold ${all.map((a) => a.took).join(" ")} ms\n`);
         expect(all.slice(0, 10).map((a) => a.got)).toEqual(Array(10).fill(70));
         expect((await stored(last.o)).total).toBe(30);
-        expect(Math.max(...all.map((a) => a.took))).toBeLessThan(2_000);
         const again = coldSettings();
         Object.assign(orders, again);
         Object.assign(invoices, again);
@@ -1557,11 +1611,9 @@ describeDb("W-3683: the answer is what the Save stores", () => {
           `W-3683 timing: cold Saves ${saves.map((a) => a.took).join(" ")} ms\n`,
         );
         for (const { o } of open11) expect((await stored(o)).total).toBe(70);
-        expect(Math.max(...saves.map((a) => a.took))).toBeLessThan(3_000);
         expect([...second]).toEqual([]);
       } finally {
-        pool.query = query;
-        (w.prisma as any).tenantTransaction = tenantTransaction;
+        stop();
         for (const k of keys) {
           orders[k] = before[0][k];
           invoices[k] = before[1][k];

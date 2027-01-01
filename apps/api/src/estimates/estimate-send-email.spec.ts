@@ -53,7 +53,7 @@ type Over = {
   taxAmount?: string;
   total?: string;
   lineSubtotals?: string[];
-  linesCreatedAt?: string;
+  linesSavedAt?: string;
   expiresAt?: string | null;
   recent?: number;
   prior?: { toAddress: string; createdAt: Date } | null;
@@ -94,7 +94,8 @@ function setup(over: Over = {}) {
       unitLabel: null,
       unitPrice: subtotal,
       subtotal,
-      createdAt: new Date(over.linesCreatedAt ?? "2026-11-30T09:00:00.000Z"),
+      createdAt: new Date("2026-09-10T09:00:00.000Z"), // as old as its price, whenever it was saved
+      updatedAt: new Date(over.linesSavedAt ?? "2026-11-30T09:00:00.000Z"),
     })),
   };
   const calls: string[] = [];
@@ -353,7 +354,7 @@ describe("sendEstimateEmail (W-2474)", () => {
     ["a tax that adds up", { taxAmount: "9999.00", total: "10099.00" }],
     ["no tax", { taxAmount: "0.00", total: "100.00" }],
   ])("an estimate priced before quotes carried tax is refused (%s)", async (_name, money) => {
-    const { deps, base } = setup({ ...money, linesCreatedAt: "2026-09-10T09:00:00.000Z" });
+    const { deps, base } = setup({ ...money, linesSavedAt: "2026-09-10T09:00:00.000Z" });
     const e = await refusal(call(deps));
     expect(e).toBeInstanceOf(BadRequestException);
     expect(body(e).code).toBe("ESTIMATE_NEEDS_REPRICE");
@@ -371,7 +372,7 @@ describe("sendEstimateEmail (W-2474)", () => {
       "This estimate was priced before estimates carried tax. Turn it back to a draft, then save it. This makes a new revision at today's prices.",
     ],
   ])("the re-price refusal names the real next step for a %s estimate", async (status, message) => {
-    const { deps } = setup({ status, linesCreatedAt: "2026-09-10T09:00:00.000Z" });
+    const { deps } = setup({ status, linesSavedAt: "2026-09-10T09:00:00.000Z" });
     const e = await refusal(call(deps));
     expect(body(e).code).toBe("ESTIMATE_NEEDS_REPRICE");
     expect(body(e).message).toBe(message);
@@ -390,7 +391,7 @@ describe("sendEstimateEmail (W-2474)", () => {
   });
 
   it("an estimate whose lines were priced on the cutoff sends", async () => {
-    const { deps, base } = setup({ linesCreatedAt: ESTIMATE_TAX_PRICED_SINCE.toISOString() });
+    const { deps, base } = setup({ linesSavedAt: ESTIMATE_TAX_PRICED_SINCE.toISOString() });
     await call(deps);
     expect(base.emailService.send).toHaveBeenCalledTimes(1);
   });

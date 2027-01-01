@@ -56,17 +56,25 @@ export class ImportController {
   @Post("invoices")
   @HttpCode(HttpStatus.OK)
   @UseInterceptors(FileInterceptor("file", { limits: uploadLimits(MB(50)) }))
-  importInvoices(@UploadedFile() file: Express.Multer.File, @CurrentUser() user: JwtPayload) {
+  importInvoices(
+    @UploadedFile() file: Express.Multer.File,
+    @CurrentUser() user: JwtPayload,
+    @Body("answers") answers?: string,
+  ) {
     const { buffer, by } = this.paymentUpload(file, user);
-    return this.importService.importInvoices(buffer, user.sub, by, user.impersonatedBy);
+    return this.importService.importInvoices(buffer, user.sub, by, user.impersonatedBy, answers);
   }
 
   @Post("payments")
   @HttpCode(HttpStatus.OK)
   @UseInterceptors(FileInterceptor("file", { limits: uploadLimits(MB(10)) }))
-  importPayments(@UploadedFile() file: Express.Multer.File, @CurrentUser() user: JwtPayload) {
+  importPayments(
+    @UploadedFile() file: Express.Multer.File,
+    @CurrentUser() user: JwtPayload,
+    @Body("answers") answers?: string,
+  ) {
     const { buffer, by } = this.paymentUpload(file, user);
-    return this.importService.importPayments(buffer, user.sub, by);
+    return this.importService.importPayments(buffer, user.sub, by, answers);
   }
 
   /** The shared front of the two payment-writing imports: the file check, then the IMPORT recorder (K2a). */

@@ -69,8 +69,10 @@ export const AUDIT_ACTIONS = {
   PRODUCT_PRICES_UNDONE: "product.prices-undone",
   /** SA-946 / W-867: a product's first pack; meta {from, to, reading, stockBefore, stockAfter, costBefore, costAfter}. */
   PRODUCT_PACK_INTRODUCED: "product.pack_introduced",
-  /** W-3898: a box size changed and the prices were for one piece; meta {from, to, readAt, before, after, customerPrices, standingLines, recurringLines}; readAt is the product's updatedAt it replaced; before and after are every price of the old and the new box. */
+  /** W-3898: a box size changed and the prices were for one piece; meta {from, to, readAt, inUse, customerPrices, standingLines, recurringLines}; readAt is the product's updatedAt it replaced; inUse as below. */
   PRODUCT_PRICES_PER_PIECE: "product.prices-per-piece",
+  /** W-3965: any other change of a box size (the prices were for a box, or nobody was asked); meta {from, to, inUse}; inUse: a sale line stored the new size already. */
+  PRODUCT_BOX_SIZE_CHANGED: "product.box-size-changed",
   /**
    * Row 510: a staff member sold a restricted product with a reason. ONE row per newly stamped line, written in the
    * write's own tx (selling-restrictions/restriction-override-audit.ts); entityType OrderItem | InvoiceItem, entityId the

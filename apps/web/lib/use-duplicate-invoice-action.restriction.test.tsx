@@ -64,12 +64,15 @@ it("warns on the copy, then re-posts the duplicate with the ack as its body", as
   await user.type(await screen.findByLabelText(/reason/i), "Owner approved");
   await user.click(screen.getByRole("button", { name: "Sell anyway" }));
   await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
-  expect(post.mock.calls[0]).toEqual(["/invoices/inv-1/duplicate"]);
+  // W-3715: both presses carry the one-time key; the body is unchanged
+  const key = { headers: { "Idempotency-Key": expect.any(String) } };
+  expect(post.mock.calls[0]).toEqual(["/invoices/inv-1/duplicate", undefined, key]);
   expect(post.mock.calls[1]).toEqual([
     "/invoices/inv-1/duplicate",
     {
       restrictionOverrides: [{ lineKey: "l:item-1", reason: "Owner approved" }],
       warningHash: "rw1:abc",
     },
+    key,
   ]);
 });

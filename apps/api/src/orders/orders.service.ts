@@ -64,7 +64,7 @@ import {
   paidOrderAtStop,
   CHANGE_WINDOW_RUN_NOT_ACTIVE,
 } from "./at-stop-conflicts";
-import { sourceLineFor } from "./source-line";
+import { sourceLineFor, sourceTrail } from "./source-line";
 import { assertCustomerMayNotDraft, type CreateOrderOptions } from "./order-create-options";
 import {
   checkQtySplitConsistency,
@@ -206,7 +206,7 @@ import { NotificationsService } from "../notifications/notifications.service";
 import { InvoicesService } from "../invoices/invoices.service";
 import { dueStamp } from "../invoices/invoice-due-dates";
 import { assertSaleLinesNotReturnedCheck } from "../invoices/nsf-line-tax-guard";
-import { editRevertRules, sentRevertNeedsAck } from "../invoices/order-edit-revert-set"; // B1372 N2, W-3647
+import { editRevertRules, sentRevertNeedsAck } from "../invoices/order-edit-revert-set"; // B1372 N2, W-3671
 import { assertDoorReachesInvoices } from "../invoices/invoice-order-match"; // B1659
 import {
   decrementStockForSale,
@@ -1113,9 +1113,7 @@ export class OrdersService implements OnApplicationBootstrap {
         priceType,
         originalPrice,
         // D-20: a carried override keeps its audit trail (source-line.ts); #2696(c) a staff one's.
-        ...(source
-          ? { overrideReason: source.overrideReason, overriddenBy: source.overriddenBy }
-          : (staffOverride ?? {})),
+        ...(source ? sourceTrail(source) : (staffOverride ?? {})),
         // BUY_N_GET_M sale-time snapshot; null for every other line (unaffected).
         promoFreeUnits: freeUnits > 0 ? freeUnits : null,
         subtotal: itemSubtotal,
@@ -2088,7 +2086,8 @@ export class OrdersService implements OnApplicationBootstrap {
       mergesCart: opts?.isCreateMerge || (user?.role === UserRole.CUSTOMER && !opts?.buyerLineIds),
     });
     await dl.assertPre(); // B1234: before any side effect (SA-1506: the decider's CORRECT / LOCKED)
-    const { carrier, postDeliveryEdit } = await editGuards(this, order, user, dto, isDiffPayload); // B1083 D2, B215, W-861, W-871
+    const guards = await editGuards(this, order, user, dto, isDiffPayload, opts); // B1083 D2, B215, W-861, W-871
+    const { carrier, postDeliveryEdit } = guards;
     // Lane R: a banned product added by this edit warns / refuses BEFORE the invoice revert and any write; a draft is
     // judged at its promotion UNLESS it has a live (non-VOID) linked invoice: the reconcile after this edit copies the
     // order's lines onto that sent mirror. Re-judged under the row lock (order-edit-restrictions.ts).
@@ -3036,6 +3035,7 @@ export class OrdersService implements OnApplicationBootstrap {
                 await writeLineUpdate(tx, orderId, item.id, {
                   productId: item.substituteProductId,
                   unitPrice,
+                  pricedAt: new Date(), // W-3965: another product's price
                   qty: qtyVal,
                   // Always set the split explicitly — a loose substitute must not
                   // keep the replaced product's boxes/pieces.
@@ -3326,7 +3326,7 @@ export class OrdersService implements OnApplicationBootstrap {
         // OUT_FOR_DELIVERY orders too (R1 allows editing them) — a qty
         // increase there means more goods physically went out, symmetric with
         // create()'s decrement at order time.
-        const corrected = await dl.applyCorrections(tx, modes, heldItems, lineIdentity); // SA-1506: after the line writes, before the settle
+        const corrected = await dl.applyCorrections(tx, modes, heldItems, lineIdentity, opts); // SA-1506: after the line writes, before the settle
         let creditGate: (() => Promise<unknown>) | null = null; // re-run after an inline return (SA-221)
         if (order.status !== "DRAFT" && (!opts?.askOnly || dl.letsIn())) {
           const settleHeld = heldFloored; // SA-763r: input only; the same read as the per-line floor (SA-1149 F1)
@@ -3397,11 +3397,9 @@ export class OrdersService implements OnApplicationBootstrap {
                 : {}),
           },
         });
-        // SA-1156 E5: refuse before commit
-        const shrinking = await settleShrinkPayments(tx, orderId, total);
+        const shrinking = await settleShrinkPayments(tx, orderId, total); // SA-1156 E5: refuse before commit
         await assertNoSourceGoneRestore(tx, shrinking);
-        // SA-763r P-3 (M4/M5): an edit never creates an overpayment; judged at the TAIL of this tx
-        // (edit-overpay-judge.ts), `skipInPlaceResync` from the in-tx HELD lines. A refusal rolls back all.
+        // SA-763r P-3 (M4/M5): no edit creates an overpayment; judged at this tx's TAIL on the HELD lines, a refusal rolls all back
         skipInPlaceResync = await judgeEditTail(
           {
             invoices: plansTyped(this.invoicesService, opts?.sale),
@@ -3412,6 +3410,7 @@ export class OrdersService implements OnApplicationBootstrap {
           {
             heldItems,
             postDeliveryEdit,
+            paidCut: guards.paidCut, // W-3353
             role: user?.role,
             priorOrderTotal: stored.total,
             invoiceUpdate: invoiceUpdateOf(dto, this.fromOrder, user), // B1659 C1b

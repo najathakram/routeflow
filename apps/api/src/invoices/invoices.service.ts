@@ -14,7 +14,8 @@ import type { LineDiscounts } from "./line-discount-share";
 import { billShare, ended, type BillOpts } from "../orders/line-discounts";
 import { invoiceCompositionFields } from "./invoice-line-composition";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
-import { afterIssuedEditInTx, primeIssuedDisplay, writeIfFigureFree } from "./issued-invoice-edit";
+import { INCLUDE as include, primeIssuedDisplay, writeIfFigureFree } from "./issued-invoice-edit";
+import { afterIssuedEditInTx } from "./issued-invoice-edit";
 import { judgeCutAgainstPaid } from "./orderless-cut";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { detachInvoiceCollectionsRows } from "../collections/collections-rows-lifecycle";
@@ -64,6 +65,7 @@ import {
 import { readInvoiceRevisions, revisionSides } from "./invoice-revisions";
 import * as du from "./invoice-display-unit"; // SA-827 display units
 import { relinkExactPairs } from "./invoice-line-relink";
+import { paidCutAnswerOf } from "./paid-cut-choice";
 import { preflightOrderSiblings } from "./order-backsync-preflight";
 import { recomputeOrderFromInvoices } from "./order-backsync";
 import { saveWithOrder } from "./save-with-order";
@@ -78,9 +80,11 @@ import {
 } from "./invoice-edit-plan";
 import { assertWholeSaleDraftNotBelowDelivered } from "./whole-sale-draft-guard";
 import { assertCustomPricesAllowed } from "../orders/staff-override";
+import { pricedAtOf } from "../orders/priced-at";
 import { CONFIRMED_PAYMENT, splitConfirmed, sumConfirmed } from "./payment-predicates";
 import { reconcileDeliveredOrdersInTx as reconcileDeliveredOrdersInTxImpl } from "./delivered-reconcile";
 import { packAtSaleByProduct, priorUnitsPerBoxMap, toSaleLedgerLines } from "./pack-at-sale";
+import { writeCreatedInvoiceLedger } from "./pack-at-sale";
 import { regulatedContentChanged } from "./regulated-content-change";
 import { assertIntegerPieces, billPackOf } from "./unit-line-bill-guard";
 import { resolveRecipientEmail, sendReminder as sendReminderEmail } from "./invoice-reminder-email";
@@ -140,7 +144,7 @@ import { ListInvoicesDto } from "./dto/list-invoices.dto";
 import { listInvoices } from "./invoice-list";
 import { UpdateShipmentDto } from "../orders/dto/update-shipment.dto";
 import { resolveShipmentText } from "../orders/shipment-text";
-import { JwtPayload } from "../auth/jwt-payload.interface";
+import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { EmailService } from "../email/email.service";
 import { billedMeanwhile } from "./billed-meanwhile";
@@ -199,6 +203,7 @@ import {
 import * as owed from "../orders/invoice-owed";
 import * as drafts from "./split-draft-reconcile";
 import { finishedCounts, planOrderDraft, soleDraftTarget } from "./order-draft-plan";
+import { DEPOSIT_MIRROR_STATUSES } from "./invoice-status-sets";
 import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
 import type { SaleEditPort, SaleRevision, UnissuedSaleVoider } from "./correction/sale-revision";
 import { placeShipping, type TypedFigures } from "./correction/typed-figures";
@@ -317,7 +322,10 @@ import {
   assertNoUnitLineOnIssuedEdit,
   clampLineFreeUnits,
   planEditedLines,
+  splitPaidBack,
 } from "./invoice-edit-figures";
+import { moveGoodsInTx, onceForGoods } from "./paid-back-goods";
+import { isPaidBackCharge } from "../common/invoiced-sales";
 import { previewInvoiceEdit } from "./invoice-edit-preview";
 import { assertNoCustomerChangeInEdit } from "./invoice-customer-move";
 import { assertUnitLineSplit } from "../orders/unit-line-split";
@@ -950,6 +958,7 @@ export class InvoicesService {
       // MSRP snapshot — set below by the caller's applyMsrpSnapshots (null when
       // flag.msrp is off for the tenant).
       msrp: null as number | null,
+      pricedAt: pricedAtOf(li), // W-3965: a bill is no new price
       notes: li.notes ?? null, // the per-line note, verbatim from the order line (buyer-visible)
       unitPrice,
       // `unitPrice` is ALREADY the net (post-override) price: the order stores the override as a reduced unitPrice
@@ -1338,7 +1347,8 @@ export class InvoicesService {
    * same. When there's no open draft, ALSO reconcile an order-linked invoice that is
    * the order's ONLY non-void invoice, carries a deposit (`depositPercent != null` —
    * a plain operator-issued SENT invoice is NEVER touched by this), is in a status a
-   * deposit mirror can realistically be in (SENT/VIEWED/PARTIAL/OVERDUE), and whose
+   * deposit mirror can realistically be in (DEPOSIT_MIRROR_STATUSES; PAID only with
+   * `paidDeposit`), and whose
    * order hasn't reached DELIVERED/CANCELLED (post-delivery edits are
    * resyncOrderInvoicesForEdit's job instead). Requiring it to be the order's sole
    * invoice keeps this OUT of split/partial territory — never fold every order line
@@ -1550,6 +1560,7 @@ export class InvoicesService {
         shippingFee: draftFee,
         total,
         status: nextStatus,
+        ...(draft.status === InvoiceStatus.PAID && nextStatus !== draft.status && { paidAt: null }), // W-3671
         pdfUrl: null,
         items: { create: createLines },
       },
@@ -1749,17 +1760,11 @@ export class InvoicesService {
     });
     if (nonVoid.length !== 1) return null;
     const mirror = nonVoid[0];
-    const REBUILDABLE: InvoiceStatus[] = [
-      InvoiceStatus.SENT,
-      InvoiceStatus.VIEWED,
-      InvoiceStatus.PARTIAL,
-      InvoiceStatus.OVERDUE,
-      InvoiceStatus.PAID,
-    ];
+    const rebuildable = [...DEPOSIT_MIRROR_STATUSES, InvoiceStatus.PAID];
     if (
       mirror.deliveryBatchId != null ||
       mirror.depositPercent == null ||
-      !REBUILDABLE.includes(mirror.status)
+      !rebuildable.includes(mirror.status)
     ) {
       return null;
     }
@@ -1779,17 +1784,8 @@ export class InvoicesService {
   }
 
   /** SALE ledger rows for a just-created manual invoice; create() and duplicate() share this one path. */
-  private async writeCreatedInvoiceLedger(tx: any, created: any): Promise<void> {
-    const packMap = await packAtSaleByProduct(tx, created.items ?? []);
-    await this.ledger.writeSaleEntries({
-      tenantId: this.prisma.getTenantId(),
-      orderId: null,
-      invoiceId: created.id,
-      soldAt: created.issueDate ?? new Date(),
-      lines: toSaleLedgerLines(created.items ?? [], packMap),
-      db: tx,
-      lockedPeriod: "REFUSE", // W-965: a date chosen at this request is refused, never rerouted
-    });
+  private writeCreatedInvoiceLedger(tx: any, created: any): Promise<void> {
+    return writeCreatedInvoiceLedger({ ledger: this.ledger, prisma: this.prisma }, tx, created);
   }
 
   /**
@@ -2628,6 +2624,7 @@ export class InvoicesService {
     );
   }
 
+  @onceForGoods
   async update(id: string, dto: UpdateInvoiceDto, actor?: JwtPayload, hdrs?: InvoiceEditHeaders) {
     assertFiniteInvoiceInput(dto); // N4: NaN is a 400, not a silent $0
     const warnNoToken = noTokenWarner(id, this.prisma.getTenantId(), hdrs); // H4 + SA-837 row 500 step 1
@@ -2676,6 +2673,7 @@ export class InvoicesService {
       issueDate,
       due,
       creditCheck,
+      paidCut: await paidCutAnswerOf(this.prisma, actor, dto.paidCut), // W-3353
     }; // SA-1508
 
     // units_v1: BOTH rewrite paths — the item replace (re-split at the LIVE pack) and the
@@ -2686,6 +2684,12 @@ export class InvoicesService {
       await unitAware.assertInvoiceRewriteAllowed(this.prisma.forTenant(), inv);
     }
 
+    const goodsDeps = {
+      commissionEngine: this.commissionEngine,
+      creditNotes: this.creditNotes,
+      ledger: (i: string, o: any, r: any[], tx: any) => this.fromOrderDeps().ledger(i, o, r, tx),
+      number: (tx: any) => this.generateInvoiceNumber(undefined, tx),
+    }; // W-3415
     const items = dto.items;
     if (items) {
       // 681 (R5-5): the edited lines' products are proven in-tenant on the outer client, before the policy reads
@@ -2784,6 +2788,7 @@ export class InvoicesService {
           inv.customerId,
           editLines.filter((l) => !l.untouched).map((l) => l.data as any),
         );
+        const split = splitPaidBack(locked, editLines, dto); // W-3415: before any write; the preview's own
         const {
           discount: invDiscount,
           shipping,
@@ -2791,14 +2796,14 @@ export class InvoicesService {
           tax: taxTotal,
           total,
           cut,
-        } = await editedDraftTotals(tx, itemsData as any[], cur, dto, isTaxExempt); // IF-2p: one body with the preview; W-3086
+        } = split?.sum ?? (await editedDraftTotals(tx, itemsData as any[], cur, dto, isTaxExempt)); // IF-2p: one body with the preview; W-3086
         assertInvoiceTotalsSane(
           { discount: invDiscount, subtotal, total },
           storedInvoiceTotals(cur),
         ); // B1030 / SA-651: not worse than stored, before any write
-        await judgeCutAgainstPaid(tx, locked, total, mode); // B1046, W-2600
+        await judgeCutAgainstPaid(tx, locked, total, mode, split?.own?.total); // B1046, W-2600
         await assertEditableUnderLock(tx, locked, edit, {
-          money: true,
+          money: !split?.sameBill,
           newTotal: total,
           newTax: taxTotal,
           lines: editLines,
@@ -2817,7 +2822,6 @@ export class InvoicesService {
           if (patch) await tx.invoiceItem.update({ where: { id: l.rowId }, data: patch });
         }
         await applyComposedLineEdits(tx, inv, editLines, storedRows, mode === "ISSUED"); // #2717 M3: case 18
-        await auditAttestedPacks(tx, this.prisma.getTenantId(), id, editLines);
         const u = await tx.invoice.update({
           where: { id },
           data: {
@@ -2849,22 +2853,20 @@ export class InvoicesService {
                 .filter((l) => !l.rowId)
                 .map((l) => ({ ...l.data, tenantId: this.prisma.getTenantId() })),
             },
+            ...split?.write,
           },
-          include: {
-            customer: { select: { id: true, businessName: true } },
-            items: true,
-            payments: true,
-          },
+          include,
         });
+        const on = await moveGoodsInTx(goodsDeps, tx, u, edit, split); // W-3415: the invoice the added lines are on
+        await auditAttestedPacks(tx, this.prisma.getTenantId(), on, editLines);
         ownLines.typed = await share.saveTyped(tx, cur.customerId, editLines);
-        await overridden?.stamp(tx, id);
+        await overridden?.stamp(tx, on);
         const said = await moveCut(tx, { ...cur, items: storedRows }, u, cut); // W-3086
         const syncLines = orderSyncLines(editLines, storedRows, cur, invDiscount, shipping);
         // A save that changed no line leaves the ledger alone too (no reverse-and-rewrite churn).
         if (syncLines?.length)
           await this.resyncInvoiceLedger(id, inv.orderId ?? null, u.items ?? [], tx);
-        const deps = { commissionEngine: this.commissionEngine };
-        const saved = await afterIssuedEditInTx(deps, tx, locked, u, edit, { money: true }); // SA-1508
+        const saved = await afterIssuedEditInTx(goodsDeps, tx, locked, u, edit, { money: true }); // SA-1508
         return { updated: { ...saved, ...said } };
       });
       // Backward sync: keep the linked order in step with the edited invoice.
@@ -2876,11 +2878,6 @@ export class InvoicesService {
     // RF-012 / B1043: a discount or shippingFee change re-prices the total from the stored lines.
     const needsRecalc = figureSent;
     const headerData = invoiceHeaderData(dto, due, issueDate); // SA-1508: one builder, shared with the issued gate
-    const include = {
-      customer: { select: { id: true, businessName: true } },
-      items: true,
-      payments: true,
-    };
     // Totals untouched: nothing to lock. Totals touched: the SAME locks and locked reads as the items branch,
     // ONE update for the header fields + the totals (F4), the prior for the sanity guard from the LOCKED row.
     const updated =
@@ -2905,7 +2902,8 @@ export class InvoicesService {
               { discount: totals.discount, subtotal, total: totals.total },
               storedInvoiceTotals(locked.invoice),
             ); // B1030 / SA-651
-            await judgeCutAgainstPaid(tx, locked, totals.total, mode); // B1046, W-2600
+            const split = splitPaidBack(locked, null, dto); // W-3415
+            await judgeCutAgainstPaid(tx, locked, totals.total, mode, split?.own?.total); // B1046, W-2600
             await assertEditableUnderLock(tx, locked, edit, {
               money: true,
               newTotal: totals.total,
@@ -2913,11 +2911,11 @@ export class InvoicesService {
             });
             const u = await tx.invoice.update({
               where: { id },
-              data: headerOnlyWrite(headerData, plan, locked, mode), // R-302 M1
+              data: { ...headerOnlyWrite(headerData, plan, locked, mode), ...split?.write }, // R-302 M1
               include,
             });
-            const deps = { commissionEngine: this.commissionEngine };
-            return afterIssuedEditInTx(deps, tx, locked, u, edit, { money: true }); // SA-1508
+            await moveGoodsInTx(goodsDeps, tx, u, edit, split);
+            return afterIssuedEditInTx(goodsDeps, tx, locked, u, edit, { money: true }); // SA-1508
           });
     // Backward sync: discount/shipping changes alter the order total too (lines unchanged: no ledger resync).
     if (inv.orderId && needsRecalc) await this.recomputeOrderFromInvoices(inv.orderId);
@@ -3506,6 +3504,7 @@ export class InvoicesService {
       productId: i.productId,
       qty: i.qty,
       unitPrice: i.unitPrice,
+      pricedAt: pricedAtOf(i),
       discount: i.discount,
       taxRate: isNsfLine(i) ? 0 : i.taxRate, // #2656: the NSF line is never taxed, even when copied
       boxes: (i as any).boxes ?? null,
@@ -3615,6 +3614,7 @@ export class InvoicesService {
             referenceNumber: (inv as any).referenceNumber ?? null,
             subject: (inv as any).subject ?? null,
             lineGrouping: seededGrouping,
+            feeForPaymentId: isPaidBackCharge(inv) ? inv.feeForPaymentId : null, // W-3415: the copy is no sale either
             items: { create: itemsData },
           },
           include: {
@@ -3696,11 +3696,13 @@ export class InvoicesService {
   }
 
   /** The collaborators of the payment bodies in invoice-payments.ts (hygiene C1b, SA-065). */
-  private paymentDeps(): InvoicePaymentsDeps {
+  paymentDeps(): InvoicePaymentsDeps {
     return {
       prisma: this.prisma,
       gateway: this.gateway,
       commissionEngine: this.commissionEngine,
+      numbering: this.numbering,
+      creditNotes: this.creditNotes,
       svc: this,
     };
   }

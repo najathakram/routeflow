@@ -16,6 +16,7 @@ import {
   assertPaymentFits,
   flagUnconfirmedOverReserved,
 } from "./confirmed-basis";
+import type { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { statusFromPayments } from "./invoice-status";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { givenPaidInstant, settledInstantOf } from "../common/paid-instant";
@@ -37,11 +38,12 @@ import { counterPay, type CounterPayOpts, type TillUser } from "./counter-paymen
 import { roundMoneyOrNull } from "./standalone-payment-writer";
 import { createPaymentRowInTx, editPaymentRowInTx } from "./payment-row-writer";
 import { withAfterCommit } from "../common/after-commit";
+import { isPaidBackCharge } from "../common/invoiced-sales";
+import { moveOrderlessCutInTx } from "./orderless-cut";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { retryOnTxConflict } from "../common/tx-retry";
-import { NOT_REVERSED_ADVANCE_WHERE } from "../customers/advance-balance-write";
 import * as payAudit from "./payment-audit"; // W-1503 H-2: payment.* audit rows and the void date
-import { assertReopenKeepsRunAdvance, receiptPaymentIds } from "./payment-reopen-guard";
+import { assertReopenKeepsRunAdvance, receiptStillHoldsCredit } from "./payment-reopen-guard";
 import { resolveCheckEdit, resolveCheckFields } from "./payment-check-fields";
 import { assertStaffPaymentMethod } from "./payment-method-rules";
 import { assertPayable } from "./invoice-send-guard";
@@ -57,6 +59,8 @@ import {
   customerOfPayment,
   withKeptCreditLock,
 } from "./kept-credit-undo"; // W-1899
+import { keptCreditDeps } from "./kept-credit-paid-out"; // W-3415
+import type { NumberingService } from "../import/numbering.service";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import type { CommissionEngineService } from "../sales-agents/commission-engine.service";
@@ -77,6 +81,8 @@ export interface InvoicePaymentsDeps {
   prisma: PrismaService;
   gateway: RouteFlowGateway;
   commissionEngine: CommissionEngineService;
+  numbering: NumberingService;
+  creditNotes: CreditNotesService;
   svc: InvoicesService;
 }
 
@@ -275,14 +281,18 @@ export async function updatePayment(
     // PR-2 (B1): an unconfirmed edit stays on CAPACITY (a DRAFT "other" reserves it, #3645). W-769 (SA-922 answer 2): a PAID
     // edit, a confirm (DRAFT → PAID) and a reopen (VOID → PAID) are real money on CONFIRMED money, through the ONE policy
     // (SA-862 rule 4: a confirm / reopen that confirmed money already covers is 409 UNCONFIRMED_PAYMENT_SUPERSEDED).
-    assertEditFits({
+    const fits = {
       total,
       others: otherPayments,
       amount,
       status: newPaymentStatus,
       stored: payment, // W-1473 C6: a bounced check is final (409 PAYMENT_BOUNCED_FINAL)
       kept: keptDiscounts(inv.items ?? [], inv.customer ?? undefined), // W-3647
-    });
+    };
+    // W-3415: an edit can leave this invoice below a payment still to clear; when it clears, the rest becomes credit
+    const clears = ["DRAFT", "PENDING"].includes(payment.status) && newPaymentStatus === "PAID";
+    const spare = clears && isPaidBackCharge(inv) && amount <= Number(payment.amount);
+    assertEditFits(spare ? { ...fits, total: total + amount } : fits);
     assertVoidRowLocked(payment, dto, dated, checkEdit); // B1618: after C6, before M2 and any write
     // W-1503 H-3 M2: after C6, before any write. A void that reversed the stop's advance is final.
     if (payment.status === "VOID" && newPaymentStatus !== "VOID")
@@ -313,7 +323,7 @@ export async function updatePayment(
     await guard?.recorded(tx, [paymentId], invoiceId);
     if (newPaymentStatus === "PAID") await flagUnconfirmedOverReserved(tx, inv, paymentId); // W-769: what this confirm displaced
 
-    const newPaid = othersTotal + effectiveAmount;
+    const newPaid = Math.min(othersTotal + effectiveAmount, spare ? total : Infinity);
     const newStatus = statusFromPayments(newPaid, total, inv.dueDate, inv.status, tz, "NOT_PAID");
     const updated = await tx.invoice.update({
       where: { id: invoiceId },
@@ -327,6 +337,9 @@ export async function updatePayment(
       },
       include: INVOICE_WITH_PAYMENTS,
     });
+    const by: any = { actor: opts.user, tenantId: deps.prisma.getTenantId() };
+    const locked: any = { invoice: updated, payments: updated.payments };
+    if (spare && !(await moveOrderlessCutInTx(deps, tx, locked, updated, by))) assertEditFits(fits);
     after.defer(deps.gateway).emitInvoiceUpdated(deps.prisma.getTenantId(), {
       invoiceId: updated.id,
       invoiceNumber: updated.invoiceNumber,
@@ -351,9 +364,11 @@ export async function deletePayment(
   user: TillUser,
   body?: StaffVoidBody,
 ) {
-  return runStaffVoid(deps, invoiceId, paymentId, user, { body, door: "payment-delete" }, (tx) =>
-    tx.invoice.findUnique({ where: { id: invoiceId }, include: INVOICE_WITH_PAYMENTS }),
-  );
+  const opts = { body, door: "payment-delete" as const };
+  return runStaffVoid(deps, invoiceId, paymentId, user, opts, async (tx, undone) => ({
+    ...(await tx.invoice.findUnique({ where: { id: invoiceId }, include: INVOICE_WITH_PAYMENTS })),
+    ...(undone?.paidBack && { paidBack: undone.paidBack }),
+  }));
 }
 
 /** `voidPayment` (W-1899): the staff void, reporting what it undid when the receipt had kept credit. */
@@ -475,7 +490,7 @@ export async function setCheckStatus(
     });
     // W-1903 R4: a fee on a written-off invoice bills on its own invoice (bounce-fee: bills separately through
     // nsf-fee-invoice.ts); it needs a billable customer, the acknowledgement and a sound ledger, then the plan from above
-    const separate = fee > 0 && feeBillsSeparately(onInvoice?.status);
+    const separate = fee > 0 && !!onInvoice && feeBillsSeparately(onInvoice);
     if (separate) await assertFeeCustomerBillable(tx, onInvoice!); // before the ack gate: one confirm covers it
     const { grow } = onInvoice
       ? await gateWriteOffGrow(tx, onInvoice, payment, "bounce", dto)
@@ -580,7 +595,7 @@ export async function setCheckStatus(
       status: newStatus,
       total: newTotal,
     });
-    const voidDeps = { voidPaymentInTx: deps.svc.voidPaymentInTx.bind(deps.svc) };
+    const voidDeps = keptCreditDeps(deps);
     const check = await checkBounce.bounceCheckInTx(voidDeps, tx, after, bounce, { by, now, tz });
     return {
       success: true,
@@ -610,7 +625,8 @@ export type StaffVoidBody = WriteOffGrowAck & { reason?: PaymentVoidClientReason
  *   row not confirmed, or its receipt kept no credit   plain void (the reason sent is recorded)
  *   confirmed, credit kept, no reason                  409 VOID_REASON_REQUIRED with the impact, nothing written
  *   ... STAFF_VOID                                     refuse an unreconciled or too wide credit; else undo its uses
- *                                                      (SOURCE_VOIDED), reverse the advance, THEN void the row
+ *                                                      (SOURCE_VOIDED), reverse the advance, bill what was paid back
+ *                                                      out of it, THEN void the row
  *   ... MISAPPLIED                                     void the row only; the credit stays as it is
  *
  * An unconfirmed row never runs the undo and never needs a reason: its money never counted as received.
@@ -630,7 +646,7 @@ export async function runStaffVoid<T>(
   const tz = await tenantTimeZone(deps.prisma); // SA-495a: the tenant's due day, once per call
   const customerId = await customerOfPayment(deps.prisma.forTenant(), invoiceId, paymentId);
   if (!customerId) throw new NotFoundException("Payment not found");
-  const voidDeps = { voidPaymentInTx: deps.svc.voidPaymentInTx.bind(deps.svc) };
+  const voidDeps = keptCreditDeps(deps);
   const reason = opts.body?.reason;
   return withKeptCreditLock(customerId, async () => {
     const plan = await planKeptCredit(deps.prisma, paymentId, user);
@@ -678,14 +694,16 @@ export async function runStaffVoid<T>(
               });
             if (reason === "STAFF_VOID") {
               if (!impact.reconciled) {
-                // The one reconciliation, summed: credit less its live uses is what should be left unspent.
+                // The one reconciliation, summed: credit less its live uses and its paid refunds should be left unspent.
                 const expectedCredit = roundMoney(
-                  impact.credit - impact.uses.reduce((t, u) => roundMoney(t + u.amount), 0),
+                  impact.credit -
+                    impact.uses.reduce((t, u) => roundMoney(t + u.amount), 0) -
+                    (impact.paidOut ?? 0),
                 );
                 const foundCredit = impact.unspent;
                 throw new ConflictException({
                   code: API_ERROR_CODES.KEPT_CREDIT_UNRECONCILED,
-                  message: `The credit this payment left should have $${roundMoney(expectedCredit).toFixed(2)} unspent, but the account shows $${roundMoney(foundCredit).toFixed(2)} (it may have been paid back). Nothing was changed. Check the customer's credit and refunds, fix the difference, then void again.`,
+                  message: `The credit this payment left should have $${roundMoney(expectedCredit).toFixed(2)} unspent, but the account shows $${roundMoney(foundCredit).toFixed(2)}. Nothing was changed. Check the customer's credit and refunds, fix the difference, then void again.`,
                   expectedCredit,
                   foundCredit,
                   impact,
@@ -712,6 +730,7 @@ export async function runStaffVoid<T>(
                 reversedAdvanceIds: r.advances
                   .filter((a) => !a.alreadyFrozen)
                   .map((a) => a.advanceId),
+                ...(r.paidBack && { paidBack: r.paidBack }),
               };
             }
           }
@@ -824,12 +843,7 @@ async function assertKeptCreditAmountOpen(
   if (payment.status !== "PAID") return;
   const changed = roundMoney(Number(payment.amount)) !== amount || newStatus !== "PAID";
   if (!changed) return;
-  const ids = await receiptPaymentIds(tx, payment);
-  const kept = await tx.advancePayment.findFirst({
-    where: { sourcePaymentId: { in: ids }, ...NOT_REVERSED_ADVANCE_WHERE },
-    select: { id: true },
-  });
-  if (!kept) return;
+  if (!(await receiptStillHoldsCredit(tx, payment))) return;
   throw new ConflictException({
     code: API_ERROR_CODES.KEPT_CREDIT_AMOUNT_LOCKED,
     message:

@@ -2,9 +2,11 @@ import { BadRequestException, Injectable, NotFoundException } from "@nestjs/comm
 import { PrismaService } from "../prisma/prisma.service";
 import { writePriceLines } from "../products/price-audit";
 import { ProductsService } from "../products/products.service";
+import { recordKeptPack } from "../products/pack-intro-apply";
 import { ProductAliasService } from "./product-alias.service";
 import { effectiveCostingMethod } from "../inventory/costing-method-policy";
 import { roundMoney } from "@routeflow/pricing";
+import { lockProductsForStock } from "../common/product-locks";
 import { assertSafeProductCategory } from "../common/text-cell-guards";
 import { isFormulaLedText } from "../common/safe-text-cell";
 import { assertPackKeepsLevelsValid } from "../products/unit-pack-rules";
@@ -181,6 +183,12 @@ export class VariantResolutionService {
       if (dto.category !== undefined)
         assertSafeProductCategory(dto.category, product.category ?? null);
       await lockBarcodeCodes(tx, tenantId, [product.barcode]);
+      // W-3965: the variants table doesn't take the pack lock: the size this save replaces is read under the row's own lock.
+      await lockProductsForStock(tx, tenantId, [id]);
+      const replaced = await tx.product.findUnique({
+        where: { id },
+        select: { unitsPerBox: true },
+      });
       const row = await tx.product.update({
         where: { id },
         data: {
@@ -192,6 +200,12 @@ export class VariantResolutionService {
           ...(dto.category !== undefined && { category: dto.category }),
           detailsIncomplete: false,
         },
+      });
+      await recordKeptPack(tx, {
+        tenantId,
+        productId: id,
+        from: replaced?.unitsPerBox,
+        to: dto.unitsPerBox,
       });
       if (dto.pricePerUnit !== undefined)
         await writePriceLines(tx, tenantId, [{ productId: id, before: product, after: row }]);

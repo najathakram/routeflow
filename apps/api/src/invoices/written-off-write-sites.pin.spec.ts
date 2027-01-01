@@ -52,7 +52,9 @@ const SITES: Record<string, { pay: number; invStatus: number; tag: Tag }> = {
   "customers/customers.service.ts": { pay: 0, invStatus: 1, tag: "adds-money" },
   "import/import.service.ts": {
     pay: 0, // W-1503 K3: the placeholder delete moved to the release door
-    invStatus: 4,
+    // W-3478: the one re-import flip, the status after an imported payment, and the sweep at the end of a payments file.
+    // The scan counts the due-date write beside the flip and not the flip: its `...next` hides the word `status`.
+    invStatus: 3,
     tag: "exempt:the importer creates rows (a WRITTEN_OFF import is deliberate)",
   },
   "invoices/correction/mirror-door.ts": {
@@ -105,6 +107,12 @@ const SITES: Record<string, { pay: number; invStatus: number; tag: Tag }> = {
     pay: 0,
     invStatus: 1,
     tag: "exempt:WRITTEN_OFF is outside the revert set (B1607)",
+  },
+  // W-3415: a pay-out invoice that gave credit back keeps the day it was paid
+  "invoices/orderless-cut.ts": {
+    pay: 0,
+    invStatus: 1,
+    tag: "exempt:sets paidAt only, no status; a WRITTEN_OFF invoice is refused first, by invoice-edit-policy (the edit) and assertNotWrittenOff (the payment edit)",
   },
   "invoices/payment-image.ts": {
     pay: 4,

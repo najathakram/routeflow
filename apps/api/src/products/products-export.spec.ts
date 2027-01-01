@@ -1,3 +1,4 @@
+import { PAID_BACK_CHARGE_PREFIX } from "../common/invoiced-sales";
 import "reflect-metadata";
 import { readFileSync } from "fs";
 import { join } from "path";
@@ -395,7 +396,8 @@ describe("products export.csv", () => {
     const where = itemCalls[0].where;
     expect(where.invoice.tenantId).toBe(TENANT_A);
     expect(where.invoice.status).toEqual({ notIn: ["DRAFT", "VOID"] });
-    expect(JSON.stringify(where)).not.toMatch(/PAID|paid/);
+    // W-3415: the mark of a charge that is no sale holds the word; nothing else may
+    expect(JSON.stringify(where).replace(PAID_BACK_CHARGE_PREFIX, "")).not.toMatch(/PAID|paid/);
     expect(scoped.order.findMany).not.toHaveBeenCalled();
   });
 

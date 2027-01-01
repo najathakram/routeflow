@@ -1417,6 +1417,17 @@ describeDb(
           "switch off, paid, down: refused as the price alone",
           { led: false, paid: 550, typed: 45, right: "ORDER_EDIT_WOULD_OVERPAY" },
         ],
+        // W-3353: a return beside the price isn't the price alone, so nothing settles the money here
+        [
+          "switch off, reopened, paid, down: refused",
+          {
+            led: false,
+            status: "CONFIRMED",
+            paid: 550,
+            typed: 45,
+            right: "ORDER_EDIT_WOULD_OVERPAY",
+          },
+        ],
         // a refusal only the new price meets: the return is saved as before this rule, and the price stays
         ...(
           [
@@ -1727,6 +1738,35 @@ describeDb(
           },
           120_000,
         );
+        it("W-3353: switch off, credit kept at 45.00, then 50.00 with 2 back: the new memo pays, the kept credit stays", async () => {
+          const { f, back } = await sale3803(`w3353-${++seq}`, { paid: 550, typed: 45, right: "" });
+          const money = async () => {
+            const payments = await raw.invoicePayment.findMany({
+              where: { invoiceId: f.invoiceId, status: "PAID" },
+              orderBy: { createdAt: "asc" },
+            });
+            const credits = await raw.advancePayment.findMany({
+              where: { customerId: f.customerId },
+            });
+            return {
+              ...(await state3803(f)),
+              paid: payments.map((p) => `${p.method} ${Number(p.amount)}`),
+              free: credits.map((c) => Number(c.balance)),
+            };
+          };
+          await invoiceLed(false, async () => {
+            const down = { id: f.lineX, unitPrice: 45 };
+            await save(f, { items: [down], paidCut: { answer: "CREDIT" } });
+            expect(await money()).toMatchObject({ paid: ["CASH 500"], free: [50] });
+            const inlineReturn = { items: back, returnKey: `w3353-${f.orderId}` };
+            await save(f, { items: [{ id: f.lineX, unitPrice: 50 }], inlineReturn });
+          });
+          expect(await money()).toMatchObject({
+            paid: ["CASH 500", "CREDIT_NOTE 50"],
+            free: [50],
+            price: 50,
+          });
+        }, 120_000);
         /**
          * The save, or the page's total, of a row's prices beside its return, its transactions watched. `between` runs once
          * the first one was refused; `conflictAt` ends in a lock conflict instead of its own answer. `keys`: two of these saves at the same moment, each with its key. Never more than 9 each.

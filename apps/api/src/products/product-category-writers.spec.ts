@@ -25,9 +25,9 @@ const SYNC = /\bsyncCategoryLabel(?:ForProducts)?\s*\(/g;
 /** Files whose product writes can set `Product.category`: every one must call the sync. */
 const HOOKED: Record<string, { writes: number; syncs: number; via: string }> = {
   "products/products.service.ts": {
-    writes: 7,
+    writes: 8,
     syncs: 3,
-    via: "create (dto.category / parent's), update (dto.category / structured-subcategory mirror), importProducts (item.category)",
+    via: "create (dto.category / parent's), update (dto.category / structured-subcategory mirror), importProducts (item.category); update's own write of a new box size sets no category",
   },
   "products/product-families.service.ts": {
     writes: 6,

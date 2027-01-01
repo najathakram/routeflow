@@ -277,6 +277,11 @@ const REGISTRY: Record<string, Entry> = {
     kind: "exempt",
     reason: "NSF fee line, no product",
   },
+  "invoices/paid-back-goods.ts::moveGoodsInTx": {
+    kind: "exempt",
+    reason:
+      "W-3415: moves rows the edit just wrote to another invoice (invoiceId and systemKind only); no qty, price or composition column, and components follow by the row's id",
+  },
   "invoices/nsf-fee-invoice.ts::writeFeeInvoiceInTx": {
     kind: "exempt",
     reason:

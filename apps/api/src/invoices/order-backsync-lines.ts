@@ -7,6 +7,7 @@ import {
   splitMatchesQty,
 } from "@routeflow/pricing";
 import { finiteStoredMoney } from "../common/money-invariants.util";
+import { pricedAtOf } from "../orders/priced-at";
 import { QTY_EPSILON } from "../orders/merge-idempotency";
 import { customerIsTaxExempt } from "../orders/order-totals";
 import { recomputeLineCategoryTaxes } from "../orders/recompute-line-category-taxes";
@@ -179,9 +180,11 @@ export function movedPriceLabel(
   const moved =
     !sameValue(line.unitPrice, agg.unitPrice) ||
     (agg.n > 1 && !sameValue(line.subtotal, ownMoney()));
-  if (!agree || !moved) return {};
+  if (!moved) return {};
+  const pricedAt = pricedAtOf(agg.sample); // W-3965
+  if (!agree) return { pricedAt };
   const kept = line.originalPrice == null ? null : agg.unitPrice;
-  return { ...label, originalPrice: originalPrice ?? kept };
+  return { ...label, originalPrice: originalPrice ?? kept, pricedAt };
 }
 
 /**

@@ -26,8 +26,10 @@ import type { UpdateFromOrderService } from "../invoices/update-from-order";
 import { notAllowed } from "../invoices/update-from-order-refusal";
 import { relinkExactPairs } from "../invoices/invoice-line-relink";
 import { withOrderBillingLock } from "../invoices/order-billing-lock";
+import { assertPaidDepositCovered } from "../invoices/order-edit-revert-set";
 import { writtenOffInvoiceOf } from "../invoices/written-off-rule";
 import { heldBody, planExcessMoveInTx, type ExcessMoves } from "../invoices/excess-to-credit";
+import type { PaidCutAnswer } from "../invoices/paid-cut-choice";
 import {
   heldShortCounts,
   isFullyBilled,
@@ -298,6 +300,8 @@ export async function judgeEditTail(
   orderId: string,
   edit: EditTailInput,
 ): Promise<boolean> {
+  if (!edit.postDeliveryEdit && !edit.sale) await assertPaidDepositCovered(tx, orderId); // W-3671
+  if (edit.excessToCredit) edit.excessToCredit.answer = edit.paidCut;
   const iu = edit.invoiceUpdate;
   if (!iu?.block)
     return judgeOrLeaveSplit(deps, tx, orderId, edit).catch((e) => {
@@ -470,6 +474,8 @@ export type EditTailInput = {
   invoiceLed?: boolean;
   /** W-1900: the attempt's collector (see `OverpayJudgeScope.excessToCredit`); used only by a staff correction or sale edit. */
   excessToCredit?: ExcessMoves;
+  /** W-3353: what the person chose for that excess; it travels with the collector to the step that moves the money. */
+  paidCut?: PaidCutAnswer;
 };
 
 /** What this edit's rebuild will bill, by the writer's own branch. */
@@ -651,7 +657,10 @@ async function judgeTail(
       : {}),
     overpayMessage: edit.hasCorrectEntry === true ? CORRECT_OVERPAY_MESSAGE : undefined,
     // W-1900: only a staff edit that restates in its own tx, by a signed-in user (the recorder needs one)
-    ...(staffEdit && edit.excessToCredit?.user.sub && (edit.hasCorrectEntry === true || sale)
+    // W-3353: or an order page price with the switch off, which asks first
+    ...(staffEdit &&
+    edit.excessToCredit?.user.sub &&
+    (edit.hasCorrectEntry === true || sale || (resync && edit.excessToCredit.asks))
       ? { excessToCredit: edit.excessToCredit }
       : {}),
   });

@@ -21,6 +21,8 @@ import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { _resetLockPoolForTests } from "../common/db-locks";
 import { recordRefund } from "../refunds/refund-writer";
+import { fetchAccrualNetSales, fetchAccrualNetSalesByCustomer } from "../common/invoiced-sales";
+import { roundMoney } from "@routeflow/pricing";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { TILL_ADMIN } from "../testing/till-user";
 import { KEPT_CREDIT_UNDO_MAX_USES } from "./kept-credit-undo";
@@ -328,7 +330,7 @@ describeDb("W-1899 a staff void of a receipt that kept credit — real Postgres"
     expect(await s.owes()).toBe(50);
   }, 60_000);
 
-  it("SA-1552 / W-1899 ruling 1b: a kept credit paid out in cash refuses a STAFF_VOID, nothing written", async () => {
+  it("W-2102: a kept credit partly paid out in cash: the STAFF_VOID goes through and bills the payout, never as a sale", async () => {
     const s = await seed("refunded");
     try {
       await tenantCtx.run(s.tenantId, () =>
@@ -348,14 +350,26 @@ describeDb("W-1899 a staff void of a receipt that kept credit — real Postgres"
         }),
       );
       expect(n((await s.ap()).balance)).toBe(30);
-      const refused = await s.refused(() => s.voidRow(s.invA, s.rowA, "STAFF_VOID"));
-      expect(refused).toMatchObject({
-        status: 409,
-        response: { code: "KEPT_CREDIT_UNRECONCILED" },
-      });
-      expect((await s.pay(s.rowA.id)).status).toBe("PAID");
-      expect(n((await s.ap()).balance)).toBe(30);
-      expect((await s.ap()).reference ?? "").not.toMatch(/:REVERSED$/);
+      const window = { gte: new Date("2020-01-01"), lte: new Date("2100-01-01") };
+      const net = async () => {
+        const db = prisma.forTenant();
+        const total = (await fetchAccrualNetSales(db, s.tenantId, window)).net;
+        const byCustomer = await fetchAccrualNetSalesByCustomer(db, s.tenantId, window);
+        return [total, byCustomer.get(s.customer.id)?.net];
+      };
+      const [sales, owed] = [await s.asTenant(net), await s.owes()];
+      expect(sales).toEqual([150, 150]); // invoices A (100) and B (50)
+      const result: any = await s.voidRow(s.invA, s.rowA, "STAFF_VOID");
+      expect(result.paidBack).toMatchObject({ amount: 20 });
+      expect((await s.pay(s.rowA.id)).status).toBe("VOID");
+      expect(n((await s.ap()).balance)).toBe(0);
+      expect((await s.ap()).reference ?? "").toMatch(/:REVERSED$/);
+      const charge = await s.inv(result.paidBack.invoice.id);
+      expect(charge).toMatchObject({ status: "SENT", feeForPaymentId: `paid-back:${s.rowA.id}` });
+      expect(n(charge.total)).toBe(20);
+      expect(roundMoney((await s.owes()) - owed)).toBe(120); // A's 100 and the 20 that left in cash
+      // The NULL leg: every other invoice holds a null feeForPaymentId, and must stay in the figures.
+      expect(await s.asTenant(net)).toEqual(sales);
     } finally {
       await prisma.$executeRaw`DELETE FROM "CustomerRefund" WHERE "tenantId" = ${s.tenantId}`;
     }

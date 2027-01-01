@@ -31,6 +31,42 @@ export async function priceReadingOf(
   return (await tx.recipe.findFirst({ where, select: { id: true } })) ? "box" : "piece";
 }
 
+/** W-3965: a line sold by the box stores this size already. One read, through each table's index on the product. */
+async function boxInUse(tx: any, productId: string, size: number): Promise<boolean> {
+  const [found] = await tx.$queryRaw`
+    SELECT EXISTS (SELECT 1 FROM "OrderItem" WHERE "productId" = ${productId} AND "unitsPerBox" = ${size} AND "unitLabel" IS NULL)
+        OR EXISTS (SELECT 1 FROM "InvoiceItem" WHERE "productId" = ${productId} AND "unitsPerBox" = ${size} AND "unitLabel" IS NULL) AS "inUse"`;
+  return found?.inUse ?? true;
+}
+
+/**
+ * W-3965: the row of a changed box size, so a price remembered from before can tell which box it was for. `piece` is what the
+ * answer "for one piece" adds; without it the prices were for a box, or nobody was asked. No row when the size isn't sent or
+ * stays. In the caller's transaction; `from` was read under the product's row lock.
+ */
+export async function recordBoxSize(
+  tx: any,
+  change: { tenantId: string; productId: string; from: unknown; to: unknown },
+  { userId, impersonatedBy }: AuditActor,
+  piece?: Record<string, unknown>,
+): Promise<void> {
+  const { tenantId, productId } = change;
+  const [from, to] = [sizeOf(change.from), sizeOf(change.to)];
+  if (change.to === undefined || from === to) return;
+  const { PRODUCT_PRICES_PER_PIECE, PRODUCT_BOX_SIZE_CHANGED } = AUDIT_ACTIONS;
+  await tx.auditLog.create({
+    data: {
+      tenantId,
+      userId,
+      impersonatedBy,
+      action: piece ? PRODUCT_PRICES_PER_PIECE : PRODUCT_BOX_SIZE_CHANGED,
+      entityType: "Product",
+      entityId: productId,
+      meta: { from, to, inUse: await boxInUse(tx, productId, to), ...piece },
+    },
+  });
+}
+
 /**
  * W-3898: the prices were for one piece, so a piece costs the same in the new box: 0.50 is 12.00 for a box of 24, and 12.00
  * is 6.00 when 24 becomes 12. The product's prices go into the caller's `data` (one typed in this save stays), its
@@ -51,13 +87,13 @@ export async function applyPiecePrices(
     if (price > PRICE_MAX) throw packConversionTooLargeError();
     return price;
   };
-  /** Each price of the old box and of the new one, for the audit row: what a line's list price is looked up in. */
-  const [before, after] = [new Set<number>(), new Set<number>()];
   await lockProductRow(tx, tenantId, productId);
   const stored = await tx.product.findUniqueOrThrow({
     where: { id: productId },
-    select: { ...PRICE_SELECT, updatedAt: true },
+    select: { ...PRICE_SELECT, updatedAt: true, unitsPerBox: true },
   });
+  // W-3965: the variants table changed the size meanwhile: these prices start from the size this person saw, so it goes back first.
+  await recordBoxSize(tx, { tenantId, productId, from: stored.unitsPerBox, to: from }, actor);
   // The product's time this answer replaces (a first box size has written the row by now, so its caller hands it over). The
   // answer's own time is always later, also after a write by a server whose clock is ahead.
   const readAt = product.readAt ?? stored.updatedAt;
@@ -67,8 +103,6 @@ export async function applyPiecePrices(
     // a form sends its prices back unchanged: only another number was typed
     const typed = sent !== undefined && (sent === null || Number(sent) !== Number(stored[column]));
     if (!typed && stored[column] != null) data[column] = priced(stored[column]);
-    if (stored[column] != null) before.add(Number(stored[column]));
-    if (data[column] != null) after.add(Number(data[column]));
   }
 
   const cells = await tx.customerUnitPrice.findMany({
@@ -82,8 +116,6 @@ export async function applyPiecePrices(
     to: priced(c.price),
   }));
   for (const move of moves) {
-    before.add(move.from);
-    after.add(move.to);
     // eslint-disable-next-line no-await-in-loop -- one transaction, one statement at a time
     await tx.customerUnitPrice.update({ where: { id: move.id }, data: { price: move.to } });
   }
@@ -106,25 +138,11 @@ export async function applyPiecePrices(
       },
     });
   }
-  await tx.auditLog.create({
-    data: {
-      tenantId,
-      userId: actor.userId ?? null,
-      impersonatedBy: actor.impersonatedBy ?? null,
-      action: AUDIT_ACTIONS.PRODUCT_PRICES_PER_PIECE,
-      entityType: "Product",
-      entityId: productId,
-      meta: {
-        from,
-        to,
-        readAt: readAt.toISOString(),
-        before: [...before],
-        after: [...after],
-        customerPrices: moves.length,
-        standingLines: standing.count,
-        recurringLines: recurring.length,
-      },
-    },
+  await recordBoxSize(tx, { tenantId, productId, ...size }, actor, {
+    readAt: readAt.toISOString(),
+    customerPrices: moves.length,
+    standingLines: standing.count,
+    recurringLines: recurring.length,
   });
 }
 

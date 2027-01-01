@@ -11,6 +11,7 @@ import {
 } from "../orders/delivered-line-copy";
 import { creditStands } from "../orders/delivered-line-projection";
 import { statusFromPayments } from "./invoice-status";
+import type { PaidCutAnswer } from "./paid-cut-choice";
 import { paymentAuditActor } from "./payment-audit";
 import { sumConfirmed } from "./payment-predicates";
 import { lowerPaymentAmountInTx, recorderOf, type RecorderUser } from "./payment-row-writer";
@@ -46,6 +47,10 @@ export interface ExcessMoves {
   moved: Map<string, MovedMoney>;
   /** An undelivered order's draft: its save moves no money (W-3647). */
   draft?: boolean;
+  /** W-3353: what the person chose for this excess; absent: credit, or the refusal, as before. */
+  answer?: PaidCutAnswer;
+  /** W-3353: with nothing chosen, the save is refused and the person is asked (an order page price, switch off). */
+  asks?: boolean;
 }
 
 export const newExcessMoves = (user: RecorderUser): ExcessMoves => ({
@@ -161,19 +166,23 @@ export async function planExcessMoveInTx(
  * (L-426): the excess must still be the one the judge collected and the rows must still cover it, else 409
  * ORDER_INVOICES_NEED_REVIEW. Returns the credit made in all.
  * W-2588: `wholePayment` (the take-back void only) moves the planned row alone and WHOLE: the excess must equal its amount.
+ * W-3353: `noCredit` lowers the payment and makes no credit: the person said it was typed wrong (`correctsPayment`).
  */
 export async function moveInvoiceExcessToCreditInTx(
   tx: any,
   ctx: { user: RecorderUser; tenantId: string | null; timeZone: string | null },
   move: PlannedExcessMove,
-  opts: { wholePayment?: boolean } = {},
+  opts: { wholePayment?: boolean; noCredit?: boolean; confirmedOnly?: boolean } = {},
 ): Promise<{ credit: number; status: string; creditId?: string }> {
   const inv = await tx.invoice.findUnique({
     where: { id: move.invoiceId },
     select: { ...MONEY_SELECT, invoiceNumber: true, order: { select: ORDER_SELECT } },
   });
   const rows = await outsideRows(tx, move.invoiceId);
-  const paid = roundMoney(rows.reduce((sum, r) => sum + Number(r.amount), 0));
+  const counted = opts.confirmedOnly
+    ? await tx.invoicePayment.findMany({ where: { invoiceId: move.invoiceId, status: "PAID" } })
+    : rows;
+  const paid = roundMoney(counted.reduce((sum: number, r: any) => sum + Number(r.amount), 0));
   const planned = rows.find((r) => r.id === move.rowId);
   const expected = opts.wholePayment
     ? Number(planned?.amount ?? 0)
@@ -195,6 +204,7 @@ export async function moveInvoiceExcessToCreditInTx(
     await lowerPaymentAmountInTx(tx, ctx.tenantId, paymentAuditActor(ctx.user), row, left, {
       wholePayment: left === 0,
     });
+    if (opts.noCredit) continue;
     creditId = (
       await createAdvanceInTx(
         tx,
@@ -221,7 +231,8 @@ export async function moveInvoiceExcessToCreditInTx(
       )
     )?.id;
   }
-  return { creditId, credit: move.excess, status: await restatusInTx(tx, inv, ctx.timeZone) };
+  const credit = opts.noCredit ? 0 : move.excess;
+  return { creditId, credit, status: await restatusInTx(tx, inv, ctx.timeZone) };
 }
 
 /** The invoice's status and paid day from its confirmed rows, after its money moved. */
