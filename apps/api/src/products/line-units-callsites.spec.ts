@@ -51,6 +51,8 @@ const BASELINE: Record<string, number> = {
   // W-3802: ONE read, used only to notice that a box line with no stored pack can't be read, so it isn't followed. The
   // pack never reaches a line's count, price or stock.
   "invoices/correction/follow-invoice-lines.ts": 1,
+  // W-3985: ONE read, only to skip lines whose product has no box size today; the count comes from the Boxes answers on record.
+  "invoices/loose-line-pack.ts": 1,
   // Three reads today (B717/SA-077 lowered this from 6; SA-068b's earlier note predicted 5, which
   // the hoist overtook — four reads in update()'s mapper became one). Do not read that history as
   // a forecast; what is left, and what retires each:

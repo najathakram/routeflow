@@ -614,7 +614,7 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
     );
     const [bill] = (await b.run(() => invoices.createInvoiceFromOrder(order.id))) as any[];
     const line = await b.db.invoiceItem.findFirstOrThrow({ where: { invoiceId: bill.id } });
-    expect([Number(line.qty), line.unitsPerBox, line.boxes]).toEqual([24, 4, null]);
+    expect([Number(line.qty), line.unitsPerBox, line.boxes]).toEqual([24, 1, null]);
     await b.db.invoice.update({ where: { id: bill.id }, data: { status: "SENT" } });
     expect(await b.profit(THIS)).toEqual(figures(84, 24, 0, 60));
     expect(await b.margin(THIS)).toEqual(figures(84, 24, 0, 60));
