@@ -1,0 +1,372 @@
+/**
+ * W-3907: a return is undone after its invoice got a new price: the tax ledger must hold the whole sale at the new price.
+ * Real Postgres, real services. Acme's sale: 10 Tea at 50.00, a tracked product, delivered and billed on one invoice.
+ *
+ * Throwaway `qa-undoledger-*` businesses only. Run through scripts/local-db-specs.mjs.
+ */
+jest.mock("../invoices/invoice-pdf.service", () => ({
+  InvoicePdfService: jest.fn().mockImplementation(() => ({ getOrGenerate: jest.fn() })),
+}));
+jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
+jest.mock("../notifications/notifications.service", () => ({
+  NotificationsService: jest.fn().mockImplementation(() => ({})),
+}));
+
+import { randomUUID } from "crypto";
+import { Logger } from "@nestjs/common";
+import { roundMoney } from "@routeflow/pricing";
+import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { EncryptionService } from "../common/encryption.service";
+import { IdempotencyService } from "../common/idempotency.service";
+import { describeDb } from "../common/testing/db-spec";
+import { CreditNotesService } from "../credit-notes/credit-notes.service";
+import { NumberingService } from "../import/numbering.service";
+import {
+  buildInvoiceLedHarness,
+  deleteTestTenants,
+} from "../invoices/correction/testing/invoice-led-db-harness";
+import { OFFICE_MARKED_NOTE } from "../orders/office-evidence-completion";
+import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
+import { SystemConfigService } from "../system-config/system-config.service";
+import { InlineReturnsQuoteService } from "./inline-returns-quote.service";
+import { InlineReturnsService } from "./inline-returns.service";
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
+
+const RUN = randomUUID().slice(0, 8);
+const cents = (n: unknown) => roundMoney(Number(n));
+
+type Sale = { status?: "DRAFT"; untracked?: boolean; levy?: number; off?: number };
+
+describeDb("the tax ledger after a return is undone (real Postgres)", () => {
+  let h: Awaited<ReturnType<typeof buildInvoiceLedHarness>>;
+  let ledger: RegulatedLedgerService;
+  let inline: any;
+  const tenants: string[] = [];
+
+  beforeAll(async () => {
+    h = await buildInvoiceLedHarness();
+    const { prisma } = h;
+    const gateway = new Proxy({}, { get: (_t, p) => (p === "then" ? undefined : jest.fn()) });
+    const config = new SystemConfigService(
+      prisma,
+      new EncryptionService({ get: () => undefined } as any),
+    );
+    const numbering = new NumberingService(prisma);
+    const logger = new Logger("undo-ledger");
+    ledger = h.module.get(RegulatedLedgerService);
+    const creditNotes = Object.assign(Object.create(CreditNotesService.prototype), {
+      prisma,
+      gateway,
+      ledger,
+      numbering,
+      commissionEngine: {
+        syncInvoiceCommissionSafe: async () => undefined,
+        syncOrderInvoices: async () => undefined,
+      },
+      logger,
+    });
+    inline = Object.assign(Object.create(InlineReturnsService.prototype), {
+      prisma,
+      gateway,
+      ledger,
+      creditNotes,
+      numbering,
+      addonService: { hasAddon: async () => true },
+      quoteService: new InlineReturnsQuoteService(prisma, config),
+      idempotency: new IdempotencyService(),
+      logger,
+    });
+    Object.assign(h.invoicesService, { creditNotes });
+  }, 120_000);
+
+  afterAll(async () => {
+    await deleteTestTenants(h?.prisma, tenants);
+    await h?.prisma.$disconnect();
+  }, 120_000);
+
+  async function sold(o: Sale = {}) {
+    const { prisma } = h;
+    const slug = assertTestTenant(
+      `qa-undoledger-${RUN}-${tenants.length}`,
+      "inline-return-undo-ledger.db.spec.ts",
+    );
+    const tenantId = (await prisma.tenant.create({ data: { slug, name: `Acme ${slug}` } })).id;
+    tenants.push(tenantId);
+    const user = async (tag: string, role: "CUSTOMER" | "TENANT_ADMIN") =>
+      (
+        await prisma.user.create({
+          data: {
+            email: `${tag}-${slug}@example.invalid`,
+            username: `${tag}-${slug}`,
+            role,
+            tenantId,
+          },
+        })
+      ).id;
+    const userId = await user("c", "CUSTOMER");
+    const customerId = (
+      await prisma.customer.create({
+        data: { userId, businessName: "Acme Retail", contactName: "Tester", tenantId },
+      })
+    ).id;
+    const admin = {
+      sub: await user("a", "TENANT_ADMIN"),
+      role: "TENANT_ADMIN",
+      tenantId,
+    } as JwtPayload;
+    const levy = o.levy
+      ? { categoryTaxType: "PERCENT_OF_SALE" as const, categoryTaxRate: o.levy }
+      : {};
+    const trackedCategoryId = o.untracked
+      ? null
+      : (
+          await prisma.trackedCategory.create({
+            data: {
+              name: "Tracked",
+              taxType: o.levy ? "PERCENT_OF_SALE" : "NONE",
+              rate: o.levy ?? 0,
+              tenantId,
+            },
+          })
+        ).id;
+    const subtotal = 500 - (o.off ?? 0);
+    const tax = roundMoney(subtotal * (o.levy ?? 0));
+    const total = subtotal + tax;
+    const { id: productId } = await prisma.product.create({
+      data: {
+        name: `Tea ${slug}`,
+        unit: "ea",
+        pricePerUnit: 50,
+        currentStock: 1000,
+        trackedCategoryId,
+        tenantId,
+      },
+    });
+    const { id: orderId } = await prisma.order.create({
+      data: { customerId, status: "DELIVERED", subtotal, tax, total, tenantId },
+    });
+    const line = { tenantId, productId, qty: 10, unitPrice: 50, subtotal };
+    const { id: orderItemId } = await prisma.orderItem.create({
+      data: { ...line, orderId, status: "DELIVERED", deliveredQty: 10, invoicedQty: 10 },
+    });
+    await prisma.deliveryMutation.create({
+      data: {
+        tenantId,
+        orderId,
+        orderItemId,
+        productId,
+        type: "DELIVERED",
+        quantityDelivered: 10,
+        note: OFFICE_MARKED_NOTE,
+      },
+    });
+    await h.bookSale(tenantId, orderId, [{ productId, qty: 10 }]);
+    const inv = await prisma.invoice.create({
+      data: {
+        tenantId,
+        customerId,
+        orderId,
+        invoiceNumber: `INV-UL-${RUN}-${tenants.length}`,
+        status: o.status ?? "SENT",
+        subtotal,
+        taxAmount: tax,
+        total,
+        items: {
+          create: {
+            ...line,
+            ...levy,
+            orderItemId,
+            description: "Tea",
+            discount: o.off ?? 0,
+            taxRate: 0,
+            trackedCategoryId,
+            categoryTaxAmount: tax,
+          },
+        },
+      },
+      include: { items: true },
+    });
+    const invoiceItemId = inv.items[0].id;
+    if (trackedCategoryId)
+      await ledger.writeSaleEntries({
+        tenantId,
+        orderId,
+        invoiceId: inv.id,
+        soldAt: new Date(),
+        lines: [
+          {
+            invoiceItemId,
+            orderItemId,
+            trackedCategoryId,
+            qty: 10,
+            netSales: subtotal,
+            categoryTax: tax,
+          },
+        ],
+        db: prisma,
+        lockedPeriod: "REFUSE",
+      });
+
+    const inTenant = <T>(run: () => Promise<T>): Promise<T> => h.tenantCtx.run(tenantId, run);
+    return {
+      back: (pieces: number) =>
+        inTenant(() =>
+          inline.capture(
+            {
+              customerId,
+              orderId,
+              preferOrderId: orderId,
+              items: [{ productId, boxes: 0, pieces }],
+              returnKey: randomUUID(),
+            },
+            admin,
+          ),
+        ),
+      /** "Adjust prices" on the invoice page. */
+      adjust: async (newUnitPrice: number) => {
+        const [item] = await prisma.invoiceItem.findMany({ where: { invoiceId: inv.id } });
+        await inTenant(() =>
+          h.invoicesService.applyPriceAdjustment(inv.id, {
+            scope: "SINGLE",
+            items: [{ itemId: item.id, newUnitPrice }],
+          }),
+        );
+      },
+      /** "Undo" on the newest return. */
+      undo: async () => {
+        const ret = await prisma.return.findFirstOrThrow({
+          where: { tenantId },
+          orderBy: { createdAt: "desc" },
+        });
+        await inTenant(() => inline.cancel(ret.id, admin));
+      },
+      send: () => inTenant(() => h.invoicesService.send(inv.id)),
+      /** A credit memo typed by hand: 20.00 off for 1 damaged Tea that stays with Acme. */
+      allow: async () => {
+        const note = await prisma.creditNote.create({
+          data: {
+            tenantId,
+            customerId,
+            invoiceId: inv.id,
+            creditNoteNumber: `CN-UL-${RUN}-${tenants.length}`,
+            amount: 20,
+            items: { create: { tenantId, invoiceItemId, trackedCategoryId, amount: 20, qty: 1 } },
+          },
+        });
+        await inTenant(() =>
+          ledger.reverseCreditNoteEntries({ creditNoteId: note.id, db: prisma }),
+        );
+      },
+      /** The ledger, oldest row first: what wrote it, pieces, net sales. */
+      rows: async () =>
+        (
+          await prisma.regulatedSalesLedger.findMany({
+            where: { tenantId },
+            orderBy: { createdAt: "asc" },
+          })
+        ).map((l) =>
+          [
+            l.entryType,
+            l.returnId ? "return" : l.creditNoteId ? "memo" : "sale",
+            cents(l.qty),
+            cents(l.netSales),
+          ].join(" "),
+        ),
+      net: async () => {
+        const { _sum } = await prisma.regulatedSalesLedger.aggregate({
+          where: { tenantId },
+          _sum: { qty: true, netSales: true, categoryTax: true },
+        });
+        return [_sum.qty, _sum.netSales, _sum.categoryTax].map(cents);
+      },
+      saved: async () => ({
+        returns: (await prisma.return.findMany({ where: { tenantId } })).map((r) => r.status),
+        memos: (await prisma.creditNote.findMany({ where: { tenantId } })).map((m) => m.status),
+        shelf: cents(
+          (await prisma.product.findUniqueOrThrow({ where: { id: productId } })).currentStock,
+        ),
+      }),
+    };
+  }
+  type W = Awaited<ReturnType<typeof sold>>;
+  type Step = (w: W) => Promise<unknown>;
+
+  const run = async (sale: Sale, steps: Step[]) => {
+    const w = await sold(sale);
+    for (const step of steps) await step(w);
+    return w;
+  };
+  const back =
+    (pieces: number): Step =>
+    (w) =>
+      w.back(pieces);
+  const adjust =
+    (price: number): Step =>
+    (w) =>
+      w.adjust(price);
+  const undo: Step = (w) => w.undo();
+  const allow: Step = (w) => w.allow();
+  const send: Step = (w) => w.send();
+
+  const PLAIN = ["SALE sale 10 500", "REVERSAL return -2 -100", "REVERSAL return 2 100"];
+
+  it.each([
+    [45, "REVERSAL sale 0 -40", "REVERSAL sale 0 -10", 450],
+    [55, "SALE sale 0 40", "SALE sale 0 10", 550],
+  ])("%d.00, then undone: one row more, the whole sale", async (price, first, last, net) => {
+    const w = await run({}, [back(2), adjust(price), undo]);
+    expect(await w.rows()).toEqual([...PLAIN.slice(0, 2), first, PLAIN[2], last]);
+    expect(await w.net()).toEqual([10, net, 0]);
+  });
+
+  it("undone without a price change: no row more", async () => {
+    expect(await (await run({}, [back(2), undo])).rows()).toEqual(PLAIN);
+  });
+
+  const DRAFT: Sale = { status: "DRAFT" };
+
+  /** The last numbers: pieces, net sales and excise the ledger holds, and the rows it took. */
+  // prettier-ignore
+  const UNDONE: Array<[string, Sale, Step[], number[], number]> = [
+    ["the price before the return", {}, [adjust(45), back(2), undo], [10, 450, 0], 4],
+    ["45.00, then 55.00", {}, [back(2), adjust(45), adjust(55), undo], [10, 550, 0], 6],
+    ["45.00, 55.00 and 50.00 again", {}, [back(2), adjust(45), adjust(55), adjust(50), undo], [10, 500, 0], 6],
+    ["another return that stays", {}, [back(2), back(1), adjust(45), undo], [8, 360, 0], 6],
+    ["an uneven price, another return that stays", { off: 0.01 }, [back(3), back(3), undo], [7, 349.99, 0], 4],
+    ["45.00, with an excise of 10 %", { levy: 0.1 }, [back(2), adjust(45), undo], [10, 450, 45], 5],
+    ["a product that is not tracked", { untracked: true }, [back(2), adjust(45), undo], [0, 0, 0], 0],
+    ["a credit memo by hand", {}, [allow, back(2), undo], [9, 480, 0], 4],
+    ["45.00 and a credit memo by hand", {}, [adjust(45), allow, back(2), undo], [9, 430, 0], 5],
+    ["45.00 on a draft", DRAFT, [back(2), adjust(45), undo], [10, 450, 0], 5],
+    ["45.00 on a draft, then sent", DRAFT, [back(2), adjust(45), undo, send], [10, 450, 0], 5],
+    ["45.00 on a draft, sent before the undo", DRAFT, [back(2), adjust(45), send, undo], [10, 450, 0], 5],
+    ["45.00 on a draft, 40.00 when sent", DRAFT, [back(2), adjust(45), send, adjust(40), undo], [10, 400, 0], 7],
+  ];
+
+  it.each(UNDONE)("undone after %s", async (_name, sale, steps, net, rows) => {
+    const w = await run(sale, steps);
+    expect([await w.net(), (await w.rows()).length]).toEqual([net, rows]);
+  });
+
+  it("a fault after the undo's rows: nothing is saved", async () => {
+    const w = await run({}, [back(2), adjust(45)]);
+    const before = [await w.rows(), await w.saved()];
+    const sync = jest
+      .spyOn(ledger, "correctSaleForPriceChange")
+      .mockRejectedValueOnce(new Error("the power went"));
+    try {
+      await expect(w.undo()).rejects.toThrow("the power went");
+    } finally {
+      sync.mockRestore();
+    }
+    expect([await w.rows(), await w.saved()]).toEqual(before);
+  });
+
+  it("undone while the price changes: the whole sale at 45.00", async () => {
+    const w = await run({}, [back(2)]);
+    await Promise.all([w.undo(), w.adjust(45)]);
+    expect(await w.net()).toEqual([10, 450, 0]);
+  });
+});

@@ -78,8 +78,29 @@ const history = (): PriceHistoryResponse =>
   }) as PriceHistoryResponse;
 
 beforeEach(() => {
+  // the sales here are dated 2026 and the chip leaves the year out only for this year: fake the date alone
+  jest.useFakeTimers({
+    now: new Date("2026-12-15T12:00:00Z"),
+    doNotFake: [
+      "nextTick",
+      "queueMicrotask",
+      "setImmediate",
+      "clearImmediate",
+      "setTimeout",
+      "clearTimeout",
+      "setInterval",
+      "clearInterval",
+      "requestAnimationFrame",
+      "cancelAnimationFrame",
+      "performance",
+    ],
+  });
   jest.clearAllMocks();
   mockGet.mockResolvedValue({ data: history() });
+});
+
+afterEach(() => {
+  jest.useRealTimers();
 });
 
 describe("InvoiceLineAids", () => {

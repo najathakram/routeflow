@@ -108,6 +108,38 @@ export async function syncLedgerAfterPriceChange(
 }
 
 /**
+ * W-3907: a return gives its goods back at the price they were billed at when they came back. Undone after a
+ * price change, they count at the new price: the lines' net is brought to the invoice's own figures. Only a line with a
+ * price correction, so an undo without a price change writes what it always did; and never a line with a hand-made
+ * credit memo, whose amount is not a share of the line. A draft is re-synced by its own save.
+ */
+export async function syncLedgerAfterReturnUndo(
+  ledger: Pick<RegulatedLedgerService, "correctSaleForPriceChange">,
+  invoiceIds: string[],
+  lineIds: string[],
+  tx: any,
+): Promise<void> {
+  if (invoiceIds.length === 0) return; // not regulated
+  const rows: any[] = await tx.regulatedSalesLedger.findMany({
+    where: { invoiceId: { in: invoiceIds }, invoiceItemId: { in: lineIds } },
+  });
+  const byHand = new Set(rows.filter((r) => r.creditNoteId).map((r) => r.invoiceItemId));
+  const repriced = new Set<string>(
+    rows
+      .filter((r) => r.correctsEntryId && !r.returnId && !byHand.has(r.invoiceItemId))
+      .filter((r) => Number(r.netSales) !== 0 || Number(r.categoryTax) !== 0)
+      .map((r) => r.invoiceItemId),
+  );
+  if (repriced.size === 0) return;
+  const invoices = await tx.invoice.findMany({
+    where: { id: { in: invoiceIds }, status: { not: InvoiceStatus.VOID } },
+    include: { items: true },
+  });
+  const deps = { ledger, resync: async () => undefined };
+  for (const inv of invoices) await syncLedgerAfterPriceChange(deps, inv, inv.items, repriced, tx);
+}
+
+/**
  * B1120: a re-priced line's total (after its stored line discount) AT `newPrice`, a whole-cent price already
  * rounded by the caller. The line is priced from its OWN numbers through `computeLineSubtotal`, the same
  * helper every other line writer uses (a box + loose pieces split at the BOX price, free units taken off
