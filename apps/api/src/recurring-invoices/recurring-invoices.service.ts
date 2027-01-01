@@ -24,7 +24,7 @@ import { loadLiveUnitsPerBoxByProduct } from "../orders/live-pack-map";
 import { OrdersService } from "../orders/orders.service";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { assertNsfLinesUntaxed, nsfSafeTaxRate } from "../invoices/nsf-line-tax-guard";
-import { linesAsStored } from "../products/price-reading";
+import { linesAsStored, lockProductsForList } from "../products/price-reading";
 import { assertSellableLines } from "../products/sellable-lines";
 import { pieceMark, roundMoney } from "@routeflow/pricing";
 import { priceEditAllowedFor } from "../auth/permissions/price-edit";
@@ -328,6 +328,11 @@ export class RecurringInvoicesService {
       "RecurringInvoicesService.update",
     );
     return this.prisma.tenantTransaction(async (tx) => {
+      await lockProductsForList(
+        tx,
+        tenantId as string,
+        items.map((i) => i.productId),
+      );
       await tx.recurringInvoiceItem.deleteMany({ where: { recurringInvoiceId: id } });
       return tx.recurringInvoice.update({
         where: { id },

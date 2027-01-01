@@ -67,7 +67,7 @@ export const AUDIT_ACTIONS = {
   PRODUCT_PRICES_UNDONE: "product.prices-undone",
   /** SA-946 / W-867: a product's first pack; meta {from, to, reading, stockBefore, stockAfter, costBefore, costAfter}. */
   PRODUCT_PACK_INTRODUCED: "product.pack_introduced",
-  /** W-3898: a box size changed and the prices were for one piece; meta {from, to, customerPrices, standingLines, recurringLines}. The old and new prices are on the price lines. */
+  /** W-3898: a box size changed and the prices were for one piece; meta {from, to, readAt, before, after, customerPrices, standingLines, recurringLines}; readAt is the product's updatedAt it replaced; before and after are every price of the old and the new box. */
   PRODUCT_PRICES_PER_PIECE: "product.prices-per-piece",
   /**
    * Row 510: a staff member sold a restricted product with a reason. ONE row per newly stamped line, written in the

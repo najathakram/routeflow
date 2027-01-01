@@ -201,14 +201,22 @@ export async function loadCustomerPriceHistory(
 
 /**
  * W-3898: a line sold in whole boxes stores no pack, so its price (12.60 for 24) would outlive a box size whose prices were
- * answered "for one piece" (6.00 for 12). Sold before that answer, it was for the pack the answer replaced.
+ * answered "for one piece" (6.00 for 12). Priced before that answer, it was for the pack the answer replaced. An older order
+ * can be priced again after the answer: its list price is then one of the answer's new prices, and none of its old ones.
  */
 async function packsBeforePieceAnswers(
   db: PriceHistoryDb,
-  rows: Array<{ l: { productId: string | null; unitsPerBox: number | null }; at: number }>,
+  rows: Array<{
+    l: { productId: string | null; unitsPerBox: number | null; originalPrice: unknown };
+    at: number;
+  }>,
 ): Promise<Map<string, number>> {
   const loose = new Map(
-    rows.flatMap(({ l, at }) => (l.productId && l.unitsPerBox == null ? [[l.productId, at]] : [])),
+    rows.flatMap(({ l, at }) =>
+      l.productId && l.unitsPerBox == null
+        ? [[l.productId, { at, list: roundMoney(Number(l.originalPrice)) }]]
+        : [],
+    ),
   );
   const packs = new Map<string, number>();
   if (loose.size === 0) return packs;
@@ -222,11 +230,15 @@ async function packsBeforePieceAnswers(
     orderBy: { createdAt: "desc" },
     select: { entityId: true, createdAt: true, meta: true },
   });
-  // newest first, so the first answer after the sale is the one left standing
+  // newest first: the first answer after the line is the one left standing, and a line priced after one is after all older ones
   for (const a of answers ?? []) {
     const id = a.entityId as string;
-    if (a.createdAt.getTime() > (loose.get(id) ?? Infinity))
-      packs.set(id, Number((a.meta as { from?: unknown } | null)?.from));
+    const line = loose.get(id);
+    if (!line) continue;
+    const { from, before, after } = a.meta as { from: number; before: number[]; after: number[] };
+    const repriced = after.includes(line.list) && !before.includes(line.list);
+    if (line.at >= a.createdAt.getTime() || repriced) loose.delete(id);
+    else packs.set(id, from);
   }
   return packs;
 }

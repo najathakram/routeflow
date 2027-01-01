@@ -74,10 +74,14 @@ describeDb("W-3672: a standing order saved with its answer lost is made once", (
   /** `runs` runs at once; the first order saved loses its answer; `between` happens before the second try. */
   async function runWith(between: (savedId: string) => Promise<unknown>, runs = 1) {
     const real = prisma.tenantTransaction.bind(prisma);
-    const once = jest.spyOn(prisma, "tenantTransaction").mockImplementationOnce((async (
+    let dropped = false;
+    const once = jest.spyOn(prisma, "tenantTransaction").mockImplementation((async (
       ...args: Parameters<typeof real>
     ) => {
-      await real(...args);
+      const out = await real(...args);
+      if ((args[1] as { isolationLevel?: unknown } | undefined)?.isolationLevel || dropped)
+        return out; // W-3898: the run's snapshot read is not the save
+      dropped = true;
       throw new Error("connection lost");
     }) as never);
     const pause = jest.spyOn(templates as any, "pause").mockImplementation(async () => {

@@ -39,27 +39,36 @@ export async function priceReadingOf(
  */
 export async function applyPiecePrices(
   tx: any,
-  { tenantId, productId }: { tenantId: string; productId: string },
+  product: { tenantId: string; productId: string; readAt?: Date },
   size: { from: unknown; to: unknown },
   data: Record<string, unknown>,
   actor: AuditActor,
 ): Promise<void> {
+  const { tenantId, productId } = product;
   const [from, to] = [sizeOf(size.from), sizeOf(size.to)];
   const priced = (value: unknown): number => {
     const price = roundMoney((Number(value) * to) / from);
     if (price > PRICE_MAX) throw packConversionTooLargeError();
     return price;
   };
+  /** Each price of the old box and of the new one, for the audit row: what a line's list price is looked up in. */
+  const [before, after] = [new Set<number>(), new Set<number>()];
   await lockProductRow(tx, tenantId, productId);
   const stored = await tx.product.findUniqueOrThrow({
     where: { id: productId },
-    select: PRICE_SELECT,
+    select: { ...PRICE_SELECT, updatedAt: true },
   });
+  // The product's time this answer replaces (a first box size has written the row by now, so its caller hands it over). The
+  // answer's own time is always later, also after a write by a server whose clock is ahead.
+  const readAt = product.readAt ?? stored.updatedAt;
+  data.updatedAt = new Date(Math.max(Date.now(), stored.updatedAt.getTime() + 1));
   for (const column of FAMILY_PRICE_COLUMNS) {
     const sent = data[column];
     // a form sends its prices back unchanged: only another number was typed
     const typed = sent !== undefined && (sent === null || Number(sent) !== Number(stored[column]));
     if (!typed && stored[column] != null) data[column] = priced(stored[column]);
+    if (stored[column] != null) before.add(Number(stored[column]));
+    if (data[column] != null) after.add(Number(data[column]));
   }
 
   const cells = await tx.customerUnitPrice.findMany({
@@ -73,6 +82,8 @@ export async function applyPiecePrices(
     to: priced(c.price),
   }));
   for (const move of moves) {
+    before.add(move.from);
+    after.add(move.to);
     // eslint-disable-next-line no-await-in-loop -- one transaction, one statement at a time
     await tx.customerUnitPrice.update({ where: { id: move.id }, data: { price: move.to } });
   }
@@ -106,6 +117,9 @@ export async function applyPiecePrices(
       meta: {
         from,
         to,
+        readAt: readAt.toISOString(),
+        before: [...before],
+        after: [...after],
         customerPrices: moves.length,
         standingLines: standing.count,
         recurringLines: recurring.length,
@@ -126,4 +140,18 @@ export function linesAsStored<L extends { productId: string | null; suspendedAt?
   const checked = new Set(loaded.map((line) => line.productId));
   const now = stored.filter((line) => checked.has(line.productId) && !line.suspendedAt);
   return now.length > 0 ? now : loaded;
+}
+
+/**
+ * A list save deletes its lines and then points new ones at their products; a "piece" answer holds the product and then wants
+ * the lines. So a list save takes its products first. KEY SHARE is what the new lines take anyway: an ordinary sale does not wait for it.
+ */
+export async function lockProductsForList(
+  tx: any,
+  tenantId: string,
+  productIds: Array<string | null | undefined>,
+): Promise<void> {
+  const ids = productIds.filter(Boolean);
+  if (ids.length > 0)
+    await tx.$queryRaw`SELECT "id" FROM "Product" WHERE "tenantId" = ${tenantId} AND "id" = ANY(${ids}::text[]) ORDER BY "id" FOR KEY SHARE`;
 }
