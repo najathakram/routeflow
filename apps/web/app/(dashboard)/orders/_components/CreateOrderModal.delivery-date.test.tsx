@@ -368,7 +368,7 @@ describe("A delivery-date refusal after the merge prompt (row 718)", () => {
         opts.onError?.(mergeRequired),
     );
     const user = await openWithCustomerAndLine();
-    await user.type(document.getElementById("notes") as HTMLElement, "ring the bell");
+    await user.type(screen.getByPlaceholderText(/special instructions/i), "ring the bell");
     await clickReady(user, createButton());
     const says = await screen.findByTestId("merge-changes");
     expect(says).toHaveTextContent(/^Your note is added\.$/);
