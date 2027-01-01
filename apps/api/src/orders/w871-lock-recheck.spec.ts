@@ -41,18 +41,18 @@ describe("lockEditedOrder: the walk-in paid-sale recheck under the Order lock", 
 
   it("an unpaid walk-in sale passes and returns the prior total (rounded to cents)", async () => {
     const { tx } = fakeTx({ isWalkIn: true, paid: false, total: 12.344 });
-    await expect(lockEditedOrder(tx, "o1")).resolves.toBe(12.34);
+    await expect(lockEditedOrder(tx, "o1")).resolves.toMatchObject({ total: 12.34 });
   });
 
   it("a named customer's paid sale is not refused here (R1 keeps it), and no payment is read", async () => {
     const { tx, calls } = fakeTx({ isWalkIn: false, paid: true });
-    await expect(lockEditedOrder(tx, "o1")).resolves.toBe(12.34);
+    await expect(lockEditedOrder(tx, "o1")).resolves.toMatchObject({ total: 12.34 });
     expect(calls).not.toContain("payment");
   });
 
   it("an unreadable row gives NaN (the overpay fallback then fails closed), never a throw", async () => {
     const { tx } = fakeTx({ isWalkIn: false, paid: false });
     tx.order.findUnique = jest.fn(async () => null) as never;
-    await expect(lockEditedOrder(tx, "o1")).resolves.toBeNaN();
+    await expect(lockEditedOrder(tx, "o1")).resolves.toMatchObject({ total: NaN });
   });
 });

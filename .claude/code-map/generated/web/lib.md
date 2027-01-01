@@ -112,7 +112,7 @@
 - `apps/web/lib/e2e-setup-guard.ts`: `type SetupGuardCheck`, `interface SetupTargetInput`, `type SetupTargetResult`, `SetupGuardError`, `evaluateSetupTarget(input)`, `assertSafeSetupTarget(input)`, `requireBaseUrl(env)`, `envInput(env)`
 - `apps/web/lib/e2e-suites.ts`: `E2E_SUITES`, `type E2ESuite`, `MARKETING_PROJECTS`, `MARKETING_LOCAL_ONLY`, `suiteFromEnv(env)`, `selectSuite(projects, suite)`
 - `apps/web/lib/edit-line-derived-unit.ts`: `interface DerivedEditLine`, `derivedUnitPatch(current, option, refresh)`
-- `apps/web/lib/edit-reverts-sent.ts`: `EDIT_REVERTS_SENT_TITLE`, `EDIT_REVERTS_SENT_CONFIRM`, `editRevertsSentCopy(numbers)`
+- `apps/web/lib/edit-reverts-sent.ts`: `EDIT_REVERTS_SENT_TITLE`, `EDIT_REVERTS_SENT_CONFIRM`, `editRevertsSentCopy(numbers)`, `carriesOnlyNotes(edit)`
 - `apps/web/lib/email-change-copy.ts`: `EMAIL_CHANGE_PENDING_COPY`, `EMAIL_CHANGE_SENT_COPY`, `EMAIL_CHANGE_REFUSAL_COPY`, `emailEditRefusalCopy(error)`, `emailChangeRefusalCopy(code)`
 - `apps/web/lib/email-receipt.ts`: `RECEIPT_EMAIL_COPY`, `isValidReceiptEmail(raw)`, `receiptEmailPrefill(customer)`, `type ReceiptEmailFailure`, `isFinalReceiptEmailPhase(phase)`, `receiptEmailFailureOf(err)`
 - `apps/web/lib/entry-from.ts`: `useTrackEntry()`, `useCameFrom()`

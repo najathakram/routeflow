@@ -746,6 +746,17 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
       await harness.billing.createCheckoutSession(id, { surface: "ADMIN_LINK" } as any);
       return (stripe.create.mock.calls.at(-1) as any[])[0];
     };
+    const onDate = async (iso: string, fn: () => Promise<void>) => {
+      jest.useFakeTimers({
+        now: new Date(iso),
+        doNotFake: ["nextTick", "setImmediate", "setTimeout", "setInterval"],
+      });
+      try {
+        await fn();
+      } finally {
+        jest.useRealTimers();
+      }
+    };
     const day = (epochS: number) => new Date(epochS * 1000).toISOString();
     const expectNothingBefore = (params: any, firstCharge: string) => {
       expect(day(params.subscription_data.trial_end)).toBe(firstCharge);
@@ -782,57 +793,49 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
     );
 
     it("check, card, check: no invoiced-by-hand plan is possible, so the ordinary link is offered and opens", async () => {
-      const b = await business({ status: "ACTIVE", card: true });
-      await record(b.id);
-      // that check was for October; since then they paid by card again, and that card is over at Stripe
-      for (const m of await prisma.auditLog.findMany({
-        where: {
-          tenantId: b.id,
-          action: { in: ["TENANT_MANUAL_ACTIVATION_MARKER", "TENANT_SUBSCRIPTION_ACTIVATED"] },
-        },
-      }))
-        await prisma.auditLog.update({
-          where: { id: m.id },
-          data: {
-            createdAt: new Date(Date.now() - 80 * DAY),
-            meta: {
-              ...(m.meta as object),
-              periodStart: new Date(Date.now() - 80 * DAY).toISOString(),
-              periodEnd: new Date(Date.now() - 50 * DAY).toISOString(),
+      // a fixed day: on the real clock the pay page is refused in the 91 minutes before a 1st (checkout-anchor.ts)
+      await onDate("2026-12-23T08:00:00.000Z", async () => {
+        const b = await business({ status: "ACTIVE", card: true });
+        await record(b.id);
+        // that check was for October; since then they paid by card again, and that card is over at Stripe
+        for (const m of await prisma.auditLog.findMany({
+          where: {
+            tenantId: b.id,
+            action: { in: ["TENANT_MANUAL_ACTIVATION_MARKER", "TENANT_SUBSCRIPTION_ACTIVATED"] },
+          },
+        }))
+          await prisma.auditLog.update({
+            where: { id: m.id },
+            data: {
+              createdAt: new Date(Date.now() - 80 * DAY),
+              meta: {
+                ...(m.meta as object),
+                periodStart: new Date(Date.now() - 80 * DAY).toISOString(),
+                periodEnd: new Date(Date.now() - 50 * DAY).toISOString(),
+              },
             },
+          });
+        await prisma.tenantSubscription.update({
+          where: { tenantId: b.id },
+          data: {
+            stripeSubId: b.subId,
+            externalPayment: false,
+            periodEnd: new Date(Date.now() + 5 * DAY),
           },
         });
-      await prisma.tenantSubscription.update({
-        where: { tenantId: b.id },
-        data: {
-          stripeSubId: b.subId,
-          externalPayment: false,
-          periodEnd: new Date(Date.now() + 5 * DAY),
-        },
+        await record(b.id, { paymentRef: "CHK-LATER", billingPeriodDays: 45 });
+        expect((await row(b.id)).stripeSubId).toBeNull();
+        const r = await catchup(b.id);
+        expect(r.plan).toEqual({ ok: false, reason: "paid_after_gap" });
+        expect(r.hasStripeSubscription).toBe(true);
+        await expect(createLinkCheck(b.id)).resolves.toBeUndefined();
+        const paidThrough = (await row(b.id)).periodEnd!;
+        const { trial_end } = (await pressCreateLink(b.id)).subscription_data;
+        expect(trial_end * 1000).toBeGreaterThan(paidThrough.getTime() - DAY / 2); // a 1st is a 1st from noon
       });
-      await record(b.id, { paymentRef: "CHK-LATER", billingPeriodDays: 45 });
-      expect((await row(b.id)).stripeSubId).toBeNull();
-      const r = await catchup(b.id);
-      expect(r.plan).toEqual({ ok: false, reason: "paid_after_gap" });
-      expect(r.hasStripeSubscription).toBe(true);
-      await expect(createLinkCheck(b.id)).resolves.toBeUndefined();
-      const paidThrough = (await row(b.id)).periodEnd!;
-      const { trial_end } = (await pressCreateLink(b.id)).subscription_data;
-      expect(trial_end * 1000).toBeGreaterThan(paidThrough.getTime() - DAY / 2); // a 1st is a 1st from noon
     });
 
     describe("the ordinary link takes the card today and charges nothing before what was paid runs out", () => {
-      const onDate = async (iso: string, fn: () => Promise<void>) => {
-        jest.useFakeTimers({
-          now: new Date(iso),
-          doNotFake: ["nextTick", "setImmediate", "setTimeout", "setInterval"],
-        });
-        try {
-          await fn();
-        } finally {
-          jest.useRealTimers();
-        }
-      };
       /** The business finishes that page: the card is stored, nothing is due today, and Stripe says so twice. */
       const finish = async (
         b: { customer: string; subId: string },
