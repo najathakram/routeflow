@@ -39,19 +39,22 @@ export async function putBackCost(
   tx: Prisma.TransactionClient,
   tenantId: string,
   product: { id: string; costingMethod: string },
-  id: string,
+  asked: { putBackOf?: string; shownCost?: number },
 ): Promise<number> {
   const entity = { tenantId, entityType: "Product", entityId: product.id };
   const line = await tx.auditLog.findFirst({
-    where: { id, ...entity, action: "product.cost-changed" },
+    where: { id: asked.putBackOf, ...entity, action: "product.cost-changed" },
   });
+  let now: number | undefined;
   // Set cost writes one cost, the costing method's: a line about the other one would put back the wrong one.
   if (line && costFieldOf(product.costingMethod) in ((line.meta as CostMeta)?.before ?? {})) {
     const { putBack } = oldCostToday(line, await packs.packIntrosOf(tx, product.id));
-    if (putBack !== null) return putBack;
+    if (putBack !== null && putBack === (asked.shownCost ?? putBack)) return putBack;
+    now = putBack ?? undefined;
   }
   throw new ConflictException({
     code: API_ERROR_CODES.PRODUCT_CHANGED_CONCURRENTLY,
     message: "This cost can't be put back. Use Set cost to enter it.",
+    putBack: now, // the figure to ask about instead, when there is one
   });
 }

@@ -3576,7 +3576,7 @@ export class InventoryService {
         // W-2207: a figure that names its unit is read as the pack stands NOW, under the lock (a pack edit waits on it).
         let read = { cost: dto.unitCost, sizeChanged: false };
         if (dto.putBackOf) {
-          read.cost = await putBackCost(tx, this.stockTenantId(), locked, dto.putBackOf);
+          read.cost = await putBackCost(tx, this.stockTenantId(), locked, dto);
         } else if (dto.per !== undefined) {
           const pack = await tx.product.findUnique({ where: { id: productId } });
           if (!pack) throw new NotFoundException("Product not found");

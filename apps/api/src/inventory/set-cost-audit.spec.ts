@@ -155,6 +155,32 @@ describe("Set cost writes its history row (W-3902)", () => {
       expect(saved()).toEqual([cost]);
     });
 
+    it.each([
+      ["a pack of 10, Boxes", [pack(1, "box")], 2],
+      ["stock Pieces, cost per box", [pack(1, "piece", 10, "box")], 2],
+    ])(
+      "a page that still asked for 20 (%s): nothing saved, today's figure comes back",
+      async (_n, packs, now) => {
+        lineIs(costLine("averageCost", 20), packs);
+        await expect(putBack("AVCO", ADMIN, { shownCost: 20 })).rejects.toMatchObject({
+          status: 409,
+          response: { code: "PRODUCT_CHANGED_CONCURRENTLY", putBack: now },
+        });
+        expect(written).not.toHaveBeenCalled();
+        await putBack("AVCO", ADMIN, { shownCost: now });
+        expect(saved()).toEqual([now]);
+      },
+    );
+
+    it.each([
+      ["no pack", []],
+      ["a pack of 10, Pieces", [pack(1, "piece")]],
+    ])("a page that asked for 20 and %s since: one press saves 20", async (_n, packs) => {
+      lineIs(costLine("averageCost", 20), packs);
+      await putBack("AVCO", ADMIN, { shownCost: 20 });
+      expect(saved()).toEqual([20]);
+    });
+
     it("the line decides, not the figure or the size sent with it", async () => {
       lineIs(costLine("averageCost", 20), [pack(1, "box")]);
       await putBack("AVCO", ADMIN, { unitCost: 999, per: "pack", expectedFactor: 10 });

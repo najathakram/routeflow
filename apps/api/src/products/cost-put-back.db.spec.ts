@@ -332,6 +332,81 @@ describeDb("W-3902: Put back gives the old cost in today's pieces", () => {
     },
   );
 
+  it.each([
+    ["box", 2.4],
+    ["piece", 24],
+  ] as const)(
+    "W-3902: Set cost from a page that saw no pack, stock %s since: asked, nothing saved; either answer saves",
+    async (reading, held) => {
+      const w = await world("AVCO");
+      await setCost(w, 24);
+      await pack(w, 10, reading);
+      // 3.00 is below the price of one piece (40 / 10), so no other rule asks about it
+      const send = (fields: object) =>
+        tenantCtx.run(w.tenantId, () =>
+          inventory.setCostBasis(w.id, { unitCost: 3, ...fields } as never, w.userId),
+        );
+      await expect(send({ per: "pack", expectedFactor: 1 })).rejects.toMatchObject({
+        status: 409,
+        response: { code: "COST_UNIT_CHECK", asTyped: 30, alt: 3, factor: 10 },
+      });
+      expect(await costNow(w)).toBe(held);
+      await send({ per: "pack", expectedFactor: 10, unitConfirmed: true });
+      expect(await costNow(w)).toBe(0.3);
+      await send({ per: "pack", expectedFactor: 1, unitConfirmed: true });
+      expect(await costNow(w)).toBe(3);
+    },
+  );
+
+  it.each(["box", "piece"] as const)(
+    "W-3902: Set cost from a page that shows the pack (stock %s): per piece or per box, never asked",
+    async (reading) => {
+      const w = await world("AVCO");
+      await pack(w, 10, reading);
+      for (const [fields, cost] of [
+        [{ unitCost: 3, per: "base", expectedFactor: 1 }, 3],
+        [{ unitCost: 35, per: "pack", expectedFactor: 10 }, 3.5],
+      ] as const) {
+        // eslint-disable-next-line no-await-in-loop
+        await tenantCtx.run(w.tenantId, () =>
+          inventory.setCostBasis(w.id, fields as never, w.userId),
+        );
+        // eslint-disable-next-line no-await-in-loop
+        expect(await costNow(w)).toBe(cost);
+      }
+    },
+  );
+
+  it("W-3902: bulk Set cost from a page that saw no pack: that row is asked and not saved, the other is saved", async () => {
+    const w = await world("AVCO");
+    await pack(w, 10, "box");
+    const single = (await newProduct(w.tenantId, "AVCO", 20)).id;
+    const sent = { unitCost: 3, per: "pack", expectedFactor: 1 };
+    const answer = await tenantCtx.run(w.tenantId, () =>
+      inventory.bulkSetCostBasis(
+        { items: [w.id, single].map((productId) => ({ productId, ...sent })) } as never,
+        w.userId,
+      ),
+    );
+    expect(answer).toMatchObject({
+      updated: 1,
+      rows: [{ productId: w.id, code: "COST_UNIT_CHECK", asTyped: 30, alt: 3, factor: 10 }],
+    });
+    expect(await Promise.all([w, { ...w, id: single }].map(costNow))).toEqual([2, 3]);
+  });
+
+  it("W-3902: Set cost on a product that still has no pack: one press, no question", async () => {
+    const w = await world("AVCO");
+    await tenantCtx.run(w.tenantId, () =>
+      inventory.setCostBasis(
+        w.id,
+        { unitCost: 99, per: "pack", expectedFactor: 1 } as never,
+        w.userId,
+      ),
+    );
+    expect(await costNow(w)).toBe(99);
+  });
+
   it("locks: Put back and a pack save at once end at the same cost, whoever is first", async () => {
     for (let i = 0; i < 5; i++) {
       // eslint-disable-next-line no-await-in-loop

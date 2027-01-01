@@ -1,4 +1,5 @@
 import * as React from "react";
+import { fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { AuditHistoryEntry } from "@routeflow/types";
 import { CostPage } from "@/test-utils/cost-page";
@@ -154,11 +155,69 @@ describe("Put back", () => {
     const yes = await confirm();
     const reads = get.mock.calls.length;
     await userEvent.click(yes);
-    expect(patch.mock.calls).toEqual([["/inventory/products/p1/cost-basis", { putBackOf: "e1" }]]);
+    expect(patch.mock.calls).toEqual([
+      ["/inventory/products/p1/cost-basis", { putBackOf: "e1", shownCost: 0.0125 }],
+    ]);
     expect(await screen.findByText("Cost put back")).toBeInTheDocument();
     expect(screen.getByText("Acme Cola costs $0.0013 per piece.")).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(get.mock.calls.length).toBeGreaterThan(reads));
+  });
+
+  it("a pack came since: nothing is saved, the same window asks again with today's figure, and one press saves", async () => {
+    const data = { code: "PRODUCT_CHANGED_CONCURRENTLY", putBack: 0.0013 };
+    patch.mockRejectedValueOnce(
+      Object.assign(new Error("409"), { response: { status: 409, data } }),
+    );
+    patch.mockResolvedValue({ data: { unitCost: "0.0013" } });
+    const clock = jest.spyOn(performance, "now").mockReturnValue(0);
+    await userEvent.click(await confirm());
+    const again = await screen.findByRole("dialog", {
+      name: "Set the cost back to $0.0013 per piece?",
+    });
+    expect(within(again).getByRole("alert")).toHaveTextContent(
+      "This product changed while the page was open. Nothing was saved yet.",
+    );
+    expect(screen.queryByText("Cost put back")).toBeNull();
+    const yes = within(again).getByRole("button", { name: "Put back" });
+    clock.mockReturnValue(500); // a second click meant for the first question
+    await userEvent.click(yes);
+    expect(patch).toHaveBeenCalledTimes(1);
+    clock.mockReturnValue(700);
+    await userEvent.click(yes);
+    clock.mockRestore();
+    expect(patch).toHaveBeenCalledTimes(2);
+    expect(patch.mock.calls[1][1]).toEqual({ putBackOf: "e1", shownCost: 0.0013 });
+    expect(await screen.findByText("Cost put back")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("Escape while it saves: a refusal still opens the question with today's figure", async () => {
+    let refuse = (_: unknown) => {};
+    patch.mockReturnValue(new Promise((_, no) => (refuse = no)));
+    await userEvent.click(await confirm());
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const data = { code: "PRODUCT_CHANGED_CONCURRENTLY", putBack: 0.0013 };
+    refuse(Object.assign(new Error("409"), { response: { status: 409, data } }));
+    expect(
+      await screen.findByRole("dialog", { name: "Set the cost back to $0.0013 per piece?" }),
+    ).toBeInTheDocument();
+  });
+
+  it("a double click saves once, and the next Put back saves again", async () => {
+    patch.mockResolvedValue({ data: { unitCost: "0.0125" } });
+    const yes = await confirm();
+    fireEvent.click(yes);
+    fireEvent.click(yes);
+    expect(await screen.findByText("Cost put back")).toBeInTheDocument();
+    fireEvent.click(yes); // the window is on its way out
+    expect(patch).toHaveBeenCalledTimes(1);
+    await userEvent.click(putBack()!);
+    await userEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Put back" }),
+    );
+    expect(patch).toHaveBeenCalledTimes(2);
   });
 
   it("a lost reply is never called saved or not saved", async () => {

@@ -5,6 +5,8 @@ import { CostUnitDto } from "../cost-unit";
 export class SetCostBasisDto extends CostUnitDto {
   /** W-3902: Put back names a cost line of the product's history; its old cost is saved, never a figure sent with it. */
   @IsOptional() @IsString() putBackOf?: string;
+  /** The figure the person confirmed. If the line gives another one by now, nothing is saved and they are asked again. */
+  @IsOptional() @IsNumber() shownCost?: number;
 
   @ValidateIf((dto: SetCostBasisDto) => !dto.putBackOf)
   @IsNumber()

@@ -58,9 +58,25 @@ describe("cost entry (W-3298)", () => {
       const e: CostEntry = { figure: "47", ...was };
       const s = costSizes({ ...cola, unitsPerBox: box }, units);
       expect(pieceCostOf(e, s)).toBe(Math.round((47 / was.factor) * 1e4) / 1e4);
-      expect(costFields(e, s)).toEqual({ unitCost: 47, per: was.per, expectedFactor: was.factor });
+      const per = s.some((x) => x.ref === "pack") || was.factor > 1 ? was.per : "pack"; // no pack on the page: W-3902
+      expect(costFields(e, s)).toEqual({ unitCost: 47, per, expectedFactor: was.factor });
     },
   );
+
+  it("W-3902: a page that saw no pack says so, typed or untouched, so the API can ask once there is one", () => {
+    const one = costSizes({ unit: "each", unitsPerBox: null }, []);
+    const sent = { per: "pack", expectedFactor: 1 };
+    expect(costFields(typed("3", "base"), one)).toEqual({ unitCost: 3, ...sent });
+    expect(costFields({ ...typed("20", "base"), stored: 20 }, one)).toEqual({
+      unitCost: 20,
+      ...sent,
+    });
+    const q = { ...ask(240, 24), factor: 10 };
+    expect(costReadings(typed("24", "base"), q, one).map((e) => costFields(e, one))).toEqual([
+      { unitCost: 24, ...sent, unitConfirmed: true },
+      { unitCost: 24, per: "pack", expectedFactor: 10, unitConfirmed: true },
+    ]);
+  });
 
   it("a cost typed for one piece stays one when a pack is added", () => {
     const single = { unit: "each", unitsPerBox: null };

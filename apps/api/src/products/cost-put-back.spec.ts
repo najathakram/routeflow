@@ -195,7 +195,8 @@ describe("putBackCost reads the line again inside the save", () => {
         findMany: async () => intros,
       },
     }) as never;
-  const ask = (t: never, method = "AVCO") => putBackCost(t, "t1", product(method), "line-1");
+  const ask = (t: never, method = "AVCO") =>
+    putBackCost(t, "t1", product(method), { putBackOf: "line-1" });
 
   it("gives today's per-piece cost", async () => {
     await expect(ask(tx())).resolves.toBe(2);
