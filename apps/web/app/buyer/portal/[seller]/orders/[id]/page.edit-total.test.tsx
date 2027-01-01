@@ -250,6 +250,34 @@ it("a failure moves no row: a price's line keeps its place with a dash, the mess
     ).toBeTruthy();
 });
 
+it("a failure after an answer: the dash keeps the room of the last figures shown, until Discard", async () => {
+  open(line("A", "p-1", 3, 60, 1));
+  const kept = () =>
+    [...cells(0)[0].querySelectorAll(".invisible"), cells(0).at(-1)!.querySelector(".invisible")]
+      .map((e) => e?.textContent)
+      .join(", ");
+  const fail = (n: number) => act(async () => waiting[n].reject(new Error("off")));
+  qty(0, "20");
+  await asked(1);
+  await reply(0, answer(["p-1", 20, 21600, 2, 1200]));
+  expect(shown()).toEqual(["$21,605.00", "$21,600.00 2 free"]);
+  qty(0, "21");
+  await asked(2);
+  await fail(1);
+  expect(shown()).toEqual(["—", "—"]);
+  expect(kept()).toBe("2 free, $1,200.00, $21,600.00");
+  qty(0, "22"); // and a second failure in a row
+  await asked(3);
+  await fail(2);
+  expect(kept()).toBe("2 free, $1,200.00, $21,600.00");
+  press(/discard changes/i);
+  edit();
+  qty(0, "4");
+  await asked(4);
+  await fail(3);
+  expect(kept()).toBe("1 free, $60.00, $120.00");
+});
+
 it("no answer in 10 s: a dash and the line, not a dimmed old total", async () => {
   // as axios does: a request with a time limit fails when it is over; one without never ends
   post.mockImplementation(

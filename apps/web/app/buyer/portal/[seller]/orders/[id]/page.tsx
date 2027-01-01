@@ -60,6 +60,7 @@ import {
   BUYER_EDIT_DELIVERED_LINES_COPY,
   SHIPPED_ORDER_MESSAGE,
   type BuyerOrderLine,
+  type OrderEditTotal,
 } from "@routeflow/types";
 import { describeChangeRequest, describeResolution } from "@/lib/change-requests";
 import { fmtCalendarDate } from "@/lib/formatting";
@@ -727,6 +728,8 @@ export default function BuyerOrderDetailPage() {
   // A save's figures stay until the order has been read again: a saved edit always gives another `order`.
   const [saved, setSaved] = React.useState<typeof live & { order?: BuyerOrder }>();
   const asked = saved && !editMode && saved.order === order ? saved : live;
+  // the last figures the page showed; the stored ones again when Edit opens or after Discard
+  const lastShown = React.useRef<OrderEditTotal | null>(null);
 
   const enterEditMode = () => {
     if (!order) return;
@@ -886,6 +889,7 @@ export default function BuyerOrderDetailPage() {
       })),
   };
   const figures = asked.figures === undefined ? stored : asked.figures;
+  if (figures) lastShown.current = figures;
   const rows = editItems.map((i) => ({ ...i, id: editRowKey(i) }));
   // For the eye only: an answered price never goes back into the edit.
   const shownRows = rows.map((row) => {
@@ -893,9 +897,11 @@ export default function BuyerOrderDetailPage() {
     // no answer for this row: a dash, never the old price beside a new count
     const price = line?.unitPrice ?? (figures && asked.pending ? row.unitPrice : 0);
     // what stood here: it keeps its room, unseen, when there is no answer
-    const old = stored.lines.find((l) => l.id === row.id);
-    const free = line?.freeUnits ?? old?.freeUnits;
-    return { ...row, line, old, free, was: row.unitPrice, unitPrice: row.unitPrice && price };
+    const old =
+      figuresLine(lastShown.current, rows, row) ?? stored.lines.find((l) => l.id === row.id);
+    const free = (line ?? old)?.freeUnits;
+    const was = row.unitPrice && (old?.unitPrice || row.unitPrice);
+    return { ...row, line, old, free, was, unitPrice: row.unitPrice && price };
   });
 
   return (
