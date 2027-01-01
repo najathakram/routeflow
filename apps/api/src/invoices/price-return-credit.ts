@@ -3,6 +3,8 @@ import { Prisma } from "@prisma/client";
 import { packFromOwnSplit, refundableInvoiceOf, roundMoney } from "@routeflow/pricing";
 import type { PriceAdjustmentKeptMemo, PriceAdjustmentMemo, ReturnMemos } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { writeAuditEvent } from "../audit/audit-event";
+import { requestAuditActor } from "../audit/request-actor";
 import { type AfterCommit, withAfterCommit } from "../common/after-commit";
 import { TX_CONFLICT_MAX_ATTEMPTS, retryOnTxConflict } from "../common/tx-retry";
 import { snapshotCreditNoteInTx, writeCreditNoteEventInTx } from "../credit-notes/credit-audit";
@@ -51,6 +53,72 @@ const nearAmounts = (a: any, b: any): boolean =>
     (f) => Math.abs(total([a], f) - total([b], f)) < 0.015,
   );
 
+const MEMO = {
+  orderLinks: true,
+  // scan-ok: draft-payment-not-void — a memo's payments are written CONFIRMED (see cancelStandaloneInTx)
+  invoicePayments: {
+    where: { status: { not: "VOID" } },
+    include: { invoice: true },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  },
+};
+
+/** Where a memo sits (invoice, amount) and what its orders ask for (order, amount; null: all of it). */
+type Placed = {
+  noteId: string;
+  from: number;
+  on: Array<[string, number]>;
+  asks: Array<[string, number | null]>;
+};
+const placedOf = (memo: any): Placed | null => {
+  if (!memo) return null;
+  const on = new Map<string, number>();
+  for (const p of memo.invoicePayments)
+    on.set(p.invoiceId, roundMoney((on.get(p.invoiceId) ?? 0) + Number(p.amount)));
+  const asks = memo.orderLinks.map((l: any) => [l.orderId, l.amount && Number(l.amount)]);
+  return { noteId: memo.id, from: Number(memo.amount), on: [...on], asks };
+};
+const samePlaced = (a: Placed | null, b: Placed | null): boolean => {
+  const key = (p: Placed | null) =>
+    JSON.stringify(p && [p.noteId, p.from, [...p.on].sort(), [...p.asks].sort()]);
+  return key(a) === key(b);
+};
+
+/**
+ * The placement a price change starts from: the last one that was not a price change's own. Each price change writes it
+ * down on the return (`set`, with `now`, what it left), so a memo that shrank, or fell to 0.00, finds its way back.
+ */
+async function withPlaces(db: any, ret: any, inv: any): Promise<any> {
+  const row = await db.auditLog.findFirst({
+    where: { entityType: "Return", entityId: ret.id, action: "return.credit-placed" },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+  });
+  const kept = row?.meta?.extra as { set: Placed | null; now: Placed | null } | undefined;
+  const own = placedOf(ret.memo);
+  const set = kept?.set && samePlaced(kept.now, own) ? kept.set : own;
+  const noteId = own?.noteId ?? set?.noteId ?? "";
+  const was = new Map(set?.on);
+  // Where it was, where it is, then this invoice when the return is on its order.
+  const ids = [...was.keys(), ...new Map(own?.on).keys()];
+  if (inv.orderId === ret.orderId) ids.push(inv.id);
+  // Without a memo no settle has put it on the order's bills: they are places too.
+  const orderIds = own ? [] : (set?.asks.map(([id]) => id) ?? [ret.orderId]);
+  const bills: any[] = await db.invoice.findMany({
+    where: {
+      OR: [{ id: { in: ids } }, { orderId: { in: orderIds } }],
+      status: { not: "VOID" },
+      creditApplyBlocks: { none: { creditNoteId: noteId } }, // staff took it off
+    },
+    select: { id: true, orderId: true },
+    orderBy: { invoiceNumber: "asc" },
+  });
+  const rank = (b: any) => (ids.includes(b.id) ? ids.indexOf(b.id) : ids.length);
+  const places = bills
+    .sort((a, b) => rank(a) - rank(b))
+    .map((b) => ({ ...b, was: was.get(b.id) ?? 0, mayClose: !own || b.id === inv.id }));
+  return { ...ret, noteId, set, places };
+}
+
 /** The live returns of an order invoice's goods, in the order they came back, each with its memo. */
 export async function returnCreditsOf(db: any, inv: any): Promise<any[]> {
   if (!inv.orderId) return [];
@@ -66,15 +134,7 @@ export async function returnCreditsOf(db: any, inv: any): Promise<any[]> {
   if (returns.length === 0) return [];
   const memos: any[] = await db.creditNote.findMany({
     where: { id: { in: returns.flatMap((r) => r.creditNoteId ?? []) } },
-    include: {
-      orderLinks: true,
-      // scan-ok: draft-payment-not-void — a memo's payments are written CONFIRMED (see cancelStandaloneInTx)
-      invoicePayments: {
-        where: { status: { not: "VOID" } },
-        include: { invoice: true },
-        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-      },
-    },
+    include: MEMO,
   });
   return returns.map((r) => ({ ...r, memo: memos.find((m) => m.id === r.creditNoteId) }));
 }
@@ -88,19 +148,26 @@ export async function lockReturnCredits(
 ): Promise<any[]> {
   const key = (rows: any[]) =>
     rows
-      .flatMap((r) => [r.id, r.memo?.id, ...(r.memo?.invoicePayments ?? []).map((p: any) => p.id)])
+      .flatMap((r) => [r, r.memo, ...(r.memo?.invoicePayments ?? []), ...r.places])
+      .map((d) => d?.id)
       .join();
-  for (let seen = await returnCreditsOf(tx, inv); ;) {
+  const read = async () => {
+    const rows: any[] = [];
+    for (const ret of await returnCreditsOf(tx, inv)) rows.push(await withPlaces(tx, ret, inv));
+    return rows;
+  };
+  for (let seen = await read(); ;) {
     const pays = seen.flatMap((r) => r.memo?.invoicePayments ?? []);
     if (seen.length > 0)
       await tx.$executeRaw`SELECT id FROM "Return" WHERE id IN (${Prisma.join(seen.map((r) => r.id))}) ORDER BY id FOR UPDATE`;
-    const orders = [inv, ...seen, ...pays.map((p) => p.invoice)].flatMap((d) => d.orderId ?? []);
+    const places = [...pays.map((p) => p.invoice), ...seen.flatMap((r) => r.places)];
+    const orders = [inv, ...seen, ...places].flatMap((d) => d.orderId ?? []);
     // No return: the order keeps one from coming in, and the price change locks the invoice itself.
-    const invoiceIds = seen.length > 0 ? [inv.id, ...pays.map((p) => p.invoiceId)] : [];
+    const invoiceIds = seen.length > 0 ? [inv.id, ...places.map((p) => p.id)] : [];
     await lockLedgerDocumentRows(tx, tenantId, { orderIds: orders, invoiceIds });
     const noteIds = seen.map((r) => r.creditNoteId);
     await lockCreditNotes(tx, tenantId, noteIds);
-    const now = await returnCreditsOf(tx, inv);
+    const now = await read();
     if (key(now) === key(seen)) return now;
     if (!lastTry)
       throw Object.assign(new Error("The invoice's returns changed"), { code: "P2034" });
@@ -208,12 +275,23 @@ export const paymentsWithout = (payments: any, { swaps }: ReturnCreditPlan): any
     (p: any) => !swaps.some((s) => s.ret.memo && s.ret.memo.id === p.creditNoteId),
   );
 
+const writePlaced = (tx: any, tenantId: string | null, ret: any, memo: any) =>
+  writeAuditEvent(tx, {
+    tenantId: tenantId!,
+    action: "return.credit-placed",
+    entity: { type: "Return", id: ret.id },
+    actor: requestAuditActor(),
+    before: null,
+    after: null,
+    refs: [],
+    extra: { set: ret.set, now: placedOf(memo) },
+  });
+
 /** All old memos void, then each return's new amounts and new memo, back where the old one sat. */
 export async function swapReturnCreditsInTx(
   tx: any,
   deps: { creditNotes: CreditNotesService },
   tenantId: string | null,
-  inv: { id: string },
   swaps: Swap[],
 ) {
   const { creditNotes } = deps;
@@ -246,28 +324,34 @@ export async function swapReturnCreditsInTx(
     if (!(amount > 0)) {
       await tx.orderCreditNote.deleteMany({ where: { creditNoteId: old.id } });
       await tx.return.update({ where: { id: ret.id }, data: { refundedAt: null } });
+      await writePlaced(tx, tenantId, ret, null);
       continue;
     }
     const link = { refundedAt: ret.refundedAt ?? ret.createdAt };
     const memo = await mintReturnCreditInTx(tx, deps, ret, amount, tenantId, { old, link });
     const { id: creditNoteId, creditNoteNumber, customerId } = memo;
     done.minted.push({ creditNoteId, creditNoteNumber, customerId, amount });
-    // Where it sat, then this invoice, which may have room again, unless staff took the memo off it.
-    const on: string[] = (ret.memo?.invoicePayments ?? []).map((p: any) => p.invoiceId);
-    const block = { creditNoteId: old?.id, invoiceId: inv.id };
-    const takenOff = old && (await tx.creditNoteApplyBlock.count({ where: block })) > 0;
-    const sat = takenOff ? on : [...new Set([...on, inv.id])];
-    if (!old)
-      await tx.orderCreditNote.create({ data: { orderId: ret.orderId, creditNoteId, amount } });
-    for (const { id, amount: part } of ret.memo?.orderLinks ?? []) {
-      const follows = Number(part) < from ? Math.min(Number(part), amount) : amount;
-      const data = { creditNoteId, amount: part && follows };
-      await tx.orderCreditNote.update({ where: { id }, data });
+    const { noteId, places } = ret;
+    const set: Placed | null = ret.set;
+    // What an order asks for follows the amount, unless it is a part of the memo: that part stays.
+    const asks = new Map<string, number>();
+    for (const [orderId, part] of set?.asks ?? [[ret.orderId, amount] as const]) {
+      const whole = !set || part === null || part >= set.from;
+      asks.set(orderId, whole ? amount : Math.min(part, amount));
+      const data = { orderId, creditNoteId, amount: part === null ? null : asks.get(orderId) };
+      const link = ret.memo?.orderLinks.find((l: any) => l.orderId === orderId);
+      if (link) await tx.orderCreditNote.update({ where: { id: link.id }, data });
+      else await tx.orderCreditNote.create({ data });
     }
+    // A memo used in full stays so. Of one with credit left, an order gets what it asks for, or what was on its bills.
+    const sum = (ns: number[]) => roundMoney(ns.reduce((t, n) => t + n, 0));
+    const full = !!set && sum(set.on.map(([, n]) => n)) >= set.from;
+    const mostOf = (orderId: string) => {
+      const sat = sum(places.map((p: any) => (p.orderId === orderId ? p.was : 0)));
+      return full ? amount : Math.max(sat, asks.get(orderId) ?? 0);
+    };
     if (old) {
       named.new = creditNoteNumber;
-      const blocks = { where: { creditNoteId: old.id }, data: { creditNoteId } };
-      await tx.creditNoteApplyBlock.updateMany(blocks);
       await writeCreditNoteEventInTx(tx, {
         action: "credit-note.superseded",
         noteId: old.id,
@@ -283,7 +367,11 @@ export async function swapReturnCreditsInTx(
         extra: { replaces: old.id, replacesNumber: old.creditNoteNumber },
       });
     }
-    await creditNotes.applyReturnCreditInTx(tx, creditNoteId, sat, tenantId);
+    const blocks = { where: { creditNoteId: noteId }, data: { creditNoteId } };
+    await tx.creditNoteApplyBlock.updateMany(blocks);
+    await creditNotes.applyReturnCreditInTx(tx, creditNoteId, places, mostOf, tenantId);
+    const now = await tx.creditNote.findUnique({ where: { id: creditNoteId }, include: MEMO });
+    await writePlaced(tx, tenantId, ret, now);
   }
   return done;
 }
@@ -319,17 +407,11 @@ export class ReturnCreditSwaps {
     return { ...live, payments: paymentsWithout(live.payments, this.changes) };
   }
 
-  async commit(tx: any, after: AfterCommit, inv: { id: string }): Promise<void> {
+  async commit(tx: any, after: AfterCommit): Promise<void> {
     const { prisma, gateway } = this.deps;
     const { swaps, kept } = this.changes;
     const tenantId = prisma.getTenantId();
-    const { memos, voided, minted } = await swapReturnCreditsInTx(
-      tx,
-      this.deps,
-      tenantId,
-      inv,
-      swaps,
-    );
+    const { memos, voided, minted } = await swapReturnCreditsInTx(tx, this.deps, tenantId, swaps);
     after.push(() => {
       for (const note of voided) if (note) gateway.emitCreditNoteVoided(tenantId, note);
       for (const note of minted) gateway.emitCreditNoteCreated(tenantId, note);

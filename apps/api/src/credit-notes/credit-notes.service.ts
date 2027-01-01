@@ -571,21 +571,45 @@ export class CreditNotesService {
     return { ...row, customer };
   }
 
-  /** W-3907: a replaced return memo goes back on the invoices the old one sat on, by the settle's own apply step. */
+  /**
+   * W-3907, the one placement rule of a replaced return memo: first back where it sat, at most what was there
+   * (`was`). Then they fill up, each order's in all to `mostOf` that order: the re-priced one first (`mayClose`),
+   * and no other in full. So no other invoice's next price change is refused for credit it got here.
+   */
   async applyReturnCreditInTx(
     tx: any,
     creditNoteId: string,
-    invoiceIds: string[],
+    places: Array<{ id: string; was: number; mayClose: boolean }>,
+    mostOf: (orderId: string) => number,
     tenantId: string | null,
   ): Promise<void> {
     const tz = await tenantTimeZone(tx, { tenantId });
-    for (const id of invoiceIds) {
-      const cn = await tx.creditNote.findUniqueOrThrow({ where: { id: creditNoteId } });
+    const { amount } = await tx.creditNote.findUniqueOrThrow({ where: { id: creditNoteId } });
+    const rows: any[] = [];
+    for (const { id, was, mayClose } of places) {
       const inv = await tx.invoice.findUniqueOrThrow({
         where: { id },
         include: { payments: true },
       });
-      await this.applyCreditInTx(tx, tz, cn, inv, SYSTEM_RECORDER, undefined, {
+      const open = !CREDIT_SETTLE_EXCLUDED.includes(inv.status);
+      const room = open ? remainingCapacity(Number(inv.total), inv.payments) : 0;
+      rows.push({ inv, was, mayClose, put: 0, room });
+    }
+    let left = Number(amount);
+    const byPrice = [...rows].sort((a, b) => Number(b.mayClose) - Number(a.mayClose));
+    for (const fill of [false, true])
+      for (const r of fill ? byPrice : rows) {
+        const { orderId } = r.inv;
+        const there = rows.reduce((t, o) => (o.inv.orderId === orderId ? t + o.put : t), 0);
+        const want = fill ? mostOf(orderId) - there : r.was;
+        const part = roundMoney(Math.max(0, Math.min(left, r.room - r.put, want)));
+        if (fill && !r.mayClose && part >= roundMoney(r.room - r.put)) continue;
+        r.put = roundMoney(r.put + part);
+        left = roundMoney(left - part);
+      }
+    for (const { inv, put } of rows) {
+      const cn = await tx.creditNote.findUniqueOrThrow({ where: { id: creditNoteId } });
+      await this.applyCreditInTx(tx, tz, cn, inv, SYSTEM_RECORDER, put, {
         tenantId,
         skipWhenUnreviewed: true,
       });
