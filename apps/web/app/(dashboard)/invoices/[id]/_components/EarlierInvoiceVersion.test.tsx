@@ -100,7 +100,7 @@ describe("an invoice's earlier versions (W-3738): each entry opens its own store
     expect(w).toHaveTextContent(`First version, before the change of ${when(1)}`);
     expect(w).toHaveTextContent("Total$100.00");
     expect(w).toHaveTextContent("Customer now: Acme Deli");
-    expect(w).toHaveTextContent("Addresses are not kept with earlier versions.");
+    expect(w).toHaveTextContent("The address was not kept with this version.");
   });
 
   it("a middle, figure-free save: its own after", () => {
@@ -147,7 +147,7 @@ describe("an invoice's earlier versions (W-3738): each entry opens its own store
 describe("the customer and addresses of that day (W-3914)", () => {
   const OFFICE = { line1: "5 Office Ave", line2: null, city: "Austin", state: "TX", zip: "78702" };
   const DOCK = { line1: "9 Dock Rd", line2: "Gate 2", city: "Waco", state: "TX", zip: "76701" };
-  const OLD = "Addresses are not kept with earlier versions.";
+  const OLD = "The address was not kept with this version.";
   const open = (billedTo: object, name = "first version") => {
     mockRevisions = [entry(1, figures(100), figures(90), { billedTo })];
     show();
@@ -171,6 +171,25 @@ describe("the customer and addresses of that day (W-3914)", () => {
     const w = open({ name: "Acme Deli", billTo: OFFICE, shipTo });
     expect(w).toHaveTextContent("Bill to: 5 Office Ave, Austin, TX 78702");
     expect(w).not.toHaveTextContent("Ship to");
+  });
+
+  it("two versions with two addresses: each window shows its own", () => {
+    const at = (billTo: object) => ({ billedTo: { name: "Acme Deli", billTo, shipTo: null } });
+    mockRevisions = [
+      entry(1, figures(100), figures(95), at(OFFICE)),
+      entry(2, figures(95), figures(90), at(DOCK)),
+    ];
+    show();
+    for (const [name, own, other] of [
+      ["first version", "5 Office Ave", "9 Dock Rd"],
+      ["revision 1", "5 Office Ave", "9 Dock Rd"],
+      ["revision 2", "9 Dock Rd", "5 Office Ave"],
+    ]) {
+      const w = openVersion(name);
+      expect(w).toHaveTextContent(`Bill to: ${own}`);
+      expect(w).not.toHaveTextContent(other);
+      fireEvent.click(within(w).getByRole("button", { name: /close/i }));
+    }
   });
 
   it("no address that day says so", () => {

@@ -96,7 +96,7 @@ export function EarlierInvoiceVersion({
         ) : (
           <p>
             Customer now: {nameNow ?? "—"}
-            <span className="block">Addresses are not kept with earlier versions.</span>
+            <span className="block">The address was not kept with this version.</span>
           </p>
         )}
         <ul className="divide-y divide-surface-border border-y border-surface-border">
