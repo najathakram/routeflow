@@ -328,6 +328,29 @@ describe.each(DOORS)("$name", ({ name: door, el, button: name, field }) => {
     ]);
   });
 
+  it.each([
+    ["the window closed 300 ms after the notice", 300, false, 1],
+    ["the page left 300 ms after the notice", 300, true, 1],
+    ["the window closed 700 ms after the notice", 700, false, 0],
+    ["the page left 700 ms after the notice", 700, true, 0],
+  ])("changed and pressed again, %s: messages", async (_, after, leave, count) => {
+    const { rerender } = renderWithProviders(el(8));
+    await press(name, true);
+    type(input(), "7");
+    await press(name);
+    mockToast.mockClear();
+    await act(() => sleep(after));
+    rerender(leave ? <p>another page</p> : el(8, false));
+    await act(() => sleep(700));
+    const notSaved = {
+      title: "Nothing new was saved",
+      description: expect.stringMatching(/^The first try was saved: .* in it\.$/),
+      variant: "error",
+    };
+    expect(mockToast.mock.calls.map(([t]) => t)).toEqual(count ? [notSaved] : []);
+    expect(papers).toHaveLength(1);
+  });
+
   it("closed and opened again while the answer is lost: still one paper", async () => {
     const { rerender } = renderWithProviders(el(8));
     await press(name, true);
@@ -476,6 +499,62 @@ it("payout: open for over a day, pressed, closed during the read: says that noth
       variant: "error",
     },
   ]);
+});
+
+it.each([
+  ["closed before the notice", null, true],
+  ["closed 300 ms after the notice", 300, true],
+  ["closed 700 ms after the notice", 700, false],
+])(
+  "payout: changed, pressed again, %s: what the window says opened again",
+  async (_, after, tells) => {
+    const { rerender } = renderWithProviders(payout(8));
+    await press("Record payout", true);
+    type(screen.getByLabelText("Amount"), "30");
+    if (after === null) {
+      await waitFor(() => expect(button("Record payout")).toBeEnabled());
+      readTakes = 60;
+      act(() => button("Record payout").click());
+      await act(() => sleep(20));
+    } else {
+      await press("Record payout");
+      await act(() => sleep(after));
+    }
+    rerender(payout(4, false));
+    await act(() => sleep(700));
+    mockToast.mockClear();
+    rerender(payout(4));
+    if (tells) {
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent(
+        "The first try was saved: $80.00. Your change to $30.00 isn't in it.",
+      );
+      expect(alert).not.toHaveTextContent("again"); // the form is filled in anew, "it" would be another amount
+    } else expect(screen.queryByRole("alert")).toBeNull();
+    rerender(payout(4, false));
+    rerender(payout(4));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(mockToast).not.toHaveBeenCalled();
+    await press("Record payout"); // it informs, it doesn't refuse
+    expect(papers).toHaveLength(2);
+  },
+);
+
+it("payout: open for over a day, pressed, closed at once: opened again it says what is paid by then", async () => {
+  const { rerender } = renderWithProviders(payout(8));
+  await press("Record payout", true);
+  const later = Date.now() + 25 * 60 * 60 * 1000;
+  jest.spyOn(Date, "now").mockReturnValue(later);
+  mockToast.mockClear();
+  act(() => button("Record payout").click());
+  await screen.findByRole("alert");
+  rerender(payout(8, false));
+  expect(mockToast).toHaveBeenCalledTimes(1);
+  rerender(payout(2, false)); // another payout was recorded meanwhile
+  rerender(payout(2));
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "An earlier payout wasn't confirmed. $60.00 of $80.00 is paid on this statement.",
+  );
 });
 
 it("payout: answer lost, the page loaded again, pressed again: one payout", async () => {

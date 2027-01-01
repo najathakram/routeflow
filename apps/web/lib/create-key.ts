@@ -190,11 +190,13 @@ export const readSoon = <T>(read: Promise<T>): Promise<T> =>
  * W-3715: the answer is in, its notice is still being read. The button waits for the notice and 600 ms more, longer than
  * a double press takes: the second press must not save the changed form before anyone could see the notice. Without a
  * notice it doesn't wait. A disabled button loses the keyboard focus, so `pressed` gets it back, unless it has moved on.
- * Window closed or page left meanwhile: the notice comes as a message.
+ * Window closed or page left before that time is over: the notice comes as a message, and `unread` keeps it.
  */
 export function useNoticeWait(open: boolean) {
   const { toast } = useToast();
   const shown = useShown(open);
+  const fresh = useRef<SavedTry | null>(null);
+  const unread = useRef<SavedTry | null>(null);
   const [waits, setWaits] = useState(0);
   const pressed = useRef<HTMLElement | null>(null);
   const waiting = waits > 0;
@@ -205,16 +207,31 @@ export function useNoticeWait(open: boolean) {
       if (document.activeElement?.contains(pressed.current)) pressed.current?.focus();
     };
   }, [waiting]);
+  const tell = (notice: SavedTry) => {
+    toast(asToast(notice.text));
+    unread.current = notice;
+  };
+  useEffect(
+    () => () => {
+      if (fresh.current) tell(fresh.current);
+      fresh.current = null;
+    },
+    [open], // eslint-disable-line react-hooks/exhaustive-deps -- a close or leaving the page, not a redraw
+  );
   const waitFor = async (read: Promise<SavedTry | null>) => {
-    const done = () => setWaits((n) => n - 1);
+    const done = () => {
+      fresh.current = null;
+      setWaits((n) => n - 1);
+    };
     setWaits((n) => n + 1);
     const notice = await read;
-    if (notice && !shown.current) toast(asToast(notice.text));
+    if (shown.current) fresh.current = notice;
+    else if (notice) tell(notice);
     if (notice) setTimeout(done, 600);
     else done();
     return notice;
   };
-  return { waiting, waitFor, pressed };
+  return { waiting, waitFor, pressed, unread };
 }
 
 /** W-3715: added to the notice while a press really saves the changed form. */
