@@ -76,7 +76,7 @@ export function InvoiceLineAids({
   summary,
   locked,
   onUsePrice,
-  started,
+  started: startedLine,
   onBackToTier,
   excludeInvoiceId,
   scopeSelector,
@@ -103,7 +103,9 @@ export function InvoiceLineAids({
   // The Avg. cost line stands wherever the 2xl column would show its figure: with no customer yet, no product, or a
   // locked line the history aids are gone but the figure stays (it is not a history aid).
   const fmtDate = useIsoDayLabel();
-  const { limited } = useStaffAccess(); // W-3531: price history is not part of a ready-made access
+  // W-3924: a ready-made access sees the last price, never the history behind it or where a price started
+  const { limited, pricesOpen } = useStaffAccess();
+  const started = limited ? null : startedLine;
   // The line's fetch slot is held for as long as the aids are live, so the chip going away (no past sales) never frees
   // its slot for a later line: the mount-time budget stays what it was (AUTO_FETCH_BUDGET).
   useAutoFetchSlot(locked || limited ? null : customer?.id, item.productId);
@@ -115,7 +117,7 @@ export function InvoiceLineAids({
       Avg cost {avgCostText(avgCost.value, item.unitsPerBox)}
     </span>
   ) : null;
-  if (!customer || !item.productId || locked || limited) return avgLine;
+  if (!customer || !item.productId || locked) return avgLine;
   const hints = lineHistoryHints(item);
   const entry = summary.data?.[item.productId];
   // Only a settled answer for THIS customer may say "none": never while loading, after a failed read,
@@ -144,11 +146,10 @@ export function InvoiceLineAids({
     : newest
       ? withDay(`Last ${fmtMoney(newest.unitPrice)}`, when)
       : "Past prices";
+  const lastName = newest && `Last ${fmtMoney(newest.unitPrice)}${when ? `, ${when}` : ""}`;
   const chipName = started
     ? `Price history: Last price${day ? `, ${day}` : ""}`
-    : newest
-      ? `Price history: Last ${fmtMoney(newest.unitPrice)}${when ? `, ${when}` : ""}`
-      : "Price history: Past prices";
+    : `Price history: ${lastName ?? "Past prices"}`;
   return (
     <>
       {started && (
@@ -174,6 +175,20 @@ export function InvoiceLineAids({
         <span className="flex min-h-11 items-center text-[11px] text-navy/70 lg:min-h-0">
           No past sales
         </span>
+      ) : limited ? (
+        newest &&
+        (pricesOpen ? (
+          <button
+            type="button"
+            aria-label={`Use this price: ${lastName}`}
+            onClick={() => onUsePrice(item.key, newest.unitPrice)}
+            className={`${AID_TARGET} rounded px-1 text-left text-sm text-brand-700 underline underline-offset-2`}
+          >
+            {chipText}
+          </button>
+        ) : (
+          <span className="block px-1 text-sm text-navy/70">{chipText}</span>
+        ))
       ) : !newest && !started && !hasPast ? (
         // Still checking: a label only. It mounts no history button, so it fetches nothing and holds no slot
         <button
