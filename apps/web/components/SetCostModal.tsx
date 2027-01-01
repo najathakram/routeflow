@@ -20,6 +20,7 @@ import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { costWarning, dropEarlyClick, useCostSave } from "@/lib/use-cost-save";
 import { UnitCostInput } from "./UnitCostInput";
 import { Cost, useCostDisplay } from "./cost/CostDisplay";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { HiddenCost } from "./HiddenCost";
 import { useMaySeeCost } from "@/lib/api/my-permissions";
 
@@ -38,6 +39,8 @@ export interface CostBasisTarget {
   packLabel?: string | null;
   baseUnitLabel?: string | null;
   averageCost: number | null;
+  /** Said by the server to a person who may not see the cost: is one saved? Absent from an older API. */
+  hasCost?: boolean;
 }
 
 /**
@@ -77,6 +80,11 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
   const boxPerPiece = pieceCostFromSellingUnit(boxCost, countOk ? Number(boxCount) : null);
   const [notes, setNotes] = React.useState("");
   const [applyToLots, setApplyToLots] = React.useState(false);
+  // W-3902: a person who can't see the saved cost is asked once before it is replaced.
+  const withheld = !maySeeCost && item.averageCost == null;
+  const [asking, setAsking] = React.useState(false);
+  const agreed = React.useRef(false);
+  const form = React.useRef<HTMLFormElement>(null);
 
   const packWord = sizes.find((s) => s.ref === "pack")?.label.toLowerCase() ?? "box";
   const notSaved = {
@@ -87,6 +95,10 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
   React.useLayoutEffect(() => {
     if (entry.ask) state.askedAt = performance.now();
   }, [entry.ask, state]);
+  const askReplace = (open: boolean) => {
+    state.askedAt = performance.now(); // other buttons come under the pointer, both ways
+    setAsking(open);
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -99,6 +111,7 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
 
   const save = (typed: CostEntry) => {
     if (state.sending) return;
+    if (withheld && item.hasCost !== false && !agreed.current) return askReplace(true);
     state.sending = true;
     const e = typed.answer ?? typed;
     const perPiece = boxMode ? boxPerPiece : pieceCostOf(e, sizes);
@@ -150,7 +163,12 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
       title={`Set cost basis — ${item.name}`}
       description="Manually sets the average cost. This is recorded as an audited cost-basis adjustment; future purchases keep updating the average from here."
     >
-      <form onSubmit={handleSubmit} onClickCapture={dropEarlyClick(state)} className="space-y-4">
+      <form
+        ref={form}
+        onSubmit={handleSubmit}
+        onClickCapture={dropEarlyClick(state)}
+        className="space-y-4"
+      >
         <div>
           {boxMode ? (
             <>
@@ -243,7 +261,7 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
             </>
           )}
           <p className="mt-1 text-xs text-navy/70">
-            Current:{" "}
+            {(!withheld || item.hasCost === undefined) && "Current: "}
             {item.averageCost != null ? (
               <Cost>
                 {boxed
@@ -252,6 +270,12 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
               </Cost>
             ) : maySeeCost ? (
               "none"
+            ) : item.hasCost !== undefined ? (
+              item.hasCost ? (
+                "A cost is saved. You can't see the amount."
+              ) : (
+                "No cost saved yet"
+              )
             ) : (
               <HiddenCost />
             )}{" "}
@@ -284,6 +308,24 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
             Set cost
           </Button>
         </div>
+        {/* Inside the form, so its early clicks are dropped too */}
+        <ConfirmDialog
+          open={asking}
+          title="Replace the saved cost? An admin can put the old one back."
+          description=""
+          confirmLabel="Replace cost"
+          cancelLabel="Keep the saved cost"
+          onConfirm={() => {
+            agreed.current = true;
+            askReplace(false);
+            save(entry);
+          }}
+          onClose={() => {
+            if (performance.now() - state.askedAt < 600) return; // a double click's second press, beside the question
+            askReplace(false);
+            setTimeout(() => form.current?.querySelector("input")?.focus());
+          }}
+        />
       </form>
     </Modal>
   );

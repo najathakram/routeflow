@@ -234,12 +234,9 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
       await refuses(p, (await customerOf(p)).id, "NOT_DRAFT", { nextStep: "VOID_INVOICE" });
     });
 
-    it("ORDER_LINKED: an order that is part-delivered (W-3620 lifts the undelivered ones)", async () => {
+    it("ORDER_LINKED: a counter sale (W-3620 and W-3910 lift the undelivered and part-delivered ones)", async () => {
       const s = await draft("order", { withOrder: true });
-      await prisma.order.update({
-        where: { id: s.orderId! },
-        data: { status: "PARTIALLY_DELIVERED" },
-      });
+      await prisma.order.update({ where: { id: s.orderId! }, data: { counterSale: true } });
       await refuses(s, (await customerOf(s)).id, "ORDER_LINKED", { nextStep: "OPEN_ORDER" });
     });
 
@@ -877,14 +874,6 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
 
     it("T20: each order condition refuses ORDER_LINKED and writes nothing", async () => {
       const cases: Array<[string, (s: S) => Promise<unknown>]> = [
-        [
-          "partial",
-          (s) =>
-            prisma.order.update({
-              where: { id: s.orderId! },
-              data: { status: "PARTIALLY_DELIVERED" },
-            }),
-        ],
         [
           "counter",
           (s) => prisma.order.update({ where: { id: s.orderId! }, data: { counterSale: true } }),

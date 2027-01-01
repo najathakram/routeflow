@@ -7,10 +7,9 @@ import ExpensesPage from "./page";
  * pass the supplier, a removable chip names it, and removing it clears the URL param.
  */
 
-const mockPush = jest.fn();
 let mockQuery = "supplier=sup-1";
 jest.mock("next/navigation", () => ({
-  useRouter: () => ({ push: mockPush, replace: jest.fn() }),
+  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
   usePathname: () => "/vendor-bills",
   useSearchParams: () => new URLSearchParams(mockQuery),
 }));
@@ -46,7 +45,6 @@ jest.mock("@/lib/api/inventory", () => ({
 
 describe("Supplier bills: one supplier's bills (W-2214 B)", () => {
   beforeEach(() => {
-    mockPush.mockReset();
     mockQuery = "supplier=sup-1";
     window.history.replaceState({}, "", "/vendor-bills?supplier=sup-1");
     mockUseBills.mockReset();
@@ -71,8 +69,10 @@ describe("Supplier bills: one supplier's bills (W-2214 B)", () => {
       screen.getByText("Acme Supply", { selector: "[data-supplier-chip] *" }),
     ).toBeInTheDocument();
 
+    const pushState = jest.spyOn(window.history, "pushState");
     fireEvent.click(screen.getByRole("button", { name: "Remove supplier filter" }));
-    expect(mockPush).toHaveBeenCalledWith("/vendor-bills", { scroll: false });
+    expect(pushState).toHaveBeenCalledWith(null, "", "/vendor-bills"); // null, or Next does not hear of it
+    pushState.mockRestore();
   });
 
   it("an unknown supplier id shows the empty state, not a crash", () => {

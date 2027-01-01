@@ -26,6 +26,12 @@ jest.mock("../product-labels/keep-labels-on-reparent", () => ({
   planReparentLabels: jest.fn().mockResolvedValue([]),
 }));
 
+/** W-3902: the real pack save is proved in cost-put-back.db.spec.ts; here it only leaves the cost it divided. */
+const packSave = jest.fn();
+jest.mock("./pack-intro-apply", () => ({
+  applyPackIntroduction: (...args: unknown[]) => packSave(...args),
+}));
+
 const TENANT = "t-1";
 
 describe("ProductsService.update: a standardCost change writes one product.cost-changed row (W-1504 R9)", () => {
@@ -163,6 +169,32 @@ describe("ProductsService.update: a standardCost change writes one product.cost-
     });
     expect(costRows()).toHaveLength(1);
     expect(costRows()[0].meta.after).toEqual({ standardCost: 2.5001 });
+  });
+
+  it.each([
+    ["a first pack, Boxes", { unitsPerBox: 10, packReading: "box" }, { packSave: true }],
+    [
+      "Boxes, and a cost typed in the same save",
+      { unitsPerBox: 10, packReading: "box", standardCost: "9" },
+      { packSave: true },
+    ],
+    [
+      "Pieces, and a cost typed in the same save",
+      { unitsPerBox: 10, packReading: "piece", standardCost: "9" },
+      undefined,
+    ],
+    ["no pack in the save", { packReading: "box", standardCost: "9" }, undefined],
+  ])("W-3902: %s: the cost line says whether the pack save wrote it", async (_n, dto, extra) => {
+    packSave.mockImplementation(async (_tx, { data, reading }) => {
+      if (reading === "box") data.standardCost ??= 0.25;
+    });
+    await service.update(
+      "prod-1",
+      dto as never,
+      { packPrecondition: "internal", costVia: "STAFF" } as never,
+    );
+    expect(costRows()).toHaveLength(1);
+    expect(costRows()[0].meta.extra).toEqual(extra);
   });
 
   it("an edit without a standardCost writes no cost row", async () => {

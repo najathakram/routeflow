@@ -89,7 +89,8 @@ import {
 import { bareVariantLabel, variantNameWrite } from "../products/product-variant-name";
 import { nameHolder } from "../products/product-name-rules";
 import { effectiveCostingMethod } from "./costing-method-policy";
-import { writeCostChanged } from "../products/cost-audit";
+import { costFieldOf, writeCostChanged } from "../products/cost-audit";
+import { putBackCost } from "../products/cost-put-back";
 import { writeStockAdjusted, writeStockCounted } from "./stock-audit";
 import { NOT_MARKED } from "./stock-mark";
 import { auditIdentity } from "../audit/request-actor";
@@ -388,6 +389,7 @@ export class InventoryService {
         standardCost: costVisible ? p.standardCost : null,
         costingMethod: p.costingMethod,
         totalValue: costVisible ? value : null,
+        ...(costVisible ? {} : { hasCost: unitCost !== null }), // W-3902: is one saved, never the figure
       };
     });
   }
@@ -3555,7 +3557,11 @@ export class InventoryService {
     dto: SetCostBasisDto,
     performedById: string,
     impersonatedBy: string | null = null,
+    /** W-3902: Put back answers with an old cost, so only someone who may see costs gets one. */
+    viewer?: PermissionPrincipal,
   ) {
+    if (dto.putBackOf && !(await costVisibleFor(this.prisma, viewer)))
+      throw permissionDeniedException(["PRICING"]);
     const product = await this.prisma.forTenant().product.findUnique({ where: { id: productId } });
     if (!product) throw new NotFoundException("Product not found");
     assertSellableLines([product]); // WS8: a FAMILY has no cost basis (no stock)
@@ -3569,7 +3575,9 @@ export class InventoryService {
         if (!locked) throw new NotFoundException("Product not found");
         // W-2207: a figure that names its unit is read as the pack stands NOW, under the lock (a pack edit waits on it).
         let read = { cost: dto.unitCost, sizeChanged: false };
-        if (dto.per !== undefined) {
+        if (dto.putBackOf) {
+          read.cost = await putBackCost(tx, this.stockTenantId(), locked, dto);
+        } else if (dto.per !== undefined) {
           const pack = await tx.product.findUnique({ where: { id: productId } });
           if (!pack) throw new NotFoundException("Product not found");
           read = await readTypedCost(tx, { productId, pack, cost: dto.unitCost, fields: dto });
@@ -3634,7 +3642,12 @@ export class InventoryService {
   /** `product` is the row the caller read INSIDE its tx, after `lockProducts` (SA-767 L-2). */
   private async setCostBasisInTx(
     tx: Prisma.TransactionClient,
-    product: { id: string; costingMethod: CostingMethod; standardCost: Prisma.Decimal | null },
+    product: {
+      id: string;
+      costingMethod: CostingMethod;
+      averageCost: Prisma.Decimal | null;
+      standardCost: Prisma.Decimal | null;
+    },
     dto: SetCostBasisDto,
     actor: { userId: string; impersonatedBy: string | null },
     reference?: string,
@@ -3663,21 +3676,20 @@ export class InventoryService {
     ]);
     const movement = await tx.stockMovement.findUniqueOrThrow({ where: { id: applied.id } });
 
-    // W-1504 R9 (PR-5c): the helper wrote standardCost only for a STANDARD product (it read the method under the
-    // lock, as `product` was). That is a cost change like a product edit's: the same row, via STAFF, in this tx. The
-    // same cost at 4 dp writes none.
-    if (product.costingMethod === CostingMethod.STANDARD) {
-      await writeCostChanged(tx, {
-        tenantId: this.stockTenantId(),
-        productId: product.id,
-        before: product.standardCost,
-        after: unitCost,
-        actor: {
-          ...auditIdentity(actor.userId, currentRequestRole(), actor.impersonatedBy),
-          via: "STAFF",
-        },
-      });
-    }
+    // W-1504 R9 (PR-5c), W-3902: the same history row a product edit writes, via STAFF, in this tx, for every costing
+    // method. `before` is the cost the product was valued at, read under the lock (a STANDARD product with no standard
+    // cost yet: its average). The same cost at 4 dp writes none.
+    await writeCostChanged(tx, {
+      tenantId: this.stockTenantId(),
+      productId: product.id,
+      field: costFieldOf(product.costingMethod),
+      before: effectiveUnitCost(product),
+      after: unitCost,
+      actor: {
+        ...auditIdentity(actor.userId, currentRequestRole(), actor.impersonatedBy),
+        via: "STAFF",
+      },
+    });
 
     if (dto.applyToLots) {
       await tx.stockLot.updateMany({

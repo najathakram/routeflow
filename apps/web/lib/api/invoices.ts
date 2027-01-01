@@ -49,6 +49,7 @@ import { isDayClosedRefusal } from "../day-closed-copy";
 import { isVoidReasonRequired } from "../void-reason-required";
 import { isWrittenOffLocked } from "../written-off-locked";
 import { isWriteOffReplay } from "../write-off-replay";
+import { saleChangedMeanwhile } from "../sale-changed-meanwhile";
 import { fetchPdfBlob } from "../fetch-pdf-blob";
 import { isInvoiceStale, sameAsShown, type ShownInvoice } from "../invoice-stale";
 import { priceAdjustmentFailure } from "../price-adjustment-failure";
@@ -703,6 +704,10 @@ export function useChangeInvoiceCustomer() {
     meta: { localErrorToast: true },
     mutationFn: ({ id, ...dto }) =>
       apiClient.post(`/invoices/${id}/change-customer`, dto).then((r) => r.data),
+    // W-3910: someone changed the sale meanwhile: read it again, so the next press sends what is on the screen.
+    onError: (e, { id }) => {
+      if (saleChangedMeanwhile(e)) invalidateInvoiceMoney(qc, id);
+    },
     onSuccess: (_, { id }) => {
       invalidateInvoiceMoney(qc, id);
       qc.invalidateQueries({ queryKey: ["customers"] });
