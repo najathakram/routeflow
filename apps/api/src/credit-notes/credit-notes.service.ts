@@ -1950,7 +1950,8 @@ export class CreditNotesService {
     // B949: the note being VOIDED/CANCELLED right now: its OWN payments may be restored (it ends VOID, nothing becomes
     // spendable). No global flag: any other note's marker still refuses.
     // W-1797 P-c: `door` is REQUIRED, so a caller that names none fails tsc; the refusal says that door's sentence.
-    opts: { voidingNoteId?: string; door: WrittenOffDoor },
+    // W-3415: `keepExpiry`: what comes back pays another invoice at once, so an expired note stays expired.
+    opts: { voidingNoteId?: string; keepExpiry?: boolean; door: WrittenOffDoor },
   ): Promise<number> {
     if (!payment.creditNoteId) return 0;
     const payAmt = roundMoney(Number(payment.amount));
@@ -1981,7 +1982,8 @@ export class CreditNotesService {
       // closed, hiding the value from every "open credit" reader. Clearing a past
       // expiry (and an unexpected VOID) restores it to the wallet the operator can
       // actually see. A FUTURE expiry is left alone: it's still valid.
-      const expired = cn.expiresAt != null && new Date(cn.expiresAt) <= new Date();
+      const expired =
+        !opts.keepExpiry && cn.expiresAt != null && new Date(cn.expiresAt) <= new Date();
       await tx.creditNote.update({
         where: { id: cn.id },
         data: {
@@ -2055,7 +2057,7 @@ export class CreditNotesService {
       const back = p.creditNoteId
         ? await this.restoreCreditFromPaymentInTx(tx, tz, p, { cause: "invoice-edit" }, left, {
             door: "order-edit",
-            ...(to && { voidingNoteId: p.creditNoteId }),
+            ...(to && { voidingNoteId: p.creditNoteId, keepExpiry: true }),
           })
         : await this.restoreAdvanceFromPaymentInTx(tx, tz, p, tenantId, left, "order-edit");
       if (to && back) {

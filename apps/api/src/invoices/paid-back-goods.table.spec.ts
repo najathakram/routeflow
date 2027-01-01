@@ -717,6 +717,18 @@ describe("a pay-out line swapped for goods, by what is on the invoice", () => {
       });
     });
 
+    it("an expired memo with money left stays expired: only the goods get some of it", async () => {
+      gone([memo(150), cash(50)]);
+      const expiresAt = new Date("2020-01-01T00:00:00Z");
+      Object.assign(w.t.creditNote[0], { amount: 250, status: "ISSUED", expiresAt });
+      await save({ items: swapped() });
+      expect(says()[1]).toEqual([[80, 30]]);
+      expect(w.t.creditNote).toMatchObject([{ amountUsed: 150, status: "ISSUED", expiresAt }]);
+      const stored = JSON.stringify(w.t);
+      await save({ items: items() });
+      expect(JSON.stringify(w.t)).toBe(stored); // saved again unchanged
+    });
+
     it("with cash beside it and cheaper goods: only what the cash leaves, nothing more of the memo", async () => {
       gone([memo(150), cash(50)]);
       w.t.creditNote[0].amount = 250; // 100.00 of it was never used
