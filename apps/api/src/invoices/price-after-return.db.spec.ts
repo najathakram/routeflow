@@ -480,7 +480,7 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
           })
         ).map((m) => `${m.status === "VOID" ? "void" : "live"} ${cents(m.amount)}`),
       /** "Save changes" on the invoice's edit page. */
-      saveInvoice: async (tea: number) => {
+      saveInvoice: async (tea: number, header: object = {}) => {
         const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: invoices[0] } });
         const items = (await itemsOf(invoices[0])).map((l) => ({
           id: l.id,
@@ -495,17 +495,17 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
         await inTenant(() =>
           h.invoicesService.update(
             invoices[0],
-            { items, expectedUpdatedAt: inv.updatedAt.toISOString() } as any,
+            { items, expectedUpdatedAt: inv.updatedAt.toISOString(), ...header } as any,
             admin,
           ),
         );
       },
-      /** The price alone on the order page. */
-      saveOrder: (tea: number) =>
+      /** The price on the order page, alone or with more in the same save. */
+      saveOrder: (tea: number, more: object = {}) =>
         inTenant(() =>
           h.orders.updateOrderItems(
             order.id,
-            { replaceAll: false, items: [{ id: lines[0].id, unitPrice: tea }] },
+            { replaceAll: false, items: [{ id: lines[0].id, unitPrice: tea }], ...more },
             admin,
           ),
         ),
@@ -1099,6 +1099,106 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
   it.each(CHOSEN)("staff chose the credit: %s", async (_n, sale, list, parts, open) => {
     const { w, got } = await run(sale, list);
     expect([await creditOn(w), got.open]).toEqual([parts, open]);
+  });
+
+  /** As an order's own save: what is ticked on it, then its credit goes on its invoices. */
+  const settleOrder = (w: W, orderId: string, picks?: object[]) =>
+    w.inTenant(() => (h.orders as any).syncAndSettleOrderCredits(orderId, w.customerId, picks));
+  /** The return is typed on a new order of Acme's that has no invoice yet. */
+  const backOnNew =
+    (tea: number): Step =>
+    async (w) => {
+      const { id } = await h.prisma.order.create({
+        data: {
+          tenantId: w.tenantId,
+          customerId: w.customerId,
+          status: "PENDING",
+          subtotal: 300,
+          total: 300,
+        },
+      });
+      await w.back(tea, 0, {}, id);
+    };
+  /** That order is billed 300.00, and this much cash is paid at once. */
+  const billNew =
+    (cash = 0): Step =>
+    async (w) => {
+      const { orderId } = await h.prisma.return.findFirstOrThrow({
+        where: { tenantId: w.tenantId },
+      });
+      const { id } = await h.prisma.invoice.create({
+        data: {
+          tenantId: w.tenantId,
+          customerId: w.customerId,
+          orderId,
+          invoiceNumber: `INV-PR-${RUN}-${randomUUID().slice(0, 8)}`,
+          status: cash ? "PAID" : "SENT",
+          subtotal: 300,
+          total: 300,
+        },
+      });
+      if (cash)
+        await h.prisma.invoicePayment.create({
+          data: {
+            tenantId: w.tenantId,
+            invoiceId: id,
+            amount: cash,
+            method: "CASH",
+            status: "PAID",
+          },
+        });
+      w.invoices.push(id);
+      await settleOrder(w, orderId!);
+    };
+  /** This much of the waiting memo is ticked on the old order. */
+  const tickOld =
+    (amount: number): Step =>
+    async (w) =>
+      settleOrder(w, w.orderId, [{ creditNoteId: (await w.memo()).id, amount }]);
+
+  /** The steps, the credit on the old sale's invoices and then on the new order's; the memo, what Acme owes, credit left. */
+  // prettier-ignore
+  const OTHER_ORDER: Array<[string, Sale, Step[], number[], number[]]> = [
+    ["45.00, then billed", {}, [backOnNew(2), first(45), billNew()], [0, 90], [90, 710, 0]],
+    ["45.00 and 50.00, then billed", {}, [backOnNew(2), first(45), first(50), billNew()], [0, 100], [100, 750, 0]],
+    ["55.00, then billed", {}, [backOnNew(2), first(55), billNew()], [0, 110], [110, 790, 0]],
+    ["0.00, billed, then 50.00", {}, [backOnNew(2), first(0), billNew(), first(50)], [0, 100], [100, 750, 0]],
+    // By then the memo pays another order's invoice than the goods', so it stays.
+    ["0.00, billed, 50.00, then 45.00", {}, [backOnNew(2), first(0), billNew(), first(50), first(45)], [0, 100], [100, 700, 0]],
+    ["billed and paid in cash, then 45.00", {}, [backOnNew(2), billNew(300), first(45)], [0, 0], [90, 500, 90]],
+    ["120.00 of 450.00 ticked on the old order, every invoice since at 54.00", {}, [backOnNew(9), tickOld(120), all(54)], [120], [486, 470, 366]],
+    ["the same, the old sale on two invoices", SPLIT, [backOnNew(9), tickOld(120), all(54)], [120, 0], [486, 470, 366]],
+  ];
+  it.each(OTHER_ORDER)("returned on a new order: %s", async (_n, sale, list, parts, sums) => {
+    const { w, got } = await run(sale, list);
+    expect([await creditOn(w), [got.memo, got.owes, got.open]]).toEqual([parts, sums]);
+  });
+
+  const priceWithReturn =
+    (tea: number): Step =>
+    (w) =>
+      w.saveOrder(tea, {
+        inlineReturn: {
+          items: [{ productId: w.products[0], boxes: 0, pieces: 2 }],
+          returnKey: randomUUID(),
+        },
+      });
+  const discountNow =
+    (discount: number): Step =>
+    (w) =>
+      w.saveInvoice(50, { discount });
+  /** Another save first, then "Adjust prices": the sale, the memo, what Acme owes, credit left. */
+  // prettier-ignore
+  const AFTER_OTHER_SAVES: Array<[string, Step[], number, number, number, number]> = [
+    // 2 Tea are worth 90.00 at the discount, not the 100.00 they came back at, so the memo no longer follows: 445 - 100.
+    ["a discount of 55.00 typed after the return, then 45.00", [back(2), discountNow(55), adjust(45)], 445, 100, 345, 0],
+    ["45.00 and the return in one save, then 40.00", [priceWithReturn(45), adjust(40)], 450, 80, 370, 0],
+    ["55.00 and the return in one save, then 50.00", [priceWithReturn(55), adjust(50)], 550, 100, 450, 0],
+  ];
+  it.each(AFTER_OTHER_SAVES)("%s", async (_n, list, sale, memo, owes, open) => {
+    const { w, got } = await run({}, list);
+    expect(got).toMatchObject({ order: sale, invoiced: sale, memo, owes, open });
+    expect(await creditOn(w)).toEqual([memo]);
   });
 
   it("the same, every invoice since", async () => {
