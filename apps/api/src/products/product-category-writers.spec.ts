@@ -63,6 +63,10 @@ const EXEMPT: Record<string, { writes: number; reason: string }> = {
     writes: 1,
     reason: "writes the five pack price columns, packAuto and priceRevision only; never category",
   },
+  "products/product-price-right.ts": {
+    writes: 1,
+    reason: "firstPrice: sets detailsIncomplete and portalVisible only; never category",
+  },
   "units/units.service.ts": {
     writes: 3,
     reason: "a unit rename rewrites baseUnitLabel, packLabel and unit by nameKey; never category",
