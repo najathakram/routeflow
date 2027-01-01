@@ -97,25 +97,27 @@ export async function rejudgeDraftOrderInTx(
     orderItem: { findMany(args: any): Promise<any[]> };
   },
   tenantId: string | null | undefined,
-  order: { id: string },
+  order: { id: string; customerId?: string | null },
   billedLineIds: readonly string[],
   judged: ReadonlySet<string> | null,
 ): Promise<void> {
   const row = await tx.order.findFirst({
     where: { id: order.id, ...(tenantId ? { tenantId } : {}) },
-    select: { status: true },
+    select: { status: true, customerId: true },
   });
+  const changed = () =>
+    new ConflictException({
+      code: API_ERROR_CODES.ORDER_CHANGED_DURING_EDIT,
+      message: "The order changed while the invoice was being created — review it and try again.",
+    });
+  // W-3910: the whole sale moved to another customer before this lock; the invoice would name the old one.
+  if (row?.customerId && order.customerId && row.customerId !== order.customerId) throw changed();
   if (row?.status !== "DRAFT") return;
   const lines =
     (await tx.orderItem.findMany({
       where: { id: { in: [...billedLineIds] } },
       select: { id: true, productId: true },
     })) ?? [];
-  const changed = () =>
-    new ConflictException({
-      code: API_ERROR_CODES.ORDER_CHANGED_DURING_EDIT,
-      message: "The order changed while the invoice was being created — review it and try again.",
-    });
   if (lines.length !== new Set(billedLineIds).size) throw changed();
   const ids = uniqueIds(lines.map((l) => l.productId));
   if (judged && ids.length === judged.size && ids.every((id) => judged.has(id))) return;

@@ -23,7 +23,13 @@ const operator = {
 function serviceReturning(order: object) {
   const findUnique = jest.fn().mockResolvedValue(order);
   const service = Object.assign(Object.create(OrdersService.prototype), {
-    prisma: { forTenant: () => ({ order: { findUnique }, invoice: { findMany: async () => [] } }) },
+    prisma: {
+      forTenant: () => ({
+        order: { findUnique },
+        invoice: { findMany: async () => [] },
+        orderRevision: { findFirst: async () => null },
+      }),
+    },
   }) as OrdersService;
   return { service, findUnique };
 }
@@ -38,6 +44,7 @@ describe("OrdersService.findOne components", () => {
       lineItems: [
         {
           id: "li-1",
+          qty: 12,
           components: [
             {
               id: "c1",
@@ -61,7 +68,7 @@ describe("OrdersService.findOne components", () => {
             },
           ],
         },
-        { id: "li-2" },
+        { id: "li-2", qty: 1 },
       ],
     });
     const out = (await service.findOne("o-1", operator)) as unknown as {

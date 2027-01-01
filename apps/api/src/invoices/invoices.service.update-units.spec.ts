@@ -161,7 +161,7 @@ describe("InvoicesService.update — a DRAFT invoice edit sells a line by a unit
     // same fake DB, same payload through create(): field for field
     await service.create({ customerId: "cust-1", items: [caseLine()] } as never);
     const created = prisma.invoice.create.mock.calls[0][0].data.items.create[0];
-    expect(row).toEqual(created);
+    expect(row).toEqual({ ...created, lineDiscount: null }); // W-3647: no order line; a new row is null too
     expect(prisma.invoice.update.mock.calls[0][0].data.subtotal).toBe(72);
   });
 
@@ -311,7 +311,7 @@ describe("InvoicesService.update — a DRAFT invoice edit sells a line by a unit
     const u = prisma.invoice.update.mock.calls[0][0].data;
     await service.create({ customerId: "cust-1", items: [item], discount: 2 } as never);
     const c = prisma.invoice.create.mock.calls[0][0].data;
-    expect(u.items.create[0]).toEqual(c.items.create[0]);
+    expect(u.items.create[0]).toEqual({ ...c.items.create[0], lineDiscount: null });
     expect({ s: u.subtotal, t: u.taxAmount, total: u.total }).toEqual({
       s: c.subtotal,
       t: c.taxAmount,
@@ -346,7 +346,8 @@ describe("InvoicesService.update — a DRAFT invoice edit sells a line by a unit
     const [row] = written();
     expect(row.categoryTaxAmount).toBe(18); // 0.50 x 36 pieces, never x 3 Cases
     await service.create({ customerId: "cust-1", items: [caseLine()] } as never);
-    expect(row).toEqual(prisma.invoice.create.mock.calls[0][0].data.items.create[0]);
+    const created = prisma.invoice.create.mock.calls[0][0].data.items.create[0];
+    expect(row).toEqual({ ...created, lineDiscount: null });
   });
 
   describe("M2 (B297 PR3 R3): a CHANGED unit row keeps its own levy snapshot, like a pack row", () => {

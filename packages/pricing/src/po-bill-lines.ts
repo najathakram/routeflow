@@ -1,4 +1,4 @@
-import { derivedCaseCost } from "./po-line";
+import { derivedCaseCost, poLineValueAbove } from "./po-line";
 import { roundMoney } from "./pricing";
 import { DEFAULT_BASE_LABEL, DEFAULT_PACK_LABEL, plural } from "./unit-words";
 
@@ -58,13 +58,11 @@ export function lotUnitLabel(pieces: number, packSize?: number | null): string {
   return pcs(n);
 }
 
-/** Pieces to bill per PO line: what was received if anything was (capped at the order), else what was ordered. */
+/** Pieces to bill per PO line: what was received if anything was (also above the order), else what was ordered. */
 export function billQuantitiesFromPO(poLines: readonly PoLineForBill[]): number[] {
   const anyReceived = poLines.some((l) => Number(l.qtyReceived ?? 0) > 0);
   return poLines.map((l) =>
-    anyReceived
-      ? Math.min(Math.max(Number(l.qtyReceived ?? 0), 0), Number(l.qtyOrdered))
-      : Number(l.qtyOrdered),
+    anyReceived ? Math.max(Number(l.qtyReceived ?? 0), 0) : Number(l.qtyOrdered),
   );
 }
 
@@ -106,7 +104,14 @@ function fillLine(
     unitLabel: null,
   });
   const target =
-    n === ordered || !(ordered > 0) ? roundMoney(total) : roundMoney((total * n) / ordered);
+    n === ordered || !(ordered > 0)
+      ? roundMoney(total)
+      : n > ordered
+        ? poLineValueAbove(
+            { totalCost: total, qtyOrdered: ordered, unitCost: unit, packSize: pack },
+            n,
+          )
+        : roundMoney((total * n) / ordered);
 
   // A fractional quantity on a piece line (a weighed item) cannot be a lot: the pack is a whole number of pieces.
   // A fractional quantity on a boxed line never gets here (fractionalOnBoxed).

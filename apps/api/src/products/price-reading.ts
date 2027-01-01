@@ -40,27 +40,36 @@ export async function priceReadingOf(
  */
 export async function applyPiecePrices(
   tx: any,
-  { tenantId, productId }: { tenantId: string; productId: string },
+  product: { tenantId: string; productId: string; readAt?: Date },
   size: { from: unknown; to: unknown },
   data: Record<string, unknown>,
   actor: AuditActor,
 ): Promise<void> {
+  const { tenantId, productId } = product;
   const [from, to] = [sizeOf(size.from), sizeOf(size.to)];
   const priced = (value: unknown): number => {
     const price = roundMoney((Number(value) * to) / from);
     if (price > PRICE_MAX) throw packConversionTooLargeError();
     return price;
   };
+  /** Each price of the old box and of the new one, for the audit row: what a line's list price is looked up in. */
+  const [before, after] = [new Set<number>(), new Set<number>()];
   await lockProductRow(tx, tenantId, productId);
   const stored = await tx.product.findUniqueOrThrow({
     where: { id: productId },
-    select: PRICE_SELECT,
+    select: { ...PRICE_SELECT, updatedAt: true },
   });
+  // The product's time this answer replaces (a first box size has written the row by now, so its caller hands it over). The
+  // answer's own time is always later, also after a write by a server whose clock is ahead.
+  const readAt = product.readAt ?? stored.updatedAt;
+  data.updatedAt = new Date(Math.max(Date.now(), stored.updatedAt.getTime() + 1));
   for (const column of FAMILY_PRICE_COLUMNS) {
     const sent = data[column];
     // a form sends its prices back unchanged: only another number was typed
     const typed = sent !== undefined && (sent === null || Number(sent) !== Number(stored[column]));
     if (!typed && stored[column] != null) data[column] = priced(stored[column]);
+    if (stored[column] != null) before.add(Number(stored[column]));
+    if (data[column] != null) after.add(Number(data[column]));
   }
 
   const cells = await tx.customerUnitPrice.findMany({
@@ -74,6 +83,8 @@ export async function applyPiecePrices(
     to: priced(c.price),
   }));
   for (const move of moves) {
+    before.add(move.from);
+    after.add(move.to);
     // eslint-disable-next-line no-await-in-loop -- one transaction, one statement at a time
     await tx.customerUnitPrice.update({ where: { id: move.id }, data: { price: move.to } });
   }
@@ -104,10 +115,12 @@ export async function applyPiecePrices(
       action: AUDIT_ACTIONS.PRODUCT_PRICES_PER_PIECE,
       entityType: "Product",
       entityId: productId,
-      createdAt: new Date(), // under the lock, so later than any `updatedAt` read before it (linesSinceRead)
       meta: {
         from,
         to,
+        readAt: readAt.toISOString(),
+        before: [...before],
+        after: [...after],
         customerPrices: moves.length,
         standingLines: standing.count,
         recurringLines: recurring.length,
@@ -133,7 +146,11 @@ export function linesAsStored<L extends { productId: string | null; suspendedAt?
 /**
  * W-3898: a list window's lines, moved on by every "for one piece" answer given since it read their product, as
  * `applyPiecePrices` moved the stored ones: 10 typed while it was sold one by one stays 10 pieces. By time and not by size,
- * because an answer "for a box" changes no line. Waits for an answer being saved (the lock a new line takes anyway).
+ * because an answer "for a box" changes no line. Waits for an answer being saved.
+ *
+ * A window that read the product the answer replaced sends its `readAt`. An earlier time is either an older window or a save
+ * that landed after the answer with a time from before it: then the line moves only when its price is one of the answer's old
+ * prices and none of its new ones. Otherwise it stays as sent, so no answer is ever applied twice.
  */
 export async function linesSinceRead<
   L extends {
@@ -144,20 +161,32 @@ export async function linesSinceRead<
     productUpdatedAt?: string;
   },
 >(tx: any, tenantId: string | null, lines: L[]): Promise<L[]> {
+  await lockProductsForList(
+    tx,
+    tenantId as string,
+    lines.map((l) => l.productId),
+  );
   const ids = lines.flatMap((l) => (l.productId && l.productUpdatedAt ? [l.productId] : []));
   if (ids.length === 0) return lines;
-  await tx.$queryRaw`SELECT "id" FROM "Product" WHERE "tenantId" = ${tenantId} AND "id" = ANY(${ids}) ORDER BY "id" FOR KEY SHARE`;
   const action = AUDIT_ACTIONS.PRODUCT_PRICES_PER_PIECE;
   const answers: any[] = await tx.auditLog.findMany({
     where: { tenantId, entityType: "Product", entityId: { in: ids }, action },
     orderBy: { createdAt: "asc" },
   });
   return lines.map((sent) => {
+    if (!sent.productUpdatedAt) return sent;
+    const read = Date.parse(sent.productUpdatedAt);
+    // a standing order line has no price, so nothing fits it
+    const price = sent.unitPrice == null ? null : roundMoney(sent.unitPrice);
     let line = sent;
-    for (const { entityId, createdAt, meta } of answers) {
-      if (entityId !== sent.productId || !sent.productUpdatedAt) continue;
-      if (createdAt <= new Date(sent.productUpdatedAt)) continue;
-      const { from, to } = meta;
+    let older = false; // than this answer, and so than every later one
+    for (const { entityId, meta } of answers) {
+      if (entityId !== sent.productId) continue;
+      const { from, to, readAt, before, after } = meta;
+      const replaced = Date.parse(readAt);
+      older ||=
+        read === replaced || (read < replaced && before.includes(price) && !after.includes(price));
+      if (!older) continue;
       if (!countsPieces(line)) line = { ...line, qty: line.qty * from, unitLabel: PIECE_LABEL };
       if (line.unitPrice != null)
         line = { ...line, unitPrice: roundMoney((line.unitPrice * to) / from) };
@@ -225,6 +254,22 @@ export async function loadPriceQuestion(
     perPiece: reading === "piece",
     list: line ? { ...named(line), qty: Number(line.qty) } : null,
     own: own ? { ...named(own.row), price: own.price } : null,
-    promotion: promotion ? { name: promotion.name, value: Number(promotion.value) } : null,
+    promotion: promotion
+      ? { name: promotion.name, value: promotion.type === "FIXED" ? Number(promotion.value) : 0 }
+      : null,
   };
+}
+
+/**
+ * A list save deletes its lines and then points new ones at their products; a "piece" answer holds the product and then wants
+ * the lines. So a list save takes its products first. KEY SHARE is what the new lines take anyway: an ordinary sale does not wait for it.
+ */
+export async function lockProductsForList(
+  tx: any,
+  tenantId: string,
+  productIds: Array<string | null | undefined>,
+): Promise<void> {
+  const ids = productIds.filter(Boolean);
+  if (ids.length > 0)
+    await tx.$queryRaw`SELECT "id" FROM "Product" WHERE "tenantId" = ${tenantId} AND "id" = ANY(${ids}::text[]) ORDER BY "id" FOR KEY SHARE`;
 }

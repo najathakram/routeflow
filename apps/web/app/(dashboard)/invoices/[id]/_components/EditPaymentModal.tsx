@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { Eye, Paperclip, Trash2, Upload } from "lucide-react";
-import { roundMoney } from "@routeflow/pricing";
+import { editPaymentCap, mayHold, roundMoney } from "@routeflow/pricing";
 import { Button, Modal, cn, useToast } from "@routeflow/ui/web";
 import {
   useDeletePaymentImage,
@@ -27,7 +27,7 @@ export function EditPaymentModal({
   onClose,
   onSave,
   payment,
-  maxAmount,
+  money,
   isPending,
   notice,
 }: {
@@ -35,7 +35,8 @@ export function EditPaymentModal({
   onClose: () => void;
   onSave: (data: PaymentFormState) => void;
   payment: InvoicePayment | null;
-  maxAmount: number;
+  /** The invoice's total, the discounts its lines keep and its payments: judged as the server does (`mayHold`). */
+  money: { total: number; kept: number; payments: readonly InvoicePayment[] };
   isPending: boolean;
   /** W-3140: said before anything is saved: the payment below may be old. */
   notice?: React.ReactNode;
@@ -128,8 +129,11 @@ export function EditPaymentModal({
       setAmountError("Enter an amount greater than 0.");
       return;
     }
-    if (amt > maxAmount + 0.001) {
-      setAmountError(`Amount cannot exceed remaining balance of ${fmt(maxAmount)}.`);
+    const others = money.payments.filter((p) => p.id !== payment?.id);
+    const to = payment?.status ?? "PAID";
+    if (!mayHold({ ...money, others, amount: amt, to, stored: payment })) {
+      const most = editPaymentCap(money.total, others, to);
+      setAmountError(`Amount cannot exceed remaining balance of ${fmt(most)}.`);
       return;
     }
     setAmountError("");

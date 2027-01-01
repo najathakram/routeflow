@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException } from "@nestjs/common";
+import { firstBilled } from "../orders/line-discounts";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 
 /**
@@ -100,7 +101,7 @@ export async function bumpInvoicedQtyCas(
     const basis = Object.fromEntries(INVOICE_LINE_CAS_FIELDS.map((f) => [f, li[f]]));
     const res = await tx.orderItem.updateMany({
       where: { id: req.orderItemId, status: { not: "CANCELLED" }, ...basis },
-      data: { invoicedQty: { increment: req.qty } },
+      data: { invoicedQty: { increment: req.qty }, lineDiscount: firstBilled(li, req.qty) },
     });
     // #2645: machine-readable and RETRIABLE — the throw rolls back the whole invoice, so nothing
     // was billed. Neutral wording: a qty, price, tax or pack edit all land here, on every path.

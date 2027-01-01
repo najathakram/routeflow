@@ -16,7 +16,7 @@ import {
   type ImportFileStatus,
   type ImportQueueItem,
 } from "@/lib/api/batch-import";
-import { Cost, CostEye } from "@/components/cost/CostDisplay";
+import { Cost, CostEye, useCostDisplay } from "@/components/cost/CostDisplay";
 import { BatchItemReviewModal } from "@/components/BatchItemReviewModal";
 
 const STATUS_META: Record<
@@ -154,7 +154,7 @@ export default function BatchImportPage() {
 
   return (
     <div className="space-y-6 p-6">
-      <div className="flex items-start justify-between">
+      <div className="flex flex-wrap items-start justify-between gap-y-4 xl:flex-nowrap">
         <div>
           <h2 className="text-2xl font-bold text-navy">Batch invoice import</h2>
           <p className="mt-1 text-sm text-navy/70">
@@ -162,7 +162,7 @@ export default function BatchImportPage() {
             one click. Duplicates are skipped and linked.
           </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3 xl:flex-nowrap">
           {items.length > 0 && <CostEye />}
           {b && (
             <span className="self-center font-mono text-[11px] text-navy/50">
@@ -297,6 +297,7 @@ function QueueRow({
   onResolve: () => void;
   resolving: boolean;
 }) {
+  const { shown } = useCostDisplay();
   const meta = STATUS_META[item.status];
   const Icon = meta.icon;
   const readyToResolve =
@@ -329,6 +330,10 @@ function QueueRow({
             : ""}
           {(item.status === "FAILED" || item.status === "CLEAN") && item.errorMessage
             ? ` · ${item.errorMessage}`
+            : ""}
+          {/* The tax that was left out; its amount is a cost */}
+          {item.status === "POSTED" && item.errorMessage
+            ? ` · ${shown ? item.errorMessage : item.errorMessage.replace(/^Tax [\d.]+/, "Tax")}`
             : ""}
         </p>
       </div>

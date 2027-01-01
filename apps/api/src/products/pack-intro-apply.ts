@@ -98,7 +98,7 @@ export async function applyPackIntroduction(
     actorId: string | null | undefined;
     impersonatedBy?: string | null;
   },
-): Promise<void> {
+): Promise<Date> {
   const { tenantId, productId, from, to, data } = input;
   if (input.reading === "box") {
     // SA-1093 Rule 5: a count's lines are in the old unit. The count's own lock, before the stock lock, as a seed takes it.
@@ -117,6 +117,7 @@ export async function applyPackIntroduction(
       averageCost: true,
       standardCost: true,
       costingMethod: true,
+      updatedAt: true,
     },
   });
   const stockLots = await tx.stockLot.findMany({
@@ -210,6 +211,7 @@ export async function applyPackIntroduction(
           ),
           via: "STAFF",
         },
+        packSave: true,
       });
     }
   }
@@ -229,8 +231,10 @@ export async function applyPackIntroduction(
         stockAfter,
         costBefore,
         costAfter,
+        marksCost: true, // W-3902: this save marks the cost line it writes (oldCostToday)
         ...(input.costAnswer ? { costAnswer: input.costAnswer, costPinned: pin } : {}),
       },
     },
   });
+  return stored.updatedAt; // W-3898: the product's time before this save, read under its lock
 }

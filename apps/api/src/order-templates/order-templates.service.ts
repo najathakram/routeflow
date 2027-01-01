@@ -8,7 +8,7 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import type { JwtPayload } from "../auth/jwt-payload.interface"; // discount-source: exempt (creates a NEW document (own createdAt via stampDiscountMode))
-import { OrderStatus, UserRole } from "@prisma/client";
+import { OrderStatus, Prisma, UserRole, type Product } from "@prisma/client";
 import * as Sentry from "@sentry/node";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { LOCK_UNAVAILABLE_BODY } from "../common/lock-conflict.filter";
@@ -1155,14 +1155,37 @@ export class OrderTemplatesService {
     }
     if (!unattended) template = { ...template, items: live };
     const productIds = template.items.map((i) => i.productId);
-    const products = await this.prisma.forTenant().product.findMany({
-      where: { id: { in: productIds } },
-    });
+    // W-3898: one snapshot of the products, the lines again, and the customer's own prices: a box size answered during the run
+    // changes all three together.
+    const { products, stored, customerRecord, pc } = await this.prisma.tenantTransaction(
+      async (tx) => {
+        const products: Product[] = await tx.product.findMany({
+          where: { id: { in: productIds } },
+        });
+        const stored = await tx.orderTemplateItem.findMany({ where: { templateId: template.id } });
+        const customerRecord = await tx.customer.findUnique({
+          where: { id: customerId },
+          select: { pricingTier: true, isTaxExempt: true },
+        });
+        const customerPrices = await tx.customerPrice.findMany({
+          where: { customerId, productId: { in: productIds } },
+        });
+        // An MSRP-only CustomerPrice row has pricingTier null — `??` below falls through it.
+        // S19: tier maps + (flag.units_prices_v2 only) the customer's typed pack prices; flag off = master's values.
+        const svc = { prisma: this.prisma, entitlements: this.ordersService.entitlements };
+        const pc = await customerPricing(
+          svc,
+          customerId,
+          productIds,
+          customerRecord,
+          customerPrices,
+          tx,
+        );
+        return { products, stored, customerRecord, pc };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
     assertSellableLines(products); // WS8: a FAMILY line would become a SALE StockMovement
-    // W-3898: read after the products. A box size answered in between has changed the line with the price.
-    const stored = await this.prisma.forTenant().orderTemplateItem.findMany({
-      where: { templateId: template.id },
-    });
     template = { ...template, items: linesAsStored(template.items, stored) };
     const productMap = new Map(products.map((p) => [p.id, p]));
 
@@ -1264,25 +1287,8 @@ export class OrderTemplatesService {
     // BUY_N_GET_M free units), with the remembered above-list price (sticky upsell)
     // honoured — all through the ONE shared resolver. Previously every line billed raw
     // product.pricePerUnit.
-    const customerRecord = await this.prisma.forTenant().customer.findUnique({
-      where: { id: template.customerId },
-      select: { pricingTier: true, isTaxExempt: true },
-    });
     // RF-079 / RF-4: an exempt customer owes $0 of BOTH taxes on the standing order, as on its invoice.
     const isTaxExempt = customerRecord?.isTaxExempt === true;
-    const customerPrices = await this.prisma.forTenant().customerPrice.findMany({
-      where: { customerId: template.customerId, productId: { in: productIds } },
-    });
-    // An MSRP-only CustomerPrice row has pricingTier null — `??` below falls through it.
-    // S19: tier maps + (flag.units_prices_v2 only) the customer's typed pack prices; flag off = master's values.
-    const svc = { prisma: this.prisma, entitlements: this.ordersService.entitlements };
-    const pc = await customerPricing(
-      svc,
-      template.customerId,
-      productIds,
-      customerRecord,
-      customerPrices,
-    );
     const { defaultTier, cpMap: cpTier } = pc;
     const activePromos = await this.ordersService.loadActivePromotions(UserRole.CUSTOMER);
     const priceHistory = await this.ordersService.getCustomerPriceHistory(template.customerId);

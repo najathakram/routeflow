@@ -1921,8 +1921,10 @@ export class ProductsService {
       const answer = mayPinCost ? dto.priceAnswer : undefined;
       priceReading = await priceReadingOf(tx, existing, size, answer, familyMode === "on");
       // SA-946: judged on the pack read under its lock, and only when the pack is still in this write.
-      if (isPackIntroduction(packBefore, data.unitsPerBox)) {
-        await applyPackIntroduction(tx, {
+      const firstPack = isPackIntroduction(packBefore, data.unitsPerBox);
+      let readAt: Date | undefined;
+      if (firstPack) {
+        readAt = await applyPackIntroduction(tx, {
           tenantId: tenantId as string,
           productId: id,
           from: packBefore,
@@ -1937,7 +1939,7 @@ export class ProductsService {
       }
       if (priceReading === "piece") {
         const actor = priceActor(options?.actorId, options?.impersonatedBy);
-        const product = { tenantId: tenantId as string, productId: id };
+        const product = { tenantId: tenantId as string, productId: id, readAt };
         await applyPiecePrices(tx, product, size, data, actor);
       }
       // W-1504 R9: a cost write takes this row's lock first (the UPDATE right after would take it anyway), so the cost it
@@ -2008,6 +2010,7 @@ export class ProductsService {
             impersonatedBy: options.impersonatedBy ?? null,
             via: options.costVia,
           },
+          packSave: firstPack && dto.packReading === "box",
         });
       }
       // Sync from the row the UPDATE returned (the post-write values, under its row lock), not from

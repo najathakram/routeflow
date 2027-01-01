@@ -475,6 +475,10 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
   /** The owner's question (PR 2a): a box of 24 is made, and the 0.50 was for one piece. */
   describe("the box size changes and the prices are answered", () => {
     type Save = Record<string, unknown>;
+    const entitlements = () => h.orders.entitlements as Record<string, unknown>;
+    afterEach(() => {
+      delete entitlements().hasFlagStrict;
+    });
     async function shop(o: { size?: number | null; price?: number } = {}) {
       const s = await seed({ size: o.size ?? null, price: o.price ?? 0.5 });
       const admin = { ...s.staff, role: "TENANT_ADMIN" } as JwtPayload;
@@ -489,21 +493,27 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
         ) as Promise<Record<string, any>>;
       const p = h.prisma;
       const where = { productId: s.product.id };
+      const typed = (price: number, unitRef = "pack") =>
+        p.customerUnitPrice.create({
+          data: {
+            tenantId: s.tenantId,
+            customerId: s.customer.id,
+            productId: s.product.id,
+            unitRef,
+            price,
+          },
+        });
       return {
         ...s,
         save,
         admin,
         piece: (unitsPerBox: number | null) => save({ unitsPerBox, priceAnswer: "piece" }),
-        typed: (price: number, unitRef = "pack") =>
-          p.customerUnitPrice.create({
-            data: {
-              tenantId: s.tenantId,
-              customerId: s.customer.id,
-              productId: s.product.id,
-              unitRef,
-              price,
-            },
-          }),
+        typed,
+        /** The customer's own box price, in a business where it counts. */
+        agreed: (price: number) => {
+          entitlements().hasFlagStrict = async () => true;
+          return typed(price);
+        },
         /** Retail, levels 2 and 3, then each customer's own box price. */
         prices: async () => {
           const r = await p.product.findUniqueOrThrow({ where: { id: s.product.id } });
@@ -841,6 +851,87 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
         expect((await s.lists()).standing).toEqual([[2, null]]);
       });
 
+      it("two answers after it: 10 pieces at the newest box price", async () => {
+        const s = await shop();
+        const t = await s.standing([{ qty: 10 }]);
+        const ri = await s.schedule([{ qty: 10, price: 0.48 }]);
+        const productUpdatedAt = await readAt(s.product.id);
+        await s.piece(24);
+        await s.piece(12);
+        await saveStanding(s, t.id, [{ qty: 10, productUpdatedAt }]);
+        await saveRecurring(s, ri.id, [{ qty: 10, unitPrice: 0.48, productUpdatedAt }]);
+        expect(await s.lists()).toEqual({ standing: [[10, MARK]], recurring: [[10, MARK, 5.76]] });
+      });
+
+      /** Another save of the product lands after the answer, with a time of its own. */
+      const lands = async (s: Shop, ms: number) => {
+        const where = { entityId: s.product.id, action: "product.prices-per-piece" };
+        const row = await h.prisma.auditLog.findFirstOrThrow({ where });
+        const updatedAt = new Date(Date.parse((row.meta as { readAt: string }).readAt) + ms);
+        const data = { description: "New text", updatedAt };
+        await h.prisma.product.update({ where: { id: s.product.id }, data });
+      };
+
+      it.each([
+        ["a save at the same moment as the answer", 1],
+        ["a save that started before the last one the answer saw", -1],
+        ["a save by a server whose clock is a minute behind", -60_000],
+      ])("read after the answer, and after %s: nothing moves twice", async (_name, ms) => {
+        const s = await shop();
+        const t = await s.standing([{ qty: 10 }]);
+        const ri = await s.schedule([{ qty: 10, price: 0.48 }]);
+        const list = await s.schedule([{ qty: 10, price: 0.5 }]);
+        await s.piece(24);
+        await lands(s, ms);
+        const productUpdatedAt = await readAt(s.product.id);
+        const line = { qty: 10, unitLabel: MARK, productUpdatedAt };
+        await saveRecurring(s, ri.id, [{ ...line, unitPrice: 11.52 }]);
+        await saveRecurring(s, list.id, [{ ...line, unitPrice: 12 }]);
+        await saveStanding(s, t.id, [{ qty: 2, productUpdatedAt }]);
+        const { standing, recurring: lines } = await s.lists();
+        expect(standing).toEqual([[2, null]]);
+        expect(lines.map((l) => l[2]).sort()).toEqual([11.52, 12]);
+        expect((await s.bill(ri.id)).total).toBe(4.8);
+      });
+
+      it("the last product write came from a server 3 s ahead: 11 pieces, and 11.52 read after it stays", async () => {
+        const s = await shop();
+        const t = await s.standing([{ qty: 10 }]);
+        const ri = await s.schedule([{ qty: 10, price: 0.48 }]);
+        const ahead = { updatedAt: new Date(Date.now() + 3000) };
+        await h.prisma.product.update({ where: { id: s.product.id }, data: ahead });
+        const opened = await readAt(s.product.id);
+        await s.piece(24);
+        await saveStanding(s, t.id, [{ qty: 11, productUpdatedAt: opened }]);
+        const productUpdatedAt = await readAt(s.product.id);
+        const line = { qty: 10, unitLabel: MARK, unitPrice: 11.52, productUpdatedAt };
+        await saveRecurring(s, ri.id, [line]);
+        expect(await s.lists()).toEqual({ standing: [[11, MARK]], recurring: [[10, MARK, 11.52]] });
+        expect((await s.bill(ri.id)).total).toBe(4.8);
+      });
+
+      // the time alone can't tell this window from one opened after a late save: the line's price can
+      it.each([
+        ["the price before the answer: moved with it", null, 0.5, 24, 0.5, [10, MARK, 12]],
+        ["the price after it: as sent", null, 0.5, 24, 12, [10, null, 12]],
+        ["a price of its own: as sent", null, 0.5, 24, 0.48, [10, null, 0.48]],
+        ["a price from before and after: as sent", 24, 12, 12, 6, [10, null, 6]],
+      ] as const)(
+        "the product was saved between the window and the answer, line at %s",
+        async (_name, size, price, next, unitPrice, line) => {
+          const s = await shop({ size, price });
+          await s.levels({ priceTier2: price / 2 });
+          const ri = await s.schedule([{ qty: 10, price: unitPrice }]);
+          const t = await s.standing([{ qty: 10 }]);
+          const productUpdatedAt = await readAt(s.product.id);
+          await s.levels({ currentStock: 48 });
+          await s.piece(next);
+          await saveRecurring(s, ri.id, [{ qty: 10, unitPrice, productUpdatedAt }]);
+          await saveStanding(s, t.id, [{ qty: 10, productUpdatedAt }]);
+          expect(await s.lists()).toEqual({ standing: [[10, null]], recurring: [line] });
+        },
+      );
+
       it("the list and the answer saved at the same moment: 11 pieces", async () => {
         const s = await shop();
         const t = await s.standing([{ qty: 10 }]);
@@ -890,7 +981,7 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
       expect(await ask()).toEqual({ ...found, list: null });
       // a running "buy 5, get 1" is named too, after any $ off
       const all = { ...promotion, ...span, scope: "ALL" as const, minQty: 5 };
-      const deal = { ...all, type: "BUY_N_GET_M" as const, value: 0, name: "Buy 5, get 1" };
+      const deal = { ...all, type: "BUY_N_GET_M" as const, value: 1, name: "Buy 5, get 1" };
       await h.prisma.promotion.create({ data: deal });
       expect((await ask()).promotion?.name).toBe("Acme deal");
       await h.prisma.promotion.updateMany({
@@ -908,5 +999,177 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
       await s.standing([{ qty: 10 }]);
       expect((await ask()).list).toEqual({ ...list, kind: "standing order", qty: 10 });
     });
+
+    /** Runs `act` inside the next transaction, right after its first `model.method`. */
+    function rightAfter(model: string, method: string, act: () => Promise<unknown>) {
+      const real = h.prisma.tenantTransaction.bind(h.prisma) as (...a: unknown[]) => unknown;
+      const over = (target: any, key: string, value: (v: any) => unknown) =>
+        new Proxy(target, {
+          get: (t, k) => {
+            const v = t[k];
+            if (k === key) return value(v.bind?.(t) ?? v);
+            return typeof v === "function" ? v.bind(t) : v;
+          },
+        });
+      const hooked = (tx: any) =>
+        over(tx, model, (delegate) =>
+          over(delegate, method, (call) => async (args: unknown) => {
+            const out = await call(args);
+            await act();
+            return out;
+          }),
+        );
+      return jest
+        .spyOn(h.prisma as any, "tenantTransaction")
+        .mockImplementationOnce((fn: any, options: unknown) =>
+          real((tx: unknown) => fn(hooked(tx)), options),
+        );
+    }
+
+    const SIZES: Array<[string, number | null, number, number, number | null, number]> = [
+      ["none to 24", null, 0.5, 0.4, 24, 4],
+      ["24 to 12", 24, 12, 9.6, 12, 96],
+      ["24 to none", 24, 12, 9.6, null, 96],
+    ];
+    it.each(SIZES)(
+      "the customer's own price, %s, answered during the run's licence check: the amount of the list",
+      async (_name, size, price, own, next, total) => {
+        const s = await shop({ size, price });
+        await s.agreed(own);
+        const t = await s.standing([{ qty: 10 }]);
+        jest
+          .spyOn((templates as any).authGuard, "checkAuthorized")
+          .mockImplementationOnce(async () => {
+            await s.piece(next);
+            return { blocked: [] };
+          });
+        expect((await s.generate(t.id)).total).toBe(total);
+      },
+    );
+
+    it("the same, answered between the run's own reads: 4.00", async () => {
+      const s = await shop();
+      await s.agreed(0.4);
+      const t = await s.standing([{ qty: 10 }]);
+      const answer = jest.fn(() => s.piece(24));
+      const spy = rightAfter("product", "findMany", answer);
+      expect((await s.generate(t.id)).total).toBe(4);
+      spy.mockRestore();
+      expect(answer).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["24 to 12", 24, 12, [12], 6.3, 6, 6.3],
+      ["none to 24", null, 0.5, [24], 12.6, 12, 12.6],
+      ["24 to 12, and later 12 to 6", 24, 12, [12, 6], 6.3, 6, 3],
+    ] as const)(
+      "a special price typed after the answer on an older order, %s: the next order bills it while the box is that size",
+      async (_name, size, price, answers, special, list, next) => {
+        const s = await shop({ size, price });
+        const { order } = await s.generate((await s.standing([{ qty: 1 }])).id);
+        await s.piece(answers[0]);
+        await h.prisma.orderItem.updateMany({
+          where: { orderId: order.id },
+          data: {
+            unitPrice: special,
+            originalPrice: list,
+            priceType: "MANUAL",
+            subtotal: special,
+          },
+        });
+        await h.prisma.order.update({ where: { id: order.id }, data: { status: "DELIVERED" } });
+        if (answers[1]) await s.piece(answers[1]);
+        expect((await s.generate((await s.standing([{ qty: 1 }])).id)).total).toBe(next);
+      },
+    );
+
+    it.each([
+      ["none to 24, with 48 boxes on the shelf", null, 0.5, 24, 0],
+      ["24 to 12", 24, 12, 12, 0],
+      ["24 to 12, last written by a server whose clock is a minute ahead", 24, 12, 12, 60_000],
+    ] as const)(
+      "the answer, %s, keeps the product's time it replaced, and every time read after it is later",
+      async (_name, size, price, next, ahead) => {
+        const s = await shop({ size, price });
+        await s.schedule([{ qty: 10, price }]);
+        const where = { id: s.product.id };
+        const time = async () =>
+          (await h.prisma.product.findUniqueOrThrow({ where })).updatedAt.getTime();
+        await h.prisma.product.update({
+          where,
+          data: { currentStock: 48, updatedAt: new Date(Date.now() + ahead) },
+        });
+        const opened = await time();
+        let other: Promise<unknown> | undefined;
+        let landed = false;
+        // another save of the product: it takes its time now, waits for the answer, and lands after it
+        const spy = rightAfter("product", "findUniqueOrThrow", async () => {
+          if (ahead || other) return; // the first read under the product's lock
+          other = h.prisma.product
+            .update({ where, data: { description: "New text" } })
+            .finally(() => (landed = true));
+          other.catch(() => undefined);
+          for (let waits = 0; !waits && !landed;) {
+            const [row] = await h.prisma.$queryRaw<Array<{ n: number }>>`
+              SELECT count(*)::int AS n FROM pg_stat_activity
+              WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+            waits = row.n;
+          }
+          expect(landed).toBe(false);
+        });
+        const saved = await s.save({
+          unitsPerBox: next,
+          priceAnswer: "piece",
+          ...(size ? {} : { packReading: "box" }),
+        });
+        await other;
+        spy.mockRestore();
+        const row = await h.prisma.auditLog.findFirstOrThrow({
+          where: { entityId: s.product.id, action: "product.prices-per-piece" },
+        });
+        const readAt = Date.parse((row.meta as { readAt: string }).readAt);
+        expect(readAt).toBe(opened);
+        expect(saved.updatedAt.getTime()).toBeGreaterThan(readAt);
+        expect(await time()).toBeGreaterThan(readAt);
+        // the case itself: the other save leaves a time from before the answer's own
+        if (!ahead) expect(await time()).toBeLessThan(saved.updatedAt.getTime());
+      },
+    );
+
+    it.each(["recurringInvoiceItem", "orderTemplateItem"])(
+      "a list saved at the same moment as the answer (%s): both are saved",
+      async (model) => {
+        const s = await shop({ size: 24, price: 12 });
+        const line = { productId: s.product.id, qty: 10 };
+        const t = await s.standing([{ qty: 10 }]);
+        const ri = await s.schedule([{ qty: 10, price: 12 }]);
+        let answer: Promise<unknown> | undefined;
+        const spy = rightAfter(model, "deleteMany", async () => {
+          let settled = false;
+          answer = s.piece(12).finally(() => (settled = true));
+          answer.catch(() => undefined);
+          for (let waits = 0; !waits && !settled;) {
+            const [row] = await h.prisma.$queryRaw<Array<{ n: number }>>`
+              SELECT count(*)::int AS n FROM pg_stat_activity
+              WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+            waits = row.n;
+          }
+        });
+        const save = s.as<unknown>(() =>
+          model === "orderTemplateItem"
+            ? templates.updateForUser(t.id, { items: [line] }, s.staff)
+            : recurring.update(
+                ri.id,
+                { items: [{ ...line, description: s.product.name, unitPrice: 12 }] },
+                s.admin,
+              ),
+        );
+        const saved = await Promise.allSettled([save]);
+        const answered = await Promise.allSettled([answer]);
+        spy.mockRestore();
+        expect([...saved, ...answered].map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
+        expect(await s.lists()).toEqual({ standing: [[240, MARK]], recurring: [[240, MARK, 6]] });
+      },
+    );
   });
 });

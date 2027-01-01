@@ -349,8 +349,11 @@ describe("OrderTemplatesService: standing orders on the business's own day (W-35
   /** The first order is saved, then the connection drops before the answer arrives. */
   const answerLost = () => {
     const inTx = prisma.tenantTransaction.getMockImplementation() as (fn: unknown) => unknown;
-    prisma.tenantTransaction.mockImplementationOnce(async (fn: unknown) => {
-      await inTx(fn);
+    let lost = false;
+    prisma.tenantTransaction.mockImplementation(async (fn: unknown, options?: unknown) => {
+      const out = await inTx(fn);
+      if (options || lost) return out; // W-3898: the run's snapshot read is not the save
+      lost = true;
       throw new Error("connection lost");
     });
   };

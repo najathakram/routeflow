@@ -29,6 +29,7 @@ export const followAtStop = async (
     shortDraftIsPartial: shortDraftOf(order.lineItems), // B1659 R9, W-2667
     held,
     owed: true,
+    paidDeposit: true,
     unbilled,
   });
   if (unbilled && (!synced || synced === RECONCILE_PARTIALS))
@@ -169,6 +170,7 @@ export async function syncInvoicesAfterEdit(
       ...(routing.fullyBilledBefore ? { shortDraftIsPartial: false } : {}), // W-2667: part drafts follow
       ...(routing.heldCounts ? { held: routing.heldCounts } : {}),
       owed: true, // W-2846: with what an earlier save could not bill
+      paidDeposit: true, // W-3647: a save that changes no money was refused before this
       unbilled,
     });
     rebuilt = res !== null && res !== RECONCILE_PARTIALS;
