@@ -150,6 +150,6 @@ it("the sheet keeps the form through a failed unlock, and says who can help (W-3
   expect(await screen.findByText("reauth.badPassword")).toBeInTheDocument();
   expect(document.querySelector('[aria-label="customer name"]')).toHaveValue("Acme half typed");
   expect(MESSAGES.en["reauth.badPassword"]).toBe(
-    "That didn't work. Check the password, or ask your account admin if your sign-in is on.",
+    "That didn't work. Check the password, or ask your account admin if your sign-in is on. If your username or Workspace ID changed, choose Switch account.",
   );
 });

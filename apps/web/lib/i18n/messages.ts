@@ -38,7 +38,7 @@ const en = {
   "reauth.switchWarning": "What you typed on this page will be lost.",
   "reauth.unlock": "Unlock and continue",
   "reauth.badPassword":
-    "That didn't work. Check the password, or ask your account admin if your sign-in is on.",
+    "That didn't work. Check the password, or ask your account admin if your sign-in is on. If your username or Workspace ID changed, choose Switch account.",
   "reauth.or": "or",
   "reauth.continueGoogle": "Continue with Google",
   "reauth.forgot": "Forgot password?",
@@ -93,7 +93,7 @@ const es: Messages = {
   "reauth.switchWarning": "Se perderá lo que escribiste en esta página.",
   "reauth.unlock": "Desbloquear y continuar",
   "reauth.badPassword":
-    "No funcionó. Revisa la contraseña o pregunta al administrador de tu cuenta si tu acceso está activado.",
+    "No funcionó. Revisa la contraseña o pregunta al administrador de tu cuenta si tu acceso está activado. Si cambió tu nombre de usuario o Workspace ID, elige Cambiar de cuenta.",
   "reauth.or": "o",
   "reauth.continueGoogle": "Continuar con Google",
   "reauth.forgot": "¿Olvidaste tu contraseña?",

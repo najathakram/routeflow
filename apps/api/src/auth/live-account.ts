@@ -9,21 +9,20 @@ const MAX_KEPT = 10_000;
 const readRow = (prisma: Pick<PrismaService, "user">, id: string) =>
   prisma.user.findUnique({
     where: { id, status: "ACTIVE", deletedAt: null },
-    select: { role: true, tenantId: true, canActAsDriver: true, forcePasswordChange: true },
+    select: { role: true, tenantId: true, canActAsDriver: true },
   });
 type Row = Awaited<ReturnType<typeof readRow>>;
 
 /**
- * The staff sockets' rule (`checkStaffSockets`), plus a password an admin reset. A support session cannot refresh, so a
- * driver permit or an awaited first password never ends it.
+ * The staff sockets' rule (`checkStaffSockets`), but a support session cannot refresh, so a driver permit never ends it.
  */
 const matches = (row: Row, token: JwtPayload) =>
   !!row &&
   row.role === token.role &&
   row.tenantId === (token.tenantId ?? null) &&
   (!!token.impersonatedBy ||
-    ((token.canActAsDriver === undefined || row.canActAsDriver === token.canActAsDriver) &&
-      (!row.forcePasswordChange || token.forcePasswordChange)));
+    token.canActAsDriver === undefined ||
+    row.canActAsDriver === token.canActAsDriver);
 
 /**
  * W-3901: does a staff token still fit its account? One primary-key read per active person per 15 s per process. A kept

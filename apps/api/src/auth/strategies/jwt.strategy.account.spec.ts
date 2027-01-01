@@ -75,8 +75,7 @@ describe("an account change reaches an open page", () => {
       { role: "SUPER_ADMIN", tenantId: null },
     ],
     ["a first sign-in", { forcePasswordChange: true }, { forcePasswordChange: true }],
-    ["a password just changed", {}, { forcePasswordChange: true }],
-    ["support, first password awaited", { forcePasswordChange: true }, { impersonatedBy: "sa1" }],
+    ["a password reset by the admin, as before", { forcePasswordChange: true }, {}],
     ["support, driver permit changed", { canActAsDriver: true }, { impersonatedBy: "sa1" }],
   ])("%s goes in", async (_who, inRow, inToken) => {
     Object.assign(row!, inRow);
@@ -90,7 +89,6 @@ describe("an account change reaches an open page", () => {
     ["another role", { role: "DRIVER" }, {}],
     ["another business", { tenantId: "t2" }, {}],
     ["driver permit given", { canActAsDriver: true }, {}],
-    ["password reset by the admin", { forcePasswordChange: true }, {}],
     ["support, account switched off", { status: "INACTIVE" }, { impersonatedBy: "sa1" }],
   ])("%s: in for at most 15 s, then 401", async (_what, change, inToken) => {
     expect(await ask(inToken)).toBe("in");

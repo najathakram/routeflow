@@ -184,27 +184,13 @@ describeDb("an account change reaches an open page", () => {
     expect([res.status, res.body.role]).toEqual([201, "DRIVER"]);
   });
 
-  describe("the admin resets the password", () => {
-    it("the open page keeps its pass for at most 15 s; its next request is a 401 it cannot refresh", async () => {
-      const p = await person();
-      const open = (await signIn(p.username))!;
-      expect((await write(open.accessToken, "a")).status).toBe(201);
-      const { tempPassword } = await asTenant(() =>
-        users.resetPassword(p.id, UserRole.TENANT_ADMIN),
-      );
-      expect((await write(open.accessToken, "b")).status).toBe(201);
-      later(15_000);
-      expect((await write(open.accessToken, "c")).status).toBe(401);
-      expect((await refresh(open.refreshToken)).status).toBe(401);
-      expect(await saved(p.id)).toBe(2);
-
-      const fresh = (await signIn(p.username, tempPassword))!;
-      expect(fresh.user.forcePasswordChange).toBe(true);
-      const res = await write(fresh.accessToken, "c");
-      expect([res.status, res.body.message]).toEqual([
-        403,
-        expect.stringContaining("Password change required"),
-      ]);
-    });
+  it("an admin password reset leaves the open page as it was: its token counts until it runs out", async () => {
+    const p = await person();
+    const open = (await signIn(p.username))!;
+    await asTenant(() => users.resetPassword(p.id, UserRole.TENANT_ADMIN));
+    later(15_000);
+    expect((await write(open.accessToken)).status).toBe(201);
+    expect(await saved(p.id)).toBe(1);
+    expect((await refresh(open.refreshToken)).status).toBe(401);
   });
 });
