@@ -86,7 +86,7 @@ import { SoldUnitQty } from "./SoldUnitQty";
 import { LockedPackInput } from "./LockedPackInput";
 import { DiscountUsed } from "@/components/DiscountUsed";
 import { editTotalsLines } from "./_components/edit-totals-lines";
-import { lineTotal, overDiscounted, toTotalsLine } from "./_components/totals-line";
+import { lineTotal, overDiscounted, takenBack, toTotalsLine } from "./_components/totals-line";
 import { EditedTotals } from "@/components/ProductTotals";
 import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
 
@@ -122,7 +122,6 @@ import {
   packFromOwnSplit,
   customerLinePrice,
   customerTierFor,
-  giveWay,
   isNsfLine,
   perUnitPrice,
   unitWords,
@@ -847,12 +846,8 @@ export default function EditInvoicePage() {
   const levyOf = useLineLevy(items, invoice?.items); // W-3746
   // One rounded footer, as the server stores it: an order line's discount gives way to the invoice's own (W-3164).
   const footerOf = (lines: LineItemState[]) => {
-    const rows = lines.map((it) => {
-      const ofOrder = it.orderItemId || (orderLines && !it.id); // a fee isn't
-      const was = ofOrder ? lineTotal(it) : 0;
-      return { was, own: ofOrder ? was + Number(toTotalsLine(it).discount) : 0, full: it.discount };
-    });
-    const back = giveWay(rows, invDiscount, invDiscount > 0).map((to, i) => to - rows[i]!.was);
+    const ofOrder = (it: LineItemState) => it.orderItemId || (orderLines && !it.id);
+    const back = takenBack(lines, invDiscount, ofOrder, invoice);
     const sum = invoiceFooterTotals(
       lines.map((it, i) => {
         const shown = toTotalsLine({ ...it, taxRate: shownRate(it) });

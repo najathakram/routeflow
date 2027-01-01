@@ -1,5 +1,6 @@
 import {
   computeLineSubtotal,
+  gaveWay,
   giveWay,
   heldLineDiscount,
   keptDiscounts,
@@ -215,7 +216,7 @@ export async function refit(
   });
   if (!(off > 0 || had > 0 || typed?.size)) return lines;
   const before = held.filter((h) => h.status !== "CANCELLED");
-  const again = roundMoney(before.reduce((n, l) => n + Number(l.subtotal), 0)) <= had;
+  const again = gaveWay(before, had);
   const asIs = ![...(typed?.values() ?? [])].some((t) => t.now !== t.before);
   const all = lines.map((l) => {
     const h = held.find((x) => x.id === l.id) ?? l;

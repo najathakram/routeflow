@@ -412,6 +412,41 @@ describe("W-3164: the discount typed on a sent sale", () => {
       expect(summary()).toEqual(["Subtotal$50.00", "Discount-$50.00", "Total$0.00"]);
     });
 
+    const cases = (boxes: number, more: object) => ({
+      unitLabel: "Case",
+      boxes,
+      pieces: 0,
+      unitsPerBox: 12,
+      qty: boxes * 12,
+      ...more,
+    });
+    it.each<[string, number, number, object, string]>([
+      [
+        "12 Cases with 2 free",
+        0,
+        350,
+        cases(12, { unitPrice: 35, promoFreeUnits: 2, discount: 0 }),
+        "Total$390.00",
+      ],
+      ["stored 45.00, its split says 50.00", 0, 45, cases(10, { discount: 0 }), "Total$85.00"],
+      [
+        "stored 55.00 less 5.00, its split says 50.00",
+        5,
+        50,
+        cases(10, { discount: 5 }),
+        "Total$90.00",
+      ],
+    ])(
+      "row 6: an unchanged Case line, %s, beside 50.00 and 10.00 off: the saved total",
+      (_what, less, now, more, total) => {
+        beside(10, [
+          [less, now, more],
+          [0, 50],
+        ]);
+        expect(summary().at(-1)).toBe(total);
+      },
+    );
+
     // the saved totals: row 21 of sale-line-discount-edit.db.spec.ts
     it.each([
       ["after tax", "LEGACY_POST_TAX", ["Subtotal$0.00", "Tax$4.00", "Total$4.00"]],

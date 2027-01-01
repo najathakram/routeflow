@@ -147,6 +147,10 @@ export function keptDiscounts(
   return roundMoney(lines.reduce((n, l) => n + Number(l.discount ?? 0) * perDollar(l), 0));
 }
 
+/** Whether stored lines had given way: together they are worth no more than `off`, the order's own discount then. */
+export const gaveWay = (lines: ReadonlyArray<{ subtotal?: unknown }>, off: unknown): boolean =>
+  roundMoney(lines.reduce((n, l) => n + Number(l.subtotal), 0)) <= Number(off ?? 0);
+
 /**
  * What each line comes to beside `off`, the order's own discount: lines give way as far as all of them are worth less than
  * it. `own` is a line's worth, `full` its discount; `again`: they had given way, so each takes its discount back first.
