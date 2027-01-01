@@ -123,3 +123,38 @@ it("list: each row keeps its own question", async () => {
   expect(asks()).toEqual([true, false]);
   list.mockRestore();
 });
+
+// The row below moves up to where Delete was pressed: with its question open, a second press would delete it too.
+it.each([
+  ["works: the row that moves up shows its trash, not its question", true],
+  ["is refused: only the pressed row's question is closed", false],
+])("list: a delete that %s", async (_n, works) => {
+  const supplier = (id: string) => ({ id, name: id, isActive: true, outstandingBalance: 0 });
+  const list = (...ids: string[]) => ({
+    data: { data: ids.map(supplier), meta: { total: ids.length } },
+    isLoading: false,
+    isError: false,
+  });
+  const api = jest.requireMock("@/lib/api/suppliers");
+  const shown = jest.spyOn(api, "useSuppliers").mockReturnValue(list("s1", "s2"));
+  const mutateAsync = jest.fn(async (_id: string) => {
+    if (!works) throw new Error("refused");
+    shown.mockReturnValue(list("s2"));
+  });
+  const del = jest
+    .spyOn(api, "useDeleteSupplier")
+    .mockReturnValue({ mutateAsync, isPending: false });
+  const { rerender } = renderWithProviders(<SuppliersPage />);
+  await screen.findByRole("table");
+  for (const trash of screen.getAllByTitle("Delete")) await userEvent.click(trash);
+  await userEvent.click(screen.getAllByRole("button", { name: "Delete" })[0]);
+  rerender(<SuppliersPage />); // the list comes back
+  const asks = screen
+    .getAllByRole("row")
+    .slice(1)
+    .map((r) => !!within(r).queryByRole("button", { name: "Cancel" }));
+  expect(asks).toEqual(works ? [false] : [false, true]);
+  expect(mutateAsync.mock.calls).toEqual([["s1"]]);
+  shown.mockRestore();
+  del.mockRestore();
+});

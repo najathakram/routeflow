@@ -90,8 +90,36 @@ describe("Other expenses on a phone (W-2753)", () => {
 
     press(lower, "Delete expense");
     press(lower, "Delete");
-    await waitFor(() => expect([asks(upper), asks(lower)]).toEqual([true, false]));
+    await waitFor(() => expect([asks(upper), asks(lower)]).toEqual([false, false]));
     expect(del.mock.calls.map((c) => c[0])).toEqual(["/bookkeeping/expenses/e2/delete"]);
     list.mockRestore();
+  });
+
+  // The row below moves up to where Delete was pressed: with its question open, a second press would delete it too.
+  it("after a delete the row that moves up shows its trash, not its question", async () => {
+    const list = (...ids: string[]) => ({
+      data: {
+        data: ids.map((id) => ({ id, amount: 10, date: "2026-03-10" })),
+        meta: { page: 1, limit: 25, total: ids.length, totalPages: 1 },
+      },
+      isLoading: false,
+    });
+    const shown = jest
+      .spyOn(jest.requireMock("@/lib/api/finance"), "useExpenses")
+      .mockReturnValue(list("e1", "e2"));
+    const api = jest.requireMock("@/lib/api-client").apiClient;
+    api.get.mockResolvedValue({ data: [] });
+    api.post = jest.fn(async () => {
+      shown.mockReturnValue(list("e2"));
+      return { data: {} };
+    });
+    renderWithProviders(<ExpensesPage />);
+    for (const trash of screen.getAllByRole("button", { name: "Delete expense" }))
+      fireEvent.click(trash);
+    fireEvent.click(screen.getAllByRole("button", { name: "Delete" })[0]);
+    await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(2));
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Delete expense" })).toBeInTheDocument();
+    shown.mockRestore();
   });
 });

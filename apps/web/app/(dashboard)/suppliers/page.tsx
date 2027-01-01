@@ -611,6 +611,8 @@ function SupplierRow({
   selected,
   onSelect,
   show,
+  confirmDelete,
+  setConfirmDelete,
 }: {
   supplier: Supplier;
   show: (column: string) => boolean;
@@ -623,8 +625,9 @@ function SupplierRow({
   selectMode?: boolean;
   selected?: boolean;
   onSelect?: () => void;
+  confirmDelete: boolean;
+  setConfirmDelete: (open: boolean) => void;
 }) {
-  const [confirmDelete, setConfirmDelete] = React.useState(false);
   const outstanding = supplier.outstandingBalance ?? 0;
 
   return (
@@ -788,6 +791,7 @@ export default function SuppliersPage() {
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
   const [isDeleting, setIsDeleting] = React.useState(false);
   const [confirmBulk, setConfirmBulk] = React.useState(false);
+  const [asking, setAsking] = React.useState<string[]>([]); // the table rows with their delete question open
 
   const createSupplier = useCreateSupplier();
   const updateSupplier = useUpdateSupplier();
@@ -910,6 +914,7 @@ export default function SuppliersPage() {
   const handleDelete = async (supplier: Supplier) => {
     try {
       await deleteSupplier.mutateAsync(supplier.id);
+      setAsking([]); // all: the row below moves up to where Delete was pressed
       toast({ title: "Supplier deleted", variant: "success" });
     } catch (err: any) {
       const msg = err?.response?.data?.message ?? "Failed to delete supplier";
@@ -1213,7 +1218,14 @@ export default function SuppliersPage() {
               </thead>
               <tbody>
                 {suppliers.map((s) => (
-                  <SupplierRow key={s.id} {...sharedRowProps(s)} />
+                  <SupplierRow
+                    key={s.id}
+                    {...sharedRowProps(s)}
+                    confirmDelete={asking.includes(s.id)}
+                    setConfirmDelete={(open) =>
+                      setAsking((ids) => (open ? [...ids, s.id] : ids.filter((id) => id !== s.id)))
+                    }
+                  />
                 ))}
               </tbody>
             </table>

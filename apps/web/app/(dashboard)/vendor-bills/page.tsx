@@ -1682,7 +1682,6 @@ function OtherExpensesTab() {
   const [to, setTo] = React.useState("");
   // Each row keeps its own question: closing another row's would move the rows under a second tap.
   const [confirmDelete, setConfirmDelete] = React.useState<string[]>([]);
-  const closeQuestion = (id: string) => setConfirmDelete((ids) => ids.filter((i) => i !== id));
   const [uploadingFor, setUploadingFor] = React.useState<string | null>(null);
   const [selectMode, setSelectMode] = React.useState(false);
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
@@ -1747,7 +1746,7 @@ function OtherExpensesTab() {
     try {
       await deleteExpense.mutateAsync(id);
       toast({ title: "Expense deleted", variant: "success" });
-      closeQuestion(id);
+      setConfirmDelete([]); // all: the row below moves up to where Delete was pressed
     } catch (err) {
       failed("Failed to delete expense", err);
     }
@@ -2083,7 +2082,7 @@ function OtherExpensesTab() {
                       <div className="flex w-11 flex-col">
                         {/* Cancel lies where the trash was: a double tap never deletes. */}
                         <button
-                          onClick={() => closeQuestion(e.id)}
+                          onClick={() => setConfirmDelete((ids) => ids.filter((id) => id !== e.id))}
                           className="h-11 text-xs text-navy/70 hover:underline"
                         >
                           Cancel
