@@ -119,6 +119,8 @@ export function useScanCreateKeys() {
 /** What the key says about the first try. `link`: it is saved, see it there. No link: it has since been removed. */
 export interface SavedTry {
   text: string;
+  /** W-3715: of its message once the window is gone, when the same press did save something else. */
+  title?: string;
   /** W-3715: what it saved was read, so the page knows what is left. */
   read?: boolean;
   link?: { href: string; text: string };
@@ -162,9 +164,9 @@ export const pressAgainCopy = (button: string) =>
 export const FIRST_TRY_SAVED = "Your first try saved it. Nothing new was made now.";
 
 const FIRST_SAVED = "The first try was saved. Your changes aren't in it.";
-/** A notice whose window is gone. The title is true for each: the last press saved nothing. */
-const asToast = (description: string) =>
-  ({ title: "Nothing new was saved", description, variant: "error" }) as const;
+/** A notice whose window is gone. Without a title of its own the last press saved nothing. */
+const asToast = (description: string, title = "Nothing new was saved") =>
+  ({ title, description, variant: "error" }) as const;
 /** True while the page, and its window when it has one, is on the screen. */
 function useShown(open = true) {
   const shown = useRef(open);
@@ -215,7 +217,7 @@ export function useNoticeWait(open: boolean) {
     };
   }, [waiting]);
   const tell = (notice: SavedTry) => {
-    toast(asToast(notice.text));
+    toast(asToast(notice.text, notice.title));
     unread.current = notice;
   };
   useEffect(

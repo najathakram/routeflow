@@ -17,6 +17,7 @@ import {
   isSpentKey,
   pressAgainCopy,
   type SavedTry,
+  useNoticeWait,
 } from "@/lib/create-key";
 import {
   creditNoteErrorCopy,
@@ -108,6 +109,7 @@ export function CreditAmountPane({
   const [settling, setSettling] = React.useState(false); // the host's re-read after the create is still out
   const [refusal, setRefusal] = React.useState("");
   const [firstTry, setFirstTry] = React.useState<SavedTry | null>(null);
+  const { waiting, waitFor } = useNoticeWait(true);
   React.useEffect(() => {
     onConfirmingChange?.(confirming);
     return () => onConfirmingChange?.(false);
@@ -228,7 +230,7 @@ export function CreditAmountPane({
         },
         onError: (err) => {
           setConfirming(false);
-          if (isSpentKey(err)) return void changedMemoTry(err, amount).then(setFirstTry);
+          if (isSpentKey(err)) return void waitFor(changedMemoTry(err, amount)).then(setFirstTry);
           if (bound && isExcessBoundRefusal(err)) onExcessRefused?.();
           setRefusal(
             memoPlanGateLine(err) ??
@@ -438,7 +440,9 @@ export function CreditAmountPane({
         <Button variant="secondary" onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="submit">Continue</Button>
+        <Button type="submit" loading={waiting}>
+          Continue
+        </Button>
       </div>
       {autoApplyLine && (
         <p data-testid="auto-apply-line" className="text-sm text-navy/80">

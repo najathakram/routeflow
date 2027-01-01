@@ -1444,6 +1444,7 @@ export function useCreateRecurringInvoice() {
   return useMutation<RecurringInvoice & { replayed?: boolean }, Error, CreateRecurringInvoiceDto>({
     meta: { localErrorToast: isKeyOutcome },
     mutationFn: (dto) => postWithKey("/recurring-invoices", dto, targetKeys("recurring")),
+    onError: useSayLost("Failed to create template", "Create template", true),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["recurring-invoices"] }),
   });
 }

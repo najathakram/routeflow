@@ -1,5 +1,5 @@
 import * as React from "react";
-import { act, fireEvent, waitFor } from "@testing-library/react";
+import { act, configure, fireEvent, waitFor } from "@testing-library/react";
 import { createTestQueryClient, renderWithProviders, screen } from "@/test-utils/render";
 import CreditNoteDetailPage from "@/app/(dashboard)/credit-notes/[id]/page";
 import { CreditAmountPane } from "@/app/(dashboard)/credit-notes/_components/CreditAmountPane";
@@ -27,6 +27,10 @@ let dropNext = false;
 let refuseNext = false;
 let asked = 0;
 let answered = 0;
+/** While set, the server has worked but its answer is still out. */
+let out: Promise<void> | null = null;
+/** The memo can't be read: that answer never comes. */
+let stuck = false;
 const SAVED_ID: Record<string, string> = {
   "/credit-notes": "savedCreditNoteId",
   "/estimates": "savedEstimateId",
@@ -51,7 +55,10 @@ function save(url: string, body: Body, key?: string) {
 }
 const mockPost = async (...a: Parameters<typeof answer>) => {
   asked += 1;
-  return answer(...a).finally(() => (answered += 1));
+  return answer(...a).finally(async () => {
+    await out;
+    answered += 1;
+  });
 };
 async function answer(url: string, body: Body, config?: { headers?: Record<string, string> }) {
   if (dropNext) {
@@ -97,6 +104,7 @@ async function mockGet(url: string) {
   const paper = papers.find((p) => url.endsWith(`/${p.id}`));
   if (paper) return { data: { id: paper.id, amount: paper.body.amount, subtotal: 36 } };
   if (url === "/credit-notes/cn-1") {
+    if (stuck) return new Promise<never>(() => {});
     const uses = papers.map((p) => ({
       ...{ id: p.id, invoiceId: p.body.invoiceId, invoiceNumber: `INV-${p.body.invoiceId}` },
       ...{ amount: 40, status: "LIVE", at: "2026-12-01T00:00:00.000Z" },
@@ -150,12 +158,17 @@ jest.mock("@/lib/api/products", () => ({
 }));
 /** The template's own form has specs of its own; here it only hands the page what was typed. */
 jest.mock("@/app/(dashboard)/invoices/recurring/_components/RecurringInvoiceForm", () => ({
-  RecurringInvoiceForm: ({ onSubmit }: { onSubmit: (dto: object) => void }) => {
+  RecurringInvoiceForm: (props: { onSubmit: (dto: object) => void; isPending: boolean }) => {
     const [notes, setNotes] = jest.requireActual("react").useState("");
     return (
       <>
         <textarea value={notes} onChange={(e) => setNotes(e.target.value)} />
-        <button onClick={() => onSubmit({ customerId: "c1", notes })}>Create template</button>
+        <button
+          disabled={props.isPending}
+          onClick={() => props.onSubmit({ customerId: "c1", notes })}
+        >
+          Create template
+        </button>
       </>
     );
   },
@@ -183,6 +196,19 @@ const pressUntil = async (name: string, until: () => void, times = 1) => {
     until();
   });
 };
+/** Presses, and with `leave` the page is gone before the answer comes. */
+const pressOnce = async (name: string, page: { unmount: () => void }, leave = true) => {
+  let arrive = () => {};
+  out = new Promise((r) => (arrive = r));
+  const before = asked;
+  act(() => button(name).click());
+  await waitFor(() => expect(asked).toBeGreaterThan(before));
+  if (leave) page.unmount();
+  await act(async () => arrive());
+  await waitFor(() => expect(answered).toBe(asked));
+  await act(() => new Promise((r) => setTimeout(r, 50)));
+};
+const messages = () => mockToast.mock.calls.map(([t]) => t);
 const saved = () => mockToast.mock.calls.map(([t]) => t).filter((t) => t.variant === "success");
 
 const onChange = jest.fn();
@@ -202,6 +228,8 @@ interface Door {
   ok: () => number;
   /** What the changed form sends. */
   sends: RegExp;
+  /** The title of the one message after the page was left and the answer lost. None: silent, as it always was. */
+  left?: string;
   /** The message when a repeat finds the paper there. None: the page names no new paper. */
   again?: string;
 }
@@ -252,6 +280,7 @@ const DOORS: Door[] = [
     href: "/invoices/a",
     ok: () => saved().length,
     sends: /"invoiceId":"b"/,
+    left: "Failed to apply credit memo",
   },
   {
     name: "estimate",
@@ -268,6 +297,7 @@ const DOORS: Door[] = [
     href: "/estimates/p1",
     ok: () => done.mock.calls.length,
     sends: /"unitPrice":30/,
+    left: "Couldn't create the estimate",
     again: "Estimate EST-p1 was already saved",
   },
   {
@@ -288,6 +318,7 @@ const DOORS: Door[] = [
     href: "/purchase-orders/p1",
     ok: () => done.mock.calls.length,
     sends: /call first/,
+    left: "Failed to create purchase order.",
     again: "Purchase order was already saved",
   },
   {
@@ -300,6 +331,7 @@ const DOORS: Door[] = [
     href: "/invoices/recurring/p1/edit",
     ok: () => saved().length,
     sends: /call first/,
+    left: "Failed to create template",
     again: "Recurring template was already saved",
   },
   {
@@ -318,6 +350,7 @@ const DOORS: Door[] = [
     href: "/vendor-bills?tab=other",
     ok: () => mockPush.mock.calls.length,
     sends: /"amount":45/,
+    left: "Failed to save expenses",
     again: "1 expense saved",
   },
 ];
@@ -326,15 +359,19 @@ beforeEach(() => {
   jest.clearAllMocks();
   papers.length = 0;
   byKey = new Map();
-  loseNext = dropNext = refuseNext = false;
+  loseNext = dropNext = refuseNext = stuck = false;
+  out = null;
   lostAs = { request: {} };
   asked = answered = 0;
   ["memo", "memo-apply:cn-1", "estimate", "po", "recurring"].forEach(forgetKey);
 });
 
 describe.each(DOORS)("$name", (door) => {
-  const press = (until: () => void, times = 1) => {
-    if (door.first) act(() => button(door.first as string).click());
+  const press = async (until: () => void, times = 1) => {
+    if (door.first) {
+      await waitFor(() => expect(button(door.first as string)).toBeEnabled());
+      act(() => button(door.first as string).click());
+    }
     return pressUntil(door.button, until, times);
   };
   const lost = () => {
@@ -343,8 +380,9 @@ describe.each(DOORS)("$name", (door) => {
   };
   const done = () => expect(door.ok()).toBe(1);
   const start = async () => {
-    renderWithProviders(door.el());
+    const page = renderWithProviders(door.el());
     await door.ready();
+    return page;
   };
 
   it.each([
@@ -387,6 +425,36 @@ describe.each(DOORS)("$name", (door) => {
     expect(papers).toHaveLength(2);
   });
 
+  it("changed, then two fast presses: the notice is seen before anything more is saved", async () => {
+    await start();
+    await lost();
+    door.change();
+    await press(() => expect(screen.getByRole("alert")).toHaveTextContent(door.says));
+    for (const name of [door.first, door.button].filter(Boolean))
+      act(() => screen.queryByRole("button", { name })?.click());
+    await act(() => new Promise((r) => setTimeout(r, 100)));
+    expect(papers).toHaveLength(1);
+    expect(screen.getByRole("alert")).toHaveTextContent(door.says);
+    await press(done);
+    expect(papers).toHaveLength(2);
+  });
+
+  it("changed, then the page is left with the answer out: one message says it wasn't saved", async () => {
+    const page = await start();
+    await lost();
+    door.change();
+    mockToast.mockClear();
+    if (door.first) act(() => button(door.first as string).click());
+    await pressOnce(door.button, page);
+    expect(papers).toHaveLength(1);
+    expect(messages()).toEqual([
+      expect.objectContaining({
+        title: "Nothing new was saved",
+        description: expect.stringMatching(/first try was saved/),
+      }),
+    ]);
+  });
+
   it("nothing was saved, then the changed form is refused: the next press saves what it shows", async () => {
     await start();
     dropNext = true;
@@ -406,6 +474,44 @@ describe.each(DOORS)("$name", (door) => {
   });
 });
 
+it.each(DOORS.filter((d) => d.left))(
+  "$name, answer lost: one message, with the window still open and with the page left",
+  async (door) => {
+    const one = [
+      expect.objectContaining({
+        title: door.left,
+        description: expect.stringContaining("it can't be saved twice"),
+      }),
+    ];
+    for (const leave of [false, true]) {
+      mockToast.mockClear();
+      const page = renderWithProviders(door.el());
+      await door.ready();
+      loseNext = true;
+      await pressOnce(door.button, page, leave);
+      expect(messages()).toEqual(one);
+      page.unmount();
+    }
+  },
+);
+
+it("several expenses, one saved and one already saved before its change: left, the message doesn't say nothing was saved", async () => {
+  const { ready } = DOORS[6];
+  const page = renderWithProviders(<NewExpensePage />);
+  await ready();
+  loseNext = true;
+  await pressUntil("Save all", LOST);
+  fill(number(), "45");
+  const row = document.querySelectorAll("tbody tr")[1];
+  fill(row.querySelector('input[type="date"]'), "2026-12-02");
+  fill(row.querySelector("select"), "fuel");
+  fill(number(1), "14");
+  mockToast.mockClear();
+  await pressOnce("Save all", page);
+  const titles = messages().map((t) => t.title);
+  expect(titles.sort()).toEqual(["1 expense saved", "Not every row was saved"]);
+});
+
 describe("applying one credit memo more than once on purpose", () => {
   const apply = (until: () => void) => pressUntil("Apply credit memo", until);
   const pick = async (invoice: string) => {
@@ -422,6 +528,26 @@ describe("applying one credit memo more than once on purpose", () => {
     }
     expect(papers.map((p) => p.body.invoiceId)).toEqual(["a", "b", "b"]);
     expect(saved()).toHaveLength(3);
+  });
+
+  it("the memo can't be read in 10 seconds: the notice comes without the amount, and the button is free", async () => {
+    const real = window.setTimeout;
+    configure({ asyncUtilTimeout: 9_000 }); // its own 10 seconds stay as they are
+    window.setTimeout = ((f: () => void, ms?: number) => real(f, ms === 10_000 ? 20 : ms)) as never;
+    renderWithProviders(<CreditNoteDetailPage />);
+    await pick("a");
+    loseNext = true;
+    await apply(LOST);
+    fill(screen.getByRole("combobox"), "b");
+    stuck = true;
+    await apply(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        /^The first try was saved\. Your change isn't in it\.$/,
+      ),
+    );
+    await waitFor(() => expect(button("Apply credit memo")).toBeEnabled());
+    window.setTimeout = real;
+    configure({ asyncUtilTimeout: 10_000 });
   });
 
   it("answer lost, the use taken off, applied again: it is applied, not only said", async () => {

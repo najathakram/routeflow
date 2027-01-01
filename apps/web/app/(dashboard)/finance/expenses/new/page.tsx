@@ -18,7 +18,13 @@ import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { SupplierSelect } from "@/components/SupplierSelect";
 import { OrdersMoreMenu } from "../../../orders/_components/OrdersMoreMenu";
 import { SavedTryNotice } from "@/components/SavedTryNotice";
-import { newCreateKeys, pressAgainCopy, savedTry, type SavedTry } from "@/lib/create-key";
+import {
+  newCreateKeys,
+  pressAgainCopy,
+  savedTry,
+  type SavedTry,
+  useNoticeWait,
+} from "@/lib/create-key";
 import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { SELECTABLE_PAYMENT_METHODS, PAYMENT_METHOD_LABELS } from "@/lib/payment-methods";
 
@@ -758,6 +764,7 @@ function BulkAddTab({ onSaved }: { onSaved: () => void }) {
   const { data: customersData } = useCustomers({ limit: 200 });
   const bulkCreate = useBulkCreateExpenses({ localErrorToast: true });
   const [firstTry, setFirstTry] = React.useState<SavedTry | null>(null);
+  const { waiting, waitFor, pressed } = useNoticeWait(true);
   const sending = React.useRef(false);
 
   // SA-964 §4: rows start with no date and take the tenant's day when the zone resolves (never the browser's).
@@ -803,6 +810,7 @@ function BulkAddTab({ onSaved }: { onSaved: () => void }) {
     }));
 
     sending.current = true;
+    pressed.current = document.activeElement as HTMLElement;
     try {
       const result = await bulkCreate.mutateAsync(expenses);
       const before = result.replayed ?? 0;
@@ -814,7 +822,9 @@ function BulkAddTab({ onSaved }: { onSaved: () => void }) {
       });
       const spent = new Set(tries.map((t) => t.rowKey));
       setRows((prev) => prev.map((r) => (spent.has(r.id) ? { ...r, id: crypto.randomUUID() } : r)));
-      setFirstTry(tries[0]?.first ?? null);
+      const title = saved ? "Not every row was saved" : undefined;
+      const notice = tries[0] ? { ...tries[0].first, title } : null;
+      void waitFor(Promise.resolve(notice)).then(setFirstTry);
       const refused = (result.errors?.length ?? 0) - tries.length;
       if (saved || !tries.length)
         toast({
@@ -961,7 +971,7 @@ function BulkAddTab({ onSaved }: { onSaved: () => void }) {
         <button
           type="button"
           onClick={handleSave}
-          disabled={bulkCreate.isPending}
+          disabled={bulkCreate.isPending || waiting}
           className="rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-50 transition-colors"
         >
           {bulkCreate.isPending ? "Saving…" : "Save all"}

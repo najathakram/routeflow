@@ -10,8 +10,8 @@ import {
   changedTry,
   FIRST_TRY_SAVED,
   isSpentKey,
-  pressAgainCopy,
   type SavedTry,
+  useNoticeWait,
 } from "@/lib/create-key";
 import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { useCreatePurchaseOrder, useStockPositions } from "@/lib/api/inventory";
@@ -61,6 +61,7 @@ function CreatePOWindow({
 }) {
   const createPO = useCreatePurchaseOrder();
   const [firstTry, setFirstTry] = React.useState<SavedTry | null>(null);
+  const { waiting, waitFor, pressed } = useNoticeWait(true);
   const { toast } = useToast();
   const [supplierId, setSupplierId] = React.useState(defaultSupplierId ?? "");
   const [supplierError, setSupplierError] = React.useState(false);
@@ -161,6 +162,7 @@ function CreatePOWindow({
     }
 
     setFirstTry(null);
+    pressed.current = document.activeElement as HTMLElement;
     createPO.mutate(
       {
         supplierId,
@@ -178,19 +180,16 @@ function CreatePOWindow({
           onClose();
         },
         onError: (err) => {
-          if (isSpentKey(err)) {
-            // no amount: it is a cost, and the cost eye may hide costs
-            void changedTry(err, 0, (id) => ({
+          if (outcomeUnknown(err)) return; // the hook says it, also when this window is gone
+          if (!isSpentKey(err))
+            return toast({ title: "Failed to create purchase order.", variant: "error" });
+          // no amount: it is a cost, and the cost eye may hide costs
+          void waitFor(
+            changedTry(err, 0, (id) => ({
               href: `/purchase-orders/${id}`,
               text: "Open the saved purchase order",
-            })).then(setFirstTry);
-            return;
-          }
-          toast({
-            title: "Failed to create purchase order.",
-            description: outcomeUnknown(err) ? pressAgainCopy("Create PO") : undefined,
-            variant: "error",
-          });
+            })),
+          ).then(setFirstTry);
         },
       },
     );
@@ -210,7 +209,7 @@ function CreatePOWindow({
           <Button variant="secondary" onClick={onClose} type="button">
             Cancel
           </Button>
-          <Button type="submit" form="po-create-form" loading={createPO.isPending}>
+          <Button type="submit" form="po-create-form" loading={createPO.isPending || waiting}>
             Create PO
           </Button>
         </>

@@ -71,6 +71,7 @@ export function useCreateEstimate() {
   return useMutation<Estimate & { replayed?: boolean }, Error, CreateEstimateDto>({
     meta: { localErrorToast: isKeyOutcome },
     mutationFn: (dto) => postWithKey("/estimates", dto, targetKeys("estimate")),
+    onError: useSayLost("Couldn't create the estimate", "Create estimate", true),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["estimates"] }),
   });
 }

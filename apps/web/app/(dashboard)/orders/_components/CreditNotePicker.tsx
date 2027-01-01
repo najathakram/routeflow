@@ -12,7 +12,13 @@ import { formatMoney } from "@/lib/format";
 import { MoneyInput } from "@/components/MoneyInput";
 import { fmtCalendarDate } from "@/lib/formatting";
 import { SavedTryNotice } from "@/components/SavedTryNotice";
-import { changedMemoTry, isSpentKey, pressAgainCopy, type SavedTry } from "@/lib/create-key";
+import {
+  changedMemoTry,
+  isSpentKey,
+  pressAgainCopy,
+  type SavedTry,
+  useNoticeWait,
+} from "@/lib/create-key";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { creditNoteErrorCopy, outcomeUnknown } from "@/lib/credit-note-error-copy";
 
@@ -82,6 +88,7 @@ export function CreditNotePicker({
   const [createExpiresAt, setCreateExpiresAt] = React.useState("");
   const [createError, setCreateError] = React.useState("");
   const [firstTry, setFirstTry] = React.useState<SavedTry | null>(null);
+  const { waiting, waitFor, pressed } = useNoticeWait(createOpen);
 
   const selectedIds = new Set(value.map((v) => v.creditNoteId));
   // Rows = ISSUED credits with an open balance (mirrors the credit-note detail
@@ -144,6 +151,7 @@ export function CreditNotePicker({
         return;
       }
     }
+    pressed.current = document.activeElement as HTMLElement;
     createCreditNote.mutate(
       {
         customerId,
@@ -162,7 +170,7 @@ export function CreditNotePicker({
           setCreateExpiresAt("");
         },
         onError: (err) => {
-          if (isSpentKey(err)) return void changedMemoTry(err, amount).then(setFirstTry);
+          if (isSpentKey(err)) return void waitFor(changedMemoTry(err, amount)).then(setFirstTry);
           if (outcomeUnknown(err)) return setCreateError(pressAgainCopy("Create"));
           // Coded credit-note refusals (bad expiry, amount over headroom...) are fixed per-code sentences; the rest is generic copy.
           setCreateError(
@@ -244,7 +252,7 @@ export function CreditNotePicker({
             <button
               type="button"
               onClick={submitCreate}
-              disabled={createCreditNote.isPending}
+              disabled={createCreditNote.isPending || waiting}
               className="h-9 rounded bg-brand-500 px-3 text-sm font-medium text-white hover:bg-brand-600 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {createCreditNote.isPending ? "Creating…" : "Create"}

@@ -55,7 +55,7 @@ import {
   changedTry,
   FIRST_TRY_SAVED,
   isSpentKey,
-  pressAgainCopy,
+  useNoticeWait,
   type SavedTry,
 } from "@/lib/create-key";
 import { outcomeUnknown } from "@/lib/credit-note-error-copy";
@@ -159,6 +159,7 @@ export function CreateEstimateModal({
   const createEstimate = useCreateEstimate();
   const updateEstimate = useUpdateEstimate();
   const [firstTry, setFirstTry] = React.useState<SavedTry | null>(null);
+  const { waiting, waitFor, pressed } = useNoticeWait(isOpen);
   const saving = createEstimate.isPending || updateEstimate.isPending;
   const priceEditAllowed = usePriceEditAllowed();
   // A draft edit reads its customer's tier (the estimate only carries the name).
@@ -528,6 +529,7 @@ export function CreateEstimateModal({
     }
     setErrors({});
     setFirstTry(null);
+    pressed.current = document.activeElement as HTMLElement;
 
     const items: CreateEstimateItem[] = lineItems.map((li) => ({
       // A draft edit names the stored line, so an unchanged price is not a new override.
@@ -542,10 +544,7 @@ export function CreateEstimateModal({
     const onError = (err: unknown) =>
       toast({
         title: estimate ? "Couldn't save the estimate" : "Couldn't create the estimate",
-        description:
-          !estimate && outcomeUnknown(err)
-            ? pressAgainCopy("Create estimate")
-            : genericToastCopy(err),
+        description: genericToastCopy(err),
         variant: "error",
       });
 
@@ -600,12 +599,15 @@ export function CreateEstimateModal({
           onSuccess(est.id);
         },
         onError: (err) => {
+          if (outcomeUnknown(err)) return; // the hook says it, also when this window is gone
           if (!isSpentKey(err)) return onError(err);
-          void changedTry(
-            err,
-            subtotal,
-            (id) => ({ href: `/estimates/${id}`, text: "Open the saved estimate" }),
-            async (id) => Number((await apiClient.get(`/estimates/${id}`)).data.subtotal),
+          void waitFor(
+            changedTry(
+              err,
+              subtotal,
+              (id) => ({ href: `/estimates/${id}`, text: "Open the saved estimate" }),
+              async (id) => Number((await apiClient.get(`/estimates/${id}`)).data.subtotal),
+            ),
           ).then(setFirstTry);
         },
       },
@@ -641,7 +643,7 @@ export function CreateEstimateModal({
           <WriteButton
             type="submit"
             form="create-estimate-form"
-            loading={saving}
+            loading={saving || waiting}
             disabled={priceBlocked}
           >
             {estimate ? "Save changes" : "Create estimate"}

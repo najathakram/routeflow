@@ -9,8 +9,8 @@ import {
   changedTry,
   FIRST_TRY_SAVED,
   isSpentKey,
-  pressAgainCopy,
   type SavedTry,
+  useNoticeWait,
 } from "@/lib/create-key";
 import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { useCreateRecurringInvoice } from "@/lib/api/invoices";
@@ -24,6 +24,7 @@ export default function NewRecurringInvoicePage() {
   const { toast } = useToast();
   const createRecurring = useCreateRecurringInvoice();
   const [firstTry, setFirstTry] = React.useState<SavedTry | null>(null);
+  const { waiting, waitFor, pressed } = useNoticeWait(true);
 
   React.useEffect(() => {
     setTitle("New recurring template");
@@ -35,10 +36,11 @@ export default function NewRecurringInvoicePage() {
 
       <RecurringInvoiceForm
         mode="create"
-        isPending={createRecurring.isPending}
+        isPending={createRecurring.isPending || waiting}
         submitLabel="Create template"
         onSubmit={(dto) => {
           setFirstTry(null);
+          pressed.current = document.activeElement as HTMLElement;
           createRecurring.mutate(dto, {
             onSuccess: (made) => {
               toast({
@@ -51,19 +53,20 @@ export default function NewRecurringInvoicePage() {
               router.push("/invoices/recurring");
             },
             onError: (err: any) => {
+              if (outcomeUnknown(err)) return; // the hook says it, also when this page is left
               if (isSpentKey(err)) {
                 // no amount: a template has no total of its own
-                void changedTry(err, 0, (id) => ({
-                  href: `/invoices/recurring/${id}/edit`,
-                  text: "Open the saved template",
-                })).then(setFirstTry);
+                void waitFor(
+                  changedTry(err, 0, (id) => ({
+                    href: `/invoices/recurring/${id}/edit`,
+                    text: "Open the saved template",
+                  })),
+                ).then(setFirstTry);
                 return;
               }
               toast({
                 title: "Failed to create template",
-                description: outcomeUnknown(err)
-                  ? pressAgainCopy("Create template")
-                  : (err?.response?.data?.message ?? "Please try again."),
+                description: err?.response?.data?.message ?? "Please try again.",
                 variant: "error",
               });
             },
