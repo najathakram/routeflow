@@ -1121,7 +1121,7 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
           bills: 6,
           act: async (s, id) => {
             await soldBefore(s, id);
-            const customerMoves = [];
+            const customerMoves: Parameters<typeof priceTable.save>[1]["customerMoves"] = [];
             for (let i = 1; i <= 12; i++) {
               // eslint-disable-next-line no-await-in-loop -- one after the other is enough here
               const customerId = await anotherCustomer(s, `own${i}`);

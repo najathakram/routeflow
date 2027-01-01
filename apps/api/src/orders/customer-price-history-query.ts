@@ -208,8 +208,7 @@ export async function loadCustomerPriceHistory(
 /**
  * The pack each line's price was chosen for. W-3898: a line sold in whole boxes stores none, so its price (12.60 for 24) would
  * outlive a box size whose prices were answered "for one piece" (6.00 for 12). Chosen before such an answer (W-3965: by the
- * line's own time), it was for the pack the answer replaced, whatever a copy made later stores. Chosen after the last one, a
- * line that still stores the replaced pack was priced again since: its price goes with any pack.
+ * line's own time), it was for the pack the answer replaced, whatever a copy made later stores.
  */
 async function packsOfPrices(
   db: PriceHistoryDb,
@@ -229,12 +228,12 @@ async function packsOfPrices(
   });
   for (const l of lines) {
     const id = l.productId as string;
-    const own = (answers ?? []).filter((a) => a.entityId === id);
-    const next = own.filter((a) => a.createdAt > pricedAtOf(l)!).at(-1);
-    const { from } = ((next ?? own[0])?.meta ?? {}) as { from?: number };
-    if (!next && from === l.unitsPerBox) packs.set(id, null);
-    else if (next && (l.unitsPerBox == null || l.createdAt > next.createdAt))
-      packs.set(id, from ?? null);
+    // newest first, so the last one found is the first answer after the price
+    const next = (answers ?? [])
+      .filter((a) => a.entityId === id && a.createdAt > pricedAtOf(l)!)
+      .at(-1);
+    if (next && (l.unitsPerBox == null || l.createdAt > next.createdAt))
+      packs.set(id, (next.meta as { from?: number }).from ?? null);
   }
   return packs;
 }

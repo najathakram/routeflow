@@ -551,9 +551,40 @@ describeDb(
           return s.buyer;
         },
       ],
+      ...([false, true] as const).map((billed): Row => [
+        `12.70 typed on an old line of 1 box and 12 pieces${billed ? ", then billed" : ""}: it is the price of 24`,
+        6,
+        async (s) => {
+          const mixed = { qty: 36, boxes: 1, pieces: 12 };
+          const { id } = await s.order(s.buyer, { ...mixed, unitPrice: 12.6 });
+          await s.answer();
+          await s.editOrder(id, { ...mixed, unitPrice: 12.7 });
+          const line = await h.prisma.orderItem.findFirstOrThrow({ where: { orderId: id } });
+          expect([Number(line.unitPrice), Number(line.subtotal)]).toEqual([12.7, 19.05]);
+          if (billed) {
+            await s.status(id, "DELIVERED");
+            await s.send((await s.bill(id)).id);
+          }
+          return s.buyer;
+        },
+      ]),
+      [
+        "12.60 sold at a box put back to 24, which becomes 12 again without an answer",
+        6,
+        async (s) => {
+          const size = (unitsPerBox: number, pricePerUnit: number) =>
+            h.prisma.product.update({ where: { id: s.soda }, data: { unitsPerBox, pricePerUnit } });
+          await s.answer();
+          await size(24, 12);
+          await s.send((await s.invoice()).id);
+          await size(12, 6);
+          return s.buyer;
+        },
+      ],
+      // The next four give today's amount. Their line stores the old box, so 12.70 is taken for the price of 24 and dropped.
       [
         "12.70 typed on the old plain invoice",
-        12.7,
+        6,
         async (s) => {
           const { id } = await s.invoice();
           await s.answer();
@@ -564,7 +595,7 @@ describeDb(
       ],
       [
         "12.70 typed on the old plain invoice, which is then duplicated",
-        12.7,
+        6,
         async (s) => {
           const { id } = await s.invoice();
           await s.answer();
@@ -575,7 +606,7 @@ describeDb(
       ],
       [
         "12.70 given to the old plain invoice by a price change",
-        12.7,
+        6,
         async (s) => {
           const { id } = await s.invoice();
           await s.send(id);
@@ -586,7 +617,7 @@ describeDb(
       ],
       [
         "12.70 typed on the old order's own invoice",
-        12.7,
+        6,
         async (s) => {
           const { id } = await s.sell();
           await s.status(id, "DELIVERED");
