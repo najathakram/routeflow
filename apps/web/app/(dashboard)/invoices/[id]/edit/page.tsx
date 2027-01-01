@@ -675,7 +675,7 @@ export default function EditInvoicePage() {
     !!invoice && !orderLines && hasUnitLine(invoice.items) && !unitLinesOpen(invoice);
   const orderNo = invoice?.order?.orderNumber ?? "";
   // A credit memo picked on the order settles after the save: the dry run's balance can't count it.
-  const { data: order } = useOrder(mirror && !limited ? (invoice?.orderId ?? "") : "");
+  const { data: order } = useOrder(orderLines && !limited ? (invoice?.orderId ?? "") : "");
   const hideBalance = mirror && !(order && !order.orderCreditNotes?.length);
   // A pickup order is handed over, never delivered (SA-1066 M3).
   const untilMoment = savedDraft
@@ -1021,6 +1021,8 @@ export default function EditInvoicePage() {
   // W-3138: one price for a family; this page's own writers move it.
   const typePrice = (key: string, unitPrice: number) =>
     updateItem(key, { unitPrice, startedFrom: undefined, priceEdited: true });
+  // The order as read when the price was typed: an answer that comes later changes nothing in an open question.
+  const [asked, setAsked] = React.useState<typeof order>();
   const fam = useFamilyPriceOffer({
     lines: items.map((it) =>
       storedFamilyLine({
@@ -1047,7 +1049,13 @@ export default function EditInvoicePage() {
             : undefined,
         amount: invoice?.items
           ?.filter((x) => x.id === it.id)
-          .map((x) => ({ ...x, kept: orderLines ? 0 : x.discount }))[0],
+          .map((x) => ({
+            ...x,
+            // W-3670: a sale's line keeps what the server said its order line keeps
+            kept: orderLines
+              ? asked?.lineItems?.find((l) => l.id === x.orderItemId)?.lineDiscount
+              : (x.lineDiscount ?? x.discount),
+          }))[0],
         credited: !!invoice?.creditedLineIds?.includes(it.id!),
         layerOf: priceLayer.layerOf,
         customerPrices: customerPricesData,
@@ -1057,7 +1065,10 @@ export default function EditInvoicePage() {
     hold: priceBlocked || tierPricingPending || !mayPrice || (mirror && !mirrorEdit),
     customerId: invoice?.customerId,
     write: {
-      typed: typePrice,
+      typed: (key, unitPrice) => {
+        setAsked(order);
+        typePrice(key, unitPrice);
+      },
       move: (keys, unitPrice) => keys.forEach((key) => typePrice(key, unitPrice)),
       restore: (was) =>
         setItems((prev) =>
