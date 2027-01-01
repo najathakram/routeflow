@@ -352,7 +352,8 @@ describe("OrderTemplatesService: standing orders on the business's own day (W-35
     let lost = false;
     prisma.tenantTransaction.mockImplementation(async (fn: unknown, options?: unknown) => {
       const out = await inTx(fn);
-      if (options || lost) return out; // W-3898: the run's snapshot read is not the save
+      // W-3898: the run's snapshot read is not the save; the save carries options of its own
+      if ((options as { isolationLevel?: unknown } | undefined)?.isolationLevel || lost) return out;
       lost = true;
       throw new Error("connection lost");
     });
