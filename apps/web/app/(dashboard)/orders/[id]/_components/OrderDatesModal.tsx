@@ -12,6 +12,7 @@ import { orderDateRefusalCopy } from "@/lib/counter-order-date";
 import { longDay } from "@/lib/natural-date";
 import { ownedErrorLine } from "@/lib/read-only-refusal";
 import { useTenantToday } from "@/lib/tenant-timezone";
+import { mirrorRefusalWords } from "../../../invoices/[id]/edit/_components/mirror-edit";
 
 type Refusal = { at: "order" | "delivery" | "form"; text: string };
 
@@ -21,9 +22,8 @@ function refusalOf(err: unknown, sentDay: string): Refusal | null {
     return { at: "delivery", text: "That day has passed. Pick today or a later date." };
   if (data?.policy === "OFFICE" && sentDay > String(data.max))
     return { at: "order", text: "That day is still to come. Pick today or an earlier day." };
-  // Regulated goods: the server names the months.
-  const regulated = data?.code === API_ERROR_CODES.INVOICE_SALE_DETAIL_REFUSED;
-  const order = regulated ? String(data?.message) : orderDateRefusalCopy(err, sentDay);
+  // Regulated goods: the server's sentence names the months.
+  const order = mirrorRefusalWords(err, false) ?? orderDateRefusalCopy(err, sentDay);
   if (order) return { at: "order", text: order };
   const text = ownedErrorLine(err, () => "The dates were not saved. Try again.");
   return text ? { at: "form", text } : null;

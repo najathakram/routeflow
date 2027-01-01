@@ -96,10 +96,7 @@ export function OrderDateRows({ order, staff }: { order: Order; staff: boolean }
               <button
                 type="button"
                 aria-label={`Edit ${label.toLowerCase()}`}
-                className={cn(
-                  TAP_TARGET,
-                  "-my-3 text-xs font-medium text-brand-700 hover:underline",
-                )}
+                className={cn(TAP_TARGET, "-my-3 text-xs text-brand-700 hover:underline")}
                 onClick={(e) => {
                   opener.current = e.currentTarget;
                   setOpen(true);
