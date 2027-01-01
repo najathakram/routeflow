@@ -526,7 +526,7 @@ export function belowPaidBody(
   const newTotal = roundMoney(total);
   return {
     code: API_ERROR_CODES.INVOICE_TOTAL_BELOW_PAID,
-    message: `This change would take the invoice total ($${newTotal.toFixed(2)}) below the $${paid.toFixed(2)} already paid or credited. Remove the credit first, or change the lines or discount.`,
+    message: `This change would take the invoice total ($${roundMoney(newTotal).toFixed(2)}) below the $${roundMoney(paid).toFixed(2)} already paid or credited. Remove the credit first, or change the lines or discount.`,
     // IF-2a (Lens Q2): the figures beside the message, switch on or off
     paid,
     newTotal,

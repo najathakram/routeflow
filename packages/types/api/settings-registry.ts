@@ -98,6 +98,12 @@ export const OFF_HUB_SCREENS: Record<string, string> = {
   "/suppliers": "Suppliers page: the List/Grid toggle saves the person's own view (W-2344)",
   "/credit-notes":
     "Credit memos list: the Columns button saves what the list shows for the whole business (W-2863)",
+  "/purchase-orders":
+    "Purchase orders list: the Columns button saves what the list shows for the whole business (W-3913)",
+  "/returns":
+    "Returns list: the Columns button saves what the list shows for the whole business (W-3913)",
+  "/finance/payments":
+    "Payments received list: the Columns button saves what the list shows for the whole business (W-3913)",
   "/vendor-bills":
     "Bills list: the Columns button saves what the list shows for the whole business (W-2855)",
   "/customers/[id]":
@@ -132,6 +138,9 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   cfg("settings.listColumns.products", "/products", { adminOnly: true }),
   cfg("settings.listColumns.suppliers", "/suppliers", { adminOnly: true }),
   cfg("settings.listColumns.creditNotes", "/credit-notes", { adminOnly: true }),
+  cfg("settings.listColumns.purchaseOrders", "/purchase-orders", { adminOnly: true }),
+  cfg("settings.listColumns.returns", "/returns", { adminOnly: true }),
+  cfg("settings.listColumns.payments", "/finance/payments", { adminOnly: true }),
   // IF-9b: the business's default rows per page on lists (a person's own pick wins).
   cfg("lists.defaultPageSize", "/settings?tab=profile"),
   // IF-1b: what New invoice opens on (chooser or sale); a tenant admin sets it on Settings > Invoicing.

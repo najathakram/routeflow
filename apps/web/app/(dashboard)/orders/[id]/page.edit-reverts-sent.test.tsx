@@ -112,4 +112,28 @@ describe("Edit Items on an order with a sent invoice confirms first (B1372 K2)",
     await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole("button", { name: "Edit anyway" })).toBeNull();
   });
+
+  // W-3887: the server leaves a sent invoice sent when only line notes changed
+  const type = (field: HTMLElement, value: string) =>
+    fireEvent.change(field, { target: { value } });
+  const noted = { id: "li-1", action: "UPDATE", notes: "ring the bell" };
+  it.each([
+    ["a note alone", "10", "2", [noted]],
+    ["a note beside a new count", "7", "2", null],
+    ["a note beside a new price", "10", "3", null],
+  ])("%s", async (_name, qty, price, sent) => {
+    await openEdit(["INV-2026-0007"]);
+    type(screen.getByRole("spinbutton", { name: /qty/i }), qty);
+    type(screen.getByLabelText(/price/i, { selector: "input" }), price);
+    type(screen.getByPlaceholderText(/Note for this line/), "ring the bell");
+    fireEvent.click(saveBtn());
+    if (!sent) {
+      await screen.findByRole("button", { name: "Edit anyway" });
+      return expect(patch).not.toHaveBeenCalled();
+    }
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    expect(patch.mock.calls[0][1].items).toEqual(sent);
+    expect(patch.mock.calls[0][1]).not.toHaveProperty("ackSentRevert");
+    expect(screen.queryByRole("button", { name: "Edit anyway" })).toBeNull();
+  });
 });

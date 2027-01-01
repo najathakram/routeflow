@@ -215,10 +215,11 @@ export function saleWorlds(
       });
 
     const as = (who: UserRole) => ({ ...users[who], forcePasswordChange: false });
+    const shown = (v: unknown) => roundMoney(Number(v)).toFixed(2);
     /** Every money fact of the sale, as one line of text. */
     const facts = async () => {
       const now = await p.order.findUnique({ where: { id: order.id } });
-      const text: string[] = [`order ${money(now.total).toFixed(2)}`];
+      const text: string[] = [`order ${shown(now.total)}`];
       for (const inv of await p.invoice.findMany({ where: { orderId: order.id } })) {
         const rows = await p.invoicePayment.findMany({ where: { invoiceId: inv.id } });
         const paid = money(
@@ -227,9 +228,7 @@ export function saleWorlds(
             .reduce((n: number, r: any) => n + +r.amount, 0),
         );
         const owes = roundMoney(Number(inv.total) - paid);
-        text.push(
-          `${inv.status} ${money(inv.total).toFixed(2)} paid ${paid.toFixed(2)} owes ${owes.toFixed(2)}`,
-        );
+        text.push(`${inv.status} ${shown(inv.total)} paid ${shown(paid)} owes ${shown(owes)}`);
       }
       return text.join(" | ");
     };
