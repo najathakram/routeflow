@@ -55,14 +55,17 @@ let mockCreateError: unknown;
 const createMutate = jest.fn((_v: unknown, o: { onError?: (e: unknown) => unknown }) =>
   o.onError?.(mockCreateError),
 );
-const updateInvoiceMutate = jest.fn((_vars: unknown, opts: { onSuccess?: () => unknown }) =>
-  opts.onSuccess?.(),
+let mockUpdateError: unknown;
+const updateInvoiceMutate = jest.fn(
+  (_vars: unknown, opts: { onSuccess?: () => unknown; onError?: (e: unknown) => unknown }) =>
+    mockUpdateError ? opts.onError?.(mockUpdateError) : opts.onSuccess?.(),
 );
 jest.mock("@/lib/api/invoices", () => ({
   ...jest.requireActual("@/lib/api/invoices"),
   useCreateInvoice: () => ({
     mutate: (v: unknown, o: { onError?: (e: unknown) => unknown }) => createMutate(v, o),
-    mutateAsync: () => Promise.reject(mockCreateError),
+    mutateAsync: () =>
+      mockCreateError ? Promise.reject(mockCreateError) : Promise.resolve({ id: "inv-9" }),
     isPending: false,
   }),
   useUpdateInvoice: () => ({
@@ -133,6 +136,24 @@ describe("IF-1a R-633d2: the composer names the create key's outcome", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     capturedOnScan = undefined;
+    mockUpdateError = undefined;
+  });
+
+  it("W-3624: a save on a draft deleted meanwhile (404) says it is gone, not to check the inputs", async () => {
+    mockCreateError = undefined;
+    mockUpdateError = { response: { status: 404, data: { message: "Invoice not found" } } };
+    await fillAndClick(/^download$/i);
+    const save = screen.getByRole("button", { name: /save as draft/i });
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.setup().click(save);
+    await waitFor(() =>
+      expect(mockToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Failed to save invoice",
+          description: "That item no longer exists. Refresh and try again.",
+        }),
+      ),
+    );
   });
 
   it("Save and issue, 409 reused key: 'your earlier invoice was saved', never 'try again'", async () => {

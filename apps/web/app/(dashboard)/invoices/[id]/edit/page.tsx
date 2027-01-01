@@ -11,7 +11,7 @@ import { fmtCalendarDate } from "@/lib/formatting";
 import { useOrder } from "@/lib/api/orders";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
-import { codedToastCopy } from "@/lib/generic-toast-copy";
+import { codedToastCopy, genericToastCopy } from "@/lib/generic-toast-copy";
 import { useInvoice, useUpdateInvoice, type Invoice } from "@/lib/api/invoices";
 import { rebaseInvoiceEdit, type RebaseServer, type SameChange } from "@/lib/invoice-edit-rebase";
 import { API_ERROR_CODES, type InvoiceEditPreview } from "@routeflow/types";
@@ -1400,18 +1400,12 @@ export default function EditInvoicePage() {
           if ((issued || mirror) && appSaid(err)) return;
           // a pending draft, no code, no answer or a 5xx: the app-wide toast already says it
           if (mirror && !c && !(err?.response?.status < 500)) return;
-          // A class-validator 400 carries `message` as a string[] when more than
-          // one constraint fails at once — join it into one readable sentence
-          // instead of handing the array straight to the toast (B788).
-          const message = err?.response?.data?.message;
           toast({
             title: "Failed to update invoice",
             description:
               safeTextErrorCopy(err) ??
               mirrorRefusalWords(err, mirror) ??
-              (codedToastCopy(err) ||
-                (Array.isArray(message) ? message.join("; ") : message) ||
-                "Please try again."),
+              genericToastCopy(err, "This wasn't saved. Check what you changed, then save again."),
             variant: "error",
           });
         },
@@ -1568,6 +1562,7 @@ export default function EditInvoicePage() {
           invoiceId={id}
           reason={invoice.issuedEditOn ? invoice.editBlocked?.reason : null}
           orderId={invoice.editBlocked?.orderId ?? invoice.orderId}
+          orderStatus={invoice.order?.status}
         />
       </>
     );
@@ -1811,7 +1806,7 @@ export default function EditInvoicePage() {
               )}
               {mirror && !mirrorEdit && !limited && (
                 <p className="text-sm text-navy/80">
-                  The items can&apos;t be changed here before delivery. Change them on the order.{" "}
+                  The items on this invoice follow its order. Change them on the order.{" "}
                   <Link className={DOOR_LINK} href={`/orders/${invoice.orderId}`}>
                     Open order #{orderNo}
                   </Link>

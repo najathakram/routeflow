@@ -710,7 +710,7 @@ describeDb("SA-1506 PR-1a: an admin corrects a delivered line of a reopened orde
       status: 409,
       response: {
         code: "LINE_ALREADY_DELIVERED",
-        message: expect.stringContaining("A driver delivered this item."),
+        message: expect.stringContaining("A driver delivered this item, so"),
       },
     });
     expect(Number((await raw.orderItem.findUniqueOrThrow({ where: { id: noRow.id } })).qty)).toBe(
@@ -743,7 +743,7 @@ describeDb("SA-1506 PR-1a: an admin corrects a delivered line of a reopened orde
       status: 409,
       response: {
         code: "LINE_ALREADY_DELIVERED",
-        message: expect.stringContaining("A driver delivered this item."),
+        message: expect.stringContaining("A driver delivered this item, so"),
       },
     });
     expect(Number((await raw.orderItem.findUniqueOrThrow({ where: { id: noRow.id } })).qty)).toBe(
@@ -779,7 +779,7 @@ describeDb("SA-1506 PR-1a: an admin corrects a delivered line of a reopened orde
       status: 409,
       response: {
         code: "LINE_ALREADY_DELIVERED",
-        message: expect.stringContaining("A driver delivered this item."),
+        message: expect.stringContaining("A driver delivered this item, so"),
       },
     }); // wrong value: accepted (the head filtered the row out as not evidence)
     expect(Number((await raw.orderItem.findUniqueOrThrow({ where: { id: noRow.id } })).qty)).toBe(
@@ -1058,7 +1058,7 @@ describeDb("SA-1506 PR-1a: an admin corrects a delivered line of a reopened orde
         status: 409,
         response: {
           code: "LINE_ALREADY_DELIVERED",
-          message: expect.stringContaining("A driver delivered this item."),
+          message: expect.stringContaining("A driver delivered this item, so"),
         },
       });
     expect(await raw.deliveryMutation.count({ where: { orderId: o.id } })).toBe(0);
