@@ -13,6 +13,7 @@ describe("rebuildDraftsAfterUndo", () => {
       reconcileOrderDeliveredInvoices: jest.fn().mockResolvedValue(null),
     };
     const tx = {
+      auditLog: { findMany: async () => [] }, // W-2900: no count written down
       deliveryMutation: { count: jest.fn().mockResolvedValue(opts.mutations ?? 0) },
       orderItem: { count: jest.fn().mockResolvedValue(opts.delivered ?? 0) },
     };

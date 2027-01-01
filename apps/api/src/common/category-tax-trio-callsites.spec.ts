@@ -133,6 +133,16 @@ const ALLOWLIST: { file: string; count: number; note: string }[] = [
     count: 1,
     note: "W-3234: putBackRaise — a raise taken back keeps the line's own stored levy per piece (no derivation, the trio is untouched)",
   },
+  {
+    file: "orders/kept-counts.ts",
+    count: 2,
+    note: "W-2900: setLine copies the amount recomputeLineCategoryTaxes just set on the line; no derivation of its own",
+  },
+  {
+    file: "orders/testing/kept-counts-world.ts",
+    count: 2,
+    note: "W-2900 test support: the seeded levy line and a typed charge without one; no app path uses it",
+  },
   { file: "invoices/manual-invoice-lines.ts", count: 1, note: "buildManualInvoiceLines — stamps" },
   {
     file: "invoices/invoice-edit-plan.ts",
@@ -194,8 +204,8 @@ describe("category tax trio callsites — every categoryTaxAmount writer enumera
     expect(offenders).toEqual([]);
   });
 
-  it("total categoryTaxAmount writes across apps/api/src is exactly 32", () => {
+  it("total categoryTaxAmount writes across apps/api/src is exactly 36", () => {
     const total = FILES.reduce((n, f) => n + writeCount(fs.readFileSync(f, "utf8")), 0);
-    expect(total).toBe(32);
+    expect(total).toBe(36);
   });
 });

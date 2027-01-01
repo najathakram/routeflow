@@ -105,6 +105,8 @@ export const AUDIT_ACTIONS = {
    * {n, kept, invoices, lines [{id, asked, billed, delivered}]}, no lines = nothing owed. Read back by the next save.
    */
   ORDER_INVOICE_OWED: "order.invoice-owed",
+  /** W-2900: what was ordered on lines their invoice left lower after a short visit (orders/kept-counts.ts); meta {n, taxRate, lines}. */
+  ORDER_COUNTS_KEPT: "order.counts-kept",
   /** SA-737: a STANDARD return's cash/card/check refund recorded; meta {returnId, returnNumber, orderId, customerId, invoiceIds, amount, tender, actor, impersonatedBy}. */
   STANDARD_REFUND_RECORDED: "return.refund-recorded",
   /** AUTOPAY-1 PR-N1: the "pay / add your card" email was delivered to the account admins (written only after `sent`); entityId = the tenant, meta {stage, reminder, anchorAt, amountCents, recipients}. */

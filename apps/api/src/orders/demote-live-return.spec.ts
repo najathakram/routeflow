@@ -57,7 +57,7 @@ const makeDb = (returnStatuses: string[]) => {
     },
     orderItem: { findMany: async () => [], findFirst: async () => null },
     // W-3761: the old delivery day, written down before the status write clears it.
-    auditLog: { create: async () => void events.push("day") },
+    auditLog: { create: async () => void events.push("day"), findMany: async () => [] },
     orderRevision: {
       aggregate: async () => ({ _max: { revisionNumber: 0 } }),
       create: async () => {

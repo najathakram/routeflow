@@ -261,6 +261,11 @@ const REGISTRY: Record<string, Entry> = {
     reason:
       "excluded: the invoice is the billing authority (SA-803/B663); B1050 keeps stock booked at max(qty, delivered)",
   },
+  "orders/kept-counts.ts::setLine": {
+    kind: "excluded",
+    reason:
+      "excluded: reads a line at what its invoice left, or puts back what was ordered; never below what came (W-2900)",
+  },
   "invoices/line-discount-share.ts::saveTyped": {
     kind: "excluded",
     reason:

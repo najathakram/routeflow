@@ -3,6 +3,7 @@ import { InvoiceStatus } from "@prisma/client";
 import { copyCategoryTaxSnapshot, roundMoney } from "@routeflow/pricing";
 import type { FeatureConfigService } from "../billing/feature-config.service";
 import { lockOrderRow } from "../credit-notes/credit-note-locks";
+import { asLeft, keepCounts } from "../orders/kept-counts";
 import { linePositionAllocator } from "../orders/line-position";
 import { QTY_EPSILON } from "../orders/merge-idempotency";
 import { syncOrderLineCompositions } from "../orders/order-composition";
@@ -83,13 +84,17 @@ export async function recomputeOrderFromInvoices(
   if (invoices.length === 0) return null;
 
   const tenantId = host.prisma.getTenantId();
+  let deliveredBasis = await deliveredBasisByLine(db, orderId); // SA-093a rd6
+  const held = (order.lineItems as any[]).map((li) => ({ ...li })); // what stock holds, before any line is rewritten
+  const [came, stored] = [deliveredBasis, order.lineItems];
+  order.lineItems = await asLeft(db, order, order.lineItems, came, true); // W-2900: the order as its invoice left it
+  if (came.raisedFrom) deliveredBasis = await deliveredBasisByLine(db, orderId);
   // SA-093 / row 373: which order line each invoice line bills (ONE helper, order-backsync-aggregate.ts).
   const { existingById, ambiguousLineIds, byTarget, freeformSkipped } = aggregateInvoiceLines(
     order.lineItems as any[],
     invoices as any[],
   );
 
-  const deliveredBasis = await deliveredBasisByLine(db, orderId); // SA-093a rd6
   // B667: coverage decided BEFORE any line is rewritten — see checkOrderCoverage's doc.
   // B1659 R1: the sale's one live invoice, billed whole, restated: the order follows it (decided before any counter moves).
   const coverage = isWholeSaleRestatement(order.lineItems as any[], invoices as any[])
@@ -116,12 +121,15 @@ export async function recomputeOrderFromInvoices(
     follows = coverage.skippedAmbiguousLineIds.length === 0 && led;
     // W-3647: a discount typed on a part bill moved its order line; there only the order's totals follow
     if (!follows && !lines?.typed) {
-      await bumpRevisionIfSaleMoved(db, tenantId, order, coverage.totals, touched);
-      return coverage.totals;
+      const { totals } = coverage;
+      const now = { ...order, invoices, shippingFee: totals.shippingFee };
+      const back = await keepCounts(db, now, held, came, true);
+      touched.lines = !!back && back.total !== totals.total;
+      await bumpRevisionIfSaleMoved(db, tenantId, order, totals, touched);
+      return { ...totals, ...back };
     }
   }
 
-  const held = (order.lineItems as any[]).map((li) => ({ ...li })); // what stock holds, before any line is rewritten
   let subtotal = 0;
   let categoryTaxSum = 0;
   for (const [key, agg] of follows ? byTarget : []) {
@@ -234,11 +242,15 @@ export async function recomputeOrderFromInvoices(
     invoices,
     touched,
   });
+  const { shippingFee } = totals;
+  const back = await keepCounts(db, { ...order, invoices, shippingFee }, held, came); // W-2900: before the stock is settled
+  if (back) await syncOrderLineCompositions(db, orderId, tenantId, host.featureConfig);
+  else if (order.lineItems !== stored) touched.lines = true;
   const deps = { logger: host.logger, tenantId }; // B1530: the rewrite settles stock like an order edit
   if (touched.lines) await settleBackSyncStock(db, deps, order, held, actorId, { partly, led });
   // Row 372 MF2: an invoice edit that rewrote the order's lines moves its revision (an open editor is stale).
   // W-3234: beside a short line a page opened before it still saves, as today; W-3647: a typed discount is already on its line
   touched.lines = !partly && (touched.lines || !!lines?.typed);
   await bumpRevisionIfSaleMoved(db, tenantId, order, totals, touched);
-  return totals;
+  return { ...totals, ...back };
 }

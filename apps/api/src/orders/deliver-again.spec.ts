@@ -36,6 +36,7 @@ function fakeTx(
       updateMany: jest.fn().mockResolvedValue({ count: opts.casCount ?? 1 }),
     },
     return: { count: jest.fn().mockResolvedValue(opts.liveReturns ?? 0) },
+    auditLog: { findMany: async () => [] }, // W-2900: no count written down
   };
   return tx;
 }

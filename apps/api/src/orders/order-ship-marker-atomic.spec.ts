@@ -34,6 +34,7 @@ const makeDb = (
     // SA-1101 A-5: the DELIVERED demotion locks the Order row and counts its live returns (none here).
     $executeRaw: async () => 1,
     return: { count: async () => 0 },
+    auditLog: { findMany: async () => [] }, // W-2900: no count written down
     order: {
       findMany: async () => [{ customerId: "c1", tenantId: "t1" }],
       update: async ({ where, data }: any) => {

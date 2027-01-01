@@ -1216,6 +1216,12 @@ const REVISIONS: Record<string, RevisionRow> = {
     RECOMPUTE,
     "W-3234: its one caller; beside a line billed short the revision stays on purpose, so a page opened before still saves",
   ),
+  "orders/kept-counts.ts::setLine": {
+    kind: "COVERED",
+    via: RECOMPUTE,
+    step: "orders/kept-counts.ts::asLeft",
+    why: "W-2900: a save's own writes; when an order opens, putBackOrdered bumps with a SYSTEM_REOPEN revision",
+  },
   "invoices/order-backsync-lines.ts::putBackRaise": covered(
     RECOMPUTE,
     "W-3234: its one caller; a line it wrote counts as touched, so the caller bumps",

@@ -192,6 +192,11 @@ const REGISTRY: Record<string, Entry> = {
     kind: "exempt",
     reason: "tax amount, plus the rate trio stamped once on a NULL-trio line",
   },
+  "orders/kept-counts.ts::setLine": {
+    kind: "exempt",
+    reason:
+      "W-2900: on a save recomputeOrderFromInvoices syncs the compositions after it; when an order opens, its next save does",
+  },
   "orders/settle-split-free-units.ts::settleSplitFreeUnits": {
     kind: "exempt",
     reason:

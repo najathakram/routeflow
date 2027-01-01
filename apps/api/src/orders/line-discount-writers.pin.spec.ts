@@ -42,6 +42,7 @@ const AMOUNT_ALONE: Record<string, string> = {
     "2: the line's price and count follow its bills; its discount stays, and the amounts are worked out less it",
   "apps/api/src/invoices/line-discount-share.ts":
     "1: a typed discount; its data is lessDiscount's, which holds both",
+  "apps/api/src/orders/kept-counts.ts": "1: setLine; its data, built on the line above, holds both",
   "apps/api/src/orders/order-line-removal.ts":
     "2: STRUCK_OFF names both; writeLineUpdate writes what its two callers built (unit-line-build.ts, a swapped product)",
   "apps/api/src/orders/order-merge-fold.ts":

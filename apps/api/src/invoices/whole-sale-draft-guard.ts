@@ -1,5 +1,6 @@
 import { ConflictException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { asLeft } from "../orders/kept-counts";
 import { QTY_EPSILON } from "../orders/merge-idempotency";
 import { deliveredBasisByLine } from "./delivered-basis-by-line";
 import { aggregateInvoiceLines, isWholeSaleRestatement } from "./order-backsync-aggregate";
@@ -17,13 +18,14 @@ export async function assertWholeSaleDraftNotBelowDelivered(
   orderId: string,
   editedLines: ReadonlyArray<{ data: Record<string, any> }>,
 ): Promise<void> {
-  const [lines, invoices] = await Promise.all([
+  const [stored, invoices] = await Promise.all([
     tx.orderItem.findMany({ where: { orderId } }),
     tx.invoice.findMany({ where: { orderId, status: { not: "VOID" } }, select: { status: true } }),
   ]);
-  if (!isWholeSaleRestatement(lines, invoices)) return;
   const basis = await deliveredBasisByLine(tx, orderId);
   if (!basis.hasMutations) return;
+  const lines = await asLeft(tx, { id: orderId }, stored, basis); // W-2900: judged as if the order had followed its invoice
+  if (!isWholeSaleRestatement(lines, invoices)) return;
   // The edited lines resolve to order lines exactly as the back-sync resolves them (orderItemId, else product, else snapshot).
   const { byTarget } = aggregateInvoiceLines(lines, [{ items: editedLines.map((l) => l.data) }]);
   for (const li of lines as any[]) {

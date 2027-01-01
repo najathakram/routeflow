@@ -32,6 +32,7 @@ import { type buildStatusUpdateData, writeStatusIfUnchanged } from "./order-stat
 import { billsAtShipment } from "./order-status-invoicing";
 import { stampDeliveredInFull } from "./delivered-stamp";
 import { noteUnbilled } from "./invoice-owed";
+import { putBackOrdered } from "./kept-counts";
 import { completeOfficeEvidencedLines } from "./office-evidence-completion";
 import { routeHeldLines } from "./route-held-lines";
 import {
@@ -107,6 +108,7 @@ async function guardDeliveredDemotion(
           },
         },
       });
+    await putBackOrdered(tx, order.id); // W-2900: what was ordered stands again
   }
 }
 
@@ -235,7 +237,7 @@ export async function updateStatusWithShipMarker(
       prisma.getTenantId(),
       order.id,
       user,
-      { subtotal: Number(order.subtotal), tax: Number(order.tax), total: Number(order.total) },
+      { subtotal: Number(row.subtotal), tax: Number(row.tax), total: Number(row.total) },
       delivered ? SHIP_STATE_REOPENED : source,
       reason,
     );

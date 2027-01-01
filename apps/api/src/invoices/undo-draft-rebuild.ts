@@ -22,12 +22,20 @@
  * Accepted, as for the completion (D-42): a lone office partial (line 1 only) cannot be told from a draft a short delivery shrank, so it
  * is rebuilt too; the lines it holds come back at the order quantity.
  */
+import { isPostDeliveryOrderStatus } from "../common/terminal-order-statuses";
+import { dropUndone, putBackOrdered } from "../orders/kept-counts";
 import { NOT_RAISED_MARKER } from "./delivered-basis-by-line";
 
 export interface UndoDraftRebuildDeps {
   findOpenOrderDraft: (orderId: string, tx?: any) => Promise<any>;
   /** `onOrder` = true rebuilds on the order basis (the default is the delivered basis). */
   reconcileOrderDeliveredInvoices: (orderId: string, tx?: any, onOrder?: boolean) => Promise<any>;
+}
+
+/** W-2900: while the visit's rows still say what came, what was ordered stands again on the orders it closed. Returns all ids. */
+export async function putBackBeforeUndo(tx: any, orders: Array<{ id: string; status: string }>) {
+  for (const o of orders) if (isPostDeliveryOrderStatus(o.status)) await putBackOrdered(tx, o.id);
+  return new Set(orders.map((o) => o.id));
 }
 
 /**
@@ -40,6 +48,7 @@ export async function rebuildDraftsAfterUndo(
   evidence: Array<{ orderId: string }>,
 ): Promise<void> {
   for (const orderId of [...new Set(evidence.map((r) => r.orderId))].sort()) {
+    await dropUndone(tx, orderId);
     if (!(await deps.findOpenOrderDraft(orderId, tx))) continue; // issued invoices are left as they are
     const left =
       (await tx.deliveryMutation.count({ where: { orderId, ...NOT_RAISED_MARKER } })) +

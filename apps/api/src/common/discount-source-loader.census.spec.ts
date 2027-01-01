@@ -40,6 +40,16 @@ const PURE_CALLERS: Record<string, string> = {
   "invoices/order-discount-share.ts": "reads the ORDER's own createdAt",
   "orders/delivered-line-correction.ts":
     "hands the order's id to unbilledDiscount, which reads the ORDER's own createdAt",
+  // W-2900: each hands the order (or its id) to kept-counts, which reads the ORDER's own createdAt
+  "orders/kept-counts.ts":
+    "reads the ORDER's own createdAt; its invoice read asks only whether a visit rebuilds the draft",
+  "orders/testing/kept-counts-world.ts": "test harness",
+  "orders/deliver-again.ts": "hands the order's id to kept-counts",
+  "orders/order-ship-state.ts": "hands the order's id to kept-counts",
+  "routes/reopen-stop-credit.ts": "hands the order's id to kept-counts",
+  "invoices/undo-draft-rebuild.ts": "hands the order's id to kept-counts",
+  "invoices/whole-sale-draft-guard.ts":
+    "asks kept-counts only for the lines' counts; reads no mode",
   "orders/order-find-one.ts": "reads the ORDER's own createdAt",
   "orders/order-merge-fold.ts": "reads the winning ORDER's own createdAt",
   "orders/order-totals.ts": "reads the ORDER's own createdAt",

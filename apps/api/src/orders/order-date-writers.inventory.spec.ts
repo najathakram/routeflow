@@ -53,6 +53,7 @@ describe("W-1188: two order-date writers, one gate", () => {
     // row, to name a paper entered after the file. A read; it never writes Order.orderDate.
     // order-dates-edit.ts (W-3627, reviewed 2027-01-01): the days change of a saved order. Its key is the type of the row
     // it reads; its one write is the shorthand counted above, through the same gate.
+    // testing/kept-counts-world.ts (W-2900, reviewed 2027-01-01): a test helper's seed of its fake order row.
     // order-date.ts holds the gate (resolve/drift/audit meta). A hit outside this list, or one more in a listed file,
     // fails here so a second writer (or an update path) cannot slip in beside the one reviewed writer.
     const reviewed: Record<string, number> = {
@@ -73,6 +74,7 @@ describe("W-1188: two order-date writers, one gate", () => {
       "orders/order-date.ts": 4,
       "orders/order-dates-edit.ts": 1,
       "orders/orders.service.ts": 1,
+      "orders/testing/kept-counts-world.ts": 1,
       "products/product-open-orders.service.ts": 1,
       "sales-agents/commission-engine.service.ts": 2,
     };

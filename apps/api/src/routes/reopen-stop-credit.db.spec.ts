@@ -310,6 +310,35 @@ describeDb("W-2191: reopening a stop is judged by the credit limit, real Postgre
     expect(await stopStatusOf(s.stopId)).toBe("COMPLETED");
   });
 
+  it("block: W-2900: an order a save took to 0.00 is judged at what comes back", async () => {
+    await setMode("block");
+    const s = await stopWith("REFUSED", 0);
+    const line = await prisma.orderItem.create({
+      data: {
+        ...{ orderId: s.orderId, tenantId, name: "Acme Box", status: "CANCELLED" as const },
+        ...{ qty: 0, unitPrice: 5, subtotal: 0, invoicedQty: 100 },
+      },
+    });
+    const kept = { id: line.id, qty: 100, seen: 0, used: false };
+    await prisma.deliveryMutation.create({
+      data: {
+        ...{ tenantId, orderId: s.orderId, orderItemId: line.id, routeRunStopId: s.stopId },
+        ...{ type: "REFUSED", qty: 100, quantityDelivered: 0 },
+      },
+    });
+    await prisma.auditLog.create({
+      data: {
+        ...{ tenantId, entityType: "Order", entityId: s.orderId, action: "order.counts-kept" },
+        meta: { n: 1, taxRate: 0, lines: [kept] },
+      },
+    });
+    await expect(reopen(s)).rejects.toMatchObject({
+      status: 409,
+      response: { code: "CREDIT_LIMIT_EXCEEDED", limit: 100 },
+    });
+    expect(await statusOf(s.orderId)).toBe("REFUSED");
+  });
+
   it("block: reopening inside the limit revives the order to CONFIRMED", async () => {
     await setMode("block");
     const s = await stopWith("REFUSED", 50);

@@ -65,6 +65,10 @@ describe("createInvoiceFromOrder's callerTx callers hold the Order lock first (r
       }
     };
     walk(SRC);
-    expect(hits.sort()).toEqual(["invoices/delivered-reconcile.ts"]);
+    // kept-counts-world.ts is a test helper (W-2900): its fake tx has one writer, so there is no lock to hold
+    expect(hits.sort()).toEqual([
+      "invoices/delivered-reconcile.ts",
+      "orders/testing/kept-counts-world.ts",
+    ]);
   });
 });

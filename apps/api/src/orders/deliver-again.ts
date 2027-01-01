@@ -24,6 +24,7 @@ import { assertCreditKeyCurrent, type CreditHold } from "./credit-sites";
 import type { OrdersService } from "./orders.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { roundMoney } from "@routeflow/pricing";
+import { putBackOrdered } from "./kept-counts";
 import { appendStatusNoteInTx, claimData, type buildStatusUpdateData } from "./order-status-claim";
 
 type Tx = {
@@ -49,14 +50,15 @@ const FINISHED_RUN: RouteRunStatus[] = [RouteRunStatus.COMPLETED, RouteRunStatus
  * the transaction, and under Block with a limit it hands back the hold `deliverAgainInTx` runs in its READ COMMITTED tx.
  */
 export async function deliverAgainCredit(
-  svc: { creditGate?: OrdersService["creditGate"] },
+  svc: { creditGate?: OrdersService["creditGate"]; prisma?: { forTenant(): unknown } },
   order: { id: string; customerId: string; total: unknown },
   user?: JwtPayload,
 ): Promise<{ hold: CreditHold; customerId: string } | undefined> {
   let hold: CreditHold | undefined;
+  const back = svc.creditGate && (await putBackOrdered(svc.prisma?.forTenant(), order.id, true)); // W-2900
   await svc.creditGate?.("order.deliverAgain", {
     customerId: order.customerId,
-    projectedTotal: roundMoney(Number(order.total)),
+    projectedTotal: roundMoney(Number(back?.total ?? order.total)),
     excludeOrderId: order.id,
     principal: user,
     lock: (h) => (hold = h),
@@ -129,5 +131,6 @@ export async function deliverAgainInTx(
   });
   if (moved.count === 0) throw linkChanged();
   await appendStatusNoteInTx(tx as never, orderId, data.statusNote); // B1624: under the row lock taken above
+  await putBackOrdered(tx, orderId); // W-2900
   return tx.order.findFirst({ where: { id: orderId } });
 }

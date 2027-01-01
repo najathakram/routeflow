@@ -3,6 +3,7 @@ import { roundMoney } from "@routeflow/pricing";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { CreditEnforcementDeps } from "../orders/credit-limit-guard";
 import { assertCreditKeyCurrent, judgeCreditPoint, type CreditHold } from "../orders/credit-sites";
+import { putBackOrdered } from "../orders/kept-counts";
 import { lockReturnCustomersOf } from "../returns/return-customer-lock";
 
 /** What the reopen's transaction runs for credit (the lock is taken in `inTx`, the key re-checked after the row locks). */
@@ -23,8 +24,10 @@ export async function reopenStopCredit(
   user: JwtPayload,
 ): Promise<StopReopenCredit | undefined> {
   const byCustomer = new Map<string, { id: string; total: unknown }[]>();
-  for (const o of orders.filter((x) => x.status === OrderStatus.REFUSED))
-    byCustomer.set(o.customerId, [...(byCustomer.get(o.customerId) ?? []), o]);
+  for (const o of orders.filter((x) => x.status === OrderStatus.REFUSED)) {
+    const back = await putBackOrdered(deps.prisma.forTenant(), o.id, true); // W-2900: its worth once it is open
+    byCustomer.set(o.customerId, [...(byCustomer.get(o.customerId) ?? []), { ...o, ...back }]);
+  }
   if (byCustomer.size === 0) return undefined;
   const holds: CreditHold[] = [];
   for (const customerId of [...byCustomer.keys()].sort()) {

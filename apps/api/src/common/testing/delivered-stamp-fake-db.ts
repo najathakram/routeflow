@@ -102,6 +102,7 @@ export function makeStampDb(seed: {
     },
     // row 587 (SA-833 a): the office-completion audit rows
     auditLog: {
+      findMany: async () => [], // W-2900: no count written down
       create: async ({ data }: any) => {
         state.audits.push({ ...data });
         return { ...data };

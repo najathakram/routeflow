@@ -185,9 +185,40 @@ export function movedPriceLabel(
 }
 
 /**
- * W-3234: an order line its one draft bills short takes the price typed there, at its own quantity. Its money is the price's
- * own figure when a rebuild prorates that back to what the draft says, else the draft's money scaled up (a line discount, an
- * odd cent). Two invoice rows on it, or an issued one (SA-760): the order's price stands. True when it was written.
+ * An order line's money at its own count and the price of `bill`, a part of it: its own amount when nothing moved, else the
+ * price's figure when a rebuild prorates that back to what the bill says, else the bill's money scaled up (an odd cent).
+ */
+export function wholeLineMoney(
+  line: any,
+  bill: { qty: unknown; subtotal: unknown; unitPrice: unknown; lineDiscount?: unknown },
+): { subtotal: number; lineDiscount?: number } {
+  const qty = Number(line.qty);
+  const pack = Number(line.unitsPerBox ?? 0);
+  const freeUnits = Number(line.promoFreeUnits ?? 0);
+  const unitPrice = Number(bill.unitPrice);
+  const billed = roundMoney(Number(bill.subtotal));
+  const backTo = (sum: unknown) =>
+    prorateLineSubtotal(
+      Number(sum),
+      Number(bill.qty),
+      qty,
+      freeUnits,
+      line.boxes != null ? pack : 1,
+    );
+  if (sameValue(line.unitPrice, unitPrice) && backTo(line.subtotal) === billed)
+    return { subtotal: Number(line.subtotal), lineDiscount: line.lineDiscount };
+  const full = computeLineSubtotal({ ...line, unitPrice, qty, unitsPerBox: pack, freeUnits });
+  // W-3647: the line of a bill that records its discount is its own figure less that
+  if (recordedDiscount(line) != null && bill.lineDiscount != null)
+    return lessDiscount(full, Number(bill.lineDiscount));
+  return {
+    subtotal: backTo(full) === billed ? full : roundMoney((billed * qty) / Number(bill.qty)),
+  };
+}
+
+/**
+ * W-3234: an order line its one draft bills short takes the price typed there, at its own quantity (`wholeLineMoney`).
+ * Two invoice rows on it, or an issued one (SA-760): the order's price stands. True when it was written.
  */
 export async function repriceShortLine(
   db: any,
@@ -198,19 +229,7 @@ export async function repriceShortLine(
   const { line, sample, unitPrice } = agg;
   if (agg.n !== 1 || invoices.find((i) => i.id === sample.invoiceId)?.status !== "DRAFT")
     return false;
-  const qty = Number(line.qty);
-  const pack = Number(line.unitsPerBox ?? 0);
-  const freeUnits = Number(line.promoFreeUnits ?? 0);
-  const billed = roundMoney(agg.subtotal);
-  const backTo = (sum: unknown) =>
-    prorateLineSubtotal(Number(sum), agg.qty, qty, freeUnits, line.boxes != null ? pack : 1);
-  if (sameValue(line.unitPrice, unitPrice) && backTo(line.subtotal) === billed) return false;
-  const full = computeLineSubtotal({ ...line, unitPrice, qty, unitsPerBox: pack, freeUnits });
-  // W-3647: the line of a bill that records its discount is its own figure less that
-  const money =
-    recordedDiscount(line) != null && agg.lineDiscount != null
-      ? lessDiscount(full, agg.lineDiscount)
-      : { subtotal: backTo(full) === billed ? full : roundMoney((billed * qty) / agg.qty) };
+  const money = wholeLineMoney(line, agg);
   if (sameValue(line.unitPrice, unitPrice) && money.subtotal === Number(line.subtotal))
     return false;
   const data = { unitPrice, ...money, ...movedPriceLabel(line, agg, invoices) };

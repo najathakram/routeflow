@@ -82,7 +82,7 @@ import {
   isTerminalOrderStatus,
 } from "../common/terminal-order-statuses";
 import { InvoicesService } from "../invoices/invoices.service";
-import { rebuildDraftsAfterUndo } from "../invoices/undo-draft-rebuild";
+import { putBackBeforeUndo, rebuildDraftsAfterUndo } from "../invoices/undo-draft-rebuild";
 import { formatDate, formatMoney } from "../messaging/messaging.helpers";
 import { CompleteStopDto } from "./dto/complete-stop.dto";
 import { CompleteWithPaymentDto } from "./dto/complete-with-payment.dto";
@@ -2946,8 +2946,8 @@ export class RoutesService {
           where: { routeRunStopId: stopId },
           select: { orderId: true, orderItemId: true, type: true, quantityDelivered: true },
         });
-        const staleDeliveredQtyOrderIds = new Set(deletedRows.map((r) => r.orderId));
-        for (const order of stop.orders) staleDeliveredQtyOrderIds.add(order.id);
+        const staleDeliveredQtyOrderIds = await putBackBeforeUndo(tx, stop.orders);
+        for (const r of deletedRows) staleDeliveredQtyOrderIds.add(r.orderId);
         await tx.deliveryMutation.deleteMany({ where: { routeRunStopId: stopId } });
 
         // 2. Reset items → PENDING, order → CONFIRMED, delete UNPAID — STILL-linked orders only.

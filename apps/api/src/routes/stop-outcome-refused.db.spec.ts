@@ -28,6 +28,7 @@ import { randomUUID } from "crypto";
 import { RoutesService } from "./routes.service";
 import { updateStatusWithShipMarker } from "../orders/order-ship-state";
 import { buildStatusUpdateData } from "../orders/order-status-claim";
+import { putBackOrdered } from "../orders/kept-counts";
 import { seedInlineReturn } from "../returns/testing/inline-return-seed";
 import { InvoicesService } from "../invoices/invoices.service";
 import { InvoicePdfService } from "../invoices/invoice-pdf.service";
@@ -649,6 +650,117 @@ describeDb("SA-1101 refused order — stop close outcomes, real Postgres", () =>
       expect(await liveInvoiceTotal(w.orderId)).toBe(145);
     },
   );
+
+  // W-2900: 10 A at 5.00, 5 B at 4.00, 2 C at 3.00 (76.00). A save after the visit takes what did not come off the order.
+  describe("W-2900: what was ordered comes back when the order can be delivered again", () => {
+    async function visited(tag: string, came: number[]) {
+      const lines = [10, 5, 2].map((qty, i) => ({ qty, price: 5 - i }));
+      const s = await seedStop(tag, [{ key: "A", lines }]);
+      const { id: orderId, lineIds } = s.orders.A;
+      const deliveries = lineIds.map((id, i) => deliver(id, came[i]));
+      await tenantCtx.run(s.tenantId, () =>
+        routesService.completeWithPayment(
+          s.run.id,
+          s.runStop.id,
+          { deliveries } as never,
+          OPERATOR,
+        ),
+      );
+      const invoice = await prisma.invoice.findFirstOrThrow({
+        where: { orderId },
+        include: { items: true },
+      });
+      /** The draft saved with A at 4.00. */
+      const save = () =>
+        tenantCtx.run(s.tenantId, () =>
+          invoicesService.update(invoice.id, {
+            items: invoice.items.map((r) => ({
+              id: r.id,
+              productId: r.productId ?? undefined,
+              description: r.description,
+              qty: Number(r.qty),
+              unitPrice: r.orderItemId === lineIds[0] ? 4 : Number(r.unitPrice),
+              taxRate: Number(r.taxRate),
+            })),
+          } as never),
+        );
+      const again = async () => {
+        const order = await orderRow(orderId);
+        return tenantCtx.run(s.tenantId, () =>
+          updateStatusWithShipMarker(
+            { prisma },
+            order as never,
+            { status: "CONFIRMED" as never },
+            OPERATOR,
+            buildStatusUpdateData(order, "CONFIRMED" as never, {
+              isDeliveredDemotion: order.status === "DELIVERED",
+            }),
+          ),
+        );
+      };
+      const read = async () => {
+        const items = await prisma.orderItem.findMany({ where: { orderId } });
+        const qtys = lineIds.map((id) => Number(items.find((i) => i.id === id)!.qty));
+        return { qtys, order: Number((await orderRow(orderId)).total) };
+      };
+      const written = () =>
+        prisma.auditLog.count({ where: { entityId: orderId, action: "order.counts-kept" } });
+      return { s, orderId, save, again, read, written };
+    }
+
+    it("Undo: the order and its draft are whole again at the new price", async () => {
+      const w = await visited("w2900u", [6, 5, 2]);
+      await w.save();
+      expect(await w.read()).toEqual({ qtys: [6, 5, 2], order: 50 });
+      await undoTheStop(w.s);
+      expect(await w.read()).toEqual({ qtys: [10, 5, 2], order: 66 });
+      expect(await liveInvoiceTotal(w.orderId)).toBe(66);
+    });
+
+    // its draft has no lines left, so no price can be typed: it comes back at its own
+    it("everything refused, the empty draft saved, and all of it comes the next time", async () => {
+      const w = await visited("w2900r", [0, 0, 0]);
+      await w.save();
+      expect((await w.read()).order).toBe(0);
+      const [a, b, c] = w.s.orders.A.lineIds;
+      await deliverAgainAndCloseInFull(w.s, a, [deliver(b, 5), deliver(c, 2)]);
+      expect(await w.read()).toEqual({ qtys: [10, 5, 2], order: 76 });
+      expect(await liveInvoiceTotal(w.orderId)).toBe(76);
+    });
+
+    it("two people deliver it again at once: it comes back once", async () => {
+      const w = await visited("w2900t", [6, 5, 2]);
+      await w.save();
+      const before = await w.written();
+      const ends = await Promise.allSettled([w.again(), w.again()]);
+      expect(ends.filter((e) => e.status === "fulfilled")).toHaveLength(1);
+      expect(await w.written()).toBe(before + 1);
+      expect(await w.read()).toEqual({ qtys: [10, 5, 2], order: 66 });
+    });
+
+    it("a save and Deliver again at once end the same whichever is first", async () => {
+      const w = await visited("w2900s", [6, 5, 2]);
+      const ends = await Promise.allSettled([w.save(), w.again()]);
+      expect(ends.map((e) => e.status)).toEqual(["fulfilled", "fulfilled"]);
+      expect(await w.read()).toEqual({ qtys: [10, 5, 2], order: 66 });
+    });
+
+    it("a step that fails after it puts nothing back", async () => {
+      const w = await visited("w2900b", [6, 5, 2]);
+      await w.save();
+      const before = await w.written();
+      await expect(
+        tenantCtx.run(w.s.tenantId, () =>
+          prisma.forTenant().$transaction(async (tx: any) => {
+            expect((await putBackOrdered(tx, w.orderId))?.total).toBe(66);
+            throw new Error("later step");
+          }),
+        ),
+      ).rejects.toThrow("later step");
+      expect(await w.written()).toBe(before);
+      expect(await w.read()).toEqual({ qtys: [6, 5, 2], order: 50 });
+    });
+  });
 
   // W-2757: a boxed line a credit memo cites, plus a typed charge: the short visit closes and the draft is left alone.
   it("W-2757: a cited boxed line beside a typed charge: the stop closes, the draft stays", async () => {
