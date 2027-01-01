@@ -38,6 +38,11 @@ export const OPEN_INVOICE_STATUSES = [
   InvoiceStatus.OVERDUE,
 ] as const;
 /**
+ * W-3671: the one list of the statuses in which an issued deposit invoice follows its undelivered order. PAID isn't in it:
+ * only an office item edit takes a paid one along (`paidDeposit`), and a delivery restates one.
+ */
+export const DEPOSIT_MIRROR_STATUSES: InvoiceStatus[] = [...OPEN_INVOICE_STATUSES];
+/**
  * "Open" invoices for an aggregate/summary read (KPI tiles, dashboards):
  * excludes settled/dead/forgiven (PAID/VOID/WRITTEN_OFF, same as
  * CREDIT_NOT_APPLICABLE) AND DRAFT — a not-yet-issued invoice has nothing due

@@ -21,6 +21,15 @@ import { ProductsService } from "../products/products.service";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { RESTRICTION_OVERRIDE_IMPORTED_REASON } from "../selling-restrictions/override-constants";
 
+/** The lock needs a real database: import-questions.w3478.db.spec.ts proves it. */
+jest.mock("../common/db-locks", () => ({
+  ...jest.requireActual("../common/db-locks"),
+  withAdvisoryLock: async (_o: unknown, fn: () => Promise<unknown>) => ({
+    acquired: true,
+    value: await fn(),
+  }),
+}));
+
 describe("ImportService.importInvoices — historical import is exempt, marked and audited (F-05 #2093, row 510)", () => {
   let service: ImportService;
   let prisma: ReturnType<typeof createMockPrisma>;
@@ -51,7 +60,7 @@ describe("ImportService.importInvoices — historical import is exempt, marked a
 
   beforeEach(async () => {
     prisma = createMockPrisma();
-    prisma.customer.findFirst.mockResolvedValue({ id: "cust-1" });
+    prisma.customer.findMany.mockResolvedValue([{ id: "cust-1", businessName: "Acme Co" }]);
     prisma.invoice.findFirst.mockResolvedValue(null); // no existing invoice with this number
     prisma.product.findFirst.mockResolvedValue({ id: "p-tob" }); // SKU match
     prisma.invoice.create.mockImplementation((args: any) =>

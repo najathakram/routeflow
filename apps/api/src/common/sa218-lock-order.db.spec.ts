@@ -298,6 +298,7 @@ describeDb(
       expect(at("order-merge")).toBeLessThan(at("customer-credit"));
       expect(at("customer-credit")).toBeLessThan(at("payment-ref"));
       expect([...ADVISORY_LOCK_ORDER]).toEqual([
+        "import-row",
         "invoice-first-sale",
         "order-merge",
         "returns-customer",
