@@ -864,7 +864,12 @@ export class OrdersController {
     const run =
       user.role === UserRole.CUSTOMER
         ? this.ordersService.updateOrderItems(id, dto, user, { buyerLineIds: true })
-        : this.ordersService.updateOrderItems(id, dto, user);
+        : this.ordersService.updateOrderItems(
+            id,
+            dto,
+            user,
+            ...(notes ? [{ keepSent: true }] : []),
+          );
     // B1659 C1b (amendment 4): a requested dry run is an answer, not an error: 200 with the preview, already rolled back
     let edited: Awaited<typeof run>;
     try {
