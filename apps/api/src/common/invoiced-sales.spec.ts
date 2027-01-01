@@ -166,6 +166,7 @@ describe("accrual net sales (B440/B455/B456)", () => {
       tenantId: "tenant-1",
       status: { notIn: [InvoiceStatus.DRAFT, InvoiceStatus.VOID] },
       legacyDocumentId: null,
+      NOT: { feeForPaymentId: { not: null, startsWith: "paid-back:" } }, // W-3415
       issueDate: window,
     });
     expect(invoiceArgs.where.paidAt).toBeUndefined();
@@ -307,6 +308,7 @@ describe("accrual net sales (B440/B455/B456)", () => {
       tenantId: "tenant-1",
       status: { notIn: [InvoiceStatus.DRAFT, InvoiceStatus.VOID] },
       legacyDocumentId: null,
+      NOT: { feeForPaymentId: { not: null, startsWith: "paid-back:" } }, // W-3415
       issueDate: window,
     });
 
@@ -316,7 +318,15 @@ describe("accrual net sales (B440/B455/B456)", () => {
       tenantId: "tenant-1",
       createdAt: window,
       status: { not: CreditNoteStatus.VOID },
-      OR: [{ invoiceId: null }, { invoice: { legacyDocumentId: null } }],
+      OR: [
+        { invoiceId: null },
+        {
+          invoice: {
+            legacyDocumentId: null,
+            NOT: { feeForPaymentId: { not: null, startsWith: "paid-back:" } },
+          },
+        },
+      ],
     });
 
     const returnArgs = db.return.groupBy.mock.calls[0][0];

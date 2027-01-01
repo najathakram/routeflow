@@ -396,7 +396,7 @@ describeDb("W-1649 bounce a check kept whole as credit — real Postgres", () =>
       expect(Reflect.getMetadata(PERMISSION_KEY, fn)).toEqual(["FINANCE"]);
   }, 60_000);
 
-  it("T8 a partly refunded advance: the bounce reverses 300 to 0 and the frozen tile is what was not paid out", async () => {
+  it("T8 a partly refunded advance: the bounce reverses 300 to 0, bills the 200 paid out, and the frozen tile is what was not paid out", async () => {
     const s = await seed("t8");
     try {
       await s.asTenant(() =>
@@ -415,10 +415,22 @@ describeDb("W-1649 bounce a check kept whole as credit — real Postgres", () =>
           selfApprove: true,
         }),
       );
-      expect(await s.impact()).toMatchObject({ credit: 500, unspent: 100, paidOut: 200 });
+      expect(await s.impact()).toMatchObject({
+        credit: 500,
+        unspent: 100,
+        paidOut: 200,
+        paidOutBillable: true,
+      });
       const res: any = await s.bounce();
       expect(n((await s.ap()).balance)).toBe(0);
-      expect(res.advances[0]).toMatchObject({ reconciled: false }); // reported, never refused
+      expect(res.advances[0]).toMatchObject({ reconciled: true });
+      expect(res.paidBack).toMatchObject({ amount: 200 });
+      const charge = await s.inv(res.paidBack.invoice.id);
+      expect(charge).toMatchObject({
+        status: "SENT",
+        feeForPaymentId: `paid-back:${s.advance.id}`,
+      });
+      expect(n(charge.total)).toBe(200);
       // W-2034 already subtracts paid refunds: 500 kept, 200 paid out, 300 frozen (no bundle needed).
       const credit = await s.asTenant(() => loadAvailableCredit(prisma.forTenant(), s.customer.id));
       expect(credit.frozenByBouncedCheck).toBe(300);

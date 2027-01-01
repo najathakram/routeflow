@@ -20,12 +20,14 @@ const MARKER = "CSV:acme-open-1";
 function matches(row: Row, where: Row = {}): boolean {
   return Object.entries(where).every(([key, cond]) => {
     if (key === "OR") return cond.some((c: Row) => matches(row, c));
+    if (key === "NOT") return !matches(row, cond);
     if (key === "invoice") return row.invoice ? matches(row.invoice, cond) : false;
     const v = row[key] === undefined && cond === null ? null : row[key];
     if (cond === null || typeof cond !== "object" || cond instanceof Date) return v === cond;
     return Object.entries(cond).every(([op, arg]: [string, any]) => {
       if (op === "notIn") return !arg.includes(v);
-      if (op === "not") return v !== arg;
+      if (op === "not") return (v ?? null) !== arg;
+      if (op === "startsWith") return v != null && String(v).startsWith(arg);
       if (op === "gte") return v >= arg;
       if (op === "lte") return v <= arg;
       throw new Error(`fake: unsupported ${key}.${op}`);
@@ -51,6 +53,7 @@ const model = (rows: Row[], field: string) => {
 
 const openInv = { legacyDocumentId: MARKER };
 const realInv = { legacyDocumentId: null };
+const paidBackInv = { legacyDocumentId: null, feeForPaymentId: "paid-back:pay-1" }; // W-3415: owed, never a sale
 const db: any = {
   invoice: model(
     [
@@ -82,6 +85,15 @@ const db: any = {
         amount: 500,
         invoiceId: "i-open",
         invoice: openInv,
+        createdAt: window.gte,
+      },
+      {
+        tenantId: "t1",
+        customerId: "c1",
+        status: "ISSUED",
+        amount: 70,
+        invoiceId: "i-paid-back",
+        invoice: paidBackInv,
         createdAt: window.gte,
       },
       {
@@ -151,6 +163,10 @@ describe("IF-3c average days to pay leaves opening invoices out (one SQL fragmen
     );
     expect(calls[0].slice(1)).toContain(EXCLUDE_OPENING_INVOICES_SQL);
     expect(EXCLUDE_OPENING_INVOICES_SQL.sql).toMatch(/legacyDocumentId" IS NULL/);
+    expect(EXCLUDE_OPENING_INVOICES_SQL.sql).toMatch(
+      /AND \("feeForPaymentId" IS NULL OR "feeForPaymentId" NOT LIKE \?\)$/,
+    );
+    expect(EXCLUDE_OPENING_INVOICES_SQL.values).toEqual(["paid-back:%"]);
     expect(calls[0][0].join("")).not.toContain("legacyDocumentId");
   });
 });

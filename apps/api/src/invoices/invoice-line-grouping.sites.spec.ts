@@ -27,6 +27,7 @@ const EXPECTED: Record<string, { seeded: number; nulled: number }> = {
   "estimates/estimates.service.ts": { seeded: 1, nulled: 0 }, // estimate convert
   "import/import.service.ts": { seeded: 0, nulled: 1 }, // a historical document is never grouped
   "invoices/nsf-fee-invoice.ts": { seeded: 0, nulled: 1 }, // W-1903: a fee invoice has only fee lines, so it is never grouped
+  "invoices/paid-back-goods.ts": { seeded: 1, nulled: 0 }, // W-3415: goods added to an invoice that bills paid-out credit
   "legacy-import/post/opening-poster.ts": { seeded: 0, nulled: 1 }, // IF-3c: a posted opening balance is never grouped
 };
 
@@ -201,7 +202,7 @@ describe("Invoice.lineGrouping is written only at create, from the seed (W-1485 
     expect(found.problems).toEqual([]);
   });
 
-  it("every invoice.create site is accounted for: 5 seeded, 1 null (the historical import)", () => {
+  it("every invoice.create site is accounted for: 6 seeded, 3 null (the historical import)", () => {
     const tally: Record<string, { seeded: number; nulled: number }> = {};
     for (const entry of found.ok) {
       const [file, kind] = entry.split(": ");

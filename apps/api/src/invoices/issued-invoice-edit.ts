@@ -1,3 +1,4 @@
+import type { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { inPlacePatch, invoiceHeaderData, isNoOpEdit, type EditedLine } from "./invoice-edit-plan"; // discount-source: exempt (the figure-free edit path; recomputes nothing, reads no mode)
 import {
   assertEditableUnderLock,
@@ -35,7 +36,7 @@ import { moveOrderlessCutInTx } from "./orderless-cut";
  * Under the lock, in the caller's transaction. Returns the updated invoice (with `include`), or null when the save is
  * not figure-free (or is a DRAFT) and the caller continues with its own money path.
  */
-const INCLUDE = {
+export const INCLUDE = {
   customer: { select: { id: true, businessName: true } },
   items: true,
   payments: true,
@@ -73,6 +74,7 @@ export async function primeIssuedDisplay(
 
 export interface IssuedEditDeps {
   commissionEngine?: { syncInvoiceCommissionSafe(id: string, db?: any): Promise<void> };
+  creditNotes?: CreditNotesService;
 }
 
 /**
@@ -88,7 +90,7 @@ export async function afterIssuedEditInTx(
   locked: LockedInvoiceForEdit,
   after: any,
   edit: IssuedEditCtx,
-  opts: { money?: boolean } = {},
+  opts: { money?: boolean; unsent?: boolean } = {},
 ): Promise<any> {
   if (edit.mode !== "ISSUED") return after;
   const { invoice: before } = locked;
@@ -106,7 +108,7 @@ export async function afterIssuedEditInTx(
   );
   // W-2600: a cut with no order moves its excess first. The move restates the row as it still is, so a paid invoice
   // keeps its paid date, and the move's status is the one audited.
-  const moved = !!opts.money && (await moveOrderlessCutInTx(tx, locked, after, edit));
+  const moved = !!opts.money && (await moveOrderlessCutInTx(deps, tx, locked, after, edit));
   if (!moved && status !== before.status) {
     // IF-2a: the paid date follows the status, as the payment writers set it: into PAID now, out of PAID null.
     const paidAt =
@@ -133,6 +135,7 @@ export async function afterIssuedEditInTx(
     figureFree: !opts.money,
     consented: !!edit.consented,
     reason: edit.dto.revisionReason,
+    unsent: opts.unsent,
   });
   return after;
 }

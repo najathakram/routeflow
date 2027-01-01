@@ -41,6 +41,7 @@ const TX_FILES = [
   "apps/api/src/invoices/invoice-payments.ts", // hygiene C1b: the payment write bodies moved here from invoices.service.ts
   "apps/api/src/invoices/invoice-raise-lock.ts", // W-2009: the customer-credit lock of an issued invoice raise
   "apps/api/src/invoices/invoice-send-snapshot.ts",
+  "apps/api/src/invoices/kept-credit-paid-out.ts", // W-3415: bills paid-back credit in the undo's tx
   "apps/api/src/invoices/kept-credit-undo.ts", // W-1899: the kept-credit undo runs in the caller's tx
   "apps/api/src/invoices/invoice-addresses.ts", // W-3703: the addresses and their history row in one tenantTransaction
   "apps/api/src/invoices/invoice-staff-note.ts", // W-3530: the note and its history row in one tenantTransaction
@@ -56,6 +57,7 @@ const TX_FILES = [
   "apps/api/src/invoices/order-billing-lock.ts",
   "apps/api/src/invoices/orderless-cut.ts", // W-2600: the paid cut's move runs in the edit's tx
   "apps/api/src/invoices/overdue-sweep.service.ts",
+  "apps/api/src/invoices/paid-back-goods.ts", // W-3415: the added goods' invoice is written in the edit's tx
   "apps/api/src/invoices/payment-edit-ref.ts",
   "apps/api/src/invoices/payment-key-status.service.ts",
   "apps/api/src/invoices/payment-void-tx.ts",

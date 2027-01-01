@@ -78,6 +78,15 @@ describe("VoidPaymentModal (W-1503 K2w)", () => {
     expect(onConfirm).toHaveBeenCalledWith("STAFF_VOID");
   });
 
+  it("credit already paid back: says it will be owed again, only when the money never arrived (W-3415)", () => {
+    mockRead = { data: impact({ paidOut: 20, paidOutBillable: true }) };
+    open();
+    const line = /\$20\.00 of this credit was already paid back.*on a new invoice/;
+    expect(screen.getByText(line)).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText(/wrong invoice/i));
+    expect(screen.queryByText(line)).not.toBeInTheDocument();
+  });
+
   it("sends MISAPPLIED when staff pick the wrong-invoice choice", () => {
     mockRead = { data: impact() };
     const onConfirm = open();

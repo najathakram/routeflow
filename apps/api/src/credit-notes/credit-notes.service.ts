@@ -1950,7 +1950,8 @@ export class CreditNotesService {
     // B949: the note being VOIDED/CANCELLED right now: its OWN payments may be restored (it ends VOID, nothing becomes
     // spendable). No global flag: any other note's marker still refuses.
     // W-1797 P-c: `door` is REQUIRED, so a caller that names none fails tsc; the refusal says that door's sentence.
-    opts: { voidingNoteId?: string; door: WrittenOffDoor },
+    // W-3415: `keepExpiry`: what comes back pays another invoice at once, so an expired note stays expired.
+    opts: { voidingNoteId?: string; keepExpiry?: boolean; door: WrittenOffDoor },
   ): Promise<number> {
     if (!payment.creditNoteId) return 0;
     const payAmt = roundMoney(Number(payment.amount));
@@ -1981,7 +1982,8 @@ export class CreditNotesService {
       // closed, hiding the value from every "open credit" reader. Clearing a past
       // expiry (and an unexpected VOID) restores it to the wallet the operator can
       // actually see. A FUTURE expiry is left alone: it's still valid.
-      const expired = cn.expiresAt != null && new Date(cn.expiresAt) <= new Date();
+      const expired =
+        !opts.keepExpiry && cn.expiresAt != null && new Date(cn.expiresAt) <= new Date();
       await tx.creditNote.update({
         where: { id: cn.id },
         data: {
@@ -2035,6 +2037,37 @@ export class CreditNotesService {
       await this.commissionEngine.syncInvoiceCommissionSafe(payment.invoiceId, tx);
     }
     return restore;
+  }
+
+  /**
+   * W-3415: takes `amount` off these applied credits and memos, in their order, as the order settle does. `to`: memos whose
+   * own invoice was deleted. They are never free credit, so what comes off pays that invoice in the same transaction.
+   */
+  async giveAppliedBackInTx(
+    tx: any,
+    { tenantId, timeZone: tz }: { tenantId: string | null; timeZone: string | null },
+    payments: any[],
+    amount: number,
+    to?: { invoiceId: string; by: PaymentRecorder },
+  ): Promise<void> {
+    const ids = payments.map((p) => p.creditNoteId);
+    await lockCreditNotes(tx, tenantId, ids);
+    let left = amount;
+    for (const p of payments) {
+      const back = p.creditNoteId
+        ? await this.restoreCreditFromPaymentInTx(tx, tz, p, { cause: "invoice-edit" }, left, {
+            door: "order-edit",
+            ...(to && { voidingNoteId: p.creditNoteId, keepExpiry: true }),
+          })
+        : await this.restoreAdvanceFromPaymentInTx(tx, tz, p, tenantId, left, "order-edit");
+      if (to && back) {
+        const cn = await tx.creditNote.findUnique({ where: { id: p.creditNoteId } });
+        const where = { id: to.invoiceId };
+        const inv = await tx.invoice.findUnique({ where, include: { payments: true } });
+        await this.applyCreditInTx(tx, tz, cn, inv, to.by, back, { tenantId });
+      }
+      left = roundMoney(left - back);
+    }
   }
 
   /**
