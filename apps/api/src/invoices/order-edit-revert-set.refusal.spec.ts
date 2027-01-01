@@ -11,7 +11,7 @@ import { SETTLE_ADJUSTED_PAYMENT_WHERE } from "./settle-adjusted-payment";
 describe("revertLinkedInvoicesToDraft refusal (SA-1144)", () => {
   /** The blocking read carries the shared fragment's OR; the revert read has status.in (SENT...); the lock read has neither. */
   const db = (
-    held: Array<{ status: string; depositPercent?: number | null }>,
+    held: Array<{ status: string; depositPercent?: number | null; [more: string]: unknown }>,
     sent: unknown[] = [],
   ) => {
     const calls: string[] = [];
@@ -91,6 +91,16 @@ describe("revertLinkedInvoicesToDraft refusal (SA-1144)", () => {
       d.invoice.count.mockResolvedValue(count);
       await expect(revertLinkedInvoicesToDraft(d, "o1", office)).rejects.toThrow(/INV-0/);
     }
+  });
+
+  it("a deposit paid by its discounts follows any save that changes the goods, and no other (W-3647)", async () => {
+    const lines = [{ subtotal: 0, discount: 20 }];
+    const d = db([{ status: "PAID", depositPercent: 30, total: 0, items: lines, payments: [] }]);
+    d.invoice.count.mockResolvedValue(1);
+    expect(await revertLinkedInvoicesToDraft(d, "o1", { paidDeposit: true })).toEqual([]);
+    await expect(revertLinkedInvoicesToDraft(d, "o1", { paidDeposit: false })).rejects.toThrow(
+      /INV-0/,
+    );
   });
 
   const HELD = { id: "l1", productId: "p1", qty: 10, unitPrice: 10, status: "PENDING" };
