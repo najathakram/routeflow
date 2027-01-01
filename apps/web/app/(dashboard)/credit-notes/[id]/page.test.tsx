@@ -429,6 +429,13 @@ describe("Credit memo page, return-backed (B1660 PR-1)", () => {
     expect((dialog.getByRole("combobox") as HTMLSelectElement).value).toBe("inv-1");
   });
 
+  it("W-3912: a memo with no reason shows no empty Reason heading", async () => {
+    mockCn = { ...baseCn, reason: "" };
+    renderWithProviders(<CreditNoteDetailPage />);
+    await screen.findAllByText(new RegExp(baseCn.creditNoteNumber));
+    expect(screen.queryByText("Reason")).not.toBeInTheDocument();
+  });
+
   it("R-1615: an applyTo that is not an open invoice of this customer chooses nothing", async () => {
     mockCn = { ...baseCn, reason: "Goodwill", amount: 50 };
     mockPreview = { refusal: null, refusalCode: null, restoresTotal: 0, invoices: [] };

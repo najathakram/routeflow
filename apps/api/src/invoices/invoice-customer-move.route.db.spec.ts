@@ -233,15 +233,17 @@ describeDb("W-1913 PR-B: move a delivered route order - real Postgres", () => {
     expect(JSON.stringify([line!.reason, line!.label])).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
   });
 
-  it("a first move of a routed order with no reason is refused before any write", async () => {
+  it("W-3911: a routed order moves with no reason; the stop follows and stores none", async () => {
     const s = await seed("noreason");
     await deliver(s);
     await finishRun(s);
-    await expect(move(s, 0, { reason: undefined })).rejects.toMatchObject({
-      response: { code: "AUDIT_REASON_REQUIRED" },
-    });
+    await move(s, 0, { reason: undefined });
     const stop = await h.prisma.routeRunStop.findUniqueOrThrow({ where: { id: s.rows[0].stopId } });
-    expect(stop.customerId).toBe(s.rows[0].customerId);
+    expect(stop.customerId).toBe(s.target.id);
+    const rows = await h.prisma.auditLog.findMany({
+      where: { entityId: s.rows[0].stopId, action: "route-stop.customer-moved" },
+    });
+    expect(rows.map((r) => (r.meta as any).reason)).toEqual([null]);
   });
 
   it("an OPERATOR cannot move a delivered route order (403, nothing written); an admin can", async () => {
@@ -254,25 +256,21 @@ describeDb("W-1913 PR-B: move a delivered route order - real Postgres", () => {
     await move(s);
   });
 
-  it("a plain move back to the old customer (no undoOf, no reason) is a normal move: reason required, nothing stored", async () => {
+  it("a plain move back to the old customer (no undoOf, no reason) is not recorded as an Undo", async () => {
     const s = await seed("plainback");
     await deliver(s);
     await finishRun(s);
     await move(s);
-    await expect(
-      move(s, 0, { customerId: s.rows[0].customerId, reason: undefined }),
-    ).rejects.toMatchObject({ response: { code: "AUDIT_REASON_REQUIRED" } });
+    await move(s, 0, { customerId: s.rows[0].customerId, reason: undefined });
     const stop = await h.prisma.routeRunStop.findUniqueOrThrow({ where: { id: s.rows[0].stopId } });
-    expect(stop.customerId).toBe(s.target.id);
+    expect(stop.customerId).toBe(s.rows[0].customerId);
     const autos = await h.prisma.auditLog.findMany({
       where: { entityId: { in: [s.rows[0].invoiceId, s.rows[0].stopId] } },
     });
-    expect(autos.filter((r) => String((r.meta as any)?.reason).startsWith("Undo of move"))).toEqual(
-      [],
-    );
+    expect(autos.filter((r) => String((r.meta as any)?.reason).startsWith("Undo of"))).toEqual([]);
   });
 
-  it("an undoOf that names an older move, or none at all, is a normal move (reason required)", async () => {
+  it("an undoOf that names an older move is a normal move, not recorded as an Undo", async () => {
     const s = await seed("olderundo");
     await deliver(s);
     await finishRun(s);
@@ -284,12 +282,15 @@ describeDb("W-1913 PR-B: move a delivered route order - real Postgres", () => {
     });
     // A third move (to the target again), then "undo" naming the FIRST move: it is not the latest move.
     await move(s, 0, { reason: "again" });
-    await expect(
-      move(s, 0, {
-        customerId: s.rows[0].customerId,
-        reason: undefined,
-        undoOf: out.customerMoveId,
-      }),
-    ).rejects.toMatchObject({ response: { code: "AUDIT_REASON_REQUIRED" } });
+    await move(s, 0, {
+      customerId: s.rows[0].customerId,
+      reason: undefined,
+      undoOf: out.customerMoveId,
+    });
+    const rows = await h.prisma.auditLog.findMany({
+      where: { entityId: s.rows[0].stopId, action: "route-stop.customer-moved" },
+    });
+    expect(rows.filter((r) => (r.meta as any).reason === null)).toHaveLength(1); // the last one
+    expect(rows.filter((r) => String((r.meta as any).reason).startsWith("Undo of"))).toEqual([]);
   });
 });
