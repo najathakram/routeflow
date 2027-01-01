@@ -745,30 +745,23 @@ export class ProductFamiliesService {
             codes: claimed,
           });
         }
-        // W-1504 R9: the costs a cost edit replaces, read under the variants' row locks taken above.
-        const costEdits = update.filter((u) => u.standardCost !== undefined).map((u) => u.id);
-        const oldCosts = new Map<string, Prisma.Decimal | null>(
-          costEdits.length > 0
-            ? (
-                await tx.product.findMany({
-                  where: { tenantId, id: { in: costEdits } },
-                  select: { id: true, standardCost: true },
-                })
-              ).map((p: { id: string; standardCost: Prisma.Decimal | null }) => [
-                p.id,
-                p.standardCost,
-              ])
-            : [],
+        // W-1504 R9, W-1999: the costs and packs an edit replaces, read under the variants' row locks taken above.
+        const replaced = update.filter(
+          (u) => u.standardCost !== undefined || u.unitsPerBox !== undefined,
         );
-        const packEdits = update.filter((u) => u.unitsPerBox !== undefined).map((u) => u.id);
-        const oldPacks = new Map<string, number | null>(
-          packEdits.length > 0
+        type Replaced = {
+          id: string;
+          standardCost: Prisma.Decimal | null;
+          unitsPerBox: number | null;
+        };
+        const oldRows = new Map<string, Replaced>(
+          replaced.length > 0
             ? (
                 await tx.product.findMany({
-                  where: { tenantId, id: { in: packEdits } },
-                  select: { id: true, unitsPerBox: true },
+                  where: { tenantId, id: { in: replaced.map((u) => u.id) } },
+                  select: { id: true, standardCost: true, unitsPerBox: true },
                 })
-              ).map((p: { id: string; unitsPerBox: number | null }) => [p.id, p.unitsPerBox])
+              ).map((p: Replaced) => [p.id, p])
             : [],
         );
         const priceEdits = update.filter((u) => u.pricePerUnit !== undefined).map((u) => u.id);
@@ -823,7 +816,7 @@ export class ProductFamiliesService {
           await recordKeptPack(tx, {
             tenantId,
             productId: u.id,
-            from: oldPacks.get(u.id),
+            from: oldRows.get(u.id)?.unitsPerBox,
             to: u.unitsPerBox,
           });
           const old = oldPrices.get(u.id);
@@ -833,7 +826,7 @@ export class ProductFamiliesService {
             await writeCostChanged(tx, {
               tenantId,
               productId: u.id,
-              before: oldCosts.get(u.id),
+              before: oldRows.get(u.id)?.standardCost,
               after: cost4(u.standardCost),
               actor: {
                 userId: actorId,
