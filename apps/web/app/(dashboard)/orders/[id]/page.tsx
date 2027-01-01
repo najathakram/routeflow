@@ -349,22 +349,10 @@ export default function OrderDetailPage() {
   const { cardRef: linesCardRef, markSaved: markLinesSaved } = useScrollAfterSave(isEditing);
   const overpay = useOrderOverpayGuard(order, isEditing, () => handleSaveItems()); // B1659 C2
   const stale = useOrderStaleRevision(order, isEditing, (fresh, base) => {
-    const title = rebaseOnReload(
-      {
-        editItems,
-        editShippingFee,
-        editCredits,
-        creditsTouched,
-        deps: { seed: buildEditItemFromLine },
-        setEditItems,
-        setPendingDeletes,
-        setEditShippingFee,
-        setEditCredits,
-        setCreditsTouched,
-      },
-      fresh,
-      base,
-    );
+    const edit = { editItems, editShippingFee, editCredits, creditsTouched };
+    const set = { setEditItems, setPendingDeletes, setEditShippingFee, setEditCredits };
+    const deps = { seed: buildEditItemFromLine };
+    const title = rebaseOnReload({ ...edit, ...set, setCreditsTouched, deps }, fresh, base);
     for (const id of undoToastIds.current.splice(0)) dismiss(id); // their rows are from before
     if (title) toast({ title, variant: "error" });
   });
@@ -1372,12 +1360,7 @@ export default function OrderDetailPage() {
             </>
           )}
 
-          {/* DELIVERED actions — owner reversed policy 2026-08-25: reopening a
-              delivered order is now a legal staff-only reasoned demotion
-              (DELIVERED → CONFIRMED), wired through the same DemoteReasonModal
-              as every other one-step-back transition. A route-delivered order
-              (routeRunStopId on a COMPLETED stop) 409s server-side, which
-              the standard error toast says (app/providers.tsx). */}
+          {/* DELIVERED: the rules are on ReopenDeliveredTier. */}
           {access.staff && localStatus === "DELIVERED" && (
             <>
               <ReopenDeliveredTier
