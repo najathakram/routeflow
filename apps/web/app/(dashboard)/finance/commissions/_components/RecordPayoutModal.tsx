@@ -24,6 +24,11 @@ import {
 import { fmt } from "@/lib/formatting";
 import { tenantTodayIso, useResyncOnZone, useTenantTimeZone } from "@/lib/tenant-timezone";
 
+const oldPayout = (now: CommissionStatementDetail): SavedTry => {
+  const paid = `${fmt(Number(now.paidAmount))} of ${fmt(Number(now.totalAmount))} is paid`;
+  return { text: `An earlier payout wasn't confirmed. ${paid} on this statement.` };
+};
+
 /**
  * PR-D WP6 — record a payout against an APPROVED statement. Amount defaults to
  * the remaining balance (STORED totalAmount − paidAmount); an over-cap 400
@@ -51,7 +56,7 @@ export function RecordPayoutModal({
   const [paidAt, setPaidAt] = React.useState(() => tenantTodayIso(zone));
   useResyncOnZone(zone, tenantTodayIso, paidAt, setPaidAt);
   const [firstTry, setFirstTry] = React.useState<SavedTry | null>(null);
-  const { waiting, waitFor, pressed } = useNoticeWait(open);
+  const { waiting, waitFor, pressed, unread } = useNoticeWait(open);
 
   // W-3715: a payout whose answer was lost over a day ago: its key no longer holds, so read what is paid and show it.
   const qc = useQueryClient();
@@ -68,8 +73,7 @@ export function RecordPayoutModal({
     const now = await readStatement().catch(() => null); // not read: the next check tries again
     if (!now) return null;
     forgetKey(payoutKey(statement.id));
-    const paid = `${fmt(Number(now.paidAmount))} of ${fmt(Number(now.totalAmount))} is paid`;
-    const notice = { text: `An earlier payout wasn't confirmed. ${paid} on this statement.` };
+    const notice = oldPayout(now);
     setFirstTry(notice);
     return notice;
   }, [statement.id, readStatement]);
@@ -87,7 +91,11 @@ export function RecordPayoutModal({
       setReference("");
       setNotes("");
       setPaidAt(tenantTodayIso(zone));
-      setFirstTry(null);
+      // W-3715: a notice closed before it could be read is shown once more. What is paid may have changed since, and the
+      // form is filled in anew: without `read` the notice doesn't offer to save the earlier change.
+      const was = unread.current;
+      unread.current = null;
+      setFirstTry(was && (was.link ? { ...was, read: false } : oldPayout(statement)));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
