@@ -289,14 +289,13 @@ export class OrdersController {
               { family: "order-merge", key: dto.customerId, mode: "wait", waitMs: 10_000 },
               mergeRounds(async ({ prices, check }) => {
                 // The revision first: a change saved between the two reads is then seen as one (`mergeRounds`).
-                const revisionOf = (id: string) =>
-                  latestEditRevisionNumber(this.ordersService.prisma.forTenant(), id);
-                let seen = await revisionOf(joining);
-                let current = await this.ordersService.findActiveOrder(dto.customerId!, search);
-                while (current && current.id !== joining) {
-                  joining = current.id;
-                  seen = await revisionOf(joining);
-                  current = await this.ordersService.findActiveOrder(dto.customerId!, search);
+                const db = this.ordersService.prisma.forTenant();
+                const seen = await latestEditRevisionNumber(db, joining);
+                const current = await this.ordersService.findActiveOrder(dto.customerId!, search);
+                if (current && current.id !== joining) {
+                  joining = current.id; // another order by now: a fresh round reads its revision first
+                  if (check)
+                    throw new ConflictException({ code: API_ERROR_CODES.ORDER_REVISION_STALE });
                 }
                 // The in-lock re-read is AUTHORITATIVE. A null here means the pre-lock snapshot
                 // is stale — the request that held this lock before us merged that order away or
