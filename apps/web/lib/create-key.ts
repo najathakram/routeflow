@@ -5,6 +5,7 @@ import { apiClient } from "./api-client";
 import { outcomeUnknown } from "./credit-note-error-copy";
 import { formatMoney } from "./format";
 import { CODED_COPY } from "./generic-toast-copy";
+import { keptDraftInvoiceId } from "./kept-draft-invoice";
 
 /**
  * W-3004: the Idempotency-Key of a create. One holder per thing being typed: the key is kept while the outcome is
@@ -198,7 +199,9 @@ export async function postWithKey<T>(
     const data = (error as { response?: { data?: { code?: string } } })?.response?.data;
     const gone = ROW_GONE.has(data?.code);
     const mine = keys.peek() === key;
-    keys.settle(key, gone || isSpentKey(error) ? { ok: true } : { ok: false, error });
+    // An invoice that is saved but not issued ends the try too: the same press again is a new one.
+    const over = gone || isSpentKey(error) || !!keptDraftInvoiceId(error);
+    keys.settle(key, over ? { ok: true } : { ok: false, error });
     // The saved row is gone: send once more under a new key. Only the call whose key was still held does,
     // or a second late 410 would book it twice.
     if (gone && !again && mine) {
