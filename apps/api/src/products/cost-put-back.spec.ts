@@ -171,12 +171,12 @@ describe("figures", () => {
 describe("putBackCost reads the line again inside the save", () => {
   const product = (costingMethod: string) => ({ id: "p1", costingMethod }) as never;
   const stored = {
+    ...line(0, "averageCost", 20, 24),
     id: "line-1",
     tenantId: "t1",
     entityType: "Product",
     entityId: "p1",
     action: "product.cost-changed",
-    ...line(0, "averageCost", 20, 24),
   };
   const PACK = {
     id: "i1",
