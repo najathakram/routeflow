@@ -50,7 +50,7 @@ export interface CorrectionEditOpts {
   requestedDeliveryDate?: Date;
   /** W-3683: ONLY `askEditTotal`, never a body field: answer, then roll back. */
   askOnly?: EditAsk;
-  /** W-3887: ONLY the order page's save and its total, which save notes alone when the sent-invoice question stops them. */
+  /** W-3887: ONLY the order page's save and `askEditTotal`: notes alone are saved on their own, a sent invoice stays sent. */
   keepSent?: boolean;
 }
 
