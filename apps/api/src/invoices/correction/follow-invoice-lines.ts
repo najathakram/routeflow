@@ -34,15 +34,19 @@ export async function followInvoiceLines(tx: any, orderId: string, held: readonl
     const alike = (keys: string[]) => keys.every((k) => same(row[k], line[k]));
     // the same pieces with no split on the invoice: the order's split stays
     const sized = line && alike(COUNT) && (SPLIT.every((k) => row[k] == null) || alike(SPLIT));
-    if (!line || (sized && same(row.unitPrice, line.unitPrice))) continue;
+    const agrees = sized && same(row.unitPrice, line.unitPrice);
+    // W-3164: the same count and price, and only the invoice has the discount
+    const less = agrees && row.discount > 0 && Number(row.subtotal) < Number(line.subtotal);
+    if (!line || (agrees && !less)) continue;
     if (!sized && unreadable(row, line, sumSignedMoney([row.subtotal, row.discount]))) continue;
     // W-3647: the line's amount is less its discount, as on the invoice
-    const money = { subtotal: row.subtotal, lineDiscount: orderLineDiscount(row) };
+    const lineDiscount = less ? Number(row.lineDiscount ?? row.discount) : orderLineDiscount(row);
+    const money = { subtotal: row.subtotal, lineDiscount };
     const moved = !same(row.unitPrice, line.unitPrice);
     const price = { ...pick(row, PRICE), ...(moved && { pricedAt: pricedAtOf(row) }) };
     const pack = row.boxes != null || row.unitLabel ? ["unitsPerBox"] : [];
     const size = sized ? {} : pick(row, [...COUNT, ...SPLIT, ...pack, "categoryTaxAmount"]);
     await tx.orderItem.update({ where: { id: line.id }, data: { ...price, ...size, ...money } });
-    Object.assign(line, price, money, sized ? {} : { billed: size });
+    Object.assign(line, price, money, sized ? { onlyBilled: less } : { billed: size });
   }
 }

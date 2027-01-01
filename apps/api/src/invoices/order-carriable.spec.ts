@@ -6,8 +6,8 @@ import { sentPieces, uncarriedFigures } from "./order-carriable";
 
 /**
  * IF-1S.R PR 1 (G1): the list of figures an order line cannot carry (line discount, tax rate, free units, unit, wording)
- * lives once, in `invoices/order-carriable.ts` (`uncarriedFigures`). The sale-edit translator keeps refusing the same five
- * fields in the same words, before and after that move; this guard is green on both sides of it.
+ * lives once, in `invoices/order-carriable.ts` (`uncarriedFigures`). The sale-edit translator refuses them in the same words,
+ * but for a stored line's discount, which it takes since W-3164.
  */
 const stored = [
   {
@@ -25,14 +25,13 @@ const stored = [
 ];
 const lines = [{ id: "l1", productId: "pA", qty: 10, deliveredQty: 0 }];
 const same = { id: "r1", productId: "pA", qty: 10, unitPrice: 5, description: "Acme crate" };
-const refusal = (name: string) =>
-  `On this sale a line's ${name} can't change from the invoice. Change the quantity or the price.`;
+const refusal = (name: string, where = "from the invoice") =>
+  `On this sale this line's ${name} can't change ${where}. Change the quantity or the price.`;
 const save = (item: Record<string, unknown>) =>
   toOrderEdit(stored, lines, [{ ...same, ...item }] as never, new Map());
 
-describe("the sale-edit translator refuses the same five fields after the move", () => {
+describe("the sale-edit translator refuses the same fields after the move, but for a discount", () => {
   it.each([
-    ["discount", { discount: 2 }],
     ["tax rate", { taxRate: 0.1 }],
     ["free units", { promoFreeUnits: 1 }],
     ["unit", { unitLabel: "each" }],
@@ -51,7 +50,11 @@ describe("the sale-edit translator refuses the same five fields after the move",
         unitLabel: "each",
         description: "Acme crate (blue)",
       }),
-    ).toThrow(refusal("discount, tax rate, free units, unit, description"));
+    ).toThrow(refusal("tax rate, free units, unit, description"));
+  });
+
+  it("W-3164: a changed discount alone is carried", () => {
+    expect(() => save({ discount: 2 })).not.toThrow();
   });
 
   it("a figure sent unchanged (or not sent) is carried: no refusal", () => {
@@ -70,7 +73,7 @@ describe("the sale-edit translator refuses the same five fields after the move",
   it("a line added to the sale is refused for a discount it cannot carry", () => {
     expect(() =>
       toOrderEdit(stored, lines, [{ ...same, id: undefined, discount: 1 }] as never, new Map()),
-    ).toThrow(refusal("discount"));
+    ).toThrow(refusal("discount", "in this save"));
   });
 });
 
