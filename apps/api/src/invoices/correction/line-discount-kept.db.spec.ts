@@ -1240,6 +1240,31 @@ describeDb("W-3647: a line keeps its discount, with money on the invoice", () =>
     );
   });
 
+  it.each([
+    [0, 0.5, 0],
+    [50, 6.5, 55],
+  ])(
+    "written off and taken back, %s paid: as before, 18.00 is 170.00, %s is %s, and back 190.00",
+    async (paid, low, total) => {
+      const w = await all.world("SENT", ONE);
+      if (paid) await w.pay(paid, "PAID");
+      const { id } = await w.inv();
+      const { invoicesService } = all.h;
+      const by = w.users.TENANT_ADMIN.sub;
+      const before = await w.show();
+      await w.run(() => invoicesService.writeOff(id, { reason: "gone" }, by));
+      await expect(w.save(to(18))).rejects.toMatchObject({ status: 409 });
+      await w.run(() => invoicesService.reinstate(id, { reason: "back" }, by));
+      expect(await w.show()).toEqual(before);
+      expect((await w.inv()).status).toBe(paid ? "PARTIAL" : "SENT");
+      await saved(w, 18, { total: 170, invoice: ["A 10x18 less 10 = 170"] });
+      await w.adjust(low);
+      expect(await w.show()).toMatchObject({ total, orderTotal: total });
+      await saved(w, 20, { total: 190, invoice: ["A 10x20 less 10 = 190"] });
+    },
+    T,
+  );
+
   describe("Adjust prices keeps the discount", () => {
     it.each([false, true])(
       "1 x 20.00 less 10.00 to 8.00 is 0.00, and back is 10.00 (every invoice of the customer: %s)",

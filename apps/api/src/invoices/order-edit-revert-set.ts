@@ -11,6 +11,7 @@ import {
   type DeliveredLockEntry,
   type DeliveredLockLine,
 } from "../orders/delivered-line-lock";
+import { TAKE_BACK_FIRST } from "./written-off-rule";
 /** SA-1506 PR-1a (B4): the held lines the routing rule reads; REQUIRED so no caller can leave them out. */
 type HeldLinesForRouting = {
   lineItems: ReadonlyArray<{ status?: unknown; deliveredQty?: unknown }>;
@@ -341,7 +342,7 @@ export async function revertLinkedInvoicesToDraft(
           `Void the invoice or remove its payments first.`
         : first.status === InvoiceStatus.WRITTEN_OFF
           ? `Invoice ${first.invoiceNumber} is written off, so this order's items can't change here. ` +
-            `Put the extra items on a new order.`
+            `Put the extra items on a new order. ${TAKE_BACK_FIRST}`
           : `Invoice ${first.invoiceNumber} has payments recorded, so this order's items can't change here. ` +
             `Remove its payments first, or put the extra items on a new order.`,
     });
