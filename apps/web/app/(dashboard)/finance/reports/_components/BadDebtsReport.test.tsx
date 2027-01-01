@@ -4,7 +4,7 @@ import { BadDebtsReport, UNDATED_NOTE } from "./BadDebtsReport";
 
 /**
  * 662 S1: the Bad Debts report prints the API's `periodTotals` and computes nothing. The screen sends no date range, so
- * no label names a period. "Reinstated" and "Net" show only when reinstated is not 0.
+ * no label names a period. "Write-off taken back" and "Net" show only when reinstated is not 0.
  */
 let mockReport: unknown = null;
 jest.mock("@/lib/api/finance", () => ({
@@ -46,7 +46,7 @@ describe("BadDebtsReport (662 S1)", () => {
 
     expect(screen.getByText("Sales tax in written-off balances")).toBeInTheDocument();
     expect(screen.getByText("$7.00")).toBeInTheDocument();
-    expect(screen.queryByText(/Reinstated/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Write-off taken back/)).not.toBeInTheDocument();
   });
 
   it("T7 prints the API's salesTax and computes nothing", () => {
@@ -67,7 +67,7 @@ describe("BadDebtsReport (662 S1)", () => {
     });
     renderWithProviders(<BadDebtsReport ui={ui} />);
 
-    expect(screen.getByText("Reinstated")).toBeInTheDocument();
+    expect(screen.getByText("Write-off taken back")).toBeInTheDocument();
     expect(screen.getByText("$107.00")).toBeInTheDocument();
     expect(screen.getByText("Net")).toBeInTheDocument();
     expect(screen.getByText("-$53.50")).toBeInTheDocument();
@@ -86,7 +86,7 @@ describe("BadDebtsReport (662 S1)", () => {
     const amountOf = (label: string) =>
       within(screen.getByText(label).parentElement as HTMLElement).getByText(/\$/).textContent;
     expect(amountOf("Written off")).toBe("$53.50");
-    expect(amountOf("Reinstated")).toBe("$107.00");
+    expect(amountOf("Write-off taken back")).toBe("$107.00");
     expect(amountOf("Net")).toBe("-$53.50");
     expect(amountOf("Sales tax in written-off balances")).toBe("-$3.50");
   });
@@ -110,7 +110,7 @@ describe("BadDebtsReport (662 S1)", () => {
     mockReport = report({ writtenOff: 100, reinstated: 100, net: 0, preTax: 0, salesTax: 0 });
     renderWithProviders(<BadDebtsReport ui={ui} />);
     expect(screen.getByTestId("bad-debt-period-totals")).toBeInTheDocument();
-    expect(screen.getByText("Reinstated")).toBeInTheDocument();
+    expect(screen.getByText("Write-off taken back")).toBeInTheDocument();
   });
 
   it("T11 a sales tax figure alone still shows the list, with its one line", () => {
@@ -120,7 +120,7 @@ describe("BadDebtsReport (662 S1)", () => {
     expect(screen.getByTestId("bad-debt-period-totals")).toBeInTheDocument();
     expect(screen.getByText("Sales tax in written-off balances")).toBeInTheDocument();
     expect(screen.getByText("$7.00")).toBeInTheDocument();
-    expect(screen.queryByText("Reinstated")).not.toBeInTheDocument();
+    expect(screen.queryByText("Write-off taken back")).not.toBeInTheDocument();
   });
 
   it("T12 the totals are captioned as all-dates figures and set apart from Total Bad Debts", () => {
@@ -132,7 +132,7 @@ describe("BadDebtsReport (662 S1)", () => {
     expect(screen.queryByText(/Total Bad Debts is what/)).not.toBeInTheDocument();
   });
 
-  it("T12b with rows and reinstatements the footnote names both", () => {
+  it("T12b with rows and write-offs taken back the footnote names both", () => {
     mockReport = report(
       { writtenOff: 53.5, reinstated: 107, net: -53.5, preTax: -50, salesTax: -3.5 },
       [row("2026-01-02T00:00:00.000Z")],
@@ -141,7 +141,7 @@ describe("BadDebtsReport (662 S1)", () => {
 
     expect(
       screen.getByText(
-        "Total Bad Debts is what's still unpaid on written-off invoices. The figures below add up every dated write-off and reinstatement.",
+        "Total Bad Debts is what's still unpaid on written-off invoices. The figures below add up every dated write-off and each one taken back.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(UNDATED_NOTE)).not.toBeInTheDocument();

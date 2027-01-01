@@ -126,6 +126,7 @@ export const API_ERROR_CODES = {
   CREDIT_NOTE_NOTHING_TO_APPLY: "CREDIT_NOTE_NOTHING_TO_APPLY",
   CUSTOMER_EMAIL_OR_USERNAME_TAKEN: "CUSTOMER_EMAIL_OR_USERNAME_TAKEN",
   CUSTOMER_SALES_AGENT_UNKNOWN: "CUSTOMER_SALES_AGENT_UNKNOWN",
+  CUSTOMER_NUMBER_TAKEN: "CUSTOMER_NUMBER_TAKEN",
   CUSTOMER_NOT_LINKED: "CUSTOMER_NOT_LINKED",
   BILL_STATE_CHANGED: "BILL_STATE_CHANGED",
   BILL_VOID: "BILL_VOID",
@@ -174,6 +175,7 @@ export const API_ERROR_CODES = {
   INLINE_RETURN_PACK_CONFLICT: "INLINE_RETURN_PACK_CONFLICT",
   INLINE_RETURN_PACK_UNKNOWN: "INLINE_RETURN_PACK_UNKNOWN",
   INLINE_RETURN_USE_INLINE_ENDPOINTS: "INLINE_RETURN_USE_INLINE_ENDPOINTS",
+  INLINE_RETURN_PREVIEW_NOT_ALLOWED: "INLINE_RETURN_PREVIEW_NOT_ALLOWED",
   /** W-2258 (B765): the credit-issue link lost a race with another writer; nothing was written, retry with the same key. 409. */
   INLINE_RETURN_STATE_RACE_RETRY: "INLINE_RETURN_STATE_RACE_RETRY",
   /** SA-740: a walk-in return names the sale it is from (the quote requires it; the capture defaults to the carrying order). 400. */
@@ -185,8 +187,8 @@ export const API_ERROR_CODES = {
   UNIT_AWARE_LINE: "UNIT_AWARE_LINE",
   MERGE_PACK_MISMATCH: "MERGE_PACK_MISMATCH",
   ORDER_CHANGED_DURING_EDIT: "ORDER_CHANGED_DURING_EDIT",
-  /** W-2627: 400 from POST /orders/sell `asDraft` with a tracked-category product; nothing written. */
-  REGULATED_SALE_ISSUES_NOW: "REGULATED_SALE_ISSUES_NOW",
+  /** W-3736: 400 from POST /orders/sell `asDraft` with a return on it; nothing written. */
+  SALE_DRAFT_HAS_RETURN: "SALE_DRAFT_HAS_RETURN",
   /** W-2627: 409 from POST /invoices/:id/issue-sale: not a saved invoice-first draft; nothing written or sent. */
   INVOICE_ISSUE_NOT_AVAILABLE: "INVOICE_ISSUE_NOT_AVAILABLE",
   ORDER_EDIT_NEEDS_LINE_IDS: "ORDER_EDIT_NEEDS_LINE_IDS",
@@ -406,6 +408,8 @@ export const API_ERROR_CODES = {
   PO_SENT_STATUS_PENDING: "PO_SENT_STATUS_PENDING",
   // B1549: the PO is being emailed right now (409); a second send, a cancel that waited out its lock, or an edit is refused.
   PO_SEND_IN_PROGRESS: "PO_SEND_IN_PROGRESS",
+  // W-3664: the invoice email was delivered but the invoice did not follow (503); its message says what to do next.
+  INVOICE_SENT_STATUS_PENDING: "INVOICE_SENT_STATUS_PENDING",
   EMAIL_SEND_FAILED: "EMAIL_SEND_FAILED",
   /** #2088: the same invoice was emailed too many times in a short window (429). */
   EMAIL_SEND_THROTTLED: "EMAIL_SEND_THROTTLED",

@@ -21,6 +21,7 @@ const flavor = (id: string, variantName: string, qty: number): ReceiptLineInput 
     id,
     name: variantName,
     variantName,
+    nameIsWhole: false,
     parentProductId: "fam",
     tenantId: "t1",
     parent: { name: "Acme Pod <1>", tenantId: "t1" },

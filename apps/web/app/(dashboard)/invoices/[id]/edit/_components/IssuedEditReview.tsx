@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import {
   API_ERROR_CODES,
@@ -70,6 +70,8 @@ const ASK_AGAIN = new Set<string>([
   API_ERROR_CODES.LOCK_UNAVAILABLE,
   "INVOICE_BUSY",
 ]);
+/** W-3773: refused on the invoice, saved on the order. */
+const TAKEN_ON_ORDER = new Set<string>(["ZERO_TOTAL", API_ERROR_CODES.ORDER_EDIT_EMPTIES_INVOICE]);
 
 /**
  * W-1884: the money sentence over a credit-note route with something left to credit. Every figure is the server's (`paid`,
@@ -113,6 +115,7 @@ export function IssuedEditReview({
   onStock,
   hideBalance,
   dates,
+  orderWay,
 }: {
   preview: InvoiceEditPreview;
   /** W-3600: an email of it went out, so its status reads "Sent". */
@@ -164,6 +167,8 @@ export function IssuedEditReview({
   hideBalance?: boolean;
   /** W-3148: label and "old → new" for each date this save moves. */
   dates?: string[][];
+  /** W-3773: the way to the order, where the order takes what the invoice refuses. */
+  orderWay?: ReactNode;
 }) {
   // W-2705: held from Save until it fails, so the saved invoice read before the page leaves can't rewrite the list.
   const [atSave, setAtSave] = useState<LineChange[]>();
@@ -199,6 +204,7 @@ export function IssuedEditReview({
   const sale = serverPreview.saleEdit;
   const cuts = sale?.shippedCuts ?? [];
   const answers = useAnsweredPreview(body, serverPreview, cuts);
+  const asked = cuts.filter((c) => piecesBack(c) > 0); // no pieces to put back: both answers are the same
   const chosen = sale ? answers.chosen : undefined;
   const preview: InvoiceEditPreview = chosen
     ? {
@@ -357,7 +363,7 @@ export function IssuedEditReview({
           </Link>
         </div>
       )}
-      {(answerable ? cuts : []).map((c) => (
+      {(answerable ? asked : []).map((c) => (
         <fieldset
           key={c.orderItemId}
           className="flex min-w-0 flex-col text-sm text-navy"
@@ -417,6 +423,7 @@ export function IssuedEditReview({
           checking={!!recheck}
         />
       )}
+      {TAKEN_ON_ORDER.has(refusedReason ?? chosen?.reason ?? chosen?.wouldRefuse ?? "") && orderWay}
       {/* Kept mounted so a screen reader hears the words arrive; Try again moves focus here. */}
       <p
         ref={statusRef}
@@ -539,7 +546,7 @@ export function IssuedEditReview({
         </dl>
       )}
       {/* With cut lines on screen each one already says what goes back; only stock going out is added. */}
-      {canSave && chosen && (goesOut || cuts.length === 0) && (
+      {canSave && chosen && (goesOut || asked.length === 0) && (
         <p className="text-xs text-navy/70">
           {goesOut
             ? `Stock goes out: ${stockCount(out, soldAs)}.`

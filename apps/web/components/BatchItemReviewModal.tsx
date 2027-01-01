@@ -3,6 +3,7 @@
 import * as React from "react";
 import { X, Sparkles, Check, Plus } from "lucide-react";
 import { Button, useToast, cn } from "@routeflow/ui/web";
+import { Cost, CostEye } from "./cost/CostDisplay";
 import { SupplierSelect } from "./SupplierSelect";
 import { SearchableProductPicker } from "./SearchableProductPicker";
 import { ProductCreateModal } from "./ProductCreateModal";
@@ -22,6 +23,10 @@ const fmt = (n: number | null | undefined) =>
   n != null
     ? new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(n)
     : "—";
+
+/** No price read (none or 0): nothing to hide, and "Cost hidden" would pass it off as known. */
+const LineCost = ({ value }: { value: number | null | undefined }) =>
+  value ? <Cost>{fmt(value)}</Cost> : <>{fmt(value)}</>;
 
 interface Props {
   batchId: string;
@@ -140,6 +145,7 @@ export function BatchItemReviewModal({ batchId, item, onClose }: Props) {
               {item.invoiceNumber ? ` · ${item.invoiceNumber}` : ""}
             </h2>
           </div>
+          <CostEye className="ml-auto mr-2" />
           <button
             onClick={onClose}
             className="rounded-lg p-1.5 text-navy/70 transition-colors hover:bg-surface-raised hover:text-navy"
@@ -185,7 +191,7 @@ export function BatchItemReviewModal({ batchId, item, onClose }: Props) {
                         {line.matchedProductName ?? line.extractedName ?? "Custom line"}
                       </span>
                       <span className="shrink-0 text-navy/70">
-                        {line.qty} × {fmt(line.unitCost)}
+                        {line.qty} × <LineCost value={line.unitCost} />
                       </span>
                     </div>
                   );
@@ -202,7 +208,7 @@ export function BatchItemReviewModal({ batchId, item, onClose }: Props) {
                     >
                       {line.extractedName ?? "Unnamed line"}
                       <span className="ml-2 font-normal text-navy/70">
-                        {line.qty} × {fmt(line.unitCost)}
+                        {line.qty} × <LineCost value={line.unitCost} />
                       </span>
                     </p>
                     {line.matchedProductId && !picks[i] && !customized[i] && (

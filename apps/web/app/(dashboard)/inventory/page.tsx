@@ -34,13 +34,14 @@ import { InlineCreateProductModal } from "@/components/InlineCreateProductModal"
 import { RegulatedScopeTabs } from "@/components/RegulatedScopeTabs";
 import { ScanInvoiceModal } from "@/components/ScanInvoiceModal";
 import { StockCountTab } from "@/components/inventory/StockCountTab";
+import { Cost, CostEye, useCostDisplay } from "@/components/cost/CostDisplay";
 import { SetCostModal } from "@/components/SetCostModal";
 import { BulkSetCostModal } from "@/components/BulkSetCostModal";
 import { VariantSplitModal } from "@/components/VariantSplitModal";
 import { INVENTORY_TABS } from "./_components/inventory-tabs";
 import { useInventoryTab } from "./_components/use-inventory-tab";
 import { CreatePOModal } from "./_components/PurchaseOrdersCreateModal";
-import { isFamilyProduct } from "@/lib/product-search-groups";
+import { isFamilyProduct, sellableOnly } from "@/lib/product-search-groups";
 import { forecastRowToPOPrefill } from "./_components/forecast-po-prefill";
 import type { POProductRow } from "./_components/po-scan-lines";
 import type { Supplier } from "./_components/purchase-orders-shared";
@@ -945,6 +946,8 @@ export default function InventoryPage() {
     () => (stockItems as StockItem[]).filter((i) => i.isActive),
     [stockItems],
   );
+  // B1216: a family heading holds no stock, so Adjust Stock and Quick Restock don't offer it.
+  const stocked = React.useMemo(() => sellableOnly(products), [products]);
   // Parent/variant lookup for the Stock tab's "Assign to variants" row action (PR-D): which rows are
   // splittable generics. W-1299: read off the stock overview rows (`parentProductId`, and `hasVariants`,
   // which the server counts from ACTIVE variants of this tenant, the same rule the catalog list used).
@@ -1006,6 +1009,9 @@ export default function InventoryPage() {
     valuation != null || (stockItems as StockItem[]).some((item) => item.totalValue != null);
   const kpis = stockKpis(stockItems as StockItem[]);
   const totalInventoryValue = valuation?.totalValue ?? kpis.stockValue;
+  // The hint gives the zero away, so it follows the eye like the figure (W-3786)
+  const { shown: costShown } = useCostDisplay();
+  const stockValueZero = costShown && stockValueKnown && totalInventoryValue === 0;
   const missingCostCount = valuation?.missingCostCount ?? 0;
   const outOfStockCount = kpis.outOfStock;
 
@@ -1090,6 +1096,7 @@ export default function InventoryPage() {
             Stock levels, cost basis, purchasing, and forecasting across your catalog.
           </p>
         </div>
+        <CostEye className="max-md:order-last" />
         {activeTab === "stock" && (
           <InventoryPhoneActions
             onRestock={() => setShowPurchaseModal(true)}
@@ -1146,7 +1153,7 @@ export default function InventoryPage() {
             >
               Stock Value (cost)
             </p>
-            {stockValueKnown && totalInventoryValue === 0 && (
+            {stockValueZero && (
               <span
                 title="Value is calculated from average cost per unit. Record purchase receipts in the Supplier Bills tab to populate costs."
                 className="cursor-help"
@@ -1156,7 +1163,7 @@ export default function InventoryPage() {
             )}
           </div>
           <p className="mt-1.5 font-mono text-lg font-semibold tabular-nums tracking-[-0.01em] text-navy md:text-2xl">
-            {stockValueKnown ? formatMoney(totalInventoryValue) : "—"}
+            {stockValueKnown ? <Cost>{formatMoney(totalInventoryValue)}</Cost> : "—"}
           </p>
           {missingCostCount > 0 ? (
             <button
@@ -1173,8 +1180,7 @@ export default function InventoryPage() {
               {missingCostCount} missing cost{missingCostOnly ? " ✕" : ""}
             </button>
           ) : (
-            stockValueKnown &&
-            totalInventoryValue === 0 && (
+            stockValueZero && (
               <p className="mt-0.5 text-[10px] text-navy/70">
                 Based on average cost — record purchases to update
               </p>
@@ -1623,6 +1629,8 @@ export default function InventoryPage() {
               // W-1299: Create purchase order reads the family facts off these rows (no catalog read).
               kind: p.kind,
               parentProductId: p.parentProductId ?? null,
+              variantName: p.variantName,
+              nameIsWhole: p.nameIsWhole,
             }))}
           />
         </Tabs.Content>
@@ -1631,7 +1639,7 @@ export default function InventoryPage() {
       {showRestockModal && (
         <QuickRestockModal
           suppliers={suppliers as Supplier[]}
-          products={products.map((p: any) => ({
+          products={stocked.map((p: any) => ({
             id: p.id,
             name: p.name,
             sku: p.sku,
@@ -1644,7 +1652,7 @@ export default function InventoryPage() {
       )}
       {showAdjustModal && (
         <AdjustStockModal
-          products={products.map((p: any) => ({
+          products={stocked.map((p: any) => ({
             id: p.id,
             name: p.name,
             sku: p.sku,
@@ -1652,7 +1660,12 @@ export default function InventoryPage() {
             currentStock: Number(p.currentStock ?? 0),
             unitsPerBox: p.unitsPerBox ?? null,
           }))}
-          defaultProductId={adjustPreselectId}
+          // on a heading's own row the window opens empty, to pick one of its products
+          defaultProductId={
+            products.some((p) => p.id === adjustPreselectId && isFamilyProduct(p))
+              ? undefined
+              : adjustPreselectId
+          }
           onClose={() => {
             setShowAdjustModal(false);
             setAdjustPreselectId(undefined);

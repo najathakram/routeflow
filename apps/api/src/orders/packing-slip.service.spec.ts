@@ -204,6 +204,16 @@ describe("PackingSlipService.generate with invoiceIds (IF-6a)", () => {
     expect(sel.items.orderBy).toEqual([{ position: "asc" }, { createdAt: "asc" }, { id: "asc" }]);
     expect(Object.keys(sel.items.select)).not.toEqual(expect.arrayContaining(["unitPrice"]));
     expect(JSON.stringify(sel)).not.toMatch(/price|tax|discount|total|balance|creditNote/i);
+    expect(sel.shipTo).toBe(true); // W-3703
+  });
+
+  it("W-3703: an order reads the ship-to of its live invoices", async () => {
+    const { svc, findMany } = build([full("a")]);
+    await svc.generate(["a"]);
+    expect(findMany.mock.calls[0][0].select.invoices).toEqual({
+      where: { status: { not: "VOID" } },
+      select: { shipTo: true },
+    });
   });
 
   it("ROUTE order prints only behind orders.packingSlipAllPaths", async () => {
@@ -330,5 +340,33 @@ describe("PackingSlipService: Total by product setting (W-2719)", () => {
     expect((render.mock.calls[0] as any)[0].props.pages[0]).not.toHaveProperty("productTotals");
     expect(warn).toHaveBeenCalledTimes(1);
     warn.mockRestore();
+  });
+});
+
+describe("PackingSlipService: order notes setting (W-3737)", () => {
+  async function pagesFor(policies: unknown) {
+    const render = jest.requireMock("@react-pdf/renderer").renderToBuffer as jest.Mock;
+    render.mockClear();
+    const { svc, findMany } = build([full("a", { notes: "Gate 4" })]);
+    (svc as unknown as { policies: unknown }).policies = policies;
+    await svc.generate(["a"]);
+    expect(findMany.mock.calls[0][0].select).toMatchObject({ notes: true });
+    expect(JSON.stringify(findMany.mock.calls[0][0].select.customer)).not.toMatch(/notes/);
+    return (render.mock.calls[0] as any)[0].props.pages;
+  }
+  const stored = (value: string) => ({
+    resolve: jest.fn(async (_t: string, key: string) =>
+      key === "orders.packingSlipNotes" ? value : "all_paths",
+    ),
+  });
+
+  it("prints them when the business chose so", async () => {
+    expect((await pagesFor(stored("show")))[0].notes).toBe("Gate 4");
+  });
+
+  it("prints none by default", async () => {
+    const byDefault = stored(policyEntry("orders.packingSlipNotes")?.default as string);
+    for (const policies of [byDefault, undefined])
+      expect((await pagesFor(policies))[0]).not.toHaveProperty("notes");
   });
 });

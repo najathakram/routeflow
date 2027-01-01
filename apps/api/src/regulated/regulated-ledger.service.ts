@@ -301,6 +301,8 @@ export type RegulatedSettleEvent =
       tenantId: string | null;
       lines: SaleLedgerLine[];
       restoresVoid?: boolean;
+      /** W-3776: the sale's own day (a promote); a locked month books into the current one. Absent: now. */
+      soldAt?: Date;
     }
   | { kind: "ADJUSTMENT_UNDONE"; returnId: string }
   | { kind: "ADJUSTMENT_UNDONE"; creditNoteId: string };
@@ -455,6 +457,11 @@ export class RegulatedLedgerService {
         };
       });
     if (rows.length === 0) return 0;
+    // W-3776: a draft order is not a sale yet; the promote books it.
+    const order = orderId
+      ? await db.order.findUnique({ where: { id: orderId }, select: { status: true } })
+      : null;
+    if (order?.status === "DRAFT") return 0;
     let routed: RoutedPeriod[] = [];
     if (lockedPeriod === "BOOK_CURRENT") {
       ({ rows, routed } = await routeSaleRowsIfLocked(db, tenantId, rows as any[], new Date()));
@@ -576,7 +583,7 @@ export class RegulatedLedgerService {
       invoiceId: e.invoiceId,
       orderId: e.orderId,
       tenantId: e.tenantId,
-      soldAt: new Date(),
+      soldAt: e.soldAt,
       lines: e.lines,
       db,
     });
@@ -823,7 +830,7 @@ export class RegulatedLedgerService {
     invoiceId: string;
     orderId: string | null;
     tenantId: string | null;
-    soldAt: Date;
+    soldAt?: Date;
     lines: SaleLedgerLine[];
     db: any;
   }): Promise<number> {
@@ -859,10 +866,11 @@ export class RegulatedLedgerService {
             tenantId,
             orderId,
             invoiceId,
-            soldAt,
+            soldAt: soldAt ?? now,
             lines: toWrite,
             db,
-            lockedPeriod: "REFUSE", // the sync books "now": a locked month is not the current one
+            // no day given: the sync books "now", and a locked month is not the current one
+            lockedPeriod: soldAt ? "BOOK_CURRENT" : "REFUSE",
           })
         : 0;
     return reversals.length + booked;

@@ -189,3 +189,14 @@ describe("CostingMethodCard (W-1964)", () => {
     expect(toast.mock.calls[0][0]).toMatchObject({ variant: "warning" });
   });
 });
+
+describe("CostingMethodCard with the cost withheld (W-3821)", () => {
+  it.each([
+    [true, false],
+    [false, true],
+  ])("hasStandardCost %s: Standard disabled %s, hint the same as for an admin", (has, off) => {
+    setup({ standardCost: null, averageCost: null, hasStandardCost: has });
+    expect(screen.getByRole<HTMLOptionElement>("option", { name: /standard/i }).disabled).toBe(off);
+    expect(screen.queryByText("Needs a standard cost first") !== null).toBe(off);
+  });
+});

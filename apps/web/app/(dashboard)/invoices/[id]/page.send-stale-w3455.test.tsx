@@ -330,3 +330,60 @@ describe("InvoiceDetailPage: issue a draft without emailing it (W-3600)", () => 
     expect(dialog).not.toHaveTextContent(/issue|mark/i);
   });
 });
+
+describe("InvoiceDetailPage: the email had already gone (W-3664)", () => {
+  const never = { state: "never", lastSentAt: null, lastSentTo: null };
+  const theirs = { state: "unchanged", lastSentAt: V2, lastSentTo: "ap@acme.test" };
+  const shownSent = () => post.mock.calls.map((c) => c[1]?.shownLastSentAt);
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    post.mockReset();
+  });
+
+  it("a colleague emailed it, this old page presses Email: nothing new; Email again sends a second", async () => {
+    mockServer = invoice({ status: "SENT", sendState: never });
+    post
+      .mockImplementationOnce(async () => {
+        mockServer = invoice({ status: "SENT", updatedAt: V2, sendState: theirs });
+        return { data: { success: true, sentTo: "ap@acme.test", alreadyEmailed: true } };
+      })
+      .mockResolvedValue({ data: { success: true, sentTo: "ap@acme.test" } });
+    mount();
+    await press(/^email invoice$/i);
+    await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
+    expect(mockToast).toHaveBeenCalledWith({
+      title: "Already emailed to ap@acme.test. Nothing new was sent.",
+      variant: "info",
+    });
+    // the page already knows of their email when it speaks, so the next press is a wanted second one
+    expect(screen.queryByRole("button", { name: "Email invoice" })).toBeNull();
+
+    await press(/^email again$/i);
+    await confirmEmailAgain();
+    await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(2));
+    expect(shownSent()).toEqual([null, V2]);
+    expect(versions()).toEqual([V1, V2]);
+    expect(mockToast).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: "Final invoice emailed", variant: "success" }),
+    );
+  });
+
+  it.each([
+    ["DRAFT", /^issue and email$/i, "The email went out. The invoice is not issued yet."],
+    ["SENT", /^email invoice$/i, "The email went out."],
+  ])("the email went, a %s invoice did not follow: one true toast", async (status, name, title) => {
+    mockServer = invoice({ status });
+    const message = "Emailed to ap@acme.test. The next step.";
+    post.mockRejectedValue(
+      refusal(503, { code: API_ERROR_CODES.INVOICE_SENT_STATUS_PENDING, message }),
+    );
+    mount();
+    await press(name);
+    await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
+    expect(mockToast).toHaveBeenCalledWith(
+      expect.objectContaining({ title, description: message, variant: "warning" }),
+    );
+    expect(mockGlobalToast).not.toHaveBeenCalled();
+  });
+});

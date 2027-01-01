@@ -62,6 +62,7 @@ import { ProductCombobox, type ProductOption } from "./_components/ProductCombob
 import { BillScanBox } from "./_components/BillScanBox";
 import { withScanned } from "./_components/bill-scan";
 import { useBillScans } from "./_components/use-bill-scans";
+import { lineOf, useLineScans } from "./_components/use-line-scans";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
 import { CasePackHint, ofOrder, orderItemsOf, qtyUnitWord } from "./_components/CasePackHint";
 import { invalidProps, useRevealFirst } from "@/lib/use-reveal-first";
@@ -90,9 +91,10 @@ import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
 import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
 import { poTotal, type PORow } from "./po-ledger-total";
 import { HiddenCost } from "@/components/HiddenCost";
-import { Cost, CostEye, CostField } from "@/components/cost/CostDisplay";
+import { Cost, CostEye, CostField, OwnCosts } from "@/components/cost/CostDisplay";
 import { useProducts, useLineProducts } from "@/lib/api/products";
 import { sellableFlat } from "@/lib/product-search-groups";
+import { displayProductName } from "@/lib/product-display";
 import { isTouchFirst } from "@/lib/touch-first";
 import {
   useExpenses,
@@ -121,6 +123,10 @@ import {
 } from "@/lib/tenant-timezone";
 import { billBalance, dueThisWeek, shownBillStatus } from "./bill-due";
 import { apiClient } from "@/lib/api-client";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
+import { ownedErrorToast } from "@/lib/read-only-refusal";
+import { SCAN_FAILED_COPY, scanCapPausedCopy } from "@/lib/reason-copy";
+import { SCAN_UNAVAILABLE_COPY } from "@/lib/scan-failure-copy";
 import {
   SELECTABLE_PAYMENT_METHODS,
   PAYMENT_METHOD_LABELS,
@@ -147,6 +153,9 @@ const STATUS_OPTIONS: Array<{ value: "" | VendorBillStatus; label: string }> = [
 ];
 
 // ─── Create Bill Modal ────────────────────────────────────────────────────────
+
+const fillLine = (row: LineItemRow, product: ProductOption) =>
+  patchLine(row, { ...pickLineUpdate(product, row), description: displayProductName(product) });
 
 function CreateBillModal({
   isOpen,
@@ -211,6 +220,14 @@ function CreateBillModal({
   const [createProductForIndex, setCreateProductForIndex] = React.useState<number>(-1);
   const [createProductSearch, setCreateProductSearch] = React.useState("");
   const scans = useBillScans(false);
+  const add = (rows: LineItemRow[], product: ProductOption, inLine?: boolean) => {
+    // Replace a single empty item if present; a scan in another line leaves a figure typed on it
+    const [one] = rows;
+    const figure = inLine && (one.unitCost || one.packSize || one.qty !== "1");
+    const blank = rows.length === 1 && !one.productId && !one.description && !figure;
+    return withScanned<LineItemRow>(blank ? [] : rows, product, (fresh) => fresh);
+  };
+  const lines = useLineScans(scans, lineItems, setLineItems, add, fillLine, createBill.isPending);
   const lineItemsRef = React.useRef(lineItems);
   React.useEffect(() => {
     lineItemsRef.current = lineItems;
@@ -582,13 +599,8 @@ function CreateBillModal({
           <BillScanBox
             key={scans.formNo}
             scans={scans}
-            onAdd={(product) =>
-              setLineItems((prev) => {
-                // Replace a single empty item if present
-                const blank = prev.length === 1 && !prev[0].productId && !prev[0].description;
-                return withScanned<LineItemRow>(blank ? [] : prev, product, (fresh) => fresh);
-              })
-            }
+            onAdd={lines.count}
+            busy={createBill.isPending}
           />
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
@@ -733,10 +745,11 @@ function CreateBillModal({
               </button>
             </div>
             {errors.items && <p className="mb-2 text-xs text-danger">{errors.items}</p>}
-            <div className="space-y-3">
+            <div className="space-y-3" {...lines.props}>
               {lineItems.map((row, i) => (
                 <div
                   key={i}
+                  data-line={i}
                   className="rounded-lg border border-surface-border bg-surface-raised p-3 space-y-2"
                 >
                   <div>
@@ -749,6 +762,8 @@ function CreateBillModal({
                       errorId={errors[`desc_${i}`] ? `vb-desc-err-${i}` : undefined}
                       value={row}
                       onChange={(updates) => updateLineItem(i, updates)}
+                      camera={(product) => lines.count(product, lineOf(row))}
+                      taken={lines.taken(row)}
                       onCreateNew={(search) => {
                         setCreateProductForIndex(i);
                         setCreateProductSearch(search);
@@ -1581,6 +1596,7 @@ function PurchaseOrdersTab() {
             {f.label}
           </button>
         ))}
+        {orders.some((po) => poTotal(po) != null) && <CostEye className="ml-auto" />}
       </div>
 
       {/* Table */}
@@ -1643,7 +1659,7 @@ function PurchaseOrdersTab() {
                     </td>
                     <td className="px-4 py-3">{poStatusBadge(po.status as POStatus)}</td>
                     <td className="px-4 py-3 text-right font-medium text-navy">
-                      {total == null ? <HiddenCost /> : fmt(total)}
+                      {total == null ? <HiddenCost /> : <Cost>{fmt(total)}</Cost>}
                     </td>
                   </tr>
                 );
@@ -1682,7 +1698,7 @@ function OtherExpensesTab() {
   const deleteExpense = useDeleteExpense();
   const uploadReceipt = useUploadExpenseReceipt();
   const deleteReceipt = useDeleteExpenseReceipt();
-  const getReceiptUrl = useGetExpenseReceiptUrl();
+  const getReceiptUrl = useGetExpenseReceiptUrl({ localErrorToast: true });
   const extractItems = useExtractExpenseItems();
   const batchStatus = useBatchUpdateExpenseStatus();
 
@@ -1703,6 +1719,14 @@ function OtherExpensesTab() {
   };
   const allChecked = expenses.length > 0 && expenses.every((e) => selected.has(e.id));
 
+  // The app-wide message is off for these actions, so this one also says why.
+  const failed = (title: string, err: unknown, why = genericToastCopy(err)) =>
+    ownedErrorToast(toast, err, () => ({
+      title,
+      description: why,
+      variant: "error",
+    }));
+
   const handleBatchStatus = async (status: ExpenseStatus) => {
     if (selected.size === 0) return;
     try {
@@ -1712,8 +1736,8 @@ function OtherExpensesTab() {
         variant: "success",
       });
       exitSelect();
-    } catch {
-      toast({ title: "Failed to update expenses", variant: "error" });
+    } catch (err) {
+      failed("Failed to update expenses", err);
     }
   };
 
@@ -1722,8 +1746,8 @@ function OtherExpensesTab() {
       await deleteExpense.mutateAsync(id);
       toast({ title: "Expense deleted", variant: "success" });
       setConfirmDelete(null);
-    } catch {
-      toast({ title: "Failed to delete expense", variant: "error" });
+    } catch (err) {
+      failed("Failed to delete expense", err);
     }
   };
 
@@ -1739,8 +1763,8 @@ function OtherExpensesTab() {
     try {
       await uploadReceipt.mutateAsync({ id: uploadingFor, file });
       toast({ title: "Receipt uploaded", variant: "success" });
-    } catch {
-      toast({ title: "Failed to upload receipt", variant: "error" });
+    } catch (err) {
+      failed("Failed to upload receipt", err);
     } finally {
       setUploadingFor(null);
     }
@@ -1750,8 +1774,8 @@ function OtherExpensesTab() {
     try {
       const { url } = await getReceiptUrl.mutateAsync(expenseId);
       window.open(url, "_blank", "noopener,noreferrer");
-    } catch {
-      toast({ title: "Failed to fetch receipt URL", variant: "error" });
+    } catch (err) {
+      failed("Failed to fetch receipt URL", err);
     }
   };
 
@@ -1759,8 +1783,8 @@ function OtherExpensesTab() {
     try {
       await deleteReceipt.mutateAsync(expenseId);
       toast({ title: "Receipt removed", variant: "success" });
-    } catch {
-      toast({ title: "Failed to remove receipt", variant: "error" });
+    } catch (err) {
+      failed("Failed to remove receipt", err);
     }
   };
 
@@ -1773,11 +1797,9 @@ function OtherExpensesTab() {
         variant: "success",
       });
     } catch (err: any) {
-      toast({
-        title: "Extraction failed",
-        description: err?.response?.data?.message ?? "Please check the receipt quality.",
-        variant: "error",
-      });
+      const unavailable = err?.response?.data?.code === API_ERROR_CODES.AI_UNAVAILABLE;
+      const why = unavailable ? SCAN_UNAVAILABLE_COPY : genericToastCopy(err, SCAN_FAILED_COPY);
+      failed("Extraction failed", err, scanCapPausedCopy(err) ?? why);
     }
   };
 
@@ -1899,7 +1921,7 @@ function OtherExpensesTab() {
       </div>
 
       {/* Table */}
-      <div className="rounded-xl border border-surface-border bg-white">
+      <div className="overflow-x-auto rounded-xl border border-surface-border bg-white print:overflow-visible">
         {isLoading ? (
           <div className="flex h-64 items-center justify-center">
             <div className="h-8 w-8 animate-spin rounded-full border-4 border-brand-500 border-t-transparent" />
@@ -2337,7 +2359,9 @@ function ExpensesContent() {
       {activeTab === "inventory" ? (
         <InventoryPurchasesTab />
       ) : activeTab === "pos" ? (
-        <PurchaseOrdersTab />
+        <OwnCosts>
+          <PurchaseOrdersTab />
+        </OwnCosts>
       ) : (
         <OtherExpensesTab />
       )}

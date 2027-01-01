@@ -11,7 +11,7 @@ import { HiddenCost } from "@/components/HiddenCost";
 
 /**
  * W-3689: cost, margin and profit behind ONE eye per page. `pricing.costDisplay` picks how a page starts: "hidden",
- * "shown", or "standard" (no choice made: New sale starts hidden, every other page shown). A press holds until the page
+ * "shown", or "standard" (no choice made: see STANDARD_STARTS_HIDDEN). A press holds until the page
  * is left. This is privacy at the screen, never access control: the server decides who may see cost. A setting or a
  * right that is not read yet counts as hidden, so a figure never flashes in front of a customer; a word this page does
  * not know (an older API) counts as no choice.
@@ -24,14 +24,20 @@ export interface CostDisplay {
   toggle: () => void;
 }
 
-/** The pages that opened hidden before a business could choose. */
-const STANDARD_STARTS_HIDDEN: readonly string[] = ["/invoices/new"];
+/** The pages that opened hidden before a business could choose: New sale, invoice edit, the order pages. */
+const STANDARD_STARTS_HIDDEN = /^\/(orders(\/|$)|invoices\/(new|[^/]+\/edit)\/?$)/;
 
 /**
  * Supplier bills belong to "Invoices & payments": who holds that reads and types every amount on them, with or without
  * "Pricing, costs & margins". Every other page with a cost asks for Pricing.
  */
 const BILL_PAGES = /^\/vendor-bills(\/|$)/;
+
+/**
+ * Purchase orders and batch import showed whoever opens them every cost the server sends or the person types, with no
+ * eye at all. The eye covers those figures and takes none away: it is there for everyone, also when it is off elsewhere.
+ */
+const PURCHASE_PAGES = /^\/(purchase-orders|settings\/batch-import)(\/|$)/;
 
 /** Outside the dashboard there is no provider and nothing changes: figures show and there is no eye. */
 export const CostDisplayContext = React.createContext<CostDisplay>({
@@ -50,7 +56,7 @@ export function CostDisplayProvider({ children }: { children: React.ReactNode })
   const maySee = BILL_PAGES.test(pathname)
     ? !denied.includes("FINANCE")
     : !pending && !permsFailed && !denied.includes("PRICING");
-  const canToggle = maySee && mode !== "off";
+  const canToggle = PURCHASE_PAGES.test(pathname) || (maySee && mode !== "off");
 
   const [pressed, setPressed] = React.useState<{ path: string; shown: boolean } | null>(null);
   // Leaving the page forgets the press (reset while rendering, so the next page never paints with the old answer)
@@ -58,7 +64,7 @@ export function CostDisplayProvider({ children }: { children: React.ReactNode })
 
   const starts =
     mode === "shown" ||
-    (!!features && mode !== "hidden" && !STANDARD_STARTS_HIDDEN.includes(pathname));
+    (!!features && mode !== "hidden" && mode !== "off" && !STANDARD_STARTS_HIDDEN.test(pathname));
   const shown = canToggle && (pressed?.path === pathname ? pressed.shown : starts);
   const value = React.useMemo<CostDisplay>(
     () => ({ shown, canToggle, toggle: () => setPressed({ path: pathname, shown: !shown }) }),
@@ -68,6 +74,24 @@ export function CostDisplayProvider({ children }: { children: React.ReactNode })
 }
 
 export const useCostDisplay = (): CostDisplay => React.useContext(CostDisplayContext);
+
+/**
+ * A window over any page whose costs come from the paper in the person's hand or from their own typing. It uses the
+ * page's eye; where the page has none for this person, the window has its own, and starts hidden.
+ */
+export function OwnCosts({ children }: { children: React.ReactNode }) {
+  const page = useCostDisplay();
+  const [shown, setShown] = React.useState(false);
+  const own = React.useMemo<CostDisplay>(
+    () => ({ shown, canToggle: true, toggle: () => setShown((s) => !s) }),
+    [shown],
+  );
+  return (
+    <CostDisplayContext.Provider value={page.canToggle || page.shown ? page : own}>
+      {children}
+    </CostDisplayContext.Provider>
+  );
+}
 
 /** The page's eye. Nothing for a person without the right to see cost. */
 export function CostEye({ className }: { className?: string }) {
@@ -97,7 +121,7 @@ export function Cost({ children }: { children: React.ReactNode }) {
 
 /**
  * A field a person types a cost into. A cost already in it hides like any other; an empty field, and one this person has
- * typed in, stay open so entering costs works without the eye.
+ * typed in or is in now, stay open so entering costs works without the eye.
  */
 export function CostField({
   value,
@@ -112,11 +136,23 @@ export function CostField({
   const { shown, canToggle, toggle } = useCostDisplay();
   // What was typed here, not just that something was: when a line above is removed, this field gets the next line's cost
   const [typed, setTyped] = React.useState<string | null>(null);
+  // While the person is in it the field stays, also when a scan puts another value there: the next scan needs its focus
+  const [inside, setInside] = React.useState(false);
+  const wrap = React.useRef<HTMLDivElement>(null);
   const current = value == null ? "" : String(value);
-  if (shown || current.trim() === "" || typed === current) {
+  // "1.50" typed and 1.5 kept are one cost
+  const mine = typed === current || (!!typed?.trim() && Number(typed) === Number(current));
+  if (shown || inside || current.trim() === "" || mine) {
     // display:contents: the wrapper only listens, it never changes the field's layout
     return (
-      <div className="contents" onChange={(e) => setTyped((e.target as HTMLInputElement).value)}>
+      <div
+        ref={wrap}
+        className="contents"
+        onChange={(e) => setTyped((e.target as HTMLInputElement).value)}
+        onFocus={() => setInside(true)}
+        // Once the cursor has landed: a field that goes while it is on its way lets a window take it (W-3584)
+        onBlur={() => setTimeout(() => setInside(!!wrap.current?.contains(document.activeElement)))}
+      >
         {children}
       </div>
     );

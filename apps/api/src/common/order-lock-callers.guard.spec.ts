@@ -227,9 +227,13 @@ describe("order-lock callers: every settle / invoice-create caller declares its 
   it("SA-706f: a run's terminal move locks the run's Orders BEFORE its stop rows (Orders -> RouteRunStop -> RouteRun)", () => {
     const sites = callPrefixes("lockRunStopsForTerminalStatus");
     expect(sites.map((s) => s.site).sort()).toEqual([
+      "invoices/customer-move-run.ts#lockMoveRun",
       "routes/routes.service.ts#updateRunStatus",
       "routes/run-settlement.ts#settleRunInTx",
     ]);
+    // W-3620: a customer change takes its order, and the others on its stop, before the run's stops.
+    for (const s of sites.filter((x) => x.site.endsWith("#lockMoveRun")))
+      expect(s.prefix).toMatch(/FROM "Order"[\s\S]*ORDER BY id FOR UPDATE/);
     for (const s of sites.filter((x) => x.site.endsWith("#updateRunStatus")))
       expect(s.prefix).toContain("lockRunOrdersForTerminalStatus(");
     // SA-1098 A-6: the settlement write takes the house order STOP rows -> RouteRun and no Orders (it writes none), so it
@@ -652,6 +656,7 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     "invoices/invoice-send-snapshot.ts#readSendSnapshot": "Order > Invoice > CreditNote",
     "invoices/invoice-terms-edit.ts#updateInvoiceTerms": "Order > Invoice", // W-1487: lockInvoiceRow first
     "invoices/invoice-write-off.ts#ensureWriteOffEvent": "Order > Invoice",
+    "invoices/invoice-write-off.ts#reinstateInTx": "Order > Invoice",
     "invoices/invoice-write-off.ts#writeOffInTx": "Order > Invoice",
     "invoices/invoices.service.ts#deleteInvoice": "Order > Invoice",
     "invoices/invoices.service.ts#markSent": "Order > Invoice > CreditNote",
@@ -932,14 +937,18 @@ describe("order-lock callers: the customer-credit lock (W-1963 C3)", () => {
   it("deliverEmail judges before the email and never refuses after it", () => {
     const src = strip(fs.readFileSync(path.join(SRC, "invoices/invoices.service.ts"), "utf8"));
     const from = src.indexOf("private async deliverEmail(");
-    const body = src.slice(from, src.indexOf("\n  }\n", from));
+    // W-3664: the after-delivery half is `issueEmailed`, directly after it (a press that finishes an earlier email uses it too)
+    const issue = src.indexOf("private async issueEmailed(", from);
+    expect(issue).toBeGreaterThan(from);
+    expect(src.slice(from, issue)).toMatch(/sendInvoice\([\s\S]*this\.issueEmailed\(/);
+    const body = src.slice(from, src.indexOf("\n  }\n", issue));
     const gate = body.indexOf("credit.gateEmailSend(");
     const send = body.indexOf("emailService.sendInvoice(");
     const after = body.indexOf("credit.holdSendCredit(");
     expect(gate).toBeGreaterThan(-1);
     expect(send).toBeGreaterThan(gate); // the late judge sits before the transport ...
     expect(after).toBeGreaterThan(send); // ... and the hold around markSent only after it
-    expect(body.slice(after, after + 400)).toMatch(/markSent\([^)]*true\)[\s\S]*true,/); // afterDelivery
+    expect(body.slice(after, after + 400)).toMatch(/markSent\([^)]*true, \{[^)]*\)[\s\S]*true,/); // afterDelivery
   });
 
   /** Any Order, Stop, Invoice or Return-draft ROW lock: `customer-credit` is outermost of these in its transaction. */

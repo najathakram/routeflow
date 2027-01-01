@@ -1,5 +1,5 @@
 import * as React from "react";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { cleanup, render, screen, fireEvent } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const mutate = jest.fn();
@@ -15,12 +15,16 @@ jest.mock("@routeflow/ui/web", () => {
 
 import { PosOrderActions } from "./PosOrderActions";
 
-function renderActions(status: string, invoices: Array<{ id: string; status: string }> = []) {
+function renderActions(
+  status: string,
+  invoices: Array<{ id: string; status: string }> = [],
+  more: object = {},
+) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={qc}>
       <PosOrderActions
-        order={{ invoices, fulfillPath: "PICKUP" } as never}
+        order={{ invoices, fulfillPath: "PICKUP", ...more } as never}
         orderId="o1"
         status={status}
         onHandOver={() => undefined}
@@ -100,6 +104,24 @@ describe("PosOrderActions: Create invoice at Pending", () => {
   it("F02: a VOID invoice is not an invoice, so the button is still offered", () => {
     renderActions("PENDING", [{ id: "i1", status: "VOID" }]);
     expect(create()).toBeInTheDocument();
+  });
+});
+
+/** W-3761: on a reopened order "Back to delivered" is the page's one filled button. */
+describe("PosOrderActions: a reopened order", () => {
+  it.each([
+    ["no invoice", []],
+    ["an invoice", [{ id: "i1", status: "SENT" }]],
+  ])("%s: nothing here is a filled primary, and the same buttons stay", (_name, invoices) => {
+    const filled = () =>
+      screen.getAllByRole("button").filter((b) => b.classList.contains("bg-accent-strong"));
+    renderActions("CONFIRMED", invoices);
+    expect(filled()).toHaveLength(1);
+    const names = screen.getAllByRole("button").map((b) => b.textContent);
+    cleanup();
+    renderActions("CONFIRMED", invoices, { backToDelivered: { basis: "recorded" } });
+    expect(filled()).toEqual([]);
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(names);
   });
 });
 

@@ -12,6 +12,7 @@ export interface OrderSuggestionProduct {
   id: string;
   name: string;
   variantName: string | null;
+  nameIsWhole?: boolean;
   parentProductId: string | null;
   /** The parent's name for a variant (the order line reads "<Parent> - <Variant>"). */
   parent: { name: string } | null;

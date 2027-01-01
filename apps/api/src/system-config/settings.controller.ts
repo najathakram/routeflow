@@ -59,6 +59,7 @@ import { listColumnsKey, readListColumns, UpdateListColumnsDto } from "./list-co
 import { RequirePermission, PermissionBase } from "../auth/permissions/permission.decorators";
 import {
   ACCOUNT_BALANCE_MODE_KEY,
+  ACCOUNT_BALANCE_PLACE_KEY,
   INVOICE_LAYOUT_KEYS,
   INVOICE_TEXT_KEYS,
   LINE_GROUPING_SEED_KEY,
@@ -868,6 +869,7 @@ export class SettingsController {
       // SA-1197 / IF-4a: the account block, absent = ON (the same parse: only the stored "false" turns it off).
       showAccountBalance: layout.showAccountBalance,
       accountBalanceMode: layout.accountBalanceMode, // IF-4b
+      accountBalancePlace: layout.accountBalancePlace, // W-3739
       productTotalsPlaces: layout.productTotalsPlaces, // W-2719
       productLines: layout.productLines, // only here: every page loads GET /settings, and this list is long
       hideDueTerms: layout.hideDueTerms, // W-1486
@@ -905,6 +907,9 @@ export class SettingsController {
     }
     if (dto.accountBalanceMode !== undefined) {
       await this.svc.set(ACCOUNT_BALANCE_MODE_KEY, dto.accountBalanceMode, "customer"); // IF-4b
+    }
+    if (dto.accountBalancePlace !== undefined) {
+      await this.svc.set(ACCOUNT_BALANCE_PLACE_KEY, dto.accountBalancePlace, "customer"); // W-3739
     }
     if (dto.productTotalsPlaces !== undefined) {
       const places = JSON.stringify([...new Set(dto.productTotalsPlaces)]); // W-2719

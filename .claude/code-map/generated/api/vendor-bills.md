@@ -21,13 +21,14 @@
 - `apps/api/src/vendor-bills/dto/void-vendor-bill.dto.ts`: `VoidVendorBillDto`
 - `apps/api/src/vendor-bills/invoice-scan.fingerprint.ts`: `{normalizeInvoiceNumber}`, `interface FingerprintLine`, `hashFile(buffers)`, `lineFingerprint(lines, total?)`
 - `apps/api/src/vendor-bills/last-bill-units.ts`: `LAST_UNITS_MAX_PRODUCTS`, `lastBilledUnits(prisma, supplierId, productIds)`
+- `apps/api/src/vendor-bills/line-received-qty.ts`: `lineReceivedQty(bill, item)`
 - `apps/api/src/vendor-bills/pack-size-gate.ts`: `isPackSizeGateEnforced(env)`, `interface PackSizeUnknownLine`, `interface PackSizeGateLine`, `findPackSizeUnknownLines(lines)`, `type PackSizeGateContext`, `assertPackSizeKnownOrLog(logger, tenantId, lines, acknowledged, context)`
 - `apps/api/src/vendor-bills/payables-reader.ts`: `PAYABLES_ROWS_WARN`, `interface PayablesScope`, `payablesSql(t)`, `readPayables(db, scope)`
 - `apps/api/src/vendor-bills/payables.controller.ts`: `PayablesController{getApAging()}`
   - routes: `GET /bookkeeping/reports/ap-aging getApAging`
 - `apps/api/src/vendor-bills/po-bill-match.ts`: `PO_LINE_TOLERANCE`, `interface PoLineLike`, `interface BillLinePieces`, `type PoMatchReason`, `interface PoMatchViolation`, `findPoMatchViolations(poItems, billLines)`, `assertBillWithinPo(poNumber, poItems, billLines)`
 - `apps/api/src/vendor-bills/po-reconciliation.ts`: `loadPoReconciliation(prisma, poId)`
-- `apps/api/src/vendor-bills/product-matcher.ts`: `interface CatalogProduct`, `interface MatchCandidate`, `interface LineMatch`, `composedProductName(p)`, `normalizeForMatch(s)`, `buildTokenWeights(products)`, `matchLine(raw, scannedSku, products, weights)`
+- `apps/api/src/vendor-bills/product-matcher.ts`: `interface CatalogProduct`, `interface MatchProduct`, `interface MatchCandidate`, `interface LineMatch`, `composedProductName(p)`, `normalizeForMatch(s)`, `buildTokenWeights(products)`, `matchLine(raw, scannedSku, products, weights)`
 - `apps/api/src/vendor-bills/supplier-audit.ts`: `type SupplierAuditActor`, `staffActor(userId)`, `type BillState`, `billSnapshot(b)`, `auditBillEvent(tx, ev)`, `auditSupplierCreditEvent(tx, ev)`, `auditSupplierPayment(tx, ev)`
 - `apps/api/src/vendor-bills/vendor-bills.controller.ts`: `VendorBillsController{scanInvoice(files, user), saveProductMapping(dto), getProductMappings(supplierName)}`
   - routes: `POST /vendor-bills/scan-invoice scanInvoice`, `POST /vendor-bills/product-mappings saveProductMapping`, `GET /vendor-bills/product-mappings getProductMappings`

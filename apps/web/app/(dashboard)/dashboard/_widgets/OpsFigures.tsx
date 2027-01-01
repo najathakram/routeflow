@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ClipboardList, PackageCheck, Truck, Warehouse } from "lucide-react";
 import { tileMayUse, type SurfacePrincipal } from "@routeflow/types";
 import { StatCard, cn } from "@routeflow/ui/web";
+import { Cost } from "@/components/cost/CostDisplay";
 import { useOpsFigure } from "@/lib/api/ops-dashboard";
 import type { DashboardWidgetCtx } from "./ctx";
 import { KPI_TILE, StatSkeleton, UNKNOWN_KPI } from "./shared";
@@ -119,7 +120,7 @@ export function OpsFiguresSlot({ ctx, ready }: { ctx: DashboardWidgetCtx; ready:
             href="/inventory"
             label="Stock value"
             icon={<Warehouse className="h-5 w-5" />}
-            value={s ? money(s.totalValue) : UNKNOWN_KPI}
+            value={s ? <Cost>{money(s.totalValue)}</Cost> : UNKNOWN_KPI}
             note={
               !s
                 ? "Couldn't load"

@@ -724,7 +724,9 @@ export async function fetchAccrualNetSalesByCustomerRows(
  * a liability reversal, not an expense (owner ruling 2026-09-15), so only the pre-tax share counts.
  *
  *  - The LEDGER term: Σ `preTax` of the `InvoiceWriteOffEvent` rows whose `at` is in the window. A write-off adds its
- *    row and a reinstate adds the exact negative (SA-1050 rule 2), so a closed month never moves.
+ *    row and a reinstate adds the exact negative (SA-1050 rule 2), so a closed month never moves. An UNDATED write-off
+ *    (imported) is in no window, so its part of the take-back is left out as well (W-3625, amends rule 6): no month
+ *    carried that expense, and the invoice is already a sale here.
  *  - The LEGACY term (goes in PR-6, after the owner's prod backfill and a census of 0): WRITTEN_OFF invoices with
  *    `writtenOffAt` in the window and NO event, `badDebtPreTax` of their confirmed balance, rounded PER INVOICE (the
  *    old sum-then-round could read half a cent differently: three invoices of 10.70, tax 0.70, 0.03 paid each, were
@@ -744,7 +746,7 @@ export async function fetchBadDebtExpense(
 export interface BadDebtTotals {
   /** Σ `amount` of the WRITE_OFF events in the window, plus the legacy invoices' unpaid balance. */
   writtenOff: number;
-  /** Σ of the REINSTATE events in the window, shown positive (the ledger holds them as negatives). */
+  /** Σ of the REINSTATE events in the window, shown positive (the ledger holds them as negatives), undated part left out. */
   reinstated: number;
   /** `writtenOff - reinstated`. */
   net: number;
@@ -766,7 +768,7 @@ export async function fetchBadDebtTotals(
   opts?: { timeZone?: string | null },
 ): Promise<BadDebtTotals> {
   const eventWindow = eventWindowOf(window, opts?.timeZone); // an instant (SA-906)
-  const [ledger, writeOffs, reinstates, legacy] = await Promise.all([
+  const [ledger, writeOffs, reinstates, undated, legacy] = await Promise.all([
     db.invoiceWriteOffEvent.aggregate({
       where: { tenantId, at: eventWindow },
       _sum: { preTax: true },
@@ -778,6 +780,20 @@ export async function fetchBadDebtTotals(
     db.invoiceWriteOffEvent.aggregate({
       where: { tenantId, at: eventWindow, kind: "REINSTATE" },
       _sum: { amount: true },
+    }),
+    // the undated write-offs whose FIRST take-back is in the window (a later one takes back a dated write-off)
+    db.invoiceWriteOffEvent.aggregate({
+      where: {
+        tenantId,
+        at: null,
+        invoice: {
+          writeOffEvents: {
+            some: { kind: "REINSTATE", at: eventWindow },
+            none: { kind: "REINSTATE", at: { lt: eventWindow.gte } },
+          },
+        },
+      },
+      _sum: { amount: true, preTax: true },
     }),
     // census: I bad debt: a write-off after cutover is a real expense (lead 12-06)
     db.invoice.findMany({
@@ -795,9 +811,11 @@ export async function fetchBadDebtTotals(
     }),
   ]);
 
-  let preTax = roundMoney(Number(ledger?._sum?.preTax ?? 0));
+  let preTax = roundMoney(Number(ledger?._sum?.preTax ?? 0) + Number(undated?._sum?.preTax ?? 0));
   let writtenOff = roundMoney(Number(writeOffs?._sum?.amount ?? 0));
-  const reinstated = roundMoney(-Number(reinstates?._sum?.amount ?? 0));
+  const reinstated = roundMoney(
+    -Number(reinstates?._sum?.amount ?? 0) - Number(undated?._sum?.amount ?? 0),
+  );
   for (const inv of legacy) {
     const paid = (inv.payments ?? []).reduce((s: number, p: any) => s + Number(p.amount ?? 0), 0);
     // Fable review of #791: an overpaid write-off (paid > total) must never contribute a NEGATIVE expense:

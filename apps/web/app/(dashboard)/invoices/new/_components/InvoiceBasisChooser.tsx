@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ChevronRight, FileText, Receipt, ShoppingCart } from "lucide-react";
+import { ArrowLeft, ChevronRight, FileText, Receipt, ShoppingCart } from "lucide-react";
 import { useInvoiceStartMode } from "@/lib/api/invoice-start-mode";
 import { useFulfilmentCaps } from "@/lib/fulfilment-caps";
 import { useInvoiceFirstBusiness } from "@/lib/invoice-first-business";
@@ -33,6 +33,27 @@ export function useHandedOverOnly(): boolean {
   const invoiceFirst = useInvoiceFirstBusiness() === true;
   const { methods } = useFulfilmentCaps();
   return invoiceFirst && methods.length === 1 && methods[0] === "PICKUP";
+}
+
+/** Back to the basis chooser (IF-1b: in sale start mode it names the other two ways in). */
+export function ChangeBasisButton(props: {
+  onClick: () => void;
+  startsOnSale: boolean;
+  invoiceFirst: boolean;
+}) {
+  return (
+    <button
+      onClick={props.onClick}
+      className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
+    >
+      <ArrowLeft className="h-4 w-4" />
+      {!props.startsOnSale
+        ? "Change"
+        : props.invoiceFirst
+          ? "Fee or correction"
+          : "Bill an order / Fee or correction"}
+    </button>
+  );
 }
 
 // ─── Basis chooser ────────────────────────────────────────────────────────────

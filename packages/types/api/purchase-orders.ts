@@ -8,6 +8,16 @@ import type { VendorBillStatus } from "./enums";
 export const costHidden = (r: { costVisible?: boolean } | null | undefined): boolean =>
   r?.costVisible === false;
 
+/** The note a stock count writes on its cost correction: its own reference, no cost. Whole form, so typed text never fits. */
+const COUNT_NOTE = /^Stock count STOCK_COUNT-[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i;
+
+/**
+ * A cost repair writes the old and the new cost in its note ("5.2 -> 4.1"), so that note is a cost too. The API keeps a
+ * literal copy (`common/cost-fields.ts`), pinned equal by `cost-withheld.spec.ts`.
+ */
+export const noteNamesCost = (type: string, notes: string | null | undefined): boolean =>
+  type === "COST_BASIS" && /\d/.test(notes ?? "") && !COUNT_NOTE.test(notes ?? "");
+
 /** The one line the edit screen shows when the items are read-only (the server refuses an item change with the same words). */
 export const PO_ITEMS_NEED_COST_WORDS =
   "You need cost permission to change the items on this purchase order. Ask an admin.";

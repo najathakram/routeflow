@@ -2,6 +2,7 @@ import { BadRequestException, Inject, Injectable, Logger, Optional } from "@nest
 import { round4 } from "@routeflow/pricing";
 import { AuditService } from "../audit/audit.service";
 import { CSV_BOM, csvRow } from "../common/csv";
+import { movementNote } from "../common/cost-fields";
 import { roundQty } from "../common/invoiced-sales";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { PrismaService } from "../prisma/prisma.service";
@@ -134,7 +135,7 @@ export class InventoryMovementsExportService {
               m.supplier?.name ?? null,
               m.reference,
               m.performedBy?.username ?? null,
-              m.notes,
+              movementNote(m, actor.costVisible === true),
             ]);
           }
           yield chunk;

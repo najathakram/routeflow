@@ -168,6 +168,7 @@ describe("PATCH/GET users/me/preferences — typed lowStockDigestEnabled", () =>
     "list.suppliers.view": "grid", // W-2344
     "list.products.pageSize": "200", // IF-9b PR 2: Products alone offers 200
     "list.customerInvoices.pageSize": "50",
+    "list.customerInvoices.sort": "total:asc", // W-3824
     "list.creditNotes": '{"v":1,"hidden":["email"],"views":[]}', // W-1374 P-61c
     "list.invoices": '{"v":1,"hidden":[],"views":[]}',
     "list.customers": '{"v":1,"hidden":["phone","city"],"views":[]}',
@@ -343,6 +344,8 @@ describe("PATCH/GET users/me/preferences — typed lowStockDigestEnabled", () =>
     ["list.invoices.pageSize", "0"],
     ["list.invoices.pageSize", "1000"],
     ["list.invoices.pageSize", "200"], // 200 is Products' only
+    ["list.customerInvoices.sort", "status:asc"], // W-3824: the tab has no Status sort
+    ["list.customerInvoices.sort", "total"],
     ["list.customerInvoices.pageSize", "200"],
     ["list.customerInvoices.pageSize", "25"],
     ["list.products.pageSize", "0"], // "Show all" is never a saved choice

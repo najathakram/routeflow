@@ -156,6 +156,7 @@ export function useBuyerNotifications(sellerTenantId?: string | null, live = tru
       orderNumber?: string;
       status?: string;
       previousStatus?: string;
+      silent?: boolean;
     }) => {
       // #2095: the order detail and its "Track your delivery" card (keyed under the order),
       // the order list, the dashboard and the active draft all show this status.
@@ -163,7 +164,7 @@ export function useBuyerNotifications(sellerTenantId?: string | null, live = tru
       qc.invalidateQueries({ queryKey: ["buyer", "orders"] });
       qc.invalidateQueries({ queryKey: ["buyer", "dashboard"] });
       qc.invalidateQueries({ queryKey: ["buyer", "activeOrder"] });
-      if (!forActiveSeller(data.customerId)) return;
+      if (data.silent || !forActiveSeller(data.customerId)) return; // W-3761: silent = no bell entry
       const statusLabel = (data.status ?? "")
         .replace(/_/g, " ")
         .toLowerCase()

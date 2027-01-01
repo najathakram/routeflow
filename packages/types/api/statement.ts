@@ -75,7 +75,8 @@ export interface AccountStatementCredit {
 export interface AccountStatement {
   /** the tenant-zone day the figures are read at */
   asOf: string;
-  customer: { id: string; businessName: string };
+  /** `customerNumber`: absent when the customer has none, and on the portal's own page (W-3827) */
+  customer: { id: string; businessName: string; customerNumber?: string };
   /** staff route only */
   emailOnFile?: string | null;
   /** sum of `openInvoices[].unpaid`; never nets credit */
@@ -211,14 +212,19 @@ export interface StatementViewDto {
   overdue: number;
   /** Σ overpayments, shown as credit and never taken off `totalDue` */
   overpaid: number;
-  /** `ACTIVITY` only; `opening` + `charges` - `payments` - `credits` + `adjustments.returnedPayments` - `adjustments.writtenOff` + `adjustments.overpaid` = `closing` */
+  /** `ACTIVITY` only; `opening` + `charges` - `payments` - `credits` + `adjustments.returnedPayments` - `adjustments.writtenOff` + `adjustments.writeOffsTakenBack` + `adjustments.overpaid` = `closing` */
   ledger?: {
     opening: number;
     closing: number;
     charges: number;
     payments: number;
     credits: number;
-    adjustments: { returnedPayments: number; writtenOff: number; overpaid: number };
+    adjustments: {
+      returnedPayments: number;
+      writtenOff: number;
+      writeOffsTakenBack: number;
+      overpaid: number;
+    };
   };
 }
 

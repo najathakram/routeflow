@@ -4,10 +4,21 @@ import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { DidYouMeanPicker } from "@/components/scan/DidYouMeanPicker";
 import { displayProductName } from "@/lib/product-display";
 import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
-import { askRest, codeLike, createScanRest, type Piece, PRESS_ALL } from "@/lib/scan-rest";
+import {
+  askRest,
+  codeLike,
+  createScanRest,
+  PIECE_GAP_MS,
+  type Piece,
+  PRESS_ALL,
+} from "@/lib/scan-rest";
+import { isScanKey, startsScanRun } from "@/lib/scan-run";
+import { restoreValue } from "@/lib/use-grid-nav";
 import { resolveBillScan } from "./bill-scan";
 import type { ProductOption } from "./ProductCombobox";
 import type { useBillScans } from "./use-bill-scans";
+
+const QUICK_MS = 50; // nobody types this fast
 
 /** The scan box of New bill and of a saved draft in Edit (W-3341, W-3302). */
 export function BillScanBox({
@@ -31,6 +42,29 @@ export function BillScanBox({
   onRest.current = rested;
   const [rest] = React.useState(() => createScanRest((run) => onRest.current(run)));
   React.useEffect(() => rest.end, [rest]);
+  // A scan with the cursor in no field, or in a list or a date, comes here (the till's rule, lib/scan-run).
+  React.useEffect(() => {
+    let run = { text: "", at: 0, was: "", quick: true };
+    const onKey = (e: KeyboardEvent) => {
+      const [box, el] = [scanInputRef.current, e.target as HTMLInputElement];
+      if (!box || e.defaultPrevented || !isScanKey(e) || box.closest('[aria-hidden="true"]'))
+        return;
+      if (startsScanRun(e)) return box.focus(); // the browser types the key there
+      if (!el.matches("select, [type=date]")) return;
+      const gap = e.timeStamp - run.at;
+      if (gap > PIECE_GAP_MS) run = { text: "", at: 0, was: el.value, quick: true };
+      else if (gap > QUICK_MS) run.quick = false;
+      run = { ...run, text: run.text + e.key, at: e.timeStamp };
+      // A date has 8 digits, so 8 typed fast by hand are still a date.
+      if (run.text.replace(/\D/g, "").length < (run.quick ? 8 : 9)) return;
+      e.preventDefault();
+      if (el.value !== run.was) restoreValue(el, run.was);
+      box.focus();
+      restoreValue(box, run.text);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [scanInputRef]);
   scans.ask.current = (late) => {
     if (!late) rest.now();
     return rest.text().trim();
@@ -110,7 +144,7 @@ export function BillScanBox({
           <BarcodeScannerButton onScan={scan} disabled={busy} title="Scan with the camera" />
         </div>
         <p aria-live="polite" className="min-h-4 break-words px-3 text-xs text-navy/70">
-          {scans.looking ? "Looking up…" : scans.status}
+          {busy ? "Saving, scan again in a moment" : scans.looking ? "Looking up…" : scans.status}
         </p>
       </div>
       {offer && (

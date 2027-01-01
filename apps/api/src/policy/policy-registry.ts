@@ -141,6 +141,10 @@ export type BuyerBackorderVisibility = (typeof BUYER_BACKORDER_VISIBILITY_MODES)
 export const PACKING_SLIP_PATH_MODES = ["ship_only", "all_paths"] as const;
 export type PackingSlipPathMode = (typeof PACKING_SLIP_PATH_MODES)[number];
 
+/** W-3737: does a packing slip print the order's notes. */
+export const PACKING_SLIP_NOTES_MODES = ["hide", "show"] as const;
+export type PackingSlipNotesMode = (typeof PACKING_SLIP_NOTES_MODES)[number];
+
 export const POLICY_REGISTRY = [
   entry<AtDoorEditMode>({
     key: "orders.driverAtDoorEdit",
@@ -274,6 +278,21 @@ export const POLICY_REGISTRY = [
       "'ship_only' = carrier (SHIP) orders only. A slip never changes the order, stock or any payment.",
     added: "2026-12-02",
   }),
+  entry<PackingSlipNotesMode>({
+    key: "orders.packingSlipNotes",
+    group: "ORDERS",
+    editableBy: "tenant",
+    area: "orders",
+    kind: "enum",
+    schema: z.enum(PACKING_SLIP_NOTES_MODES),
+    default: "hide",
+    scopes: ["TENANT"],
+    clientVisible: false,
+    description:
+      "Whether a packing slip prints the order's notes above its lines, where the customer sees them: " +
+      "'hide' = no (today); 'show' = yes, as typed, without RouteFlow's own status lines.",
+    added: "2026-12-30",
+  }),
   entry<StaffPaymentMethod[]>({
     key: "invoicing.paymentMethods",
     group: "FINANCE",
@@ -405,7 +424,7 @@ export const POLICY_REGISTRY = [
     default: "standard",
     scopes: ["TENANT"],
     description:
-      "How pages with cost figures start: 'standard' = nothing chosen (New sale hidden, other pages shown); " +
+      "How pages with cost figures start: 'standard' = nothing chosen (New sale, invoice edit and orders hidden, other pages shown); " +
       "'shown' = shown; 'hidden' = behind an eye the person taps; 'off' = not shown on those screens. " +
       "This hides cost from people looking at the screen; it does not change who may see cost.",
     added: "2026-12-15",

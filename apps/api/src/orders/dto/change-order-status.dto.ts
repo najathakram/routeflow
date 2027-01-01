@@ -1,6 +1,8 @@
 import {
   ArrayMaxSize,
   IsArray,
+  IsBoolean,
+  IsDateString,
   IsEnum,
   IsNumber,
   IsOptional,
@@ -43,4 +45,10 @@ export class ChangeOrderStatusDto extends RestrictionAckDto {
   @ValidateNested({ each: true })
   @Type(() => OfficeDeliveryLineDto)
   deliveries?: OfficeDeliveryLineDto[];
+
+  /** W-3761: with DELIVERED, put a reopened order back as it was: the old day, no customer message (back-to-delivered.ts). */
+  @IsOptional() @IsBoolean() backToDelivered?: boolean;
+
+  /** W-3761: the day the person picked, read only when the old day was never written down. W-3828: or for a shipped parcel. */
+  @IsOptional() @IsDateString() deliveredOn?: string;
 }

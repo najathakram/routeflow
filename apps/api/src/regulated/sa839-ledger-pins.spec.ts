@@ -121,6 +121,10 @@ const SETTLE_SITES: Record<string, LockRow> = {
     locks: ['FROM "Order"', 'FROM "Invoice"'],
     why: "SA-608g: Order then Invoice FOR UPDATE, re-read under them",
   },
+  "orders/promoted-sale-ledger.ts#bookPromotedSale": {
+    locks: [],
+    why: "W-3776, caller-tx (INVOICE_BILLED): its only caller is the promote in changeStatus, whose DRAFT -> PENDING claim (tx.order.updateMany) write-locks the Order in the same Serializable tx",
+  },
   "orders/merge-loser-draft.ts#clearLoserDraftForDelete": {
     locks: ["lockInvoiceRowsInOrder("],
     why: "683 (SA-896): its only caller, forceConsolidateCustomer, holds the merge group's Orders (lockAndRecheckMergeInputs); then the loser's DRAFT Invoice, before INVOICE_ZEROED",
@@ -364,6 +368,21 @@ describe("SA-839 R16: the regulated ledger is append-only, behind one helper, un
           "orders/orders.service.ts#deleteOrder": { locks: ["lockNoSuchHelper("], why: "" },
         }),
       ).toHaveLength(1);
+    });
+
+    it("W-3776: the promote claims the order (tx.order.updateMany) before it books the sale", () => {
+      const sites = scan(/bookPromotedSale\s*\(/).filter(
+        (x) => x.file !== "orders/promoted-sale-ledger.ts",
+      );
+      expect([...new Set(sites.map(siteKey))]).toEqual(["orders/orders.service.ts#changeStatus"]);
+      expect(
+        lockOffenders(sites, {
+          "orders/orders.service.ts#changeStatus": {
+            locks: ["tx.order.updateMany("],
+            why: "the DRAFT -> PENDING claim",
+          },
+        }),
+      ).toEqual([]);
     });
 
     it("every call of a caller-tx wrapper is classified and holds its locks first", () => {

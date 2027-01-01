@@ -1,6 +1,13 @@
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { productCodeInUse } from "./product-code-in-use";
-import { bareVariantNames } from "./product-variant-name";
+import {
+  bareVariantNames,
+  stripParentPrefix,
+  variantNameSave,
+  variantNameWrite,
+  type VariantName,
+} from "./product-variant-name";
+import { productDisplayName, sameName } from "./product-display-name";
 import {
   assertSafeProductCategory,
   assertSafeProductNames,
@@ -63,6 +70,7 @@ import { buildProductListWhere, needsLowStockIds } from "./product-list-where";
 import { lowStockProductIds } from "./low-stock-ids";
 import type {
   FamilyMovePreviewDto as FamilyMovePreviewResponse,
+  FamilyRenameDto,
   ProductIdsForFilterResponse,
 } from "@routeflow/types";
 import { roundMoney } from "@routeflow/pricing";
@@ -114,7 +122,12 @@ import {
   releaseProductCodes,
   restoreProductCodes,
 } from "./product-code-release";
-import { assertNameFree, mapNameUniqueViolation } from "./product-name-rules";
+import {
+  assertNameFree,
+  mapNameUniqueViolation,
+  nameTakenMessage,
+  nameHolder,
+} from "./product-name-rules";
 import {
   reactivationLockCodes,
   resolveReactivationConflicts,
@@ -131,6 +144,7 @@ import {
 import { boundedTenantTx, stockTxBounded } from "../common/stock-tx";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
 import { lockAndAssertRecipeGuards } from "./recipe-update-guard";
+import { lockFlavorNames, renameFlavors, wholeNamed } from "./family-rename";
 import {
   applyFamilyPriceBeforeUpdate,
   familyPricesForNewVariant,
@@ -147,12 +161,16 @@ import {
   PRICE_SELECT,
 } from "./family-price";
 import {
+  assertAsLinked,
   assertValidParent,
+  LINK_STATE_SELECT,
+  linkState,
   parentInvalid,
   PRODUCT_PARENT_REASONS,
   tenantSafeParent,
   tenantSafeParentView,
   type FamilyAssignVia,
+  type FamilyLinkStep,
   writeFamilyAssigned,
   type ReparentOptions,
 } from "./product-parent";
@@ -801,7 +819,11 @@ export class ProductsService {
    */
   async assertIdentityAvailable(
     p: {
+      /** The name as people see it (W-3743); `family` is the family's own name. */
       name?: string;
+      family?: string | null;
+      /** A preview of a plain rename of this product: `name` is as sent, and judged as update() would. */
+      renames?: Parameters<ProductsService["nameAfterUpdate"]>[0];
       parentProductId?: string | null;
       sku?: string;
       barcode?: string;
@@ -811,22 +833,25 @@ export class ProductsService {
   ): Promise<void> {
     const db = this.prisma.forTenant().product;
     const notSelf = excludeId ? { id: { not: excludeId } } : {};
+    const tenantId = this.prisma.getTenantId() as string;
+    if (p.renames && p.name !== undefined) {
+      const { parentProductId } = p.renames;
+      const parent = parentProductId
+        ? await db.findFirst({ where: { id: parentProductId }, select: { name: true } })
+        : null;
+      const family = parent?.name ?? null;
+      const stored = { ...p.renames, parent };
+      const next = await this.nameAfterUpdate(stored, parentProductId, family, { name: p.name });
+      p = { ...p, family, name: next.nameMoves ? next.shownName : undefined };
+    }
     if (p.name !== undefined) {
-      const nameTaken = await db.findFirst({
-        where: {
-          name: { equals: p.name, mode: "insensitive" },
-          // SA-603a: an INACTIVE product never holds a name or a code (released in the write tx).
-          isActive: true,
-          ...notSelf,
-          parentProductId: p.parentProductId ?? null,
-        },
-        select: { id: true },
-      });
-      if (nameTaken) {
+      const { name, family, parentProductId = null } = p;
+      const excludeIds = excludeId ? [excludeId] : [];
+      // SA-603a: an INACTIVE product never holds a name or a code (released in the write tx).
+      const named = { tenantId, name, family, parentProductId, excludeIds, isNew: !excludeId };
+      if (await nameHolder(this.prisma.forTenant(), named)) {
         throw new ConflictException(
-          p.parentProductId
-            ? `A variant named "${p.name}" already exists for this product`
-            : `A product named "${p.name}" already exists`,
+          nameTakenMessage(stripParentPrefix(p.name, p.family), !!p.parentProductId),
         );
       }
     }
@@ -874,6 +899,8 @@ export class ProductsService {
       impersonatedBy?: string | null;
       /** SA-823 R11: which door created this product under a parent; the row is written in the create transaction. */
       reparentVia?: FamilyAssignVia;
+      /** The catalog copy: `name` is a complete name already, taken over with its flavor (or none) as it is. */
+      nameIsWhole?: boolean;
     },
   ) {
     // SA-823 R11: a product born under a parent is audited with its door; refuse before any read or write.
@@ -884,8 +911,20 @@ export class ProductsService {
     }
     // B1: a variant stores its BARE label; strip a composed "<parent> - <label>" first, so the guard and the name
     // uniqueness check below judge what will actually be stored.
-    await bareVariantNames(this.prisma.forTenant(), dto, dto.parentProductId);
+    const sentNames = { name: dto.name, variantName: dto.variantName };
+    const familyName = await bareVariantNames(this.prisma.forTenant(), dto, dto.parentProductId);
     assertSafeProductNames(dto); // B964-2: a formula-led name/variantName is refused before any read or write
+    const skuText = dto.name;
+    // W-3743: a new product of a family gets its complete name; the flavor sits beside it.
+    const names = !dto.parentProductId
+      ? undefined
+      : options?.nameIsWhole
+        ? { name: sentNames.name, variantName: sentNames.variantName ?? null, nameIsWhole: true }
+        : variantNameWrite(null, familyName, sentNames);
+    Object.assign(dto, names && { name: names.name, variantName: names.variantName });
+    const shownName = names
+      ? productDisplayName({ ...names, parentProductId: dto.parentProductId }, familyName)
+      : dto.name;
     assertCostingMethodAllowed(dto.costingMethod); // SA-804 (1): FIFO/LIFO are retired: 400 COSTING_METHOD_RETIRED before any read or write
     // B990: the typed free-text category too, UNCONDITIONALLY: even with a structured subcategory chosen or a parent without one
     // the written value can still be the typed text, and checking at the top is before any read or write.
@@ -899,7 +938,8 @@ export class ProductsService {
     }
     // Name (scoped by parent) and sku/barcode/unitSku collisions — see assertIdentityAvailable.
     await this.assertIdentityAvailable({
-      name: dto.name,
+      name: shownName,
+      family: familyName,
       parentProductId: dto.parentProductId ?? null,
       sku: dto.sku,
       barcode: dto.barcode,
@@ -911,7 +951,7 @@ export class ProductsService {
     // (a flagged tenant keeps a blank SKU empty — "" is stored as NULL, which never collides)
     if (!dto.sku && !mayInventSku(unitsV2)) dto.sku = undefined;
     else if (!dto.sku) {
-      const prefix = dto.name
+      const prefix = skuText
         .replace(/[^a-zA-Z]/g, "")
         .slice(0, 3)
         .toUpperCase()
@@ -1058,8 +1098,10 @@ export class ProductsService {
       await assertNameFree(tx, {
         tenantId,
         parentProductId: dto.parentProductId ?? null,
-        name: dto.name,
+        name: shownName,
+        family: familyName,
         excludeId: null,
+        isNew: true,
       });
       if (dto.barcode) {
         await lockBarcodeCodes(tx, tenantId, [dto.barcode]);
@@ -1114,6 +1156,7 @@ export class ProductsService {
         row = await tx.product.create({
           data: {
             name: dto.name,
+            ...(names?.nameIsWhole ? { nameIsWhole: true } : {}),
             sku: dto.sku,
             barcode: dto.barcode,
             unitSku: dto.unitSku,
@@ -1184,6 +1227,82 @@ export class ProductsService {
     return created;
   }
 
+  /**
+   * W-3743: the name, flavor and mark update() stores (undefined: nothing about them changes), the name it is judged by
+   * and whether that moves. A name nobody typed never costs a save: a kept name that is taken in the new family is stored
+   * short ("Family - flavor" is seen, as before), an ending that would run into another product's name stays, and a product
+   * that leaves its family takes the name people saw, or the short one with `keptShortName` in the answer.
+   */
+  private async nameAfterUpdate(
+    existing: VariantName & {
+      id: string;
+      parentProductId: string | null;
+      parent?: { name: string } | null;
+    },
+    parentId: string | null,
+    familyName: string | null,
+    sent: { name?: string; variantName?: string | null },
+    planned?: VariantName,
+  ) {
+    const stored = { ...existing, variantName: existing.variantName ?? null };
+    const shownBefore = productDisplayName(existing, existing.parent?.name);
+    const inFamily = {
+      tenantId: this.prisma.getTenantId() as string,
+      parentProductId: parentId,
+      family: familyName,
+      excludeIds: [existing.id],
+    };
+    const isTaken = async (name: string) =>
+      !!(await nameHolder(this.prisma.forTenant(), { ...inFamily, name }));
+    if (parentId) {
+      // An old short row is judged by its stored label, as it always was, not by the flavor beside it.
+      const judged = (n: VariantName, family?: string | null) =>
+        productDisplayName(
+          { ...n, variantName: n.nameIsWhole ? n.variantName : null, parentProductId: parentId },
+          family,
+        );
+      const moves = parentId !== existing.parentProductId;
+      const saved = variantNameSave(stored, familyName, sent, moves);
+      let names = planned ?? saved.names;
+      let keptShortName = !planned && saved.settled;
+      const isStored = names.name === stored.name;
+      const typed =
+        sent.name !== undefined &&
+        !isStored &&
+        (sameName(sent.name, names.name) || (!moves && sameName(sent.name, names.variantName)));
+      if (!planned && names.nameIsWhole && !typed && (moves ? names.variantName : !isStored)) {
+        if (await isTaken(judged(names, familyName))) {
+          keptShortName = moves;
+          names = moves
+            ? { ...names, name: names.variantName as string, nameIsWhole: false }
+            : { ...names, name: stored.name };
+        }
+      }
+      const shownName = judged(names, familyName);
+      const nameMoves = moves || shownName !== judged(stored, existing.parent?.name);
+      return { names, shownName, nameMoves, keptShortName };
+    }
+    if (planned) {
+      return { names: planned, shownName: planned.name, nameMoves: true, keptShortName: false };
+    }
+    if (!existing.parentProductId) {
+      const shownName = sent.name ?? existing.name;
+      return { shownName, nameMoves: shownName !== existing.name, keptShortName: false };
+    }
+    // Unlinked. The page sends the stored name or the flavor back with the unlink: that is no rename.
+    const variantName = sent.variantName === undefined ? stored.variantName : sent.variantName;
+    const typed =
+      !!sent.name?.trim() &&
+      ![existing.name, stored.variantName, shownBefore].some((v) => sameName(sent.name, v));
+    const name = typed ? (sent.name as string) : shownBefore;
+    const short = existing.nameIsWhole ? (variantName ?? existing.name) : existing.name;
+    const keptShortName = !typed && name !== short && (await isTaken(name));
+    const names = keptShortName
+      ? { name: short, variantName, nameIsWhole: false }
+      : { name, variantName, nameIsWhole: true };
+    return { names, shownName: names.name, nameMoves: true, keptShortName };
+  }
+
   async update(
     id: string,
     dto: UpdateProductDto,
@@ -1203,6 +1322,10 @@ export class ProductsService {
        * controller passes it directly.
        */
       reparentVia?: FamilyAssignVia;
+      /** The import's planned names (ReparentOptions.names). */
+      names?: VariantName;
+      /** W-3743: the bulk link, or its Undo, this move belongs to (ReparentOptions.link). */
+      link?: FamilyLinkStep;
       /**
        * W-1504 R9: REQUIRED (a plain Error otherwise) when this write changes `standardCost` at 4 dp, so the
        * `product.cost-changed` row names its door: STAFF (the PATCH controller, the family doors) or IMPORT.
@@ -1239,12 +1362,37 @@ export class ProductsService {
     }
     // B1: a variant stores its BARE label; a composed "<parent> - <label>" from a client is stripped first (so the
     // change-only name guard and the uniqueness check below judge the label that will actually be stored).
-    await bareVariantNames(
+    const nameParentId =
+      dto.parentProductId !== undefined ? dto.parentProductId : existing.parentProductId;
+    const parentMoves = (nameParentId ?? null) !== (existing.parentProductId ?? null);
+    const sentNames = { name: dto.name, variantName: dto.variantName };
+    const readFamily = await bareVariantNames(
       this.prisma.forTenant(),
       dto,
-      dto.parentProductId !== undefined ? dto.parentProductId : existing.parentProductId,
+      nameParentId,
+      parentMoves,
     );
     assertSafeProductNames(dto, existing); // B964-2: change-only against the one read already made
+    // W-3743: what this write leaves in the name, the flavor and the mark, and the name it is judged by.
+    const familyName = nameParentId
+      ? (readFamily ?? (parentMoves ? null : (existing.parent?.name ?? null)))
+      : null;
+    const { names, shownName, nameMoves, keptShortName } = await this.nameAfterUpdate(
+      existing,
+      nameParentId ?? null,
+      familyName,
+      sentNames,
+      options.names,
+    );
+    // W-3743: a renamed family takes its flavors' names along; an Undo puts back each name by itself.
+    const flavors = nameMoves && !options.link?.back ? wholeNamed(existing.variants) : [];
+    if (names) {
+      if (names.name !== existing.name) dto.name = names.name;
+      else delete dto.name; // a name another save wrote meanwhile stays
+      if (dto.variantName !== undefined || names.variantName !== (existing.variantName ?? null)) {
+        dto.variantName = names.variantName as string;
+      }
+    }
     // B990: change-only for the free-text category, BEFORE resolveOrCreateTobaccoCategory below, so a refusal never leaves an orphan Tobacco type
     if (dto.category !== undefined)
       assertSafeProductCategory(dto.category, existing.category ?? null);
@@ -1253,10 +1401,10 @@ export class ProductsService {
     // The product's effective parent is the dto value if provided (could be null to promote a
     // variant to standalone), otherwise the existing one — so reparenting + renaming in one
     // PATCH checks the RIGHT scope. The name is only re-checked when it or the parent moves.
-    const renamedOrReparented = !!dto.name || dto.parentProductId !== undefined;
     await this.assertIdentityAvailable(
       {
-        name: renamedOrReparented ? (dto.name ?? existing.name) : undefined,
+        name: nameMoves ? shownName : undefined,
+        family: familyName,
         parentProductId:
           dto.parentProductId !== undefined ? dto.parentProductId : existing.parentProductId,
         sku: dto.sku,
@@ -1300,12 +1448,6 @@ export class ProductsService {
         }
       }
     }
-    // Keep a variant's name and variantName in sync — create() enforces
-    // name === variantName, so a rename (via the generic name field, e.g. the
-    // mobile edit form which has no dedicated flavor input) must carry variantName
-    // too, or the variants list keeps rendering the stale flavor.
-    const effectiveParentId =
-      dto.parentProductId !== undefined ? dto.parentProductId : existing.parentProductId;
     // Phase 4: validate the regulated section/subcategory pair on the EFFECTIVE
     // (post-update) values; clearing the section also clears the subcategory so no
     // orphaned subcategory can survive.
@@ -1356,8 +1498,10 @@ export class ProductsService {
     // `data.category` needs to accept `null` below (a `string | undefined` DTO
     // field), which the spread's inferred type won't allow — loosen it like the
     // `where: any` Prisma clauses elsewhere in this file.
-    const data: any =
-      dto.name !== undefined && effectiveParentId ? { ...dto, variantName: dto.name } : { ...dto };
+    const data: any = { ...dto };
+    // The mark is the server's own (W-3743): never the request's, and written only when it changes.
+    delete data.nameIsWhole;
+    if (names && names.nameIsWhole !== !!existing.nameIsWhole) data.nameIsWhole = names.nameIsWhole;
     // SA-804 (1): echoing the product's own stored FIFO/LIFO back is a no-op, so it is dropped from the write
     // instead of failing a whole-object save (a different retired value was already refused above).
     if (dto.costingMethod !== undefined && dto.costingMethod === existing.costingMethod) {
@@ -1504,6 +1648,8 @@ export class ProductsService {
       throw new Error("ProductsService.update changed standardCost without options.costVia");
     }
     let countPrices: (() => void) | undefined;
+    let familyRename: FamilyRenameDto | undefined;
+    const txOptions = flavors.length > 0 ? { timeout: 60_000 } : undefined; // each flavor is a write of its own
     const txDone = this.prisma.tenantTransaction(async (tx: any) => {
       // units_v1: a pack edit (unit word, size or regulated section) must not invalidate the levels on
       // this product. FIRST in the tx, before any other lock: the tenant units lock (a rename holds it
@@ -1601,7 +1747,8 @@ export class ProductsService {
           ? await reactivationLockCodes(tx, {
               tenantId,
               productId: id,
-              name: dto.name ?? existing.name,
+              name: shownName,
+              family: familyName,
               parentProductId: effectiveParent,
               skip: claims.map((c) => c.field),
               withHolders: !!dto.deactivateHolderIds?.length,
@@ -1649,7 +1796,8 @@ export class ProductsService {
         const res = await resolveReactivationConflicts(tx, {
           tenantId,
           productId: id,
-          name: dto.name ?? existing.name,
+          name: shownName,
+          family: familyName,
           parentProductId: effectiveParent,
           skip: claims.map((c) => c.field),
           holderIds: dto.deactivateHolderIds,
@@ -1674,16 +1822,19 @@ export class ProductsService {
       });
       // SA-603a (a): a name or parent change, or a reactivation, re-checks the active-only name under its lock;
       // reactivating against an ACTIVE same-name holder is a 409 naming it.
-      if (dto.name || dto.parentProductId !== undefined || reactivating) {
+      if (nameMoves || reactivating) {
         await assertNameFree(tx, {
           tenantId,
           parentProductId:
             dto.parentProductId !== undefined ? dto.parentProductId : existing.parentProductId,
-          name: dto.name ?? existing.name,
+          name: shownName,
+          family: familyName,
           excludeId: id,
           reactivating,
         });
       }
+      const renaming = { tenantId, familyId: id, from: existing.name, to: shownName };
+      if (flavors.length > 0) await lockFlavorNames(tx, renaming, flavors);
       if (effectiveBarcode) {
         await assertBarcodeAvailable(tx, { tenantId, productId: id, code: effectiveBarcode });
       }
@@ -1714,6 +1865,7 @@ export class ProductsService {
       }
       // Promoting a variant to standalone (parentProductId: null) must not leave a VARIANT with no parent.
       if (dto.parentProductId === null && existing.kind === "VARIANT") data.kind = "STANDARD";
+      if (reparenting && options.link?.back) data.kind = options.link.back.before.kind;
       // SA-1082 A-1: the family's values before this write, under its lock: what a named variant is re-checked against.
       const familyBefore =
         moveVariantIds.length > 0 ? await loadLockedFamilyLadder(tx, tenantId, id) : null;
@@ -1777,8 +1929,10 @@ export class ProductsService {
       // W-1504 R9: a cost write takes this row's lock first (the UPDATE right after would take it anyway), so the cost it
       // replaces is read under the lock.
       const costWrite = data.standardCost !== undefined;
-      // W-2963: a price write reads the prices it replaces under the same lock.
-      if (costWrite || hasPriceColumns(data)) await lockProductRow(tx, tenantId, id);
+      // W-2963: a price write reads the prices it replaces under the same lock; so do a family's rename and an Undo (W-3743).
+      if (costWrite || hasPriceColumns(data) || flavors.length > 0 || options.link?.back) {
+        await lockProductRow(tx, tenantId, id);
+      }
       // W-2207: a cost typed per a unit is read at the pack this save leaves, under the row lock (so a pack
       // change in the same save counts), or at `expectedFactor`, the pieces the person saw, when it is sent.
       // Only a cost this request typed is read per unit: a pack introduction can fill data.standardCost itself, and a
@@ -1807,11 +1961,12 @@ export class ProductsService {
         where: { id },
         select: {
           category: true,
-          parentProductId: true,
+          ...LINK_STATE_SELECT,
           standardCost: true,
           ...PRICE_SELECT,
         },
       });
+      assertAsLinked(before, options.link);
       let row;
       try {
         row = await tx.product.update({ where: { id }, data });
@@ -1819,7 +1974,8 @@ export class ProductsService {
         try {
           mapBarcodeUniqueViolation(e, effectiveBarcode ?? "");
         } catch (mapped) {
-          mapNameUniqueViolation(mapped, dto.name ?? existing.name, !!existing.parentProductId);
+          const label = stripParentPrefix(shownName, familyName);
+          mapNameUniqueViolation(mapped, label, !!nameParentId);
         }
       }
       // W-1504 R9: one product.cost-changed row when the cost really moved (4 dp), in this transaction.
@@ -1880,6 +2036,7 @@ export class ProductsService {
             // An echo of a parent that moved concurrently took no locks up front: an empty set, so anything to keep is the
             // retryable 409 rather than a label lock after the row lock.
             lockedCategoryIds: reparentLocks ?? new Set<string>(),
+            dropCategoryIds: options.link?.back && options.link.labelIds,
           })
         ).keptLabels;
         // SA-823 R11: the assignment is audited in THIS transaction (rolls back with the reparent); an echo never gets here.
@@ -1909,7 +2066,26 @@ export class ProductsService {
           toParentId: dto.parentProductId ?? null,
           variantName: row.variantName ?? null,
           via,
+          link:
+            options.link &&
+            (options.link.back
+              ? { undoOf: options.link.linkId }
+              : {
+                  linkId: options.link.linkId,
+                  labelIds: options.link.labelIds,
+                  before: linkState(before),
+                  after: linkState(row),
+                }),
         });
+      }
+      if (before && flavors.length > 0) {
+        familyRename = await renameFlavors(tx, {
+          ...renaming,
+          from: before.name,
+          userId: options.actorId ?? null,
+          family: { before: linkState(before), after: linkState(row) },
+        });
+        propagatedRows += familyRename.changed;
       }
       // Only a price write compares: an unlocked `before` must not give a rename a price line.
       const priceChanges: PriceChange[] =
@@ -1940,7 +2116,7 @@ export class ProductsService {
         ),
       });
       return row;
-    });
+    }, txOptions);
     // H2: a reparent's deadlock / write conflict (40P01, 40001, P2034 in any shape: the shared L-221 predicate) is the
     // retryable coded 409, never a raw 500. Nothing was saved (the transaction rolled back). A label-lock conflict has
     // already surfaced as LabelLockTimeoutError (an HttpException, so not matched here); what reaches this branch lost a
@@ -1960,13 +2136,15 @@ export class ProductsService {
     if (!options?.suppressEmit && wroteRow) this.emitProductChanged(id, "updated");
     // The one-tx door deactivated blocking products too: buyer/driver caches must not keep them visible (SA-603j LOW, N4).
     if (doorDeactivated.length > 0 || cascaded.length > 0) this.emitProductChanged(null, "bulk");
-    // The family edit moved its children's prices: ONE coalesced event, after the commit (L-237).
+    // The family edit moved its children's prices or names: ONE coalesced event, after the commit (L-237).
     if (propagatedRows > 0) this.emitProductChanged(null, "bulk");
     // A reparent reports the labels it kept (names; [] = nothing was lost); any other write returns the row as before.
     return {
       ...updated,
       ...(keptLabels ? { keptLabels } : {}),
+      ...(keptShortName ? { keptShortName } : {}),
       ...(movedVariants == null ? {} : { movedVariants }),
+      ...(familyRename ? { familyRename } : {}),
     };
   }
 
@@ -1998,7 +2176,7 @@ export class ProductsService {
       count: planned.length,
       variants: planned.map(({ variant, move }) => ({
         id: variant.id,
-        name: variant.variantName ?? variant.name,
+        name: productDisplayName({ ...variant, parentProductId: id }),
         from: move.from,
         to: move.to,
       })),
@@ -2147,15 +2325,17 @@ export class ProductsService {
     return this.update(
       id,
       {
+        // The flavor in both fields, as ever: an old short row takes it, a complete name stays (W-3743). Blank = no flavor.
+        ...(variantName.trim() ? { name: variantName } : {}),
         ...(opts.extraChanges ?? {}),
         parentProductId,
         variantName,
-        // Variants store JUST the variant name in `name` (PR #44).
-        name: variantName,
       } as UpdateProductDto,
       {
         packPrecondition: "internal", // the move itself writes no pack field; extraChanges (the import) may carry unitsPerBox, a trusted internal write
         reparentVia: opts.via,
+        names: opts.names,
+        link: opts.link,
         // W-1504 R9: extraChanges (the import's cost cell) is audited under the door's via.
         costVia: opts.via === "import" ? "IMPORT" : "STAFF",
         suppressEmit: opts.suppressEmit,
@@ -2178,32 +2358,11 @@ export class ProductsService {
   }
 
   /**
-   * Promote existing standalone products to variants of one parent in a single
-   * request (the web's "Group as variants of…" bulk action). Runs SEQUENTIALLY
-   * through update() so each row gets the full validation (per-parent name
-   * uniqueness, tobacco addon, …) and one failure doesn't abort the rest —
-   * per-item success/failure is reported back to the caller.
+   * B964-2: validate EVERY assignment before the first write: one formula-led variant name rejects the WHOLE request with a
+   * coded 400 that names the row (index + product id), never a half-applied batch.
    */
-  @onePriceLine
-  async bulkAssignParent(
-    dto: BulkAssignParentDto,
-    actor?: { actorId?: string | null; actorName?: string | null },
-  ): Promise<{
-    succeeded: string[];
-    failed: { id: string; reason: string }[];
-    /** Per child that kept labels it carried through its old parent (children that lost nothing are absent). */
-    keptLabels: { id: string; labels: string[] }[];
-  }> {
-    const bulkTenantId = this.prisma.getTenantId();
-    if (!bulkTenantId) throw new BadRequestException("No tenant context");
-    await assertValidParent(this.prisma.forTenant(), {
-      tenantId: bulkTenantId,
-      id: null,
-      parentId: dto.parentProductId,
-    });
-    // B964-2: validate EVERY assignment before the first write: one formula-led variant name rejects the WHOLE request with a coded 400
-    // that names the row (index + product id), never a half-applied batch.
-    dto.assignments.forEach((assignment, index) => {
+  assertFlavorNames(assignments: BulkAssignParentDto["assignments"]): void {
+    assignments.forEach((assignment, index) => {
       const violation = productNameViolation({ variantName: assignment.variantName });
       if (violation) {
         throw new BadRequestException({
@@ -2217,47 +2376,115 @@ export class ProductsService {
         });
       }
     });
+  }
+
+  /**
+   * W-3743, a bulk link: true when the product is in the family already (the same press sent twice), or is its parent.
+   * One that somebody else moved since the page read it (`seenParentId`) is refused with its family's name, and so is
+   * one archived since.
+   */
+  private async isInFamily(
+    { id, seenParentId }: BulkAssignParentDto["assignments"][number],
+    parentId: string,
+  ): Promise<boolean> {
+    const now = await this.prisma.forTenant().product.findFirst({
+      where: { id },
+      select: { parentProductId: true, isActive: true, parent: { select: { name: true } } },
+    });
+    if (id === parentId || now?.parentProductId === parentId) return true;
+    const isMoved =
+      now?.parentProductId && seenParentId !== undefined && now.parentProductId !== seenParentId;
+    if (isMoved || now?.isActive === false) {
+      throw new ConflictException({
+        code: API_ERROR_CODES.PRODUCT_CHANGED_CONCURRENTLY,
+        message: isMoved ? `It is already in the family "${now.parent?.name}".` : "It is archived.",
+      });
+    }
+    return false;
+  }
+
+  /**
+   * F8-003: the app's OWN validation messages (HttpException: intentional and user-facing, e.g. "A variant named X already
+   * exists") as they are, any raw / unknown error (e.g. a Prisma constraint) generic, so internal schema text isn't
+   * disclosed. The real error is always logged server-side.
+   */
+  failureReason(what: string, id: string, err: unknown): string {
+    if (err instanceof HttpException) return err.message;
+    this.logger.warn(
+      `${what} failed for ${id}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return "Update failed";
+  }
+
+  /**
+   * Promote existing standalone products to variants of one parent in a single
+   * request (the web's "Group as variants of…" bulk action). Runs SEQUENTIALLY
+   * through update() so each row gets the full validation (per-parent name
+   * uniqueness, tobacco addon, …) and one failure doesn't abort the rest —
+   * per-item success/failure is reported back to the caller.
+   */
+  @onePriceLine
+  async bulkAssignParent(
+    dto: Pick<BulkAssignParentDto, "assignments"> & { parentProductId: string },
+    actor?: { actorId?: string | null; actorName?: string | null },
+    link?: FamilyLinkStep,
+  ): Promise<{
+    succeeded: string[];
+    failed: { id: string; reason: string }[];
+    /** Per child that kept labels it carried through its old parent (children that lost nothing are absent). */
+    keptLabels: { id: string; labels: string[] }[];
+    /** Children stored with their short name, because another product has the whole one (W-3743). */
+    keptShortNames: string[];
+  }> {
+    const bulkTenantId = this.prisma.getTenantId();
+    if (!bulkTenantId) throw new BadRequestException("No tenant context");
+    await assertValidParent(this.prisma.forTenant(), {
+      tenantId: bulkTenantId,
+      id: null,
+      parentId: dto.parentProductId,
+    });
+    this.assertFlavorNames(dto.assignments);
     const succeeded: string[] = [];
     const failed: { id: string; reason: string }[] = [];
     const keptLabels: { id: string; labels: string[] }[] = [];
+    const keptShortNames: string[] = [];
     for (const assignment of dto.assignments) {
       try {
         // suppressEmit: this loop can reassign N products in one request — emit
         // ONE coalesced event after the loop below, never one per row (the same
         // rule bulkSetMsrp/bulkDelete/importFromZoho already follow).
-        const moved = await this.assignToParent(
-          assignment.id,
-          dto.parentProductId,
-          assignment.variantName,
-          {
-            via: "bulk_assign",
-            suppressEmit: true,
-            actorId: actor?.actorId ?? null,
-            actorName: actor?.actorName ?? null,
-          },
-        );
+        const move = async () =>
+          link && (await this.isInFamily(assignment, dto.parentProductId))
+            ? null
+            : this.assignToParent(assignment.id, dto.parentProductId, assignment.variantName, {
+                via: "bulk_assign",
+                suppressEmit: true,
+                actorId: actor?.actorId ?? null,
+                actorName: actor?.actorName ?? null,
+                link: link && { ...link, seenParentId: assignment.seenParentId },
+              });
+        // W-3743: moved by somebody else at this very moment: look again, once.
+        const moved = await move().catch((err: unknown) => {
+          const code =
+            err instanceof HttpException && (err.getResponse() as { code?: string }).code;
+          if (link && code === API_ERROR_CODES.PRODUCT_CHANGED_CONCURRENTLY) return move();
+          throw err;
+        });
         succeeded.push(assignment.id);
         const labels = (moved as { keptLabels?: string[] } | null)?.keptLabels ?? [];
         if (labels.length > 0) keptLabels.push({ id: assignment.id, labels });
-      } catch (err) {
-        // F8-003: surface the app's OWN validation messages (HttpException — intentional
-        // and user-facing, e.g. "A variant named X already exists"), but genericize any
-        // raw/unknown error (e.g. a Prisma constraint) so internal schema text isn't
-        // disclosed. Always log the real error server-side.
-        if (err instanceof HttpException) {
-          failed.push({ id: assignment.id, reason: err.message });
-        } else {
-          this.logger.warn(
-            `bulkAssignParent failed for ${assignment.id}: ${err instanceof Error ? err.message : String(err)}`,
-          );
-          failed.push({ id: assignment.id, reason: "Update failed" });
+        if ((moved as { keptShortName?: boolean } | null)?.keptShortName) {
+          keptShortNames.push(assignment.id);
         }
+      } catch (err) {
+        const reason = this.failureReason("bulkAssignParent", assignment.id, err);
+        failed.push({ id: assignment.id, reason });
       }
     }
     // ONE coalesced event for the whole request, never one per reassigned row —
     // each call above ran with suppressEmit so this is the only emit it produces.
     if (succeeded.length > 0) this.emitProductChanged(null, "bulk");
-    return { succeeded, failed, keptLabels };
+    return { succeeded, failed, keptLabels, keptShortNames };
   }
 
   async remove(id: string, options?: { confirmCascade?: boolean }) {

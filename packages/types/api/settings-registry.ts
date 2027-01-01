@@ -96,6 +96,8 @@ export const OFF_HUB_SCREENS: Record<string, string> = {
   "/invoices": "Invoices list pager: Rows per page saves the person's own page size (IF-9b)",
   "/products": "Products list pager: Rows per page saves the person's own page size (IF-9b)",
   "/suppliers": "Suppliers page: the List/Grid toggle saves the person's own view (W-2344)",
+  "/credit-notes":
+    "Credit memos list: the Columns button saves what the list shows for the whole business (W-2863)",
   "/vendor-bills":
     "Bills list: the Columns button saves what the list shows for the whole business (W-2855)",
   "/customers/[id]":
@@ -128,6 +130,8 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   cfg("settings.listColumns.invoices", "/invoices", { adminOnly: true }),
   cfg("settings.listColumns.customers", "/customers", { adminOnly: true }),
   cfg("settings.listColumns.products", "/products", { adminOnly: true }),
+  cfg("settings.listColumns.suppliers", "/suppliers", { adminOnly: true }),
+  cfg("settings.listColumns.creditNotes", "/credit-notes", { adminOnly: true }),
   // IF-9b: the business's default rows per page on lists (a person's own pick wins).
   cfg("lists.defaultPageSize", "/settings?tab=profile"),
   // IF-1b: what New invoice opens on (chooser or sale); a tenant admin sets it on Settings > Invoicing.
@@ -165,6 +169,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   cfg("invoice.hideBalanceDue", "/settings?tab=invoicing"),
   cfg("invoice.showAccountBalance", "/settings?tab=invoicing"), // SA-1197
   cfg("invoice.accountBalanceMode", "/settings?tab=invoicing"), // IF-4b
+  cfg("invoice.accountBalancePlace", "/settings?tab=invoicing"), // W-3739
   cfg("invoice.hideDueTerms", "/settings?tab=invoicing"), // W-1486
   cfg("invoice.showPaymentInstructions", "/settings?tab=invoicing"),
   cfg("invoice.footerText", "/settings?tab=invoicing"),
@@ -333,11 +338,12 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
     status: "live",
     screen: "/settings?tab=costing",
   },
-  // The out-of-stock card also holds the backorder-visibility switch; the packing slip card holds its scope.
+  // The out-of-stock card also holds the backorder-visibility switch; the packing slip card holds its scope and its notes.
   ...(
     [
       ["orders.buyerBackorderVisibility", "#out-of-stock-ordering"],
       ["orders.packingSlipAllPaths", "/settings"],
+      ["orders.packingSlipNotes", "/settings"],
       ["invoicing.statementGrouping", "/settings#statement-grouping"],
       ["invoicing.dueAlertOffsets", "/settings#due-digest"],
     ] as const
@@ -528,6 +534,14 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
     kind: "preference",
     status: "live",
     screen: "/invoices",
+  },
+  {
+    key: PREF.customerInvoicesSort,
+    home: "userPref",
+    editableBy: "tenant",
+    kind: "preference",
+    status: "live",
+    screen: "/customers",
   },
   {
     key: PREF.productsView,

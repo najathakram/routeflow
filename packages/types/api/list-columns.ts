@@ -10,6 +10,8 @@ export const BUSINESS_LIST_IDS = [
   "invoices",
   "customers",
   "products",
+  "suppliers",
+  "creditNotes",
 ] as const;
 export type BusinessListId = (typeof BUSINESS_LIST_IDS)[number];
 

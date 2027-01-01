@@ -50,7 +50,7 @@
  * tenant's `upsert()` serially, never fanning out. `mode: "try"`, matching the service's
  * best-effort contract: a caller that loses the race skips this sync rather than blocking a
  * live admin request, and the next sweep or admin action retries it. Worst case is therefore
- * 12 + 8 + 4 + 4 = 28 lock connections; with Prisma's pool (default 10) that is 38 — far
+ * 12 + 8 + 4 + 4 = 28 lock connections; with Prisma's two pools (8 + 2) that is 38 — far
  * below Postgres's `max_connections`, so the split costs nothing it cannot pay for.
  * Exhausting the CRON pool surfaces as `LockUnavailableError`, which `@LeaderCron` turns into a
  * skipped tick plus a warn — never a request-path error. `LOCK_FAMILIES` is the closed
@@ -141,6 +141,8 @@ export const LOCK_FAMILIES = [
   // writes (draft promotion, plain-invoice send) take the same key as a SESSION lock before their tx opens. One holder never
   // takes both forms of one key (they conflict).
   "customer-credit",
+  // W-3664: `<tenantId>:<invoiceId>` serialises one invoice's emails across servers (was it already emailed -> PDF -> email -> flip to SENT), wait mode.
+  "invoice-send",
   // B1549: `<tenantId>:<poId>` serialises one purchase-order email send (status read -> PDF -> email -> flip to SENT) against the
   // PO cancel and the draft edit (session lock around each, taken before its transaction opens). Order: po-send -> mailbox -> PO row.
   "po-send",
@@ -148,6 +150,8 @@ export const LOCK_FAMILIES = [
   "estimate-send",
   // W-3658: `<tenantId>:<creditNoteId>` serialises one credit memo email send (cap -> PDF -> email), try mode: a second send is refused.
   "credit-memo-send",
+  // W-3827: `<tenantId>` serialises the next customer number with the insert, and a typed one with its check (xact lock, customers/customer-number.ts).
+  "customer-number",
 ] as const;
 export type LockFamily = (typeof LOCK_FAMILIES)[number];
 /**
@@ -187,6 +191,8 @@ export const ADVISORY_LOCK_ORDER = [
   // W-2153: the customer's returns lock (`returns.customer`, return-customer-lock.ts; a transaction advisory lock in the idempotency
   // namespace, not a session family), the first statement of every transaction that takes it, so it precedes `customer-credit`.
   "returns-customer",
+  // W-3664: held across one invoice's email; the sale's finalize sends under `invoice-first-sale`, and the send's credit hold comes after it.
+  "invoice-send",
   "customer-credit",
   "payment-ref",
   "counter-tender",
@@ -194,7 +200,7 @@ export const ADVISORY_LOCK_ORDER = [
 ] as const;
 /**
  * SA-893 (row 631, amends SA-821 MUST 1): THE ONE LOCK ORDER. A transaction takes its advisory locks first, in the order
- * invoice-first-sale (IF-1S.7, the outermost, session-scoped around the whole sale) -> order-merge -> customer-credit (W-1963 C3) -> payment-ref -> counter-tender -> counter-close (SA-851), and then its ROW locks in this order, each
+ * invoice-first-sale (IF-1S.7, the outermost, session-scoped around the whole sale) -> order-merge -> invoice-send (W-3664) -> customer-credit (W-1963 C3) -> payment-ref -> counter-tender -> counter-close (SA-851), and then its ROW locks in this order, each
  * table's rows id-sorted: Return -> Order -> Invoice -> CreditNote -> AdvancePayment (SA-1552 PR1: a credit payout
  * locks the one advance row after any note; a path that also locks a CustomerRefund row takes it before either) -> PurchaseOrder (W-1482 C3: a PO charge locks the PO row in its own request; W-1483 P4a-2 inserts VendorBill directly before it). Two transactions that take two of these tables in
  * opposite orders deadlock (40P01), so every path follows it. That includes the implicit row lock of an UPDATE or DELETE:
@@ -270,6 +276,9 @@ const POOL_MAX: Record<string, number | undefined> = {
   // `invoice-first-sale` (IF-1S.7 7a): staff request-path, one checkout per keyed draft/finalize call, held across create -> invoice
   // (-> deliver -> send); waiters of one key pin a slot each, so the pool is sized above `billing`'s 4 (a loser that finds none is a 503 to retry).
   "invoice-first-sale": 8,
+  // `invoice-send` (W-3664): one pinned connection per in-flight invoice email (seconds), plus one per press waiting on the same invoice.
+  // 4 keeps a mass send off the connections other pages need; the rest waits in memory (INVOICE_SEND_POOL_WAIT_MS).
+  "invoice-send": 4,
   // `po-send` (B1549): staff request-path, one pinned connection per in-flight PO email (held across the SMTP / Resend call, seconds);
   // a cancel or edit waiting on the same PO pins one more. Same size as `invoice-first-sale`, which also holds across a send.
   "po-send": 8,
@@ -345,6 +354,10 @@ const POOL_MAX: Record<string, number | undefined> = {
   // keyed `<tenantId>:<productId>`. It is listed so the family name is reserved in the one namespace.
 };
 const DEFAULT_POOL_MAX = 8;
+/** How long a caller waits for a free slot of its family's pool before it is refused (LockUnavailableError, a 503). */
+const POOL_WAIT_MS = 5_000;
+/** W-3664: a fifth invoice email at once waits its turn (each takes seconds); the pools together already add up to about 100 connections. */
+const INVOICE_SEND_POOL_WAIT_MS = 60_000;
 function lockPool(family: string): Pool {
   let pool = pools.get(family);
   if (!pool) {
@@ -356,7 +369,8 @@ function lockPool(family: string): Pool {
       utcPoolConfig({
         connectionString: process.env.DATABASE_URL,
         max: POOL_MAX[family] ?? DEFAULT_POOL_MAX,
-        connectionTimeoutMillis: 5_000,
+        connectionTimeoutMillis:
+          family === "invoice-send" ? INVOICE_SEND_POOL_WAIT_MS : POOL_WAIT_MS,
         // A lock connection is idle at the SOCKET for the whole critical section — a cron leader's
         // tick does its work on the Prisma pool — so an intermediate idle-reap would end the
         // session and release the advisory lock mid-tick, letting another replica win an election

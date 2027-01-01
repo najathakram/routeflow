@@ -20,6 +20,8 @@ import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { costWarning, dropEarlyClick, useCostSave } from "@/lib/use-cost-save";
 import { UnitCostInput } from "./UnitCostInput";
 import { Cost, useCostDisplay } from "./cost/CostDisplay";
+import { HiddenCost } from "./HiddenCost";
+import { useMaySeeCost } from "@/lib/api/my-permissions";
 
 /**
  * Minimal shape `SetCostModal` needs to render and submit. Satisfied
@@ -49,6 +51,7 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
   const setCostBasis = useSetCostBasis();
   const { toast } = useToast();
   const { shown: costShown } = useCostDisplay();
+  const maySeeCost = useMaySeeCost();
   const boxed = Number(item.unitsPerBox ?? 0) > 1;
   const unitsEnabled = useUnitsEnabled();
   const ladder = useProductUnits(item.id, unitsEnabled);
@@ -247,8 +250,10 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
                   ? `${formatMoney(costPerSellingUnit(item.averageCost, item.unitsPerBox))} per box`
                   : `$${Number(item.averageCost).toFixed(4)}`}
               </Cost>
-            ) : (
+            ) : maySeeCost ? (
               "none"
+            ) : (
+              <HiddenCost />
             )}{" "}
             · Stock: {unitsLabel(item.currentStock, item.unitsPerBox, item.unit)}
           </p>

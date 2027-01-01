@@ -4,17 +4,26 @@
  * (a packing slip travels in the parcel; prices stay on the invoice). The PDF template only lays this
  * out, so the decisions are unit-testable (the template is mocked under Jest, like the invoice one).
  */
-import { invoiceLineQtyText, type FamilyRow, type ProductLine } from "@routeflow/pricing";
+import {
+  addressLines,
+  addressText,
+  invoiceLineQtyText,
+  type FamilyRow,
+  type ProductLine,
+} from "@routeflow/pricing";
 import { FulfillPath, OrderStatus } from "@prisma/client";
 import { carrierLabel } from "../common/shipping";
 import type { BatchShipOutcome } from "./order-batch-ship";
 import { LIVE_BACKORDER_ORDER_STATUSES } from "./backorder-marker";
+import { roundQty } from "../common/invoiced-sales";
+import { notesWithoutStatusLines } from "./order-status-lines";
 import {
   LINE_NAME_PRODUCT_SELECT,
   displayLineDescription,
   lineDisplayName,
   type LooseLineProduct,
 } from "../invoices/invoice-line-name";
+import { storedAddress } from "../invoices/invoice-bill-to";
 import { invoiceLinesInOrder } from "../invoices/invoice-line-position";
 import { paperProductTotals, type PaperLine } from "../invoices/paper-product-totals";
 import type { InvoiceLineOrderFacts } from "../invoices/invoice-line-order";
@@ -37,6 +46,9 @@ export interface PackingSlipOrderLike {
   fulfillPath: FulfillPath;
   shippingCarrier: string | null;
   shippingTrackingNumber: string | null;
+  notes?: string | null;
+  /** W-3703: the ship-to stored on each live invoice of the order. */
+  invoices?: { shipTo: unknown }[];
   customer: {
     businessName: string;
     contactName: string;
@@ -66,8 +78,10 @@ export interface PackingSlipOrderLike {
 export interface PackingSlipLine {
   name: string;
   sku: string | null;
+  /** The line's count; a part of the ordered count reads "4 of 10" (W-3737). */
   qtyText: string;
   backordered: boolean;
+  isPart?: true;
 }
 
 /** The OrderItem columns a slip line reads (one const so a DB spec can run the exact select). */
@@ -105,9 +119,11 @@ export interface PackingSlipInvoiceLike {
   status: string;
   shippingCarrier: string | null;
   shippingTrackingNumber: string | null;
+  /** W-3703: the ship-to stored on this invoice, before the customer's. */
+  shipTo?: unknown;
   customer: PackingSlipOrderLike["customer"];
   /** The linked order's path decides SHIP-only; an order-less invoice has no path and always prints. */
-  order: { fulfillPath: FulfillPath } | null;
+  order: { fulfillPath: FulfillPath; status?: OrderStatus; notes?: string | null } | null;
   items: {
     /** R-893: the order facts `invoiceLinesInOrder` reads, so the slip lists lines as the PDF does. */
     id: string;
@@ -123,6 +139,8 @@ export interface PackingSlipInvoiceLike {
     /** A system-written line (a bounce fee, an imported summary) is not a thing to pack. */
     systemKind: string | null;
     product?: (LooseLineProduct & { sku?: string | null; unitSku?: string | null }) | null;
+    /** The order line it bills; null for a line typed on the invoice, or when that order line is gone. */
+    orderItem?: (SlipCount & { id: string; productId: string | null; status: string }) | null;
   }[];
 }
 
@@ -153,6 +171,17 @@ export const PACKING_SLIP_INVOICE_LINE_SELECT = {
   },
 } as const;
 
+/** W-3737: the order line an invoice line bills. Apart from the select above, which the invoice list reads too. */
+export const PACKING_SLIP_ORDERED_SELECT = {
+  id: true,
+  productId: true,
+  qty: true,
+  boxes: true,
+  pieces: true,
+  unitLabel: true,
+  status: true,
+} as const;
+
 export type PackingSlipDocument =
   | { kind: "order"; order: PackingSlipOrderLike }
   | { kind: "invoice"; invoice: PackingSlipInvoiceLike };
@@ -168,7 +197,11 @@ export interface PackingSlipPage {
   shipTo: string[];
   carrier: string | null;
   trackingNumber: string | null;
+  /** What the counts are: "To pack", or "Packed of ordered" when a line shows both. */
+  qtyTitle: string;
   lines: PackingSlipLine[];
+  /** W-3737: the order's notes as typed; absent unless the business prints them. */
+  notes?: string;
   /** W-2719: "Total by product"; absent unless the business picked the packing slip. */
   productTotals?: FamilyRow[];
 }
@@ -206,6 +239,34 @@ const num = (v: unknown): number =>
       ? parseFloat(v)
       : ((v as { toNumber?: () => number })?.toNumber?.() ?? 0);
 
+type SlipCount = Pick<
+  PackingSlipInvoiceLike["items"][number],
+  "qty" | "boxes" | "pieces" | "unitLabel"
+>;
+const qtyTextOf = (l: SlipCount) => invoiceLineQtyText({ ...l, qty: num(l.qty) });
+/** A line with a split or a named unit stores its qty in pieces; a bare one counts in the unit it was sold by. */
+const isInPieces = (l: SlipCount) => l.boxes != null || l.pieces != null || !!l.unitLabel?.trim();
+
+/**
+ * W-3737: the order line this invoice is only a part of, or null (all of it, more, or not comparable). The invoice's
+ * lines count together: those of this order line, and those of its product that name none (the back-sync adds them up too).
+ */
+function partOf({ order, items }: PackingSlipInvoiceLike, line: (typeof items)[number]) {
+  const o = line.orderItem;
+  if (!o || o.status === "CANCELLED" || order?.status === OrderStatus.CANCELLED) return null;
+  if (o.productId !== line.productId) return null;
+  const together = items.filter(
+    (i) =>
+      i === line ||
+      (!i.systemKind &&
+        i.productId === o.productId &&
+        (i.orderItem ? i.orderItem.id === o.id : !!i.productId)),
+  );
+  if (together.some((i) => isInPieces(i) !== isInPieces(o))) return null;
+  const billed = together.reduce((sum, i) => sum + num(i.qty), 0);
+  return roundQty(billed) < num(o.qty) ? o : null;
+}
+
 /** R-893 (SA-1058): the invoice's ONE shown order, the PDF's (A-Z for a legacy invoice), never the read order. */
 function shownItems(invoice: PackingSlipInvoiceLike) {
   type Line = PackingSlipInvoiceLike["items"][number] & InvoiceLineOrderFacts;
@@ -215,7 +276,8 @@ function shownItems(invoice: PackingSlipInvoiceLike) {
 /**
  * IF-6a: the ONE seam for what a slip packs. An order packs its non-cancelled lines; an invoice packs its
  * own InvoiceItem rows (never the order's, never a credit note's), less system lines. Boxed lines print in
- * their own unit through `invoiceLineQtyText` ("3 Cases", not "72").
+ * their own unit through `invoiceLineQtyText` ("3 Cases", not "72"). W-3737: an invoice line that is a part of its
+ * order line also says how many were ordered.
  */
 export function packLinesFor(
   doc: PackingSlipDocument,
@@ -224,17 +286,17 @@ export function packLinesFor(
   if (doc.kind === "invoice") {
     return shownItems(doc.invoice)
       .filter((i) => !i.systemKind)
-      .map((i) => ({
-        name: displayLineDescription(i.description?.trim(), i.product) || i.product?.name || "Item",
-        sku: i.product?.unitSku ?? i.product?.sku ?? null,
-        qtyText: invoiceLineQtyText({
-          qty: num(i.qty),
-          boxes: i.boxes,
-          pieces: i.pieces,
-          unitLabel: i.unitLabel,
-        }),
-        backordered: false,
-      }));
+      .map((i) => {
+        const ordered = partOf(doc.invoice, i);
+        return {
+          name:
+            displayLineDescription(i.description?.trim(), i.product) || i.product?.name || "Item",
+          sku: i.product?.unitSku ?? i.product?.sku ?? null,
+          qtyText: ordered ? `${qtyTextOf(i)} of ${qtyTextOf(ordered)}` : qtyTextOf(i),
+          backordered: false,
+          ...(ordered && { isPart: true as const }),
+        };
+      });
   }
   const o = doc.order;
   return o.items
@@ -242,12 +304,7 @@ export function packLinesFor(
     .map((i) => ({
       name: lineDisplayName(i) ?? "Item",
       sku: i.product?.unitSku ?? i.product?.sku ?? null,
-      qtyText: invoiceLineQtyText({
-        qty: num(i.qty),
-        boxes: i.boxes,
-        pieces: i.pieces,
-        unitLabel: i.unitLabel,
-      }),
+      qtyText: qtyTextOf(i),
       backordered:
         opts.showBackorder === true &&
         LIVE_BACKORDER_ORDER_STATUSES.has(o.status) &&
@@ -256,25 +313,25 @@ export function packLinesFor(
     }));
 }
 
-function shipToLines(customer: PackingSlipOrderLike["customer"]): string[] {
-  // Ship-to: the customer's SHIPPING/DELIVERY address first (a billing default must not win), then
-  // the default, then the first one.
+function shipToLines({
+  customer,
+  ...src
+}: Pick<PackingSlipInvoiceLike & PackingSlipOrderLike, "shipTo" | "customer" | "invoices">) {
+  // Ship-to: the one stored on the invoice, for an order the one all its live invoices share (W-3703), else the customer's SHIPPING/DELIVERY address first (a billing
+  // default must not win), then the default, then the first one.
   const isShipping = (a: { addressType?: string | null }) =>
     ["SHIPPING", "DELIVERY"].includes((a.addressType ?? "").trim().toUpperCase());
-  const addr = [...customer.addresses].sort(
+  const [own] = [...customer.addresses].sort(
     (a, b) =>
       Number(isShipping(b)) - Number(isShipping(a)) ||
       Number(!!b.isDefault) - Number(!!a.isDefault),
-  )[0];
-  return [
-    customer.businessName,
-    customer.contactName,
-    addr?.line1,
-    addr?.line2,
-    addr
-      ? [addr.city, [addr.state, addr.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ")
-      : null,
-  ].filter((s): s is string => !!s && s.trim() !== "");
+  );
+  const [first, ...rest] = (src.invoices ?? [src]).map((i) => storedAddress(i.shipTo));
+  const shared = rest.every((a) => addressText(a) === addressText(first)) && first;
+  const where = addressLines(shared || own);
+  return [customer.businessName, customer.contactName, ...where].filter(
+    (s): s is string => !!s && s.trim() !== "",
+  );
 }
 
 /** One page per document, in the order given. */
@@ -283,6 +340,7 @@ export function buildSlipPages(
   seller: PackingSlipSeller,
   opts: {
     showBackorder?: boolean;
+    notes?: boolean;
     productTotals?: boolean;
     productLines?: ReadonlyArray<ProductLine>;
   } = {},
@@ -298,6 +356,11 @@ export function buildSlipPages(
           opts.productLines,
         );
     const src = doc.kind === "order" ? doc.order : doc.invoice;
+    const lines = packLinesFor(doc, opts);
+    const typed = opts.notes
+      ? notesWithoutStatusLines(doc.kind === "order" ? doc.order.notes : doc.invoice.order?.notes)
+      : null;
+    const notes = typeof typed === "string" ? typed.trim() : "";
     const number = (doc.kind === "order" ? doc.order.orderNumber : doc.invoice.invoiceNumber) ?? "";
     return {
       documentId: src.id,
@@ -305,12 +368,14 @@ export function buildSlipPages(
       orderId: src.id,
       orderNumber: number,
       seller,
-      shipTo: shipToLines(src.customer),
+      shipTo: shipToLines(src),
       carrier: src.shippingCarrier
         ? carrierLabel(src.shippingCarrier) || src.shippingCarrier
         : null,
       trackingNumber: src.shippingTrackingNumber?.trim() || null,
-      lines: packLinesFor(doc, opts),
+      qtyTitle: lines.some((l) => l.isPart) ? "Packed of ordered" : "To pack",
+      lines,
+      ...(notes ? { notes } : {}),
       ...(rows.length ? { productTotals: rows } : {}),
     };
   });

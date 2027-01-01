@@ -45,7 +45,7 @@ import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { deleteNonBlockingInvoicesCas } from "../customers/customer-delete-preflight";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { fetchBadDebtExpense } from "../common/invoiced-sales";
-import { ensureWriteOffEvent } from "./invoice-write-off";
+import { appendWriteOffEvent, ensureWriteOffEvent } from "./invoice-write-off";
 import { applyWriteOffBackfill, planWriteOffBackfill } from "./invoice-write-off-backfill";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -280,6 +280,34 @@ describeDb("SA-1050 PR-1: ensureWriteOffEvent and the backfill (real Postgres)",
     expect(await eventsOf(settled.id)).toHaveLength(0);
     // Undated: in no window, so the expense reads exactly what it read before (0).
     expect(await tenantCtx.run(t.id, () => fetchBadDebtExpense(prisma as any, t.id, WIDE))).toBe(0);
+  }, 60_000);
+
+  it("W-3625: written off with rows that add up to 0.00 (a take-back undone from outside) gets its row, once", async () => {
+    const t = await seedTenant("net0");
+    const customer = await seedCustomer(t.id, "net0");
+    const inv = await seedWritten(t.id, customer.id, "net0", { total: 107, tax: 7, at: null });
+    const ensure = () =>
+      tenantCtx.run(t.id, () =>
+        prisma.tenantTransaction((tx) => ensureWriteOffEvent({ prisma }, tx, inv.id)),
+      );
+    await ensure();
+    await tenantCtx.run(t.id, () =>
+      prisma.tenantTransaction((tx) =>
+        appendWriteOffEvent({ prisma }, tx, inv, {
+          kind: "REINSTATE",
+          at: new Date(),
+          byId: null,
+          reason: "paid after all",
+        }),
+      ),
+    );
+    const plan = () =>
+      tenantCtx.run(t.id, () => planWriteOffBackfill(prisma as any, { tenantId: t.id }));
+    expect((await plan()).invoiceIds).toEqual([inv.id]);
+    expect((await ensure()).written).toBe(true);
+    expect(await ensure()).toEqual({ written: false, skipped: "HAS_EVENT" });
+    expect((await plan()).invoiceIds).toEqual([]);
+    expect((await eventsOf(inv.id)).reduce((s, e) => s + Number(e.amount), 0)).toBe(107);
   }, 60_000);
 
   it("G-2 / G-b2: plan, dry run writes nothing, apply, a second apply writes 0, no cross-tenant row, P&L unchanged", async () => {

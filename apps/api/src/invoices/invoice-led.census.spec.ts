@@ -17,6 +17,7 @@ const CALLERS = [
   "orders/invoice-owed.ts", // W-2846: a draft keeps its short count only where the invoice leads; no stock write here
   "invoices/order-backsync.ts", // W-3234: the order follows an invoice beside a short line only where the invoice leads
   "orders/delivered-line-facts.ts",
+  "orders/order-inline-return.ts", // W-3683: reads the switch into the cache before the edit tx opens; decides nothing
   "orders/invoice-first-sale-gate.ts", // IF-1S.7 7b: the FINANCE door asks the switch (no stock write here)
   "orders/invoice-first-sale.ts", // IF-1S.7 7a: a new invoice-first draft asks the switch, its finalize does not (W-1805); no stock write here
   "invoices/correction/invoice-line-to-order-edit.ts", // IF-1S PR 3: the sale translator answers null with the switch off
@@ -29,6 +30,7 @@ const CALLERS = [
   "system-config/settings.controller.ts", // W-2557: GET /settings carries the switch as a read-only display key (no stock)
   "invoices/remaining-to-bill.ts", // W-2938: the plain sentence and the hidden Split button, switch on only (words, no stock)
   "invoices/invoice-order-match.ts", // W-2846: a driver's approved change on an order split after an edit, switch on only
+  "invoices/invoice-send-once.ts", // W-3664: the config type only, handed on to the send snapshot (no stock write)
   "invoices/invoice-send-snapshot.ts", // W-2904: imports only the type, to hand the switch to the Send check (no stock write)
   "orders/order-list.ts", // W-3435: imports only the type, to hand the switch to what "Bill an order" may offer (no stock write)
   "orders/replay-merge-reconcile.ts", // W-2846: the same rule for a cart sent again

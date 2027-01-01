@@ -1,5 +1,5 @@
 import * as React from "react";
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { ToastProvider, useToast } from "@routeflow/ui/web";
 
 /**
@@ -45,5 +45,33 @@ describe("W-674: toast actions are 44 px targets", () => {
     expect(screen.getByRole("button", { name: "Discard" }).className).toMatch(
       /(^|\s)min-h-11(\s|$)/,
     );
+  });
+});
+
+/** W-3743: a note with an empty list of actions printed that list's length under its text. */
+describe("a toast's row of actions", () => {
+  const Show = ({ actions }: { actions: { label: string; onClick: () => void }[] }) => {
+    const { toast } = useToast();
+    return <button onClick={() => toast({ title: "Saved", actions })}>Show</button>;
+  };
+  const textBox = (actions: { label: string; onClick: () => void }[]) => {
+    render(
+      <ToastProvider>
+        <Show actions={actions} />
+      </ToastProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    return screen.getByText("Saved").parentElement!;
+  };
+
+  it("an empty list: no 0 and no empty row", () => {
+    const box = textBox([]);
+    expect(box).toHaveTextContent(/^Saved$/);
+    expect(box.children).toHaveLength(1);
+  });
+
+  it("one action: the row shows it", () => {
+    textBox([{ label: "Undo", onClick: jest.fn() }]);
+    expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
   });
 });

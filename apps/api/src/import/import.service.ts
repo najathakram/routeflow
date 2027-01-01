@@ -15,6 +15,7 @@ import {
   type PaymentRecorder,
 } from "../invoices/payment-row-writer";
 import type {
+  FamilyJoinDto,
   ImportCostRow,
   ImportFamilyRowInfo,
   ImportFamilySummary,
@@ -27,6 +28,7 @@ import { tenantTimeZone } from "../common/tenant-time-zone";
 import { calendarStampFromInput, startOfCalendarDay, undatedDay } from "../common/calendar-date";
 import { VendorBillsService } from "../vendor-bills/vendor-bills.service";
 import { CustomersService } from "../customers/customers.service";
+import { nextCustomerNumber } from "../customers/customer-number";
 import { customerNameViolation } from "../customers/customer-name-guard";
 import { excludeWalkIn } from "../customers/walk-in-protected";
 import {
@@ -39,6 +41,7 @@ import {
 import { NumberingService } from "./numbering.service";
 import { ExternalRefService } from "./external-ref.service";
 import { onePriceLine, ProductsService } from "../products/products.service";
+import { FamilyJoinService } from "../products/family-join.service";
 import {
   IMPORT_FAMILY_TOBACCO_HINT,
   ProductFamilyImportService,
@@ -52,7 +55,6 @@ import {
   type ImportRequirementLabels,
 } from "./import-requirement-labels";
 import { DEDUPE_STATUSES, roundMoney, roundUnitCost } from "@routeflow/pricing";
-import { stripParentPrefix } from "../products/product-variant-name";
 import { ProductImportJobService } from "./product-import-job.service";
 import { IMPORT_FAMILY_SYNC_MAX_ROWS, type ProductImportOptions } from "./product-import-job";
 import {
@@ -156,7 +158,7 @@ import {
 } from "./invoice-import-preconditions";
 import { withImportPackReading } from "./import-pack-reading";
 import * as IN from "./import-notes";
-import { ensureWriteOffEvent } from "../invoices/invoice-write-off";
+import { ensureWriteOffEvent, writeOffTakenBack } from "../invoices/invoice-write-off";
 import { IMPORT_OUT_OF_STEP_REASON, importSyncOutOfStep } from "../invoices/invoice-order-match";
 import { lockInvoiceRow } from "../invoices/invoice-send-guard";
 import { hasOpenReviewBlock } from "../orders/offline/order-review-gate";
@@ -244,6 +246,7 @@ export class ImportService {
     @Optional() private readonly productImportJobs?: ProductImportJobService,
     // SA-1193 A1-2: the billing page's names for what a skipped column needs (absent in specs where no gate denies).
     @Optional() private readonly requirementLabels?: ImportRequirementLabelService,
+    @Optional() private readonly familyJoin?: FamilyJoinService,
   ) {}
 
   private parseCsv(buffer: Buffer): any[] {
@@ -606,6 +609,7 @@ export class ImportService {
       .customer.findFirst({ where: { isWalkIn: true, deletedAt: null } });
     const claimedCustomerIds = new Map<string, number>();
     let rowNumber = 0;
+    let lastNumber: string | null = null; // W-3827: the number the previous new customer got
 
     for (const row of rows) {
       rowNumber++;
@@ -1058,9 +1062,11 @@ export class ImportService {
                 currency,
                 notes: notes || null,
                 zohoContactId: zohoContactId || null,
+                customerNumber: await nextCustomerNumber(tx, this.prisma.getTenantId(), lastNumber),
               },
             });
             newCustomerId = customer.id;
+            lastNumber = customer.customerNumber;
 
             // Billing address
             if (hasBilling) {
@@ -1247,6 +1253,7 @@ export class ImportService {
     // No pre-check here — the soft cap blocks only a deliberate new-customer create,
     // never a finance import.
     let autoCreatedCustomers = false;
+    let lastNumber: string | null = null; // W-3827: the number the previous new customer got
     const errors: string[] = [];
 
     // Group by Invoice ID
@@ -1397,8 +1404,10 @@ export class ImportService {
                 businessName: customerName,
                 contactName: customerName,
                 phone: phone || null,
+                customerNumber: await nextCustomerNumber(tx, this.prisma.getTenantId(), lastNumber),
               },
             });
+            lastNumber = customer!.customerNumber;
             if (street || city) {
               await tx.customerAddress.create({
                 data: {
@@ -1560,6 +1569,9 @@ export class ImportService {
               if (!needsUpdate) return false;
               const refused = locked ? importPaymentRefusal(locked.status) : null;
               if (refused) throw new ImportRowRefused(`${refused} — re-import skipped`);
+              // W-3625: the file is older than the take-back of this write-off: a silent skip, as when it stood.
+              if (status === InvoiceStatus.WRITTEN_OFF && (await writeOffTakenBack(tx, cur.id)))
+                return false;
               // SA-1130: an order-linked invoice with an open price review is not moved past it by a file.
               if (
                 locked?.orderId &&
@@ -1655,6 +1667,9 @@ export class ImportService {
               if (!needsUpdate) return false;
               const refused = locked ? importPaymentRefusal(locked.status) : null;
               if (refused) throw new ImportRowRefused(`${refused} — re-import skipped`);
+              // W-3625: the file is older than the take-back of this write-off: a silent skip, as when it stood.
+              if (status === InvoiceStatus.WRITTEN_OFF && (await writeOffTakenBack(tx, cur.id)))
+                return false;
               // SA-1130: as the source-number branch above (this one also writes the synthetic payment below).
               if (
                 locked?.orderId &&
@@ -2463,7 +2478,7 @@ export class ImportService {
     const ids = toMark.map((c) => c.id);
     await this.prisma.forTenant().customer.updateMany({
       where: { id: { in: ids } },
-      data: { supplierOnly: true },
+      data: { supplierOnly: true, customerNumber: null }, // W-3827: a contact in no list holds no number
     });
 
     return { marked: toMark.length, alreadyMarked: 0 };
@@ -2501,6 +2516,8 @@ export class ImportService {
     dryRun: boolean;
     /** SA-823: the family header block, present only when the file has a Family column. */
     families?: ImportFamilySummary;
+    /** W-3743: the new products that joined a family by their names, and those a person decides on. */
+    familyJoin?: FamilyJoinDto;
     /** SA-823 section 5: set INSTEAD of a result when the apply was queued; poll GET /import/products/jobs/:id. */
     queued?: { jobId: string; rows: number };
     /** W-3297: the products whose Cost looks like the cost of a whole box. */
@@ -2650,14 +2667,10 @@ export class ImportService {
       // An old export round trip: a Family cell equal to the product's CURRENT family is a no-op. The row loses the cell
       // and updates exactly as it always did (no key needed, never a skip).
       const noops = await familyImport.currentFamilyNoops(inputs);
-      for (const i of noops) {
-        // a no-op row loses the Family cell and updates as before; a "{Family} - " prefix on its Item Name is stripped
-        // first, so the diff against the stored (bare) name is still empty
-        const familyName = famCells[i].family as string;
-        const itemName = parsedRows[i].values.name;
-        if (typeof itemName === "string") {
-          parsedRows[i].values.name = stripParentPrefix(itemName, familyName);
-        }
+      for (const [i, itemName] of noops) {
+        // a no-op row loses the Family cell and updates as before; its Item Name is spelled as the stored name is, so
+        // the diff against it is still empty
+        if (itemName !== undefined) parsedRows[i].values.name = itemName;
         famCells[i].family = undefined;
       }
       const real = inputs.filter((r) => !noops.has(r.index));
@@ -2666,12 +2679,7 @@ export class ImportService {
         // The cap and the pricing 409 apply only to a file that really regroups or creates (SA-823 section 4/5).
         familyImport.assertRowCap(rawRows.length);
         famPlan = await familyImport.planRows(real, { plainIntoTobaccoReason });
-        const changesFamily = (d: FamilyDecision) =>
-          d.skip === undefined &&
-          (!d.existing ||
-            d.target.id === null ||
-            d.existing.parentProductId !== d.target.id ||
-            d.existing.name !== d.label);
+        const changesFamily = (d: FamilyDecision) => d.skip === undefined && d.regroups;
         famRegroups = [...famPlan.decisions.values()].filter(changesFamily).length;
         if (famRegroups > 0) {
           await familyImport.assertPricingOff();
@@ -2739,6 +2747,7 @@ export class ImportService {
       return summary;
     };
     let completed = false;
+    const aloneIds: string[] = [];
     try {
       for (let i = 0; i < rawRows.length; i++) {
         opts?.onProgress?.(i, rawRows.length, { created, updated, unchanged, skipped });
@@ -2860,7 +2869,7 @@ export class ImportService {
             const key = value ? `${kind}:${String(value).toLowerCase()}` : null;
             if (key && !claimedKeys.has(key)) claimedKeys.set(key, rowNumber);
           }
-          const nameAfter = fam ? fam.label : (!keep.keepName && name) || existing.name;
+          const nameAfter = fam ? fam.names.name : (!keep.keepName && name) || existing.name;
           if (nameAfter) {
             claimedNames.set(normalizeNameKey(nameAfter), {
               row: rowNumber,
@@ -2947,16 +2956,10 @@ export class ImportService {
             delete changes.pricePerUnit; // the price only; the row's other cells still apply
             rowNotes.push(IN.pricePackChangedNote);
           }
-          // SA-823: on a Family row the variant label (not the Item Name cell) is what the name becomes.
+          // SA-823: on a Family row the plan decides what the name becomes (W-3743).
           if (fam || keep.keepName) delete changes.name;
           if (keep.keepSku) delete changes.sku;
-          const regroup =
-            !!fam &&
-            !(
-              fam.target.id !== null &&
-              existing.parentProductId === fam.target.id &&
-              existing.name === fam.label
-            );
+          const regroup = !!fam && fam.regroups;
           // SA-961 R1, S2, B1580 (informational, nothing written): a pack kept as is, tiers moved or left above the Rate
           const notes = await ladder.updateRowNotes(this.prisma, {
             existing,
@@ -3015,8 +3018,8 @@ export class ImportService {
           }
           Object.assign(plannedChanges, notes.moved); // B1580: every tier the Rate write moves
           if (fam && regroup) {
-            if (existing.name !== fam.label) {
-              plannedChanges.name = { from: existing.name ?? null, to: fam.label };
+            if (existing.name !== fam.names.name) {
+              plannedChanges.name = { from: existing.name ?? null, to: fam.names.name };
             }
             plannedChanges.family = { from: fam.info.movesFrom, to: fam.target.name };
           }
@@ -3039,9 +3042,11 @@ export class ImportService {
                   // SA-823: a regroup checks the label under the TARGET family (a new family has no siblings yet)
                   name: fam
                     ? regroup && fam.target.id
-                      ? fam.label
+                      ? fam.shown
                       : undefined
                     : (changes.name as string | undefined),
+                  family: fam?.target.name,
+                  renames: fam ? undefined : existing,
                   parentProductId:
                     fam && regroup ? fam.target.id : (existing.parentProductId ?? null),
                   sku: changes.sku as string | undefined,
@@ -3057,7 +3062,8 @@ export class ImportService {
                 actorId: userId,
                 impersonatedBy,
                 suppressEmit: true,
-                extraChanges: withImportPackReading(changes),
+                extraChanges: { ...withImportPackReading(changes), name: fam.names.name },
+                names: fam.names,
               });
               this.familyImport!.markAssigned(famPlan!, fam.target);
               anyWrite = true;
@@ -3093,8 +3099,7 @@ export class ImportService {
           skipRow("Name is required");
           continue;
         }
-        // SA-823: a new variant is stored under its bare label
-        const createName = fam ? fam.label : (name as string);
+        const createName = fam ? fam.names.name : (name as string);
         if (parsed.values.pricePerUnit === undefined) {
           skipRow("Rate is required for a new product");
           continue;
@@ -3154,6 +3159,7 @@ export class ImportService {
             await this.productsService.assertIdentityAvailable({
               // a new variant's label is judged under its family (a new family has no siblings yet)
               name: fam && !fam.target.id ? undefined : createName,
+              family: fam?.target.name,
               parentProductId: fam ? fam.target.id : null,
               sku: sku || undefined,
               barcode: barcode || undefined,
@@ -3164,16 +3170,18 @@ export class ImportService {
               fam.target,
               userId,
             );
-            dto.variantName = fam.label;
+            dto.variantName = fam.names.variantName ?? undefined;
             await this.productsService.create(dto as any, {
               suppressEmit: true,
+              nameIsWhole: true, // the plan's names, as previewed
               reparentVia: "import",
               actorId: userId,
             });
             this.familyImport!.markAssigned(famPlan!, fam.target);
             anyWrite = true;
           } else {
-            await this.productsService.create(dto as any, { suppressEmit: true });
+            const made = await this.productsService.create(dto as any, { suppressEmit: true });
+            aloneIds.push(made.id);
             anyWrite = true;
           }
           created++;
@@ -3198,6 +3206,8 @@ export class ImportService {
     }
     opts?.onProgress?.(rawRows.length, rawRows.length, { created, updated, unchanged, skipped });
     const families = await finishRun(true);
+    // W-3743: the new products without a Family cell, all at once
+    const familyJoin = await this.familyJoin?.join(aloneIds, { actorId: userId });
 
     // One bulk catalog-changed emission per file, never per row (SA-284 / cause-ruling.md §2.B).
     if (!dryRun && anyWrite) this.productsService.emitCatalogBulkChanged();
@@ -3220,6 +3230,7 @@ export class ImportService {
       skippedColumns,
       dryRun,
       ...(families ? { families } : {}),
+      ...(familyJoin ? { familyJoin } : {}),
       ...boxCosts.result(rowPlans),
     };
   }

@@ -23,7 +23,12 @@ import { fmtCalendarDate, isInternalEmail } from "@/lib/formatting";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { invoiceLineQtyText } from "@/lib/invoice-line-unit";
 import { isPendingMirrorInvoice, mayIssueAgain } from "@/lib/invoice-pending-mirror";
-import { sendFailedCopy } from "@/lib/invoice-send-refusal";
+import { alreadyEmailedToast } from "@/lib/invoice-email-copy";
+import {
+  emailedNotRecordedToast,
+  isEmailedNotRecorded,
+  sendFailedCopy,
+} from "@/lib/invoice-send-refusal";
 import { canEmailAgain, invoiceSendStateLine, sendsAfterLabel } from "@/lib/invoice-send-state";
 import { SEND_STOPPED_TOAST, isInvoiceStale } from "@/lib/invoice-stale";
 import { InvoiceStatusText } from "@/lib/invoice-status-display";
@@ -34,6 +39,7 @@ import { useTenantToday } from "@/lib/tenant-timezone";
 import { useInvoiceTaxSplit } from "@/lib/use-invoice-tax-split";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
+import { InvoiceAddress } from "../../invoices/[id]/_components/InvoiceAddress";
 import { MovedPricesNote } from "../../invoices/[id]/_components/MovedPricesNote";
 import { FailedReloadNotice } from "../../invoices/[id]/FailedReloadNotice";
 import { InvoiceTotalsSummary } from "../../invoices/[id]/InvoiceTotalsSummary";
@@ -45,7 +51,7 @@ import {
 } from "../../invoices/[id]/IssueInvoiceAction";
 import { LineTable } from "../LinkedDocPreviewModal";
 import { InvoicePayments, useInvoicePaymentForm } from "./InvoicePayments";
-import { Facts, RecordState } from "./LimitedRecords";
+import { Facts, RecordState, type FactRow } from "./LimitedRecords";
 
 /** The invoice page of an invoicing access: the document, and only the actions that are his. */
 export function LimitedInvoice({ id }: { id: string }) {
@@ -106,6 +112,7 @@ function InvoiceBody({ invoice }: { invoice: Invoice }) {
     onError: (err: unknown) =>
       ownedErrorToast(toast, err, () => {
         if (isInvoiceStale(err)) return SEND_STOPPED_TOAST;
+        if (isEmailedNotRecorded(err)) return emailedNotRecordedToast(err, isDraft);
         const code = (err as { response?: { data?: { code?: string } } }).response?.data?.code;
         return {
           title,
@@ -139,11 +146,15 @@ function InvoiceBody({ invoice }: { invoice: Invoice }) {
       {
         ...settles("Couldn't email this invoice"),
         onSuccess: (res) =>
-          toast({
-            title: "Invoice emailed",
-            description: `Sent to ${res.sentTo}.`,
-            variant: "success",
-          }),
+          toast(
+            res.alreadyEmailed
+              ? alreadyEmailedToast(res.sentTo)
+              : {
+                  title: "Invoice emailed",
+                  description: `Sent to ${res.sentTo}.`,
+                  variant: "success",
+                },
+          ),
       },
     );
   };
@@ -249,6 +260,12 @@ function InvoiceBody({ invoice }: { invoice: Invoice }) {
                 {invoice.customer?.businessName ?? "Customer"}
               </Link>,
             ],
+            ...(["billTo", "shipTo"] as const).map((kind): FactRow => [
+              kind === "billTo" ? "Bill-to address" : "Ship to",
+              (invoice[kind] || invoice.addressesEditable) && (
+                <InvoiceAddress key={kind} invoice={invoice} kind={kind} />
+              ),
+            ]),
             ["Invoice date", fmtCalendarDate(invoice.issueDate)],
             ["Due date", invoice.dueDate && fmtCalendarDate(invoice.dueDate)],
             ["Payment terms", invoice.paymentTermsLabel],

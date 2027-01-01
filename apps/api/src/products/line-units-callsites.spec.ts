@@ -48,6 +48,9 @@ const BASELINE: Record<string, number> = {
   // synthesis input, never a line-factor decision (the line's own snapshot is planFixedComposition's
   // input). Retires if the synthesis moves to a named non-line helper.
   "orders/line-composition.ts": 1,
+  // W-3802: ONE read, used only to notice that a box line with no stored pack can't be read, so it isn't followed. The
+  // pack never reaches a line's count, price or stock.
+  "invoices/correction/follow-invoice-lines.ts": 1,
   // Three reads today (B717/SA-077 lowered this from 6; SA-068b's earlier note predicted 5, which
   // the hoist overtook — four reads in update()'s mapper became one). Do not read that history as
   // a forecast; what is left, and what retires each:
@@ -210,6 +213,9 @@ const NON_WRITERS = new Set([
   // W-3300: the nightly check takes the live pack only as the `toPieces` fallback for a stored order line with no own
   // snapshot. Read-only piece count: no line, no write.
   "invoices/nightly-checks.ts",
+  // W-3743 N6: asks only whether a new product has a box size yet, for the note's words. It builds no line and derives no
+  // factor, quantity or price.
+  "products/family-join.service.ts",
 ]);
 
 const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");

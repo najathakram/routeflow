@@ -143,6 +143,8 @@ const CODE_COPY: Record<string, string> = {
     "This item was already returned. Add a reason to confirm another return.",
   INLINE_RETURN_KEY_CONFLICT: "This return was already submitted. Refresh to see it.",
   INLINE_RETURN_KEY_TAKEN: "This return was already submitted. Refresh to see it.",
+  INLINE_RETURN_PREVIEW_NOT_ALLOWED:
+    "Nothing was saved. Ask the office to check this return's credit.",
   INLINE_RETURN_ORDER_CANCELLED:
     "That order is cancelled, so it can't take a return. Nothing was recorded. Pick another order for this credit.",
   INLINE_RETURN_ORDER_CUSTOMER_MISMATCH:
@@ -302,6 +304,9 @@ const CODE_COPY: Record<string, string> = {
     "Email isn't set up for this workspace yet. Connect it under Settings → Email, then try again.",
   EMAIL_SEND_FAILED:
     "The email couldn't be sent. Check your email settings under Settings → Email, then try again.",
+  // W-3664: one sentence for a draft not issued, a record not updated and a draft moved meanwhile.
+  [API_ERROR_CODES.INVOICE_SENT_STATUS_PENDING]:
+    "The email went out, but the invoice's status didn't update. Refresh the page to check it before you send it again.",
   // W-2528: shared by the invoice and estimate send, so the copy names neither.
   EMAIL_SEND_THROTTLED:
     "Too many email tries for this one just now. Wait 15 minutes, then send it again.",
@@ -372,7 +377,7 @@ const CODE_COPY: Record<string, string> = {
     "This line was already received, so its unit can't change. Revert the bill to draft first.",
   // Row 648: vendor bill refusals the page used to explain by rendering the server message.
   [API_ERROR_CODES.BILL_NOT_EDITABLE]:
-    "Only draft bills can be edited. Revert the bill to draft first.",
+    "Nothing was saved. A void bill can't be changed. On a received or paid bill, lines, costs, tax, supplier and bill date are locked. Revert it to draft to change them.",
   [API_ERROR_CODES.BILL_PO_SUPPLIER_LOCKED]:
     "This bill is linked to a purchase order, so its supplier can't be changed. Nothing was saved. Choose the original supplier, then save again.",
   [API_ERROR_CODES.BILL_TAX_UNKNOWN]:
@@ -547,9 +552,8 @@ const CODE_COPY: Record<string, string> = {
   // W-2376: the merge raced a contact logged on the other customer; the plain sentence, no table named.
   [API_ERROR_CODES.CUSTOMER_MERGE_CONTACT_RACE]:
     "A contact was just logged for this customer. Refresh the page and merge again.",
-  // W-2627: a sale with regulated items can't be saved as a draft, and the issue door's refusal.
-  [API_ERROR_CODES.REGULATED_SALE_ISSUES_NOW]:
-    "A regulated sale is issued now. Create the invoice instead of saving a draft.",
+  [API_ERROR_CODES.SALE_DRAFT_HAS_RETURN]: "Save the sale to record the return.",
+  // W-2627: the issue door's refusal.
   [API_ERROR_CODES.INVOICE_ISSUE_NOT_AVAILABLE]:
     "This invoice can't be issued from here. Refresh the page and check it.",
   // W-1491 P3 (D11): the invoice's balance moved after the Apply advance dialog showed it; the page is refetched.
@@ -753,6 +757,8 @@ function receiveExceedsCopy(data: Record<string, unknown>): string {
 /** The closed duplicate-name 409s ("A category named "X" already exists."): the noun is matched, the typed name is never shown. */
 const DUPLICATE_NAME =
   /^A (category|subcategory|product) named ".*" already exists(?: in this section)?\.?$/;
+/** W-3743: names the taken flavor, the one the person typed; matched whole and shown as sent. */
+const VARIANT_NAME_TAKEN = /^A variant named ".{1,120}" already exists for this product$/;
 /**
  * K10e/O1: the units service's uncoded 400 for a 1-piece unit with any other name. It echoes the TENANT's piece name (set in
  * Settings, "Piece" when unset), never text a user typed here, so a short plain name (any letters or digits) is shown back and anything else is not.
@@ -825,6 +831,7 @@ function sentenceForMessage(
   const onePiece = ONE_PIECE_NAME.exec(message);
   if (onePiece)
     return `A 1-piece unit is always called ${onePiece[1]}. Rename it to ${onePiece[1]}, or give it more than one piece.`;
+  if (VARIANT_NAME_TAKEN.test(message)) return message;
   const dup = DUPLICATE_NAME.exec(message);
   if (dup) return `A ${dup[1]} with that name already exists. Choose a different name.`;
   const liveBill = PO_CANCEL_LIVE_BILL.exec(message);
@@ -951,6 +958,11 @@ export function codedToastCopy(err: unknown): string | null {
   if (code === API_ERROR_CODES.SELLING_RESTRICTED) return sellingRestrictedCopy(data.blockedLines);
   // W-3531: the server's sentence names the product and the next step.
   if (code === API_ERROR_CODES.ACCESS_PRODUCT_RESTRICTED) return sentenceForMessage(data, AS_SENT);
+  // W-3664: the server's sentence names the address and the next step; any other text stays the fixed copy below.
+  if (code === API_ERROR_CODES.INVOICE_SENT_STATUS_PENDING) {
+    const own = sentenceForMessage(data, AS_SENT);
+    if (own?.startsWith("Emailed to ")) return own;
+  }
   // CQ-06: the license refusal says what is wrong (expired / none on file) and where to fix it (shared with mobile).
   if (code === API_ERROR_CODES.REGULATED_AUTH_REQUIRED)
     return regulatedAuthCopy(data.blockedCategories);

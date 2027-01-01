@@ -109,6 +109,8 @@ describe("mail, customers and lists", () => {
       "ran",
     );
     expect(await mail({ email: "ap@acme.test" })).toBe("ran");
+    expect(await mail({ expectedUpdatedAt: "x", shownLastSentAt: null })).toBe("ran"); // W-3664
+    expect(await mail({ shownLastSentAt: "x" })).toBe("ran");
     expect(await mail({ email: "me@elsewhere.test" })).toBe(REFUSED);
     db.invoice.findFirst.mockResolvedValue(null as never);
     expect(await mail({ email: "pat@acme.test" })).toBe(REFUSED);

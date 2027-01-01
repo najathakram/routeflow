@@ -97,8 +97,9 @@ import type { OverpayJudgeScope } from "../orders/edit-overpay-judge";
 import { billedCountOf, type HeldCounts } from "../orders/merge-idempotency";
 import { assertCarrierLinesUnchanged, invoiceOrderWithCarrier } from "./invoice-carrier-lock";
 import { assertOrderReviewed, hasOpenReviewBlock } from "../orders/offline/order-review-gate";
+import * as once from "./invoice-send-once"; // W-3664: one send at a time, and a repeat is recognised
 import {
-  guardedEmail,
+  assertSendSlot,
   recheckEmailedFingerprint,
   recordInvoiceEmailed,
   assertOrderInvoiceUnlockedFor,
@@ -236,6 +237,7 @@ import {
   type PlannedInvoice,
 } from "./order-discount-share";
 import {
+  RESYNC_ITEM_SELECT,
   deliveryKeptRows,
   handFeeIds,
   loadResyncInputs,
@@ -328,7 +330,7 @@ import {
   externalPaidOn,
   type SendOpts,
 } from "./invoice-send-guard";
-import { writeOffInvoice } from "./invoice-write-off";
+import { reinstateInvoice, writeOffInvoice } from "./invoice-write-off";
 import { updateInvoiceTerms, type InvoiceTermsInput, type TermsActor } from "./invoice-terms-edit";
 import { readCorrectIssued } from "./invoice-edit-policy";
 import { mayEditIssuedInvoice } from "./issued-edit-permission";
@@ -402,7 +404,7 @@ export class InvoicesService {
     private readonly numbering: NumberingService,
     private readonly sellingRestrictions: SellingRestrictionsService,
     // #2198/SA-397: flag.msrp asks the same evaluation point as the route guard.
-    private readonly authority: EntitlementAuthority,
+    readonly authority: EntitlementAuthority,
     @Optional() private readonly featureConfig?: FeatureConfigService,
     @Optional() private readonly idempotency?: IdempotencyService, // IF-1a: POST /invoices replay
     @Optional() private readonly policies?: PolicyService, // W-1963: credit.limitMode (absent in a spec = unset)
@@ -733,6 +735,7 @@ export class InvoicesService {
       db,
       tenantId,
       extraInvoiceData,
+      savesDraft: order.status === "DRAFT" && overrides?.keepDraft, // no route sends keepDraft
       include: {
         customer: {
           select: { id: true, businessName: true, email: true, phone: true, mobile: true },
@@ -1025,6 +1028,7 @@ export class InvoicesService {
     extraInvoiceData: Record<string, any>;
     include: any;
     planOnly?: boolean; // W-2667: the invoices it would create, nothing judged or written
+    savesDraft?: boolean; // W-3776: the draft of a New sale, no sale until its promote
     planned?: ReadonlyArray<PlannedInvoice>; // W-3086: the order's drafts as that plan leaves them
   }): Promise<any[]> {
     const { order, remainingItems, isTaxExempt, db, tenantId, extraInvoiceData, include } = params;
@@ -1036,17 +1040,14 @@ export class InvoicesService {
       ? undefined!
       : await judgeDraftOrderSale(this, tenantId, order, productIds);
 
-    // W6b backstop: re-run the license guard at invoice time. Catches a regulated
-    // line added to the order after its create-time guard (buyer merge) or a license
-    // that EXPIRED between order creation and invoicing. Runs before any invoice row
-    // is written (inside the tx), so a block never half-creates. Category resolves
-    // from the line snapshot or, for this GUARD only, the live product (a license check reads the current state).
-    // orderId is passed so ORDER-scoped §8 overrides apply.
+    // W6b backstop: re-run the license guard at invoice time, before any invoice row. Catches a regulated line added
+    // after the create-time guard (buyer merge) or a license EXPIRED since. Category: the line snapshot or, for this
+    // GUARD only, the live product. orderId: ORDER-scoped §8 overrides. A saved draft sale is asked at its promote.
     const lines = remainingItems.map(({ li }) => ({
       trackedCategoryId: li.trackedCategoryId ?? li.product?.trackedCategoryId ?? null,
     }));
     const { id: orderId, customerId } = order;
-    if (!params.planOnly)
+    if (!params.planOnly && !params.savesDraft)
       await this.authGuard.assertAuthorizedOrThrow({ customerId, lines, orderId });
 
     const groups = await this.groupOrderLinesForInvoicing(remainingItems, db);
@@ -1433,8 +1434,8 @@ export class InvoicesService {
     orderId: string,
     opts: drafts.DraftReconcileOpts & { tx: any },
   ) {
-    const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
     const db = opts.tx;
+    const tz = await tenantTimeZone(db, { tenantId: this.prisma.getTenantId() }); // SA-495a: the tenant's due day, once per call
     const split = await drafts.reconcileSplitOrderDrafts(this.splitDeps(), orderId, opts, db);
     if (split) return split;
 
@@ -1446,9 +1447,8 @@ export class InvoicesService {
       where: { invoiceId: draft.id },
       // 683 (SA-789 F2): the regulated content too, compared after the re-create below
       select: {
-        ...REVISION_SELECT.line, // IF-2b: the mirror's revision row `before` (with qty, subtotal)
+        ...REVISION_SELECT.line, // IF-2b: the mirror's revision row `before` (with productId, qty, subtotal)
         orderItemId: true,
-        productId: true, // W-1485: the carry matches on the product too
         productCategoryLabel: true, // W-1485: carried onto the rebuilt lines
         unitsPerBox: true,
         trackedCategoryId: true,
@@ -1457,7 +1457,6 @@ export class InvoicesService {
         categoryTaxAmount: true,
       },
     });
-    const priorPackByLine = priorUnitsPerBoxMap(priorItems);
     const order = await db.order.findUnique({
       where: { id: orderId },
       include: {
@@ -1465,6 +1464,7 @@ export class InvoicesService {
       },
     });
     if (!order) return null;
+    const priorPackByLine = priorUnitsPerBoxMap(priorItems, order.lineItems);
     const tenantId = this.prisma.getTenantId();
     let { held } = opts;
     if (opts.shortDraftIsPartial && draftBillsLessThanOrder(priorItems, order.lineItems)) {
@@ -1662,7 +1662,7 @@ export class InvoicesService {
         deliveryBatchId: true,
         discount: true,
         shippingFee: true,
-        items: { select: { orderItemId: true, unitsPerBox: true, trackedCategoryId: true } },
+        items: { select: { ...RESYNC_ITEM_SELECT, productId: true, trackedCategoryId: true } },
       },
     });
     const drafts = invoices.filter(
@@ -1869,8 +1869,8 @@ export class InvoicesService {
       held?: HeldCounts;
     },
   ): Promise<any[]> {
-    const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
     const tenantId = this.prisma.getTenantId();
+    const tz = await tenantTimeZone(db, { tenantId }); // SA-495a: the tenant's due day, once per call
     const customer = await db.customer.findFirst({
       where: { id: order.customerId },
       select: { isTaxExempt: true },
@@ -1884,7 +1884,7 @@ export class InvoicesService {
 
     const discountBase = discountModeOf(order); // SA-1141 R4: the ORDER's mode
     const perDraft = pairs.map(({ draft, lines, feeIds }) => {
-      const priorPackByLine = priorUnitsPerBoxMap(draft.items ?? []);
+      const priorPackByLine = priorUnitsPerBoxMap(draft.items ?? [], lines);
       const billable = lines
         .map((li: any) => ({ li, billQty: billQtyOf(li) }))
         .filter((x: any) => x.billQty > 0.001);
@@ -3060,6 +3060,7 @@ export class InvoicesService {
           if (refusal) throw new BadRequestException(refusal);
           assertInvoiceCurrent(locked, opts?.expectedUpdatedAt);
           await assertSendInStep(tx, locked, emailSent, this.featureConfig); // B1659: the one gate on the locked row, every caller
+          once.assertStillTheirs(locked, opts?.emailedFor);
           const nextStatus = nextSentStatus(locked.status);
           // SA-857: the ONE gate for money on a send. Only the DRAFT -> SENT issue settles order credits and runs the
           // oldest-first sweep; a re-send (Email again) of an issued invoice is a copy and moves no money.
@@ -3112,9 +3113,9 @@ export class InvoicesService {
     );
   }
 
-  /** Send the invoice as an actual email and mark as SENT. #2088: the per-invoice throttle (429) around the delivery; `actorId` is the sender, for the send record. */
+  /** Send the invoice as an actual email and mark as SENT. W-3664: one send per invoice at a time; `actorId` is the sender, for the send record. */
   sendEmail(...args: SendEmailArgs) {
-    return guardedEmail(this.prisma, args[0], () => this.deliverEmail(...args));
+    return once.withInvoiceSendLock(this.prisma, args[0], () => this.deliverEmail(...args));
   }
 
   /** I-120 (SA-861 rule 8): the ONE completion email (every invoice of the order attached), the "Email again" path. */
@@ -3136,6 +3137,7 @@ export class InvoicesService {
         orderId: true,
         deliveryBatchId: true,
         invoiceNumber: true,
+        customerId: true,
         customer: { select: { businessName: true, email: true } },
       },
     });
@@ -3144,8 +3146,15 @@ export class InvoicesService {
     if (refusal) throw new BadRequestException(refusal);
     await this.assertOrderInvoiceUnlocked(inv, { sending: true });
     if (inv.orderId) await assertOrderReviewed(this.prisma.forTenant(), inv.orderId); // SA-1124 PR-1b
-    await credit.assertPlainInvoiceSendCredit(this.creditDeps(), inv, opts?.principal); // C-2: before the email
     const recipientEmail = resolveRecipientEmail(overrideEmail, inv.customer?.email);
+    const { prisma, creditNotes, featureConfig, emailService, logger } = this;
+    const sent = { id, actorId, to: recipientEmail, variant, kind: opts?.kind };
+    const deps = { prisma, creditNotes, featureConfig };
+    const out = await once.emailAlreadyOut(deps, { ...sent, opts });
+    if (out?.issueAt) await this.issueEmailed(inv, { ...sent, ...out }, opts, [], out.issueAt);
+    if (out) return { success: true, sentTo: recipientEmail, alreadyEmailed: true };
+    await assertSendSlot(prisma.forTenant(), prisma.getTenantId(), id); // #2088: the 429
+    await credit.assertPlainInvoiceSendCredit(this.creditDeps(), inv, opts?.principal); // C-2: before the email
 
     // R5: fail FAST when no email transport is configured: no PDF, no SENT, and (critically) never tell the operator it was emailed when it wasn't; guide them to configure it. The "configured but the send failed" case is caught after the attempt below.
     if (!(await this.emailService.isEmailConfigured())) {
@@ -3159,12 +3168,7 @@ export class InvoicesService {
     // SA-860: ONE snapshot (taken after the real send-time credits, in a rolled-back dry run on the issuing path) feeds the PDF, the payload and the fingerprint. It replaces the SA-404a pre-check (VOID => 400, no email) and SA-857's A/B bracket.
     const send = [inv.orderId, this.featureConfig, opts?.expectedUpdatedAt] as const;
     const { snapshot } = await readSendSnapshot(this.prisma, this.creditNotes, id, ...send);
-    const { stage, fingerprint } = await fingerprintOfSnapshot(
-      this.featureConfig,
-      this.prisma,
-      snapshot,
-      variant,
-    ); // #2088: what this email shows
+    const copyOut = await fingerprintOfSnapshot(featureConfig, prisma, snapshot, variant); // #2088: what this email shows
     const layout = await readInvoiceLayout(this.systemConfig); // R6a: the Paid / Balance Due switches; SA-1197 the account block
     const account = await acct.readInvoiceAccountBalance(this.prisma, snapshot, layout); // SA-1197 C4: ONE read, PDF + email
 
@@ -3217,53 +3221,11 @@ export class InvoicesService {
 
     // #2088: the send record (best-effort: the email went, a failed audit write is logged, never thrown).
     const rows = emailPayload.accountRows ?? []; // W-1476: what the body printed, from the one read
-    await recordInvoiceEmailed(this.prisma, {
-      id,
-      actorId,
-      to: recipientEmail,
-      fingerprint,
-      variant,
-      kind: opts?.kind,
-      bodyAccountRows: rows,
-    });
-    // Mark as SENT. P5-13: SENT flip + oldest-first credit auto-apply are ONE atomic operation. PDF/email I/O above stays OUTSIDE the tx (a retry never re-sends the email).
-    const { updated, auto } = await credit.holdSendCredit(
-      this.creditDeps(),
-      inv,
-      opts?.principal,
-      () => this.markSent(id, inv.orderId, true),
-      true, // the email went: never refuse for credit now
-    );
-    // SA-860: verify after the commit; best-effort, never refuses (invoice-send-state.ts).
-    const to = recipientEmail;
-    const recheck = { id, actorId, to, stage, fingerprint, variant, kind: opts?.kind };
-    await recheckEmailedFingerprint(this.prisma, this.featureConfig, recheck, rows);
-    this.gateway.emitInvoiceUpdated(this.prisma.getTenantId(), {
-      invoiceId: updated.id,
-      invoiceNumber: updated.invoiceNumber,
-      customerId: updated.customerId,
-      status: auto.invoiceStatus ?? updated.status,
-      total: Number(updated.total),
-    });
-    // P6-5: INVOICE_SENT (EMAIL/PORTAL only — G12 blocks WA/SMS in the engine).
-    // Once, on the DRAFT→SENT flip; a re-send doesn't re-notify. System sender.
-    if (inv.status === InvoiceStatus.DRAFT) {
-      this.messaging
-        .notifyEvent(NotificationEvent.INVOICE_SENT, {
-          customerId: updated.customerId,
-          senderId: null,
-          vars: {
-            invoiceNumber: updated.invoiceNumber,
-            invoiceTotal: formatMoney(updated.total),
-            dueDate: formatDate(updated.dueDate),
-            customerName: inv.customer?.businessName ?? "Customer",
-          },
-        })
-        .catch(() => {});
-    }
+    const record = { ...sent, ...copyOut, customerId: inv.customerId };
+    await recordInvoiceEmailed(this.prisma, { ...record, bodyAccountRows: rows });
+    await this.issueEmailed(inv, record, opts, rows);
     // W-1443 (R-239 M1/M5): LAST, after the SENT flip, the audit and the emit; only the route's explicit copyActorId (never
     // the audit actor) can earn a copy, and it never throws.
-    const { prisma, emailService, logger } = this;
     const copy = await sendInvoiceStaffCopy(
       { prisma, emailService, logger },
       { emailPayload, actorId: opts?.copyActorId ?? null, customerTo: recipientEmail },
@@ -3282,6 +3244,49 @@ export class InvoicesService {
       ...(sendResult.smtpFallbackReason ? { warning: sendResult.smtpFallbackReason } : {}),
       ...(sendResult.fromAddress ? { fromAddress: sendResult.fromAddress } : {}),
     };
+  }
+
+  /** The email is out (just now, or on a press that stopped here): mark as SENT, then tell the screens and the customer. */
+  private async issueEmailed(
+    inv: once.EmailedInvoice,
+    sent: Parameters<typeof recheckEmailedFingerprint>[2],
+    opts: SendEmailArgs[4],
+    rows: unknown[],
+    expectedUpdatedAt?: string,
+  ) {
+    // P5-13: SENT flip + oldest-first credit auto-apply are ONE atomic operation. PDF/email I/O stays OUTSIDE the tx (a retry never re-sends the email).
+    const { updated, auto } = await once.issueAfterEmail(inv, sent.to, () =>
+      credit.holdSendCredit(
+        this.creditDeps(),
+        inv,
+        opts?.principal,
+        () => this.markSent(inv.id, inv.orderId, true, { emailedFor: sent, expectedUpdatedAt }),
+        true, // the email went: never refuse for credit now
+      ),
+    );
+    // SA-860: verify after the commit; best-effort, never refuses (invoice-send-state.ts).
+    await recheckEmailedFingerprint(this.prisma, this.featureConfig, sent, rows);
+    this.gateway.emitInvoiceUpdated(this.prisma.getTenantId(), {
+      invoiceId: updated.id,
+      invoiceNumber: updated.invoiceNumber,
+      customerId: updated.customerId,
+      status: auto.invoiceStatus ?? updated.status,
+      total: Number(updated.total),
+    });
+    // P6-5: INVOICE_SENT (EMAIL/PORTAL only — G12 blocks WA/SMS in the engine).
+    if (inv.status !== InvoiceStatus.DRAFT) return; // once, on the DRAFT→SENT flip; System sender
+    this.messaging
+      .notifyEvent(NotificationEvent.INVOICE_SENT, {
+        customerId: updated.customerId,
+        senderId: null,
+        vars: {
+          invoiceNumber: updated.invoiceNumber,
+          invoiceTotal: formatMoney(updated.total),
+          dueDate: formatDate(updated.dueDate),
+          customerName: inv.customer?.businessName ?? "Customer",
+        },
+      })
+      .catch(() => {});
   }
 
   /** Send a payment reminder email without changing the invoice status (invoice-reminder-email.ts). */
@@ -3869,11 +3874,11 @@ export class InvoicesService {
   }
 
   // ─── Write-off ────────────────────────────────────────────────────────────
-
   async writeOff(id: string, dto: WriteOffDto, actorId: string | null = null) {
-    // SA-1050 PR-1: the write-off lives in invoice-write-off.ts (one home for the bad-debt rules).
-    const deps = { prisma: this.prisma, commissionEngine: this.commissionEngine };
-    return writeOffInvoice(deps, await this.findOneOrThrow(id), dto, actorId);
+    return writeOffInvoice(this.paymentDeps(), await this.findOneOrThrow(id), dto, actorId);
+  }
+  async reinstate(id: string, dto: WriteOffDto, actorId: string | null = null) {
+    return reinstateInvoice(this.paymentDeps(), await this.findOneOrThrow(id), dto, actorId);
   }
 
   // ─── Delete ───────────────────────────────────────────────────────────────

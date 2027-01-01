@@ -401,7 +401,7 @@ describeDb("W-3620: the customer was wrong, and the person can still finish the 
     ],
     [
       "on a run",
-      { pr: 2, detail: "ORDER_STATUS" },
+      "yes",
       {},
       async (t, s) => {
         const routeId = await t.plan([t.a]);
@@ -441,7 +441,8 @@ describeDb("W-3620: the customer was wrong, and the person can still finish the 
         if (["cancelled", "refused"].includes(state)) return;
 
         if (state === "a draft order") await t.status(s, "PENDING");
-        if (["a draft order", "pending"].includes(state)) await t.status(s, "CONFIRMED");
+        if (["a draft order", "pending", "on a run"].includes(state))
+          await t.status(s, "CONFIRMED");
         t.told();
         await t.status(s, "DELIVERED");
         expect(t.told()).toEqual([t.b]);
@@ -933,7 +934,7 @@ describeDb("W-3620: the customer was wrong, and the person can still finish the 
       data: { routeId, scheduledDate: new Date(), tenantId: t.tenantId },
     });
     expect(await raced(t, s, { routeRunId: run.id })).toMatchObject({
-      response: { reason: "ORDER_LINKED", detail: "ORDER_STATUS" },
+      response: { code: "INVOICE_CHANGED_CONCURRENTLY" },
     });
     expect((await t.book(s)).customers).toEqual([t.a]);
     expect(await t.moves(s)).toBe(0);

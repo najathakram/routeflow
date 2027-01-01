@@ -65,6 +65,8 @@ import {
   skippedNote,
 } from "./ScanInvoiceSameLines";
 import { useCreateExpense, useExpenseCategories } from "@/lib/api/finance";
+import { Cost, CostEye, CostField, OwnCosts, useCostDisplay } from "./cost/CostDisplay";
+import { ScanLineTotal } from "./ScanLineTotal";
 import { ScanLineUnitToggle } from "./ScanLineUnitToggle";
 import { SupplierSelect } from "./SupplierSelect";
 import { SearchableProductPicker } from "./SearchableProductPicker";
@@ -80,6 +82,7 @@ import { useAuth } from "@/lib/auth-context";
 import { isAccountAdmin } from "@/lib/auth";
 import { buildVendorBillPayload } from "@/lib/scan-bill-payload";
 import { RaisePoToggle } from "./RaisePoToggle";
+import { nameInFamily, type DisplayProductLike } from "@/lib/product-display";
 import { apiClient } from "@/lib/api-client";
 import { RECORDS_FAILED_COPY } from "@/lib/reason-copy";
 import { ScanSavedTry, SecondBillLine } from "./SavedTryNotice";
@@ -102,6 +105,17 @@ type CreateMode = "bill" | "expense" | "both";
  */
 type ArchivedScanResult = ScanResult & ScanArchive;
 
+type SiblingProduct = DisplayProductLike & { id: string };
+
+/** What the split needs of a product; W-3743: with its mark, or a complete name reads as its flavor. */
+const toSibling = (p: SiblingProduct): SiblingProduct => ({
+  id: p.id,
+  name: p.name,
+  variantName: p.variantName ?? null,
+  nameIsWhole: p.nameIsWhole,
+  parentProductId: p.parentProductId ?? null,
+});
+
 interface VarietySplit {
   productId: string;
   qty: string;
@@ -110,6 +124,7 @@ interface VarietySplit {
    *  picker's onChange product object. */
   name?: string;
   variantName?: string | null;
+  nameIsWhole?: boolean;
 }
 
 export interface ReviewItem {
@@ -398,7 +413,15 @@ interface Props {
   onPurchaseOrderCreated?: (po: { id: string; poNumber?: string }) => void;
 }
 
-export function ScanInvoiceModal({
+export function ScanInvoiceModal(props: Props) {
+  return (
+    <OwnCosts>
+      <ScanInvoiceWindow {...props} />
+    </OwnCosts>
+  );
+}
+
+function ScanInvoiceWindow({
   open,
   onClose,
   onCreated,
@@ -407,6 +430,7 @@ export function ScanInvoiceModal({
 }: Props) {
   const { toast } = useToast();
   const { user } = useAuth();
+  const { shown: costShown } = useCostDisplay();
   const [step, setStep] = React.useState<"upload" | "processing" | "review">("upload");
   // Row index a "Create product from this line" quick-create is open for.
   const [createFromRow, setCreateFromRow] = React.useState<number | null>(null);
@@ -527,12 +551,6 @@ export function ScanInvoiceModal({
   const { data: suppliersData } = useSuppliers();
   const suppliers = (suppliersData as { id: string; name: string }[] | undefined) ?? [];
 
-  type SiblingProduct = {
-    id: string;
-    name: string;
-    variantName?: string | null;
-    parentProductId?: string | null;
-  };
   // Cache of already-fetched sibling families, keyed by the matched row's
   // productId — avoids re-fetching when the operator re-opens the split
   // panel or navigates between rows/invoices sharing the same product.
@@ -556,12 +574,7 @@ export function ScanInvoiceModal({
           : await apiClient.get(`/products/${familyRootId}`).then((r) => r.data);
       // Mirror the old semantics: the family set is the root's CHILDREN (variants);
       // the matched product itself is re-added first in the merge below.
-      const parentSiblings: SiblingProduct[] = (root?.variants ?? []).map((v: any) => ({
-        id: v.id,
-        name: v.name,
-        variantName: v.variantName ?? null,
-        parentProductId: v.parentProductId ?? null,
-      }));
+      const parentSiblings: SiblingProduct[] = (root?.variants ?? []).map(toSibling);
       // Path 2 — name-prefix grouping for flavors entered as standalone products.
       const SEPARATORS = [" - ", " — ", ": "];
       const sep = SEPARATORS.find((s) => matched.name.includes(s));
@@ -575,20 +588,10 @@ export function ScanInvoiceModal({
             .then((r) => r.data);
           prefixSiblings = ((res?.data ?? []) as any[])
             .filter((p) => p.name.toLowerCase().startsWith(needle))
-            .map((p) => ({
-              id: p.id,
-              name: p.name,
-              variantName: p.variantName ?? null,
-              parentProductId: p.parentProductId ?? null,
-            }));
+            .map(toSibling);
         }
       }
-      const matchedSibling: SiblingProduct = {
-        id: detail.id,
-        name: detail.name,
-        variantName: detail.variantName ?? null,
-        parentProductId: detail.parentProductId ?? null,
-      };
+      const matchedSibling = toSibling(detail);
       const seen = new Set<string>();
       const merged: SiblingProduct[] = [];
       for (const p of [matchedSibling, ...parentSiblings, ...prefixSiblings]) {
@@ -599,7 +602,7 @@ export function ScanInvoiceModal({
       return merged.sort((a, b) => {
         if (a.id === matched.id) return -1;
         if (b.id === matched.id) return 1;
-        return (a.variantName ?? a.name).localeCompare(b.variantName ?? b.name);
+        return nameInFamily(a).localeCompare(nameInFamily(b));
       });
     },
     [],
@@ -1084,6 +1087,7 @@ export function ScanInvoiceModal({
       qty: s.id === item.productId ? item.qty : "0",
       name: s.name,
       variantName: s.variantName ?? null,
+      nameIsWhole: s.nameIsWhole,
     }));
     updateItem(i, { splits });
   };
@@ -1109,11 +1113,7 @@ export function ScanInvoiceModal({
    * from the async picker's onChange second argument — always present on a
    * real pick, so the split entry is self-describing from the start.
    */
-  const addSplitVariant = (
-    rowIdx: number,
-    productId: string,
-    product?: { name: string; variantName?: string | null },
-  ) => {
+  const addSplitVariant = (rowIdx: number, productId: string, product?: DisplayProductLike) => {
     if (!productId) return;
     setReviewItems((prev) =>
       prev.map((row, idx) => {
@@ -1129,6 +1129,7 @@ export function ScanInvoiceModal({
               qty: "0",
               name: product?.name,
               variantName: product?.variantName ?? null,
+              nameIsWhole: product?.nameIsWhole,
             },
           ],
         };
@@ -1705,6 +1706,7 @@ export function ScanInvoiceModal({
                 : "AI Invoice Scanner"}
             </h2>
           </div>
+          {step === "review" && <CostEye className="ml-auto mr-2" />}
           <button
             onClick={onClose}
             className="rounded-lg p-1.5 text-navy/70 transition-colors hover:bg-surface-raised hover:text-navy"
@@ -2479,23 +2481,29 @@ export function ScanInvoiceModal({
                                           )}
                                         </td>
                                         <td className="px-2 py-3">
-                                          <div className="relative">
-                                            <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-sm text-navy/70">
-                                              $
-                                            </span>
-                                            <input
-                                              type="number"
-                                              min="0"
-                                              step="0.0001"
-                                              inputMode="decimal"
-                                              value={item.unitCost}
-                                              onChange={(e) =>
-                                                updateLineValue(i, { unitCost: e.target.value })
-                                              }
-                                              className="w-full rounded-lg border border-surface-border py-1.5 pl-5 pr-2 text-right text-sm tabular-nums text-navy focus:outline-none focus:ring-2 focus:ring-brand-500 [appearance:textfield] [&::-webkit-inner-spin-button]:m-0 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:m-0 [&::-webkit-outer-spin-button]:appearance-none"
-                                            />
-                                          </div>
-                                          {costChanged && (
+                                          <CostField
+                                            // 0 is no price read: a cover would pass it off as known
+                                            value={Number(item.unitCost) ? item.unitCost : ""}
+                                            label={`Unit price, line ${i + 1}`}
+                                          >
+                                            <div className="relative">
+                                              <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-sm text-navy/70">
+                                                $
+                                              </span>
+                                              <input
+                                                type="number"
+                                                min="0"
+                                                step="0.0001"
+                                                inputMode="decimal"
+                                                value={item.unitCost}
+                                                onChange={(e) =>
+                                                  updateLineValue(i, { unitCost: e.target.value })
+                                                }
+                                                className="w-full rounded-lg border border-surface-border py-1.5 pl-5 pr-2 text-right text-sm tabular-nums text-navy focus:outline-none focus:ring-2 focus:ring-brand-500 [appearance:textfield] [&::-webkit-inner-spin-button]:m-0 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:m-0 [&::-webkit-outer-spin-button]:appearance-none"
+                                              />
+                                            </div>
+                                          </CostField>
+                                          {costChanged && costShown && (
                                             <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-brand-500">
                                               <Sparkles className="h-2.5 w-2.5" />
                                               AI: ${item.extractedUnitCost}
@@ -2508,28 +2516,10 @@ export function ScanInvoiceModal({
                                           )}
                                         </td>
                                         <td className="px-3 py-3 text-right text-sm font-medium tabular-nums text-navy">
-                                          {invoiceTotal != null ? (
-                                            <span
-                                              className={cn(
-                                                calculated != null &&
-                                                  Math.abs(calculated - invoiceTotal) > 0.01
-                                                  ? "text-amber-600"
-                                                  : "text-navy",
-                                              )}
-                                              title={
-                                                calculated != null &&
-                                                Math.abs(calculated - invoiceTotal) > 0.01
-                                                  ? `Calculated ${fmt(calculated)} differs from invoice total`
-                                                  : undefined
-                                              }
-                                            >
-                                              {fmt(invoiceTotal)}
-                                            </span>
-                                          ) : calculated != null ? (
-                                            fmt(calculated)
-                                          ) : (
-                                            <span className="text-navy/30">—</span>
-                                          )}
+                                          <ScanLineTotal
+                                            invoiceTotal={invoiceTotal}
+                                            calculated={calculated}
+                                          />
                                         </td>
                                         <td className="px-2 py-3 text-center">
                                           <button
@@ -2550,7 +2540,9 @@ export function ScanInvoiceModal({
                                                   <Layers className="h-3.5 w-3.5 text-brand-500" />
                                                   Split across {item.splits!.length} varieties
                                                   <span className="font-normal text-navy/70">
-                                                    — same unit price ({fmt(cost)} ea)
+                                                    — same unit price (
+                                                    {cost ? <Cost>{fmt(cost)}</Cost> : fmt(cost)}{" "}
+                                                    ea)
                                                   </span>
                                                 </div>
                                                 {unitToggle}
@@ -2570,12 +2562,13 @@ export function ScanInvoiceModal({
                                                       className="flex items-center gap-2 rounded border border-surface-border bg-surface-raised/40 px-2.5 py-1.5"
                                                     >
                                                       <span
-                                                        className="flex-1 truncate text-xs text-navy"
+                                                        className="min-w-0 flex-1 break-words text-xs text-navy"
                                                         title={split.name}
                                                       >
-                                                        {split.variantName ??
-                                                          split.name ??
-                                                          "Unknown variant"}
+                                                        {nameInFamily({
+                                                          ...split,
+                                                          name: split.name ?? "Unknown variant",
+                                                        })}
                                                       </span>
                                                       <input
                                                         type="number"
@@ -2656,22 +2649,28 @@ export function ScanInvoiceModal({
                           <div className="flex justify-between gap-8">
                             <span className="text-navy">Subtotal</span>
                             <span className="font-medium text-navy">
-                              {fmt(
-                                createMode === "expense" ? (scanResult?.total ?? 0) : computedTotal,
-                              )}
+                              <Cost>
+                                {fmt(
+                                  createMode === "expense"
+                                    ? (scanResult?.total ?? 0)
+                                    : computedTotal,
+                                )}
+                              </Cost>
                             </span>
                           </div>
                           {scanResult?.tax != null && scanResult.tax > 0 && (
                             <div className="mt-1 flex justify-between gap-8">
                               <span className="text-navy">Tax (added to amount owed)</span>
-                              <span className="text-navy">{fmt(scanResult.tax)}</span>
+                              <span className="text-navy">
+                                <Cost>{fmt(scanResult.tax)}</Cost>
+                              </span>
                             </div>
                           )}
                           {scanResult?.total != null && (
                             <div className="mt-1 flex justify-between gap-8 border-t border-surface-border pt-1">
                               <span className="text-navy">Invoice Total</span>
                               <span className="font-semibold text-navy">
-                                {fmt(scanResult.total)}
+                                <Cost>{fmt(scanResult.total)}</Cost>
                               </span>
                             </div>
                           )}
@@ -2709,7 +2708,7 @@ export function ScanInvoiceModal({
                 )}
                 {invoices.length > 1 && creatable.length > 0 && (
                   <span className="text-xs tabular-nums text-navy/60">
-                    Batch total {fmt(batchTotal)}
+                    Batch total <Cost>{fmt(batchTotal)}</Cost>
                   </span>
                 )}
                 <Button variant="secondary" onClick={onClose}>
@@ -2823,6 +2822,7 @@ function PriorScanBanner({
    *  prior scan was POSTED (the green "restored" variant isn't a duplicate). */
   onSkip?: () => void;
 }) {
+  const { shown: costShown } = useCostDisplay();
   const recorded = prior.status === "POSTED" && !!prior.vendorBillId;
   // fmtDate answers with an em-dash for anything unparseable; a missing
   // timestamp should drop the clause entirely rather than read "on —".
@@ -2848,7 +2848,7 @@ function PriorScanBanner({
               <span className="font-semibold">
                 You already scanned this — recorded as {prior.billNumber ?? "a supplier bill"}
                 {when ? ` on ${when}` : ""}
-                {prior.total != null ? `, ${fmt(prior.total)}` : ""}.
+                {prior.total != null && costShown ? `, ${fmt(prior.total)}` : ""}.
               </span>{" "}
               Open that bill instead of recording it a second time.
             </>
@@ -2916,6 +2916,7 @@ function DuplicateBanner({
   /** Drop this pre-existing invoice from the batch (status → "skipped"). */
   onSkip: () => void;
 }) {
+  const { shown: costShown } = useCostDisplay();
   if (allowDuplicate && (duplicate || afterSaved)) {
     const exists = duplicate?.billNumber ?? "the bill from your first try";
     return <SecondBillLine exists={exists} disabled={disabled} onUndo={onUndo} />;
@@ -2948,8 +2949,8 @@ function DuplicateBanner({
           {resumable ? (
             <>
               <span className="font-semibold">
-                A draft bill for this invoice already exists — {duplicate.billNumber},{" "}
-                {fmt(duplicate.totalOwed)}.
+                A draft bill for this invoice already exists — {duplicate.billNumber}
+                {costShown && `, ${fmt(duplicate.totalOwed)}`}.
               </span>{" "}
               Finish that one instead of creating a second bill.
             </>

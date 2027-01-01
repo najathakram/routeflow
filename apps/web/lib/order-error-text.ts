@@ -36,7 +36,7 @@ export const DEMOTE_HAS_RETURN_COPY =
 export const DEMOTE_WALK_IN_PAID_COPY =
   "This counter sale is paid, so it can't be reopened. To take items back, use Return.";
 export const DEMOTE_ON_ROUTE_RUN_COPY =
-  "This order was delivered on a route run. Undo its stop on the run, which also reverses stock and payments.";
+  "This order was delivered on a route run. While the run is open, its driver can undo the stop on My Routes. If the customer was changed after the delivery, change it back first.";
 
 const demoteCopyFor = (err: unknown): string | null => {
   const res = (err as { response?: { status?: number; data?: { code?: unknown } } } | null)

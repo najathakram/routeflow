@@ -254,3 +254,15 @@ describe("R-298: a read-only workspace is never offered New product from the cou
     expect(screen.queryByText(/New product form/)).toBeNull();
   });
 });
+
+it("a family heading is not offered to count (B1216)", () => {
+  const item = { sku: null, unit: "each", currentStock: 0, isActive: true };
+  mockOverview = [
+    { ...item, id: "fam", name: "Acme Bar", kind: "FAMILY" },
+    { ...item, id: "mint", name: "Acme Bar Mint", kind: "STANDARD" },
+  ];
+  renderWithProviders(<StockCountTab />);
+  fireEvent.change(scanBox(), { target: { value: "Acme Bar" } });
+  expect(screen.getByText("Acme Bar Mint")).toBeInTheDocument();
+  expect(screen.queryByText("Acme Bar")).toBeNull();
+});

@@ -152,6 +152,11 @@ const STATUS_WRITES: Record<string, Classified> = {
   "orders/deliver-again.ts order.updateMany": { n: 1, sites: ["order.deliverAgain"] },
   "orders/order-reopen-claim.ts order.updateMany": { n: 1, sites: ["order.reopen"] },
   "orders/order-status-claim.ts order.update": { n: 1, sites: ["order.promote"] }, // changeStatus gates every draft's way out first
+  "invoices/customer-move-run.ts order.update": {
+    n: 1,
+    exempt:
+      "OUT_FOR_DELIVERY to CONFIRMED off a run, and back on an Undo: the move's own credit check (order.rehome) judged it",
+  },
   "orders/orders.service.ts order.updateMany": { n: 2, sites: ["order.promote"] }, // the promotion claim and its mirror demotion
   "orders/orders.service.ts order.update": {
     n: 3,

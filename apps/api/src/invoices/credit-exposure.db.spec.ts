@@ -15,6 +15,7 @@ import { randomUUID } from "crypto";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { assertWithinCreditLimit } from "../orders/credit-limit-guard";
 import { loadCreditExposure } from "./credit-exposure";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -88,7 +89,7 @@ describeDb("loadCreditExposure — edited-order reads (B577 follow-up), real Pos
   async function invoice(
     s: { tenantId: string; customerId: string; orderId: string },
     label: string,
-    status: "PAID" | "SENT" | "OVERDUE",
+    status: "PAID" | "SENT" | "OVERDUE" | "PARTIAL" | "VOID" | "DRAFT",
     total: number,
     payments: Array<{
       amount: number;
@@ -183,5 +184,48 @@ describeDb("loadCreditExposure — edited-order reads (B577 follow-up), real Pos
       },
     });
     expect((await load(s, s.orderId)).excludedOrderUnsettledOutstanding).toBe(90);
+  });
+
+  // W-3802 / R-5497: a delivered sale of 100.00 split over invoices, one of them still a draft.
+  type Row = [Parameters<typeof invoice>[2], number, Parameters<typeof invoice>[4]?];
+  const cash = (amount: number) => [{ amount, method: "CASH" as const }];
+  it.each<[string, Row[], number]>([
+    ["paid 70, draft 30: the paid one covers its part", [["PAID", 70, cash(70)], ["DRAFT", 30]], 30],
+    ["paid 100, a draft with only a charge added by hand of 35", [["PAID", 100, cash(100)], ["DRAFT", 35]], 35],
+    ["part paid 20 of 70, draft 30", [["PARTIAL", 70, cash(20)], ["DRAFT", 30]], 80],
+    ["paid 40, part paid 10 of 30, draft 30", [["PAID", 40, cash(40)], ["PARTIAL", 30, cash(10)], ["DRAFT", 30]], 50],
+    ["paid 50, draft 30: the 20 on no invoice still counts", [["PAID", 50, cash(50)], ["DRAFT", 30]], 50],
+    ["void 70, draft 30: a void one covers nothing", [["VOID", 70], ["DRAFT", 30]], 100],
+    ["the draft alone", [["DRAFT", 30]], 100],
+    ["paid 70 alone, no draft: as before", [["PAID", 70, cash(70)]], 0],
+  ])("a delivered order of 100, %s", async (_n, papers, owed) => {
+    const s = await seed("split");
+    for (const [n, [status, total, payments]] of papers.entries())
+      await invoice(s, `split-${seq}-${n}`, status, total, payments); // eslint-disable-line no-await-in-loop
+    expect((await load(s)).counted).toBe(owed);
+    // being edited itself, the order stays out of the figure, drafts and all
+    const edited = await load(s, s.orderId);
+    expect(edited.counted).toBe(0);
+    const paid = papers.flatMap(([, , p]) => p ?? []).reduce((sum, p) => sum + p.amount, 0);
+    expect(edited.excludedOrderPaid).toBe(paid);
+    // a new sale of 10 beside it is judged on the same figure
+    const sale = async (creditLimit: number) => {
+      await prisma.customer.update({ where: { id: s.customerId }, data: { creditLimit } });
+      return tenantCtx.run(s.tenantId, () =>
+        assertWithinCreditLimit(prisma.forTenant() as never, s.customerId, null, 10, true),
+      );
+    };
+    await sale(owed + 10);
+    await expect(sale(owed + 9.99)).rejects.toMatchObject({
+      response: { code: "CREDIT_LIMIT_EXCEEDED" },
+    });
+  }); // prettier-ignore
+
+  it("behind a cancelled order the draft backs nothing: pending only, the paid invoice changes no figure", async () => {
+    const s = await seed("split-cancelled");
+    await prisma.order.update({ where: { id: s.orderId }, data: { status: "CANCELLED" } });
+    await invoice(s, `split-${seq}-0`, "PAID", 70, cash(70));
+    await invoice(s, `split-${seq}-1`, "DRAFT", 30);
+    expect(await load(s)).toMatchObject({ counted: 0, pendingExposure: 30 });
   });
 });
