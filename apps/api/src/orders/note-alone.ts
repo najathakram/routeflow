@@ -33,8 +33,9 @@ export const notesAlone = (dto: UpdateOrderItemsDto): boolean =>
   );
 
 /**
- * W-3887: the save changes no line as it is held, only notes. Confirmed or not, it never turns a sent invoice back into a
- * draft: the edit stops at that question and `saveNotesAlone` takes over.
+ * W-3887: the save changes no line as it is held, only notes. From the order page (`keepSent`), confirmed or not, it never
+ * turns a sent invoice back into a draft: the edit stops at that question and `saveNotesAlone` takes over. Read it before
+ * the save rewrites its entries.
  */
 export const changesOnlyNotes = (dto: UpdateOrderItemsDto, held: DeliveredLockLine[]): boolean =>
   !!notesOnly(dto)?.items.every((i) => {

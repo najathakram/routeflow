@@ -1989,7 +1989,7 @@ export class OrdersService implements OnApplicationBootstrap {
       },
     });
     if (!order) throw new NotFoundException("Order not found");
-    const ackOf = changesOnlyNotes(dto, order.lineItems) ? {} : dto; // W-3887: read before its entries are rewritten
+    const ackOf = opts?.keepSent && changesOnlyNotes(dto, order.lineItems) ? {} : dto; // W-3887
     // SA-1034: the price-edit capability, read once here, before the edit transaction opens; each line decision below
     // still happens inside the lock against the held lines.
     const priceEditAllowed = await priceEditAllowedFor(
