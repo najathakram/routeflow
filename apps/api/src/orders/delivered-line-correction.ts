@@ -285,7 +285,7 @@ export interface DeliveredLineEdit {
    */
   txOptions(): { timeout: number };
   /** W-3803: asked with an attempt's refusal: true = run it again, now without a price that only the rule beside a return let in. */
-  again(refusal: unknown): boolean;
+  again: (refusal: unknown) => boolean;
   /** W-3803: this attempt holds a price only the rule beside a return let in, so a preview asks all the save asks. */
   letsIn(): boolean;
   /** Send the invoice-updated emits `restateInvoices` queued; call once, after the edit transaction has committed. */
