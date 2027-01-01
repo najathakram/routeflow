@@ -1,5 +1,8 @@
 import * as React from "react";
+import { MutationCache, QueryClient } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
+import { apiClient } from "@/lib/api-client";
+import { handleMutationError } from "@/lib/mutation-error-toast";
 import { act, fireEvent, renderWithProviders, screen, within } from "@/test-utils/render";
 import { seedSession } from "@/test-utils/session";
 import InvoiceDetailPage from "./page";
@@ -12,6 +15,7 @@ import InvoiceDetailPage from "./page";
 const mockWriteOff = jest.fn();
 const mockTakeBack = jest.fn();
 let mockTakenBack = false;
+let mockRealTakeBack = false;
 let mockInvoice: Record<string, unknown> = {};
 let mockStatus = "SENT";
 let mockReadOnly = false;
@@ -55,11 +59,10 @@ jest.mock("@/lib/api/invoices", () => {
     ...actual,
     ...hooks,
     useWriteOffInvoice: () => ({ mutate: mockWriteOff, isPending: false }),
-    useReinstateInvoice: () => ({
-      mutate: mockTakeBack,
-      isPending: false,
-      isSuccess: mockTakenBack,
-    }),
+    useReinstateInvoice: (onError: (err: Error) => void) =>
+      mockRealTakeBack
+        ? actual.useReinstateInvoice(onError)
+        : { mutate: mockTakeBack, isPending: false, isSuccess: mockTakenBack },
     useInvoice: () => ({
       data: {
         id: "inv-1",
@@ -209,12 +212,13 @@ describe("invoices/[id]: Take write-off back (W-3625)", () => {
     mockStatus = "WRITTEN_OFF";
     mockReadOnly = false;
     mockTakenBack = false;
+    mockRealTakeBack = false;
     mockInvoice = { dueDate: "2027-01-10T00:00:00.000Z" };
     seedSession("OPERATOR");
   });
   afterEach(() => seedSession(null));
-  const open = async () => {
-    const view = renderWithProviders(<InvoiceDetailPage />);
+  const open = async (queryClient?: QueryClient) => {
+    const view = renderWithProviders(<InvoiceDetailPage />, { queryClient });
     await openMore();
     await menu().click(await screen.findByRole("menuitem", { name: LABEL }));
     return { view, dialog: await screen.findByRole("dialog") };
@@ -339,12 +343,38 @@ describe("invoices/[id]: Take write-off back (W-3625)", () => {
     expect(screen.getByTestId("take-back-result")).not.toHaveTextContent(/owes|owed/);
   });
 
-  it("a lost answer is not called a failure", async () => {
-    const { dialog } = await open();
+  const answer = (status: number, code?: string) => ({ response: { status, data: { code } } });
+  it.each([
+    ["refused", answer(409), "Couldn't take the write-off back", false],
+    ["refused after the window was closed", answer(409), "Couldn't take the write-off back", true],
+    ["lost", new Error("Network Error"), "Take-back not confirmed", false],
+    ["cut off by the gateway", answer(504), "Take-back not confirmed", false],
+    ["refused by a read-only workspace", answer(403, "READ_ONLY"), null, false],
+  ])("a take-back %s: one message", async (_case, err, title, closed) => {
+    mockRealTakeBack = true;
+    let refuse: (e: unknown) => void = () => {};
+    (apiClient.post as jest.Mock).mockReturnValueOnce(new Promise((_, no) => (refuse = no)));
+    const appWide = jest.fn();
+    const onError = (
+      e: Error,
+      _v: unknown,
+      _c: unknown,
+      m: Parameters<typeof handleMutationError>[1],
+    ) => handleMutationError(e, m, appWide, { push: jest.fn() });
+    const { dialog } = await open(
+      new QueryClient({ mutationCache: new MutationCache({ onError }) }),
+    );
     fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "paid" } });
     fireEvent.click(within(dialog).getByRole("button", { name: LABEL }));
-    act(() => mockTakeBack.mock.calls[0][1].onError(new Error("Network Error")));
-    expect(await screen.findByText("Take-back not confirmed")).toBeInTheDocument();
+    if (closed) fireEvent.keyDown(dialog, { key: "Escape" });
+    await act(async () => refuse(err));
+    const own = screen.queryAllByText(
+      /^(Couldn't take the write-off back|Take-back not confirmed)$/,
+    );
+    expect(own.map((t) => t.textContent)).toEqual(title ? [title] : []);
+    expect(appWide).toHaveBeenCalledTimes(title ? 0 : 1);
+    if (closed) expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    else expect(within(dialog).getByRole("button", { name: LABEL })).toBeEnabled();
   });
 
   it("asks for a reason, sends it once, then offers Record payment", async () => {
