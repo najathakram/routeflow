@@ -674,7 +674,7 @@ export default function EditInvoicePage() {
     !!invoice && !orderLines && hasUnitLine(invoice.items) && !unitLinesOpen(invoice);
   const orderNo = invoice?.order?.orderNumber ?? "";
   // A credit memo picked on the order settles after the save: the dry run's balance can't count it.
-  const { data: order } = useOrder(mirror && !limited ? (invoice?.orderId ?? "") : "");
+  const { data: order } = useOrder(orderLines && !limited ? (invoice?.orderId ?? "") : "");
   const hideBalance = mirror && !(order && !order.orderCreditNotes?.length);
   // A pickup order is handed over, never delivered (SA-1066 M3).
   const untilMoment = savedDraft
@@ -1046,8 +1046,10 @@ export default function EditInvoicePage() {
             ? STAYS.waiting
             : undefined,
         amount: row,
-        // a sale's line with free units is written without its discount
-        kept: orderLines && row?.promoFreeUnits ? 0 : (row?.lineDiscount ?? row?.discount),
+        // W-3670: a sale's line keeps what the server says its order line keeps; unread is not kept
+        kept: orderLines
+          ? order?.lineItems?.find((l) => l.id === row?.orderItemId)?.lineDiscount
+          : (row?.lineDiscount ?? row?.discount),
         credited: !!invoice?.creditedLineIds?.includes(it.id!),
         layerOf: priceLayer.layerOf,
         customerPrices: customerPricesData,

@@ -622,25 +622,43 @@ describe("flavors that are single products (W-3657)", () => {
   });
 });
 
-describe("a line with a discount", () => {
-  it.each([
-    ["in the amount only", { subtotal: 16, discount: 0 }],
-    ["on a line with free units", { subtotal: 3, discount: 10, promoFreeUnits: 1 }],
-    ["on a count its boxes contradict", { subtotal: 16, discount: 0, qty: 20, boxes: 3 }],
-  ])("a sale's line that would lose it stays and is named: %s", async (_name, held) => {
-    const user = await open([line("Lime"), line("Mango"), line("Peach", 13, held)], mirrored);
-    await type(user, 0, "12");
-    expect(said().join()).toContain("Peach would lose its discount, so it stays at $13.00.");
-    await tap(user, "Make it $12.00 too");
-    expect(values()).toEqual(["12.00", "12.00", "13.00"]);
+/** The server's answer for Peach's order line: the discount its next save keeps (undefined: the order can't be read). */
+const orderKeeps = (lineDiscount?: string) =>
+  (apiClient.get as jest.Mock).mockImplementation(async (url: string) => {
+    if (url !== "/orders/o1") return { data: {} };
+    if (lineDiscount === undefined) throw new Error("no order");
+    return { data: { id: "o1", lineItems: [{ id: "oi-Peach", lineDiscount }] } };
   });
 
+describe("a line with a discount", () => {
+  afterEach(() => (apiClient.get as jest.Mock).mockImplementation(async () => ({ data: {} })));
+
   it.each([
-    ["the invoice row", { discount: 10 }],
-    ["both figures", { discount: 10, lineDiscount: "10" }],
-  ])("a sale's line with it recorded on %s takes the price (W-3670)", async (_name, recorded) => {
-    const lines = [line("Lime"), line("Peach", 13, { subtotal: 16, ...recorded })];
-    const user = await open(lines, mirrored);
+    ["in the amount only", { subtotal: 16, discount: 0 }, "0", mirrored],
+    ["on a line with free units", { subtotal: 3, discount: 10, promoFreeUnits: 1 }, "0", mirrored],
+    ["on a count its boxes contradict", { subtotal: 16, qty: 20, boxes: 3 }, "0", mirrored],
+    ["billed, voided and billed again", { subtotal: 16, discount: 10 }, "0", sale],
+    ["and its order can't be read", { subtotal: 16, discount: 10 }, undefined, sale],
+  ])(
+    "a sale's line that would lose it stays and is named: %s",
+    async (_name, held, keeps, over) => {
+      orderKeeps(keeps);
+      const user = await open([line("Lime"), line("Mango"), line("Peach", 13, held)], over);
+      await type(user, 0, "12");
+      expect(said().join()).toContain("Peach would lose its discount, so it stays at $13.00.");
+      await tap(user, "Make it $12.00 too");
+      expect(values()).toEqual(["12.00", "12.00", "13.00"]);
+    },
+  );
+
+  it.each([
+    ["not delivered", mirrored],
+    ["sent", sale],
+  ])("a %s sale's line that keeps it takes the price (W-3670)", async (_name, over) => {
+    orderKeeps("10");
+    const lines = [line("Lime"), line("Peach", 13, { subtotal: 16, discount: 10 })];
+    const user = await open(lines, over);
+    await waitFor(() => expect(apiClient.get).toHaveBeenCalledWith("/orders/o1"));
     await type(user, 0, "12");
     expect(said().join()).not.toContain("discount");
     await tap(user, "Make it $12.00 too");
