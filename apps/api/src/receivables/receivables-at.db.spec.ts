@@ -75,6 +75,8 @@ interface InvoiceSeed {
   issueDate: Date;
   dueDate?: Date | null;
   writtenOffAt?: Date | null;
+  /** W-3625: bad-debt ledger rows [amount, at] */
+  writeOffs?: [number, Date | null][];
   orderStatus?: OrderStatus | null;
   /** Link the invoice to an order of ANOTHER tenant (the R1 order-join guard). */
   foreignOrderId?: string;
@@ -150,6 +152,18 @@ describeDb("readReceivables historical mode (`at`), W-1475 S1, real Postgres", (
       },
     });
     ids.set(s.number, inv.id);
+    for (const [amount, at] of s.writeOffs ?? [])
+      await prisma.invoiceWriteOffEvent.create({
+        data: {
+          tenantId,
+          invoiceId: inv.id,
+          kind: amount > 0 ? "WRITE_OFF" : "REINSTATE",
+          amount,
+          preTax: amount,
+          at,
+          reason: "acme",
+        },
+      });
     for (const [n, p] of (s.payments ?? []).entries()) {
       const row = await prisma.invoicePayment.create({
         data: {
@@ -532,6 +546,7 @@ describeDb("readReceivables historical mode (`at`), W-1475 S1, real Postgres", (
       // Invoices before orders across every tenant: a tenant-A invoice points at a tenant-B order.
       const where = { where: { tenantId: { in: tenantIds } } };
       await prisma.invoicePayment.deleteMany(where).catch(swallow);
+      await prisma.invoiceWriteOffEvent.deleteMany(where).catch(swallow);
       await prisma.invoice.deleteMany(where).catch(swallow);
       await prisma.order.deleteMany(where).catch(swallow);
       await prisma.customer.deleteMany(where).catch(swallow);
@@ -735,6 +750,47 @@ describeDb("readReceivables historical mode (`at`), W-1475 S1, real Postgres", (
     expect(hist).toEqual(today);
     const sum = (rs: typeof today) => rs.reduce((s, r) => s + r.total - r.confirmedPaid, 0);
     expect(sum(hist)).toBe(sum(today));
+  });
+
+  it("W-3625: written off at a day is read from the ledger's events, not from today's status", async () => {
+    const w = await makeTenant("w");
+    const row = (number: string, status: InvoiceStatus, writeOffs: [number, Date | null][]) =>
+      seedInvoice(w.tenantId, w.customerId, {
+        number,
+        status,
+        total: 25,
+        issueDate: day("2026-10-01"),
+        dueDate: day("2026-11-30"),
+        writtenOffAt: status === InvoiceStatus.WRITTEN_OFF ? inst("2026-11-20") : null,
+        writeOffs,
+      });
+    const { SENT, WRITTEN_OFF } = InvoiceStatus;
+    await row("W-BACK", SENT, [[25, inst("2026-10-20")], [-25, inst("2026-11-10")]]); // prettier-ignore
+    await row("W-BACK-AT", SENT, [[25, inst("2026-10-20")], [-25, AT]]); // prettier-ignore
+    await row("W-BACK-BEFORE", SENT, [[25, inst("2026-10-20")], [-25, JUST_BEFORE]]); // prettier-ignore
+    await row("W-UNDATED", SENT, [[25, null], [-25, inst("2026-11-10")]]); // prettier-ignore
+    await row("W-AGAIN", WRITTEN_OFF, [[25, inst("2026-10-05")], [-25, inst("2026-10-20")], [25, inst("2026-11-20")]]); // prettier-ignore
+    const owedAt = async (at: Date) =>
+      (
+        await readReceivables(prisma, {
+          tenantId: w.tenantId,
+          now: new Date("2026-12-20T18:00:00.000Z"),
+          zone: ZONE,
+          tenantContext: null,
+          at,
+        })
+      ).rows
+        .map((r) => [...ids].find(([, id]) => id === r.invoiceId)![0])
+        .sort();
+    expect(await owedAt(AT)).toEqual(["W-AGAIN", "W-BACK-BEFORE"]);
+    expect(await owedAt(startOfLocalDay("2026-11-16", ZONE))).toEqual([
+      "W-AGAIN",
+      "W-BACK",
+      "W-BACK-AT",
+      "W-BACK-BEFORE",
+      "W-UNDATED",
+    ]);
+    expect(await owedAt(startOfLocalDay("2026-12-01", ZONE))).not.toContain("W-AGAIN");
   });
 
   it("T32: tenant B's rows never reach tenant A's historical read; B reads its own", async () => {

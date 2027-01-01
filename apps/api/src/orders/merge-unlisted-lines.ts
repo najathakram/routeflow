@@ -1,5 +1,5 @@
 import { ItemStatus, type Prisma, type PriceType } from "@prisma/client";
-import { orderLineDiscount, type HeldOrderLine } from "./line-discounts";
+import { keepLineDiscount, type HeldOrderLine } from "./line-discounts";
 import { resolvedLineAuthor, type OrderItemAuthorChannel } from "./line-author-channel";
 
 /** A catalog-free loser line, ready to be appended to the merge winner as its own new line. */
@@ -7,9 +7,9 @@ export interface UnlistedMergeItem {
   name: string | null;
   qty: number;
   unitPrice: number;
-  /** The stored amount: the line moves as it is, its discount with it (W-3647). */
   subtotal: number;
-  lineDiscount: number;
+  /** The line's discount moves with it (W-3647). */
+  lineDiscount: number | null;
   priceType: PriceType;
   originalPrice: number | null;
   overrideReason: string | null;
@@ -58,8 +58,7 @@ export function collectUnlistedLoserItems(
         name: li.name,
         qty: Number(li.qty),
         unitPrice: Number(li.unitPrice),
-        subtotal: Number(li.subtotal),
-        lineDiscount: orderLineDiscount(li),
+        ...keepLineDiscount(li, { unitPrice: Number(li.unitPrice), qty: Number(li.qty) }),
         priceType: li.priceType,
         originalPrice: li.originalPrice !== null ? Number(li.originalPrice) : null,
         overrideReason: li.overrideReason,

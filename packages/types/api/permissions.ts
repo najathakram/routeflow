@@ -75,7 +75,8 @@ export const PERMISSION_GROUPS: readonly PermissionGroupInfo[] = [
   {
     key: "BAD_DEBT",
     label: "Write off bad debts",
-    description: "Write off an invoice nobody will pay, and reinstate it if they pay later.",
+    description:
+      "Write off an invoice nobody will pay, and take the write-off back if they pay later.",
     order: 10,
   },
   {

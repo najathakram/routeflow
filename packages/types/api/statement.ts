@@ -212,14 +212,19 @@ export interface StatementViewDto {
   overdue: number;
   /** Σ overpayments, shown as credit and never taken off `totalDue` */
   overpaid: number;
-  /** `ACTIVITY` only; `opening` + `charges` - `payments` - `credits` + `adjustments.returnedPayments` - `adjustments.writtenOff` + `adjustments.overpaid` = `closing` */
+  /** `ACTIVITY` only; `opening` + `charges` - `payments` - `credits` + `adjustments.returnedPayments` - `adjustments.writtenOff` + `adjustments.writeOffsTakenBack` + `adjustments.overpaid` = `closing` */
   ledger?: {
     opening: number;
     closing: number;
     charges: number;
     payments: number;
     credits: number;
-    adjustments: { returnedPayments: number; writtenOff: number; overpaid: number };
+    adjustments: {
+      returnedPayments: number;
+      writtenOff: number;
+      writeOffsTakenBack: number;
+      overpaid: number;
+    };
   };
 }
 

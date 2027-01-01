@@ -129,21 +129,8 @@ describe("previewSplitLineTotal — the server's partial-bill formula", () => {
   });
 });
 
-// W-3647: what the line's bills left of it comes from the server; the window shows the amount the next bill gets
-it.each([
-  [
-    "10 at 20.00 less 10.00, 3.00 typed on the bill of 6: the 4 left",
-    { qty: 10, unitPrice: 20, subtotal: 193, invoicedQty: 6 },
-    { goods: 200, billedQty: 6, goodsLeft: 80, discountLeft: 4, gaveWayLeft: 0 },
-    [4, 76],
-  ],
-  [
-    "6 at 10.00, 1 free, less 6.00, the 5 voided: the 5 again, its amount shared as before (W-3856)",
-    { qty: 6, unitPrice: 10, subtotal: 44, invoicedQty: 1, promoFreeUnits: 1 },
-    { goods: 44, billedQty: 1 },
-    [5, 35.2],
-  ],
-])("%s", (_name, li, billLeft, [billQty, amount]) => {
-  const mapped = toSplitInvoiceLine({ id: "x", ...li, billLeft }, "Cola");
-  expect(previewSplitLineTotal(mapped, billQty)).toBe(amount);
+// W-3647: 10 at 20.00 less 10.00 billed whole, then the order to 12: the line's own 230.00 would show 38.33
+it("shows what the server says the next bill has its part of (toShare)", () => {
+  const li = { id: "x", qty: 12, unitPrice: 20, subtotal: 230, invoicedQty: 10, toShare: 240 };
+  expect(previewSplitLineTotal(toSplitInvoiceLine(li, "Cola"), 2)).toBe(40);
 });

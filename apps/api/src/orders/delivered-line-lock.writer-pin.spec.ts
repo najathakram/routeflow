@@ -270,10 +270,6 @@ const REGISTRY: Record<string, Entry> = {
     kind: "excluded",
     reason: "excluded: the price and the line's money only, never its quantity (W-3234)",
   },
-  "invoices/order-backsync-lines.ts::giveWayShort": {
-    kind: "excluded",
-    reason: "excluded: the line's money only, never its quantity (W-3647)",
-  },
   "invoices/order-backsync-lines.ts::putBackRaise": {
     kind: "excluded",
     reason:
