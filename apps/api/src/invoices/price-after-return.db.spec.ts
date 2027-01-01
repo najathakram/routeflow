@@ -48,6 +48,10 @@ type Sale = {
   orderOff?: number;
   status?: "SENT" | "DRAFT";
   paid?: number;
+  /** A check of this amount that has not cleared yet. */
+  check?: number;
+  /** Tea is a tracked category: its sale has rows in the tax ledger. */
+  regulated?: boolean;
   switchOff?: boolean;
 };
 
@@ -170,6 +174,13 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     });
     const bills = o.bills ?? [[10, 5]];
     const lines: Array<{ id: string; productId: string }> = [];
+    const trackedCategoryId = o.regulated
+      ? (
+          await prisma.trackedCategory.create({
+            data: { name: "Tracked", taxType: "NONE", tenantId },
+          })
+        ).id
+      : null;
     for (const [i, g] of goods.entries()) {
       const { id: productId } = await prisma.product.create({
         data: {
@@ -177,6 +188,7 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
           unit: "ea",
           pricePerUnit: g.price,
           currentStock: 1000,
+          trackedCategoryId: i ? null : trackedCategoryId,
           tenantId,
         },
       });
@@ -227,6 +239,7 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
                 discount: n ? 0 : g.off,
                 subtotal: bill[i] * g.price - (n ? 0 : g.off),
                 taxRate: rate,
+                trackedCategoryId: i ? null : trackedCategoryId,
               },
             ]
           : [],
@@ -249,7 +262,34 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
         },
       });
       invoices.push(inv.id);
+      if (trackedCategoryId)
+        await h.module.get(RegulatedLedgerService).writeSaleEntries({
+          tenantId,
+          orderId: order.id,
+          invoiceId: inv.id,
+          soldAt: new Date(),
+          lines: (await prisma.invoiceItem.findMany({ where: { invoiceId: inv.id } })).map((l) => ({
+            invoiceItemId: l.id,
+            orderItemId: l.orderItemId,
+            trackedCategoryId: l.trackedCategoryId,
+            qty: Number(l.qty),
+            netSales: Number(l.subtotal),
+            categoryTax: 0,
+          })),
+          db: prisma,
+          lockedPeriod: "REFUSE",
+        });
     }
+    if (o.check)
+      await prisma.invoicePayment.create({
+        data: {
+          tenantId,
+          invoiceId: invoices[0],
+          amount: o.check,
+          method: "CHECK",
+          status: "PENDING",
+        },
+      });
     if (o.paid) {
       await prisma.invoicePayment.create({
         data: {
@@ -342,6 +382,95 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
             admin,
           ),
         ),
+      /** The memo is taken off its invoice and put on another one of Acme's, 300.00. Gives that invoice's id. */
+      moveMemo: async () => {
+        const memo = await w.memo();
+        const other = await prisma.invoice.create({
+          data: {
+            tenantId,
+            customerId,
+            invoiceNumber: `INV-PR-${RUN}-${seq}-other`,
+            status: "SENT",
+            subtotal: 300,
+            total: 300,
+          },
+        });
+        await inTenant(() => creditNotes.unapplyFromInvoice(memo.id, invoices[0], admin.sub));
+        await inTenant(() =>
+          creditNotes.applyToInvoice(memo.id, other.id, { via: "STAFF", userId: admin.sub }),
+        );
+      },
+      /** "Undo" on the newest return. */
+      undo: async () => {
+        const ret = await prisma.return.findFirstOrThrow({
+          where: { tenantId },
+          orderBy: { createdAt: "desc" },
+        });
+        await inTenant(() => inline.cancel(ret.id, admin));
+      },
+      /** A driver's return held for the office, who types 70.00 over the 100.00 it is worth (the route takes an amount). */
+      approveHeld: async () => {
+        const held = await prisma.return.create({
+          data: {
+            tenantId,
+            orderId: order.id,
+            customerId,
+            kind: "INLINE",
+            status: "RECEIVED",
+            reason: "DAMAGED",
+            holdReason: "DRIVER_CAP",
+            heldAmount: 100,
+            creditSubtotal: 100,
+            creditTax: 0,
+            creditCategoryTax: 0,
+            items: {
+              create: {
+                tenantId,
+                productId: lines[0].productId,
+                qty: 2,
+                sourceOrderId: order.id,
+                unitPrice: 50,
+                subtotal: 100,
+                priceSource: "SOURCE_INVOICE",
+              },
+            },
+          },
+        });
+        await inTenant(() => inline.approve(held.id, admin, { amount: 70 }));
+      },
+      /** What the return's memo leaves in the books. */
+      books: async () => {
+        const at = { where: { tenantId }, orderBy: { createdAt: "asc" as const } };
+        const month = new Date().toISOString().slice(0, 7);
+        const ledger = await prisma.regulatedSalesLedger.findMany(at);
+        return {
+          /** Live rows only. */
+          payments: (await prisma.invoicePayment.findMany(at))
+            .filter((p) => p.status === "PAID")
+            .map((p) => `${p.method} ${cents(p.amount)}`),
+          intents: (await prisma.orderCreditNote.findMany(at)).map((i) => cents(i.amount)),
+          returns: (await prisma.return.findMany(at)).map((r) =>
+            [r.creditSubtotal, r.creditTax, r.refundAmount].map(cents).join(" + "),
+          ),
+          /** One row per line: where its price came from, the price, the one it replaced. */
+          returnLines: (await prisma.returnItem.findMany({ where: { tenantId } })).map((l) =>
+            [l.priceSource, cents(l.unitPrice), l.originalPrice && cents(l.originalPrice)].join(
+              " ",
+            ),
+          ),
+          audit: (await prisma.auditLog.findMany(at)).map((e) => `${e.entityType} ${e.action}`),
+          ledger: ledger.map((l) =>
+            [
+              l.entryType,
+              l.returnId ? "return" : l.creditNoteId ? "memo" : "sale",
+              cents(l.qty),
+              cents(l.netSales),
+              l.periodBucket === month ? "this month" : l.periodBucket,
+            ].join(" "),
+          ),
+          ledgerNet: cents(ledger.reduce((t, l) => t + Number(l.netSales), 0)),
+        };
+      },
       memo: () => prisma.creditNote.findFirstOrThrow({ where: { tenantId } }),
       figures: async () => {
         const o2 = await prisma.order.findUniqueOrThrow({ where: { id: order.id } });
@@ -413,6 +542,12 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     await w.inTenant(() => inline.cancel(ret.id, w.admin));
   };
 
+  const typed =
+    (price: number): Step =>
+    (w) =>
+      w.back(2, 0, { creditUnitPrice: price, overrideReason: "damaged" });
+  const both: Step = (w) => w.back(2, 1);
+
   const PART: Sale = { bills: [[10, 0]] };
   // prettier-ignore
   const SPLIT: Sale = { bills: [[6, 5], [4, 0]] };
@@ -438,6 +573,16 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     ["45.00, tax 8.25", { rate: TAX }, [back(2)], adjust(45), 97.43, 443.82],
     ["55.00, tax 8.25", { rate: TAX }, [back(2)], adjust(55), 119.08, 530.42],
     ["45.00, 200.00 already paid", { paid: 200 }, [back(2)], adjust(45), 90, 210],
+    ["55.00, 200.00 already paid", { paid: 200 }, [back(2)], adjust(55), 110, 290],
+    ["45.00, Tea and a Mug in one return", {}, [both], adjust(45), 100, 400],
+    ["55.00, Tea and a Mug in one return", {}, [both], adjust(55), 120, 480],
+    ["45.00, Tea and a Mug in one return, tax 8.25", { rate: TAX }, [both], adjust(45), 108.25, 433],
+    ["55.00, Tea and a Mug in one return, tax 8.25", { rate: TAX }, [both], adjust(55), 129.9, 519.6],
+    // The memo only fills what the check leaves open; the rest of it is still to spend.
+    ["45.00, a 500.00 check not cleared", { check: 500 }, [back(2)], adjust(45), 90, 500],
+    ["55.00, a 500.00 check not cleared", { check: 500 }, [back(2)], adjust(55), 110, 500],
+    ["55.00, 500.00 already paid, the order page", { paid: 500 }, [back(2)], (w) => w.saveOrder(55), 110, 0],
+    ["55.00, 500.00 already paid, Save changes", { paid: 500 }, [back(2)], (w) => w.saveInvoice(55), 110, 0],
     ["45.00, draft invoice", { status: "DRAFT" }, [back(2)], adjust(45), 90, 410],
     ["45.00, stock switch off", { switchOff: true }, [back(2)], adjust(45), 90, 410],
     ["45.00 and Mugs 8.00, only Tea back", {}, [back(2)], adjust(45, 8), 90, 400],
@@ -449,6 +594,11 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     // Right on master already, and must stay so.
     ["45.00, then 50.00 again", {}, [back(2)], async (w) => { await w.adjust(45); await w.adjust(50); }, 100, 450],
     ["45.00, a return without a credit memo", {}, [noCredit], adjust(45), 0, 500],
+    // A credit price typed by a person is never overwritten.
+    ["45.00, credit typed at 40.00", {}, [typed(40)], adjust(45), 80, 420],
+    ["55.00, credit typed at 40.00", {}, [typed(40)], adjust(55), 80, 520],
+    ["45.00, credit typed at 40.00, tax 8.25", { rate: TAX }, [typed(40)], adjust(45), 86.6, 454.65],
+    ["55.00, credit typed at 48.00", {}, [typed(48)], adjust(55), 96, 504],
   ];
 
   it.each(SAME_EITHER_WAY)("%s", async (_name, sale, returns, price, memo, owes) => {
@@ -476,7 +626,87 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     expect(got).toMatchObject({ invoiced: 500, owes: 500 });
   });
 
-  /** What master refuses after a return, and why. Nothing is written. */
+  /** The memo moved to another invoice of Acme's, 300.00: master's answer in both orders. Held as above. */
+  // prettier-ignore
+  const MOVED: Array<[string, Step[], number, number, number]> = [
+    ["45.00, price first", [adjust(45), back(2), (w) => w.moveMemo()], 90, 500, 210],
+    ["45.00, return first", [back(2), (w) => w.moveMemo(), adjust(45)], 100, 500, 200],
+    ["55.00, price first", [adjust(55), back(2), (w) => w.moveMemo()], 110, 600, 190],
+    ["55.00, return first", [back(2), (w) => w.moveMemo(), adjust(55)], 100, 600, 200],
+  ];
+
+  it.each(MOVED)("memo on another invoice, %s", async (_name, steps, memo, owes, otherOwes) => {
+    const { w, got } = await run({}, steps);
+    expect(got).toMatchObject({ memo, owes, open: 0 });
+    const pays = await h.prisma.invoicePayment.findMany({
+      where: { tenantId: w.tenantId, status: "PAID", invoiceId: { notIn: w.invoices } },
+    });
+    expect(300 - pays.reduce((t, p) => t + Number(p.amount), 0)).toBe(otherOwes);
+  });
+
+  /** Typed by a person, and the stored fact that tells: the line's MANUAL price, or an approval under the lines' worth. */
+  it("typed amounts: what the return stores, and the memo after 45.00", async () => {
+    const line = await run({}, [typed(48), adjust(45)]);
+    expect(line.got).toMatchObject({ memo: 96, owes: 404 });
+    expect((await line.w.books()).returnLines).toEqual(["MANUAL 48 50"]);
+
+    // Typed, but the same as the sale's own price: stored as worked out.
+    const same = await run({}, [typed(50)]);
+    expect((await same.w.books()).returnLines).toEqual(["SOURCE_INVOICE 50 "]);
+
+    const held = await run({}, [(w) => w.approveHeld(), adjust(45)]);
+    expect(held.got).toMatchObject({ memo: 70, owes: 430 });
+    const books = await held.w.books();
+    expect(books.returnLines).toEqual(["SOURCE_INVOICE 50 "]);
+    expect(books.returns).toEqual(["70 + 0 + 70"]);
+  });
+
+  const BOOKS: Sale = { regulated: true, rate: TAX };
+
+  it("the books of a return's memo", async () => {
+    expect(await (await run(BOOKS, [back(2)])).w.books()).toEqual({
+      payments: ["CREDIT_NOTE 108.25"],
+      intents: [108.25],
+      returns: ["100 + 8.25 + 108.25"],
+      returnLines: ["SOURCE_INVOICE 50 "],
+      audit: ["CreditNote credit-note.created", "CreditNote credit-note.applied"],
+      ledger: ["SALE sale 10 500 this month", "REVERSAL return -2 -100 this month"],
+      ledgerNet: 400,
+    });
+  });
+
+  // prettier-ignore
+  const LEDGER: Array<[number, number, string]> = [
+    [45, 360, "REVERSAL sale 0 -40 this month"],
+    [55, 440, "SALE sale 0 40 this month"],
+  ];
+
+  it.each(LEDGER)("%d.00: the tax ledger is right on master already", async (price, net, row) => {
+    const after = await (await run(BOOKS, [back(2), adjust(price)])).w.books();
+    expect(after.ledger.at(-1)).toBe(row);
+    expect(after.ledgerNet).toBe(net);
+    expect((await (await run(BOOKS, [adjust(price), back(2)])).w.books()).ledgerNet).toBe(net);
+  });
+
+  it.each([45, 55])(
+    "%d.00, then the return undone: the tax ledger holds the sale",
+    async (price) => {
+      const undo: Step = (w) => w.undo();
+      const net = async (steps: Step[]) => (await (await run(BOOKS, steps)).w.books()).ledgerNet;
+      expect(await net([adjust(price), back(2), undo])).toBe(price * 10);
+      expect(await net([back(2), adjust(price), undo])).toBe(price * 10);
+    },
+  );
+
+  it.each([45, 55])("%d.00: payment, order and return rows, either way", async (price) => {
+    const live = async (steps: Step[]) => {
+      const { payments, intents, returns } = await (await run(BOOKS, steps)).w.books();
+      return { payments, intents, returns };
+    };
+    expect(await live([back(2), adjust(price)])).toEqual(await live([adjust(price), back(2)]));
+  });
+
+  /** What master refuses, and why. Nothing is written. */
   // prettier-ignore
   const REFUSED: Array<[string, Sale, Step[], Step, RegExp]> = [
     ["the order page", {}, [back(2)], (w) => w.saveOrder(45), /ORDER_EDIT_BELOW_CREDIT/],
@@ -484,9 +714,13 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     ["Save changes on a draft", { status: "DRAFT" }, [back(2)], (w) => w.saveInvoice(45), /INVOICE_EDIT_REFUSED/],
     ["Adjust prices, the memo paid the whole bill", PART, [back(10)], adjust(45), /PAID invoice/],
     ["Adjust prices, memo half used", { paid: 500 }, [back(2)], adjust(45), /PAID invoice/],
+    ["Adjust prices to 55.00, memo half used", { paid: 500 }, [back(2)], adjust(55), /PAID invoice/],
+    ["the order page, memo half used", { paid: 500 }, [back(2)], (w) => w.saveOrder(45), /ORDER_EDIT_BELOW_CREDIT/],
+    ["Save changes, memo half used", { paid: 500 }, [back(2)], (w) => w.saveInvoice(45), /ORDER_EDIT_BELOW_CREDIT/],
+    ["a credit typed at 48.00 after the price", {}, [adjust(45)], typed(48), /RETURN_CREDIT_OVER_CAP/],
   ];
 
-  it.each(REFUSED)("45.00 refused: %s", async (_name, sale, returns, price, why) => {
+  it.each(REFUSED)("refused: %s", async (_name, sale, returns, price, why) => {
     const { w, got } = await run(sale, returns);
     const refusal = await price(w).then(
       () => "saved",
