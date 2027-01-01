@@ -6,6 +6,7 @@ import { REAL_INVOICE_STATUSES } from "../common/invoiced-sales";
 import { resolveZone } from "../common/tenant-time-zone";
 import type { HistoryExclusion } from "../customers/price-history-exclusion";
 import type { PrismaService } from "../prisma/prisma.service";
+import { pricedAtOf, type PricedLine } from "./priced-at";
 
 /** A tenant-scoped Prisma client: what `prisma.forTenant()` returns. */
 export type PriceHistoryDb = ReturnType<PrismaService["forTenant"]>;
@@ -62,6 +63,8 @@ export async function loadCustomerPriceHistory(
     originalPrice: true,
     priceType: true,
     unitsPerBox: true,
+    pricedAt: true,
+    createdAt: true,
   } as const;
   // Which sale is the newest is settled by ONE comparator below, on the tenant's sale DAY. A read ordered by a raw date
   // column cannot do that (an invoice's `issueDate` is a day stamp OR a real instant, an order's `orderDate` may be null or
@@ -176,7 +179,10 @@ export async function loadCustomerPriceHistory(
     if (!held || newer(r, held)) newest.set(r.l.productId, r);
   }
 
-  const packs = await packsBeforePieceAnswers(db, [...newest.values()]);
+  const packs = await packsOfPrices(
+    db,
+    [...newest.values()].map((r) => r.l),
+  );
   return Object.fromEntries(
     [...newest.values()].flatMap(({ l: item, day }) =>
       // STANDARD: a line put back to its list price (W-3621). It ends an older price and gives none itself.
@@ -190,7 +196,7 @@ export async function loadCustomerPriceHistory(
                   item.priceType === PriceType.MANUAL ? roundMoney(Number(item.unitPrice)) : null,
                 listPriceAtTime: roundMoney(Number(item.originalPrice)),
                 lastDay: day || null,
-                lastUnitsPerBox: item.unitsPerBox ?? packs.get(item.productId) ?? null,
+                lastUnitsPerBox: packs.get(item.productId) ?? null,
               },
             ] as const,
           ]
@@ -200,45 +206,35 @@ export async function loadCustomerPriceHistory(
 }
 
 /**
- * W-3898: a line sold in whole boxes stores no pack, so its price (12.60 for 24) would outlive a box size whose prices were
- * answered "for one piece" (6.00 for 12). Priced before that answer, it was for the pack the answer replaced. An older order
- * can be priced again after the answer: its list price is then one of the answer's new prices, and none of its old ones.
+ * The pack each line's price was chosen for. W-3898: a line sold in whole boxes stores none, so its price (12.60 for 24) would
+ * outlive a box size whose prices were answered "for one piece" (6.00 for 12). Chosen before such an answer (W-3965: by the
+ * line's own time), it was for the pack the answer replaced, whatever a copy made later stores. Chosen after the last one, a
+ * line that still stores the replaced pack was priced again since: its price goes with any pack.
  */
-async function packsBeforePieceAnswers(
+async function packsOfPrices(
   db: PriceHistoryDb,
-  rows: Array<{
-    l: { productId: string | null; unitsPerBox: number | null; originalPrice: unknown };
-    at: number;
-  }>,
-): Promise<Map<string, number>> {
-  const loose = new Map(
-    rows.flatMap(({ l, at }) =>
-      l.productId && l.unitsPerBox == null
-        ? [[l.productId, { at, list: roundMoney(Number(l.originalPrice)) }]]
-        : [],
-    ),
-  );
-  const packs = new Map<string, number>();
-  if (loose.size === 0) return packs;
+  lines: Array<PricedLine & { createdAt: Date; unitsPerBox: number | null }>,
+): Promise<Map<string, number | null>> {
+  const packs = new Map(lines.map((l) => [l.productId as string, l.unitsPerBox]));
+  if (packs.size === 0) return packs;
   // a client without the model (a test double) has no answers; production always has it
   const answers = await db.auditLog?.findMany({
     where: {
       entityType: "Product",
-      entityId: { in: [...loose.keys()] },
+      entityId: { in: [...packs.keys()] },
       action: AUDIT_ACTIONS.PRODUCT_PRICES_PER_PIECE,
     },
     orderBy: { createdAt: "desc" },
     select: { entityId: true, createdAt: true, meta: true },
   });
-  // newest first: the first answer after the line is the one left standing, and a line priced after one is after all older ones
-  for (const a of answers ?? []) {
-    const id = a.entityId as string;
-    const line = loose.get(id);
-    if (!line) continue;
-    const { from, before, after } = a.meta as { from: number; before: number[]; after: number[] };
-    const repriced = after.includes(line.list) && !before.includes(line.list);
-    if (line.at >= a.createdAt.getTime() || repriced) loose.delete(id);
-    else packs.set(id, from);
+  for (const l of lines) {
+    const id = l.productId as string;
+    const own = (answers ?? []).filter((a) => a.entityId === id);
+    const next = own.filter((a) => a.createdAt > pricedAtOf(l)!).at(-1);
+    const { from } = ((next ?? own[0])?.meta ?? {}) as { from?: number };
+    if (!next && from === l.unitsPerBox) packs.set(id, null);
+    else if (next && (l.unitsPerBox == null || l.createdAt > next.createdAt))
+      packs.set(id, from ?? null);
   }
   return packs;
 }

@@ -5,6 +5,7 @@ import type { FeatureConfigService } from "../billing/feature-config.service";
 import { lockOrderRow } from "../credit-notes/credit-note-locks";
 import { linePositionAllocator } from "../orders/line-position";
 import { QTY_EPSILON } from "../orders/merge-idempotency";
+import { pricedAtOf } from "../orders/priced-at";
 import { syncOrderLineCompositions } from "../orders/order-composition";
 import type { PrismaService } from "../prisma/prisma.service";
 import { settleBackSyncStock } from "./backsync-stock-settle";
@@ -186,6 +187,7 @@ export async function recomputeOrderFromInvoices(
           unitsPerBox: shape.unitsPerBox,
           ...(shape.unitLabel !== undefined ? { unitLabel: shape.unitLabel } : {}),
           unitPrice: agg.unitPrice,
+          pricedAt: pricedAtOf(agg.sample ?? {}),
           subtotal: lineSubtotal,
           lineDiscount,
           // RF-4: mirror the billed category tax back onto the new order line.

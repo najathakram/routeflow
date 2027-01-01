@@ -39,6 +39,7 @@ import { assertSellableLines } from "../products/sellable-lines";
 import type { ResolvedLineUnits } from "../products/line-units";
 import { isUnitAware, prepareUnitLadders, requestsUnit } from "../orders/unit-line-build";
 import { keepsHeldUnit, norm } from "../orders/unit-label-norm";
+import { repriced } from "../orders/priced-at";
 import { assertCustomPricesAllowed, reasonOnHeldPrice } from "../orders/staff-override";
 import { assertSafeTextCell } from "../common/safe-text-cell";
 import { buildInvoiceUnitLine } from "./invoice-unit-line";
@@ -681,7 +682,7 @@ export function inPlacePatch(line: EditedLine, row: StoredEditRow): Record<strin
     updatedAt: _u,
     ...data
   } = line.data as any;
-  if (!line.untouched) return data;
+  if (!line.untouched) return { ...data, ...repriced(row, data) };
   const patch: Record<string, any> = {};
   for (const k of ["description", "notes", "orderItemId", "position", "overrideReason"] as const) {
     if ((data[k] ?? null) !== (row[k] ?? null)) patch[k] = data[k] ?? null;
