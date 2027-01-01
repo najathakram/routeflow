@@ -18,7 +18,9 @@ jest.mock("../../notifications/notifications.service", () => ({
 }));
 import { randomUUID } from "crypto";
 import { roundMoney } from "@routeflow/pricing";
+import { prismaQueryable, waitUntilBlocked } from "../../common/testing/blocked-wait";
 import { describeDb } from "../../common/testing/db-spec";
+import { latestEditRevisionNumber } from "../../orders/order-revisions";
 import {
   lineDiscountWorlds,
   type Line,
@@ -347,22 +349,41 @@ describeDb("W-3150: discount and shipping on a sale's invoice, real Postgres", (
     T,
   );
 
-  /** B's line on a second invoice of the same sale: 60.00 and 40.00. */
-  const twoBills = async (w: World) => {
-    const inv = await w.inv();
-    const group = randomUUID();
-    const row = inv.items.find((r: any) => w.nameOf(r) === "B");
-    const { items, payments, id: _id, createdAt: _c, updatedAt: _u, ...head } = inv as any;
-    (void items, payments);
-    const figures = { subtotal: 40, total: 40, invoiceGroupId: group };
-    const data = { ...head, ...figures, invoiceNumber: `${head.invoiceNumber}-B` };
-    const other = await w.p.invoice.create({ data });
-    await w.p.invoiceItem.update({ where: { id: row.id }, data: { invoiceId: other.id } });
-    await w.p.invoice.update({
-      where: { id: inv.id },
-      data: { subtotal: 60, total: 60, invoiceGroupId: group },
-    });
-    return { first: inv.id as string, other: other.id as string };
+  /** Each line on an invoice of its own, by its category, all of the same sale; their ids. */
+  const split = async (w: World, rate = 0) => {
+    const {
+      items,
+      payments: _p,
+      id: _id,
+      createdAt: _c,
+      updatedAt: _u,
+      ...head
+    } = (await w.inv()) as any;
+    (void _p, _c, _u);
+    const group = { invoiceGroupId: randomUUID() };
+    const ids: string[] = [_id];
+    for (const row of [...items].sort((x: any, y: any) => w.nameOf(x).localeCompare(w.nameOf(y)))) {
+      const [subtotal, taxAmount] = [n(row.subtotal), roundMoney(n(row.subtotal) * rate)];
+      const figures = { ...group, subtotal, taxAmount, total: roundMoney(subtotal + taxAmount) };
+      const name = w.nameOf(row);
+      if (name === "A") {
+        await w.p.invoice.update({ where: { id: _id }, data: figures });
+        continue;
+      }
+      const data = { ...head, ...figures, invoiceNumber: `${head.invoiceNumber}-${name}` };
+      const { id } = await w.p.invoice.create({ data });
+      const own = { tenantId: w.tenantId, name, invoiceTreatment: "SEPARATE_INVOICE" };
+      const { id: trackedCategoryId } = await w.p.trackedCategory.create({ data: own as any });
+      const tracked = { data: { trackedCategoryId } };
+      await w.p.product.update({ where: { id: row.productId }, ...tracked });
+      await w.p.orderItem.update({ where: { id: row.orderItemId }, ...tracked });
+      await w.p.invoiceItem.update({
+        where: { id: row.id },
+        data: { invoiceId: id, trackedCategoryId },
+      });
+      ids.push(id);
+    }
+    return ids;
   };
   const saveOn = async (w: World, id: string, header: object) => {
     const s = await w.p.invoice.findUniqueOrThrow({ where: { id } });
@@ -374,7 +395,7 @@ describeDb("W-3150: discount and shipping on a sale's invoice, real Postgres", (
     "a sale on two invoices: each keeps what was typed on it, the order has their sum, also after an order-page save",
     async () => {
       const w = await at("SENT");
-      const { first, other } = await twoBills(w);
+      const [first, other] = await split(w);
       await saveOn(w, first, { discount: 10, shippingFee: 5 });
       expect(await seen(w)).toMatchObject({
         invoices: ["55 / 10 / 5 / 0", "40 / 0 / 0 / 0"],
@@ -397,6 +418,88 @@ describeDb("W-3150: discount and shipping on a sale's invoice, real Postgres", (
         invoices: ["70 / 0 / 0 / 0", "38 / 4 / 2 / 0"],
         order: "108 / 4 / 2 / 0",
       });
+    },
+    T,
+  );
+
+  it.each(["SENT", "UNDELIVERED"] as State[])(
+    "three invoices, 2.20 and 8.20 typed on two of them (%s): the third keeps its own tax",
+    async (state) => {
+      const C = { qty: 10, price: 10, less: 0 };
+      const w = await at(state, { lines: [...LINES, C], taxRate: "10" });
+      const [first, second] = await split(w, 0.1);
+      const typed = async (id: string, discount: number) => {
+        const revision = await latestEditRevisionNumber(w.p as any, (await w.order()).id);
+        const rows = await w.p.invoiceItem.findMany({ where: { invoiceId: id } });
+        const items = rows.map((x: any) => ({
+          id: x.id,
+          productId: x.productId,
+          description: x.description,
+          ...{ qty: n(x.qty), unitPrice: n(x.unitPrice), taxRate: n(x.taxRate) },
+        }));
+        const draft = { items, expectedOrderRevisionNumber: revision };
+        await saveOn(w, id, { discount, ...(state === "SENT" ? {} : draft) });
+      };
+      await typed(first, 2.2);
+      await typed(second, 8.2);
+      expect(await seen(w)).toMatchObject({
+        invoices: ["63.58 / 2.2 / 0 / 5.78", "34.98 / 8.2 / 0 / 3.18", "110 / 0 / 0 / 10"],
+        order: "208.56 / 10.4 / 0 / 18.96",
+      });
+      await w.edit({ C: { unitPrice: 11 } });
+      expect(await seen(w)).toMatchObject({
+        invoices: ["63.58 / 2.2 / 0 / 5.78", "34.98 / 8.2 / 0 / 3.18", "121 / 0 / 0 / 11"],
+        order: "219.56 / 10.4 / 0 / 19.96",
+      });
+    },
+    T,
+  );
+
+  it.each([
+    ["discount", { discount: 10 }, { shippingFee: 5 }],
+    ["shipping", { shippingFee: 5 }, { discount: 10 }],
+  ])(
+    "the %s saved on the draft, then sent and the other one typed: both stay, on the invoice and the order",
+    async (_what, first, then) => {
+      const w = await at("SENT");
+      const { id } = await w.inv();
+      const become = (status: "DRAFT" | "SENT") =>
+        w.p.invoice.update({ where: { id }, data: { status } });
+      await become("DRAFT");
+      await w.save({}, { ...first, expectedOrderRevisionNumber: undefined });
+      await become("SENT");
+      const now = await saves(w, {}, then);
+      expect([now.invoices, now.order]).toEqual([["95 / 10 / 5 / 0"], "95 / 10 / 5 / 0"]);
+    },
+    T,
+  );
+
+  it(
+    "two at once: 10.00 off and 5.00 shipping typed here while the customer's cart adds 20.00",
+    async () => {
+      const w = await at("UNDELIVERED", { lines: [{ qty: 10, price: 10, less: 0 }] });
+      all.h.switchOn.delete(w.tenantId); // with it on, a cart over this hand-made draft is refused
+      const { id, lineItems } = await w.order();
+      const items = [{ productId: lineItems[0].productId, qty: 12 }];
+      // the office's save holds the order's row until the customer's, which has read the order, waits for it
+      const real = all.h.orders.syncCompositions.bind(all.h.orders);
+      let [inside, go] = [() => undefined as void, () => undefined as void];
+      const reached = new Promise<void>((r) => (inside = r));
+      const released = new Promise<void>((r) => (go = r));
+      jest.spyOn(all.h.orders, "syncCompositions").mockImplementationOnce(async (...args) => {
+        await real(...args);
+        inside();
+        await released;
+      });
+      const office = w.save({}, { discount: 10, shippingFee: 5 });
+      await reached;
+      const fold = { items, replaceAll: true };
+      const cart = w.run(() => all.h.orders.updateOrderItems(id, fold, w.users.CUSTOMER));
+      expect(await waitUntilBlocked(prismaQueryable(w.p))).toHaveLength(1);
+      go();
+      await Promise.all([office, cart]);
+      const want = "115 / 10 / 5 / 0";
+      expect(await seen(w)).toMatchObject({ invoices: [want], order: want });
     },
     T,
   );
@@ -425,6 +528,22 @@ describeDb("W-3150: discount and shipping on a sale's invoice, real Postgres", (
       await w.save({}, { discount: 4 });
       expect(await goods()).toBe(10);
       expect(await seen(w)).toMatchObject({ invoices: ["6 / 4 / 0 / 0"], order: "6 / 4 / 0 / 0" });
+    },
+    T,
+  );
+
+  it(
+    "above the goods of a line with its own discount: that one gives way first, down to a total of 0.00",
+    async () => {
+      const w = await at("SENT", { lines: [{ qty: 10, price: 10, less: 50 }] });
+      const typed = async (discount: number) => (await saves(w, {}, { discount })).order;
+      expect(await typed(60)).toBe("0 / 60 / 0 / 0");
+      expect(await refusal(w.save({}, { discount: 100.01 }))).toBe("400 MONEY_INVARIANT");
+      expect(await typed(0)).toBe("50 / 0 / 0 / 0");
+      // on one of two invoices the line keeps its own, so the discount stops at that invoice's goods
+      const two = await at("SENT", { lines: [{ qty: 10, price: 10, less: 50 }, LINES[1]] });
+      const [first] = await split(two);
+      expect(await refusal(saveOn(two, first, { discount: 60 }))).toBe("400 MONEY_INVARIANT");
     },
     T,
   );

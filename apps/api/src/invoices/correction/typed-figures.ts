@@ -9,9 +9,10 @@ export interface TypedFigures {
   invoiceId: string;
   discount?: number;
   shippingFee?: number;
-  /** The order's own after it: what each of the sale's live invoices has, together. */
-  order: { discountAmount?: number; shippingFee?: number };
+  /** The order's own after it, both of them: what each of the sale's live invoices has, together. */
+  order: OrderFigures;
 }
+type OrderFigures = { discountAmount?: number; shippingFee?: number };
 
 type Figures = { discount?: unknown; shippingFee?: unknown };
 const money = (v: unknown) => roundMoney(Number(v ?? 0));
@@ -24,10 +25,10 @@ export function typedFiguresOf(
 ): TypedFigures | undefined {
   const typed = (key: keyof Figures) =>
     dto[key] != null && money(dto[key]) !== money(inv[key]) ? money(dto[key]) : undefined;
-  const all = (key: keyof Figures, own = typed(key)) =>
-    own === undefined
-      ? undefined
-      : roundMoney(live.reduce((n, i) => n + (i.id === inv.id ? own : money(i[key])), 0));
+  const all = (key: keyof Figures) =>
+    roundMoney(
+      live.reduce((n, i) => n + ((i.id === inv.id ? typed(key) : undefined) ?? money(i[key])), 0),
+    );
   const [discount, shippingFee] = [typed("discount"), typed("shippingFee")];
   if (discount === undefined && shippingFee === undefined) return undefined;
   const order = { discountAmount: all("discount"), shippingFee: all("shippingFee") };
@@ -39,7 +40,7 @@ export function editedFigures(
   dto: { shippingFee?: number | null },
   user: { role?: string } | undefined,
   sale: SaleRevisionInput | undefined,
-): TypedFigures["order"] {
+): OrderFigures {
   const staff = user?.role === "OPERATOR" || user?.role === "TENANT_ADMIN";
   const sent = staff && dto.shippingFee != null ? money(Math.max(0, dto.shippingFee)) : undefined;
   const { discountAmount, shippingFee = sent } = sale?.typed?.order ?? {};

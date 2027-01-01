@@ -2219,7 +2219,7 @@ export class OrdersService implements OnApplicationBootstrap {
         await dl.lockFirst(tx, inlineRet, order.customerId, async () =>
           opts?.askOnly ? false : lockCreditInTx(tx, "order.edit", creditMode, order),
         ); // advisory FIRST (SA-1506 M5: + the returns lock for the lock class; W-1963 C3: then customer-credit)
-        const priorOrderTotal = await lockEditedOrder(tx, orderId, this.prisma.getTenantId()); // Order row (+ invoices: walk-in); SA-944 recheck; SA-956 total
+        const stored = await lockEditedOrder(tx, orderId, this.prisma.getTenantId()); // Order row (+ invoices: walk-in); SA-944 recheck; SA-956 total
         await assertStatusUnchanged(tx, orderId, order.status); // W-2627: promoted or cancelled meanwhile
         await assertCreditKeyCurrent(tx, orderId, order.customerId); // C3: a customer move since the read is a retryable conflict
         await assertRevisionCurrent(tx, orderId, dto.expectedRevisionNumber); // row 372: stale -> 409, nothing written
@@ -3277,8 +3277,8 @@ export class OrdersService implements OnApplicationBootstrap {
         await this.syncCompositions(tx, orderId);
         // Recalculate order totals from all non-cancelled items
         const figures = editedFigures(dto, user, opts?.sale);
-        const priced = { ...order, ...figures }; // W-3150: the order with the discount and shipping this edit leaves
-        const activeItems = await ld.refit(tx, orderId, priced, heldItems, order);
+        const priced = { ...order, ...stored, ...figures }; // W-3150: with the discount and shipping this edit leaves
+        const activeItems = await ld.refit(tx, orderId, priced, heldItems, stored);
         const subtotal = roundMoney(activeItems.reduce((s, li) => s + Number(li.subtotal), 0));
         // RF-4: re-derive + persist each regulated line's category tax from the
         // edited set and fold Σ into the total (kept out of the `tax` column, which
@@ -3351,7 +3351,7 @@ export class OrdersService implements OnApplicationBootstrap {
                 // rounded, less the order's discount (W-762).
                 projectedTotal: total,
                 written: !!opts?.sale, // W-3802
-                storedTotal: () => dl.totalBefore(tx, priorOrderTotal, total),
+                storedTotal: () => dl.totalBefore(tx, stored.total, total),
                 refusalTotal: () =>
                   unitEdit.totalWithoutKeptPieces(tx, activeItems, [...heldById.values()], priced, {
                     taxRate,
@@ -3414,7 +3414,7 @@ export class OrdersService implements OnApplicationBootstrap {
             heldItems,
             postDeliveryEdit,
             role: user?.role,
-            priorOrderTotal,
+            priorOrderTotal: stored.total,
             invoiceUpdate: invoiceUpdateOf(dto, this.fromOrder, user), // B1659 C1b
             ...dl.judgeFlags(heldItems, order.status, carrier, !!opts?.askOnly),
           },

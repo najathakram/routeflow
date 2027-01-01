@@ -272,7 +272,7 @@ export function rebuiltTaxes(
   isTaxExempt: boolean,
 ): number[] {
   const all = discountModeOf(order) === "PRE_TAX" ? num(order.discountAmount) : 0;
-  const perGoods = sum(discounts) < all ? all / (num(order.subtotal) || 1) : 0;
+  const perGoods = roundMoney(sum(discounts)) < all ? all / (num(order.subtotal) || 1) : 0;
   const net = parts.map(({ goods }, i) =>
     Math.max(0, goods - (all && (discounts[i] || goods * perGoods))),
   );
