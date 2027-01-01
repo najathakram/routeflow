@@ -482,6 +482,25 @@ describe("W-1762: a refused edit of a delivered line", () => {
       },
     );
 
+    it("part delivered since, same lock reason: after Reload the count typed on Gum is back", async () => {
+      const free = { lineEditMode: "EDIT", deliveredQty: 0, lockedReason: null };
+      const at = (status: string) => {
+        const o = now(status, free);
+        Object.assign(o.lineItems[1], locked, { deliveredQty: 5, lockedReason: "UNIT" });
+        return o;
+      };
+      await openEditor(at("OUT_FOR_DELIVERY"));
+      type(1, "12");
+      const changed = { status: 409, data: { code: "ORDER_REVISION_STALE" } };
+      patch.mockImplementation(() => Promise.reject({ response: changed }));
+      served = () => Promise.resolve({ data: at("PARTIALLY_DELIVERED") });
+      save();
+      const notice = await screen.findByTestId("order-stale-notice");
+      fireEvent.click(within(notice).getByRole("button", { name: "Reload" }));
+      await waitFor(() => expect(namedBack()).toBe(1));
+      expect(screen.queryByDisplayValue("12")).toBeNull();
+    });
+
     it("a line removed before and not answered again stays: the save never takes it off", async () => {
       await openEditor();
       type(0, "3");

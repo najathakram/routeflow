@@ -355,6 +355,73 @@ describe("order edit rebase (row 372 MF3)", () => {
     });
 
     const part = "PARTIALLY_DELIVERED";
+    const named = "Put back as it was, already delivered: Item a";
+    type Order = { status: string; lines: OrderItem[] };
+    /** Reload through its one door, which also carries the order's status. */
+    const reload = (edits: EditItemState[], from: Order, to: Order, removed: string[] = []) => {
+      let [items, pending] = [edits, removed];
+      const said = rebaseOnReload(
+        {
+          editItems: edits,
+          editShippingFee: 0,
+          editCredits: [],
+          creditsTouched: false,
+          deps,
+          setEditItems: (f) => void (items = f(items)),
+          setPendingDeletes: (f) => void (pending = f(pending)),
+          setEditShippingFee: () => undefined,
+          setEditCredits: () => undefined,
+          setCreditsTouched: () => undefined,
+        },
+        to,
+        from,
+      );
+      return { said, items, pending };
+    };
+
+    it.each([
+      ["staff count, the order was out", "ROLE", "OUT_FOR_DELIVERY", { qty: 9 }],
+      [
+        "staff swap, the order was confirmed",
+        "ROLE",
+        "CONFIRMED",
+        { substituteProductId: "p-sub" },
+      ],
+      ["admin count on a line sold by unit", "UNIT", "OUT_FOR_DELIVERY", { qty: 9 }],
+      ["staff 'Not available'", "ROLE", "OUT_FOR_DELIVERY", { cancelled: true }],
+    ])(
+      "W-3624: same lock reason, part delivered since: %s goes back, named",
+      (_n, reason, was, pick) => {
+        const lines = [mode(base[0], reason), base[1]];
+        const edits = seedAll(lines);
+        const typed = [
+          { ...edits[0], ...pick },
+          { ...edits[1], unitPrice: 12 },
+        ];
+        const r = reload(typed, { status: was, lines }, { status: part, lines });
+        expect(r.said).toBe(named);
+        expect(buildItemUpdates(r.items, lines)).toEqual([
+          expect.objectContaining({ id: "b", unitPrice: 12 }),
+        ]);
+      },
+    );
+
+    it("W-3624: same lock reason, part delivered since: a removal goes back, named", () => {
+      const lines = [mode(base[0], "ROLE"), base[1]];
+      const out = { status: "OUT_FOR_DELIVERY", lines };
+      const r = reload([seedAll(lines)[1]], out, { status: part, lines }, ["a"]);
+      expect([r.said, r.pending]).toEqual([named, []]);
+      expect(r.items.map((i) => i.id)).toEqual(["b", "a"]);
+    });
+
+    it("W-3624: part delivered at open and now, same lock reason: typing stays", () => {
+      const lines = [mode(base[0], "ROLE"), base[1]];
+      const edits = seedAll(lines);
+      edits[0] = { ...edits[0], qty: 9 };
+      const r = reload(edits, { status: part, lines }, { status: part, lines });
+      expect([r.said, r.items[0].qty]).toEqual([null, 9]);
+    });
+
     it.each(["ROUTE", "ON_RUN", "RETURN", "ROLE", "UNIT"])(
       "W-3624: part delivered, a typed count on a line locked since (%s) goes back, named; the rest saves",
       (reason) => {
@@ -362,8 +429,12 @@ describe("order edit rebase (row 372 MF3)", () => {
         edits[0] = { ...edits[0], qty: 9 };
         edits[1] = { ...edits[1], unitPrice: 12 };
         const fresh = [mode(base[0], reason), base[1]];
-        const r = rebaseEditItems(edits, base, fresh, deps, part);
-        expect(r.back).toEqual(["Item a"]);
+        const r = reload(
+          edits,
+          { status: "CONFIRMED", lines: base },
+          { status: part, lines: fresh },
+        );
+        expect(r.said).toBe(named);
         expect(buildItemUpdates(r.items, fresh)).toEqual([
           expect.objectContaining({ id: "b", unitPrice: 12 }),
         ]);
@@ -383,8 +454,9 @@ describe("order edit rebase (row 372 MF3)", () => {
       (_n, reason, status) => {
         const edits = seedAll(base);
         edits[0] = { ...edits[0], qty: 9, unitPrice: 12 };
-        const r = rebaseEditItems(edits, base, [mode(base[0], reason), base[1]], deps, status);
-        expect(r.back).toEqual([]);
+        const lines = [mode(base[0], reason), base[1]];
+        const r = reload(edits, { status: "CONFIRMED", lines: base }, { status, lines });
+        expect(r.said).toBeNull();
         expect(r.items[0]).toMatchObject({ qty: 9, unitPrice: 12 });
       },
     );
@@ -393,9 +465,13 @@ describe("order edit rebase (row 372 MF3)", () => {
       const edits = seedAll(base);
       const fresh = [mode(base[0], "ROUTE"), base[1]];
       const noted = { ...edits[0], notes: "call first" };
-      const r = rebaseEditItems([noted, edits[1]], base, fresh, deps, part);
-      expect([r.back, r.items[0].notes]).toEqual([[], "call first"]);
-      expect(rebaseEditItems(edits, base, fresh, deps, part).back).toEqual([]);
+      const [from, to] = [
+        { status: "CONFIRMED", lines: base },
+        { status: part, lines: fresh },
+      ];
+      const r = reload([noted, edits[1]], from, to);
+      expect([r.said, r.items[0].notes]).toEqual([null, "call first"]);
+      expect(reload(edits, from, to).said).toBeNull();
     });
 
     it("W-3647: a line's own discount survives Reload, the reopen and being put back", () => {

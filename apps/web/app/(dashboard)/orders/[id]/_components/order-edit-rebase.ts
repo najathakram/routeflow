@@ -16,6 +16,8 @@ type Line = {
   status?: string | null;
   lineEditMode?: string;
   lockedReason?: string | null;
+  /** Its order is PARTIALLY_DELIVERED (set by `rebaseOnReload`). */
+  inPart?: boolean;
 };
 type Edit = { id: string; isNew?: boolean; productName?: string };
 
@@ -28,11 +30,13 @@ const isLive = (l: Line) => l.status !== "CANCELLED";
 /** W-3175: delivered since the editor opened. Taking it off now moves stock and money, so an earlier removal is asked again. */
 const nowDelivered = (base: Line | undefined, fresh: Line) =>
   !!base && fresh.lineEditMode === "CORRECT" && base.lineEditMode !== "CORRECT";
-/** W-3624: locked since the editor opened, or locked for another reason than then. */
+/** W-3624: locked since the editor opened, for another reason than then, or on an order part delivered since. */
 const nowLocked = (base: Line | undefined, fresh: Line) =>
   !!base &&
   fresh.lineEditMode === "LOCKED" &&
-  (base.lineEditMode !== "LOCKED" || base.lockedReason !== fresh.lockedReason);
+  (base.lineEditMode !== "LOCKED" ||
+    base.lockedReason !== fresh.lockedReason ||
+    (!base.inPart && !!fresh.inPart));
 /** An earlier removal doesn't stand: it is asked again, or the server refuses it and no reopen changes that. */
 const removalVoid = (base: Line | undefined, fresh: Line) =>
   nowDelivered(base, fresh) || (nowLocked(base, fresh) && fresh.lockedReason !== "REOPEN_FIRST");
@@ -105,7 +109,6 @@ export function rebaseEditItems<E extends Edit, L extends Line>(
   base: L[],
   fresh: L[],
   deps: RebaseDeps<E, L>,
-  orderStatus?: string | null,
 ): { items: E[]; dropped: number; conflicts: number; back: string[] } {
   const live = new Map(fresh.filter(isLive).map((l) => [l.id, l]));
   const baseById = new Map(base.map((l) => [l.id, l]));
@@ -142,8 +145,8 @@ export function rebaseEditItems<E extends Edit, L extends Line>(
     if (nowDelivered(baseLine, freshLine)) undone.push("substituteProductId", "unitLabel");
     if (nowLocked(baseLine, freshLine)) {
       const typed = keysOf(e, was).filter((k) => k !== "notes" && !IGNORED_KEYS.has(k));
-      // a count or a price is refused on a part delivered order only (`deliveredLockApplies`, apps/api)
-      undone.push(...(orderStatus === "PARTIALLY_DELIVERED" ? typed : DENOMINATION_KEYS));
+      // a part delivered order refuses every count and price there (`deliveredLockApplies`, apps/api)
+      undone.push(...(freshLine.inPart ? typed : DENOMINATION_KEYS));
     }
     if (undone.some((k) => differs(e, was, k))) {
       putBack(freshLine);
@@ -208,9 +211,11 @@ export function rebaseOnReload<E extends Edit, L extends Line>(
   fresh: ReloadSnapshot<L>,
   base: ReloadSnapshot<L>,
 ): string | null {
-  const [bl, fl] = [base.lines ?? [], fresh.lines ?? []];
-  const lines = rebaseEditItems(s.editItems, bl, fl, s.deps, fresh.status);
-  s.setEditItems((prev) => rebaseEditItems(prev, bl, fl, s.deps, fresh.status).items);
+  const [bl, fl] = [base, fresh].map((o) =>
+    (o.lines ?? []).map((l) => ({ ...l, inPart: o.status === "PARTIALLY_DELIVERED" })),
+  );
+  const lines = rebaseEditItems(s.editItems, bl, fl, s.deps);
+  s.setEditItems((prev) => rebaseEditItems(prev, bl, fl, s.deps).items);
   s.setPendingDeletes((ids) => rebasePendingDeletes(ids, fl, bl));
 
   const [bf, ff] = [base.fee ?? 0, fresh.fee ?? 0];
