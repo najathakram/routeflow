@@ -14,7 +14,12 @@ import { InvoiceSaleEditor } from "../invoices/correction/invoice-line-to-order-
 import { UpdateInvoiceDto } from "../invoices/dto/update-invoice.dto";
 import { INVOICE_EDIT_MOVES_STOCK_KEY } from "../invoices/invoice-led";
 import { newExcessMoves } from "../invoices/excess-to-credit";
-import { WHY_PAYMENT_STAYS, paidCutChoices, type PaidCutAnswer } from "../invoices/paid-cut-choice";
+import {
+  paidCutAnswerOf,
+  WHY_PAYMENT_STAYS,
+  paidCutChoices,
+  type PaidCutAnswer,
+} from "../invoices/paid-cut-choice";
 import { settleLeftOverInTx } from "../invoices/restated-money";
 import { assertOrderEditNotLocked } from "../regulated/filing-lock";
 import { UpdateOrderItemsDto } from "./dto/update-order-items.dto";
@@ -365,6 +370,13 @@ describe("W-3353: when only credit can be left", () => {
     }
   });
 
+  it.each(SWITCH)("a new total of 0.01 can be the payment (switch %s)", async (led) => {
+    const w = await world({ ...PAID, led, less: 9.99, payments: [{ amount: 90.01 }] });
+    expect((await save(w, "order page", 1, await correct(w, 0.01))).said).toBe("saved");
+    const { invoicePayment, advancePayment } = await w.rows();
+    expect([Number(invoicePayment[0].amount), advancePayment]).toEqual([0.01, []]);
+  });
+
   it.each(SWITCH)("two payments of 50.00 (switch %s)", async (led) => {
     const w = await world({ ...PAID, led, payments: [{ amount: 50 }, { amount: 50 }] });
     const { body } = await save(w, "order page", 8, await correct(w, 30));
@@ -597,6 +609,14 @@ describe("W-3353: answers that stay as they are", () => {
     monthFiled.mockResolvedValueOnce(undefined).mockRejectedValueOnce(filed); // open before the save, filed inside it
     const { said, body } = await save(w, "order page", 8, CREDIT);
     expect([said, body.periodKey]).toEqual(["409 FILED_PERIOD_LOCKED", "2026-10"]);
+  });
+
+  it("an answer counts from the office only", async () => {
+    const w = await world(PAID);
+    const took = (who: UserRole) => paidCutAnswerOf(prisma, w.as(who), { answer: "CREDIT" });
+    for (const who of ["DRIVER", "CUSTOMER"] as const) expect(await took(who)).toBeUndefined();
+    for (const who of ["OPERATOR", "TENANT_ADMIN"] as const)
+      expect(await took(who)).toEqual({ answer: "CREDIT", mayCorrect: false });
   });
 
   it("a buyer and a driver can't send it: a buyer is refused, a driver gets today's answer", async () => {
