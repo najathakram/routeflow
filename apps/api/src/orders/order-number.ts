@@ -9,7 +9,7 @@
  *
  * Now the sequence is the NUMERIC maximum over the tenant's own conforming numbers only:
  * `ORD-` + 1..9 digits. Anything else — `ORD-SEED-1`, `ORD-` alone, a 13-digit `ORD-<epoch ms>`
- * minted by the template generator, a trailing junk suffix — is not part of the sequence and is
+ * the template generator used to mint, a trailing junk suffix — is not part of the sequence and is
  * ignored, never parsed and never a crash.
  */
 export const ORDER_NUMBER_PREFIX = "ORD-";
@@ -41,11 +41,28 @@ interface RawTx {
 }
 
 /**
- * Next order number for `tenantId` (null = a tenant-less caller: all tenants, as the old lookup
- * behaved). Run INSIDE the create transaction so a P2002 retry re-reads the fresh maximum.
+ * W-2959: takes the next order number of `tenantId`: one past the larger of the tenant's ORDER counter and the
+ * highest number in use (an import is never undercut). One statement, so its own short transaction on the plain
+ * client: ask BEFORE the order transaction opens, once per attempt. An attempt that fails leaves a gap, never a
+ * duplicate. `max` comes back as the number before the one taken. Null = a tenant-less caller: no counter, the
+ * scan over all tenants as before.
  */
-export async function nextOrderNumberFor(tx: RawTx, tenantId: string | null): Promise<string> {
-  const rows = await tx.$queryRaw<Array<{ max: bigint | number | string | null }>>`
+export async function nextOrderNumberFor(db: RawTx, tenantId: string | null): Promise<string> {
+  if (tenantId) {
+    const taken = await db.$queryRaw<Array<{ max: number }>>`
+      WITH used AS (
+        SELECT COALESCE(MAX(CASE WHEN "orderNumber" ~ ${ORDER_SEQ_PATTERN}
+                                 THEN CAST(substring("orderNumber" from 5) AS bigint) END), 0) AS max
+        FROM "Order" WHERE "tenantId" = ${tenantId})
+      INSERT INTO "NumberingSequence" AS seq
+        ("id", "tenantId", "docType", "prefix", "padding", "nextNumber", "updatedAt")
+      SELECT gen_random_uuid(), ${tenantId}, 'ORDER', 'ORD-', 5, used.max + 2, NOW() FROM used
+      ON CONFLICT ("tenantId", "docType", "year") DO UPDATE
+        SET "nextNumber" = GREATEST(seq."nextNumber" + 1, EXCLUDED."nextNumber"), "updatedAt" = NOW()
+      RETURNING "nextNumber" - 2 AS max`;
+    return nextOrderNumber(taken?.[0]?.max);
+  }
+  const rows = await db.$queryRaw<Array<{ max: bigint | number | string | null }>>`
     SELECT MAX(CASE WHEN "orderNumber" ~ ${ORDER_SEQ_PATTERN}
                     THEN CAST(substring("orderNumber" from 5) AS bigint) END) AS max
     FROM "Order"
