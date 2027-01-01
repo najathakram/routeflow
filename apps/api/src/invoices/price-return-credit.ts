@@ -101,14 +101,23 @@ const samePlaced = (a: Placed | null, b: Placed | null): boolean => {
  * The placement a price change starts from: the last one that was not a price change's own. Each price change writes it
  * down on the return (`set`, with `now`, what it left), so a memo that shrank, or fell to 0.00, finds its way back.
  */
-async function withPlaces(db: any, ret: any, inv: any): Promise<any> {
+async function withPlaces(db: any, ret: any, inv: any, next: Map<string, number>): Promise<any> {
   const row = await db.auditLog.findFirst({
     where: { entityType: "Return", entityId: ret.id, action: "return.credit-placed" },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
   });
-  const kept = row?.meta?.extra as { set: Placed | null; now: Placed | null } | undefined;
+  const kept = row?.meta?.extra as
+    { set: Placed | null; now: Placed | null; first?: boolean } | undefined;
   const own = placedOf(ret.memo);
-  const set = kept?.set && samePlaced(kept.now, own) ? kept.set : own;
+  const untouched = !!kept && samePlaced(kept.now, own);
+  const set = (untouched && kept.set) || own;
+  // No memo before the price changes: the return was worth 0.00 when it came back.
+  const first = (!own && !set) || (untouched && !!kept.first);
+  // A memo used in full was paying since the last of these days: what moves to another invoice still counts from then.
+  const spent = !!set && total(set.on, "1") >= set.from;
+  const paying = spent
+    ? Math.max(...set.on.map(([, , at]) => Number(new Date(at ?? Date.now()))))
+    : null;
   const noteId = own?.noteId ?? set?.noteId ?? "";
   const on = (p: Placed | null, id: string) => (p?.on ?? []).filter(([at]) => at === id);
   // Where it was, where it is, then this invoice when the return is on its order.
@@ -122,7 +131,7 @@ async function withPlaces(db: any, ret: any, inv: any): Promise<any> {
       status: { not: "VOID" },
       creditApplyBlocks: { none: { creditNoteId: noteId } }, // staff took it off
     },
-    select: { id: true, orderId: true, issueDate: true },
+    select: { id: true, orderId: true, issueDate: true, status: true },
     orderBy: { invoiceNumber: "asc" },
   });
   const rank = (b: any) => (ids.includes(b.id) ? ids.indexOf(b.id) : ids.length);
@@ -131,19 +140,23 @@ async function withPlaces(db: any, ret: any, inv: any): Promise<any> {
     .map((b) => {
       const [was, is] = [on(set, b.id), on(own, b.id)];
       const since = (was.length > 0 ? was : is).map(([, n, at, , k]) => [n, at && new Date(at), k]);
-      // The return's first memo: on its goods' own invoice it counts from the memo's day, not before the invoice's.
-      if (!own && !set && b.id === inv.id)
-        since.push([0, new Date(Math.max(Number(ret.createdAt), Number(b.issueDate)))]);
+      // The return's first credit on an invoice of its goods counts from the memo's day, not before the invoice's.
+      const day = first && b.id === inv.id ? Number(ret.createdAt) : paying;
+      if (day !== null && since.length === 0)
+        since.push([0, new Date(Math.max(day, Number(b.issueDate)))]);
       const paidAt = [...is, ...was].find(([, , , at]) => at)?.[3];
       return {
         ...b,
         was: roundMoney(was.reduce((t, [, n]) => t + n, 0)),
-        mayClose: !own || b.id === inv.id,
+        is: roundMoney(is.reduce((t, [, n]) => t + n, 0)),
+        priced: b.id === inv.id,
+        paid: b.status === "PAID",
+        next: next.get(b.id),
         since,
         paidAt: paidAt && new Date(paidAt),
       };
     });
-  return { ...ret, noteId, set, places };
+  return { ...ret, noteId, set, first, places };
 }
 
 /** The live returns of an order invoice's goods, in the order they came back, each with its memo. */
@@ -172,6 +185,7 @@ export async function lockReturnCredits(
   tenantId: string | null,
   inv: any,
   lastTry: boolean,
+  next: Map<string, number>,
 ): Promise<any[]> {
   const key = (rows: any[]) =>
     rows
@@ -180,7 +194,8 @@ export async function lockReturnCredits(
       .join();
   const read = async () => {
     const rows: any[] = [];
-    for (const ret of await returnCreditsOf(tx, inv)) rows.push(await withPlaces(tx, ret, inv));
+    for (const ret of await returnCreditsOf(tx, inv))
+      rows.push(await withPlaces(tx, ret, inv, next));
     return rows;
   };
   for (let seen = await read(); ;) {
@@ -311,7 +326,7 @@ const writePlaced = (tx: any, tenantId: string | null, ret: any, memo: any) =>
     before: null,
     after: null,
     refs: [],
-    extra: { set: ret.set, now: placedOf(memo) },
+    extra: { set: ret.set, now: placedOf(memo), first: ret.first },
   });
 
 /** All old memos void, then each return's new amounts and new memo, back where the old one sat. */
@@ -405,6 +420,8 @@ export async function swapReturnCreditsInTx(
 /** One price change, over one invoice or more: each its own transaction, started again when its returns changed. */
 export class ReturnCreditSwaps {
   readonly said = { memos: [] as PriceAdjustmentMemo[], kept: [] as PriceAdjustmentKeptMemo[] };
+  /** The invoices this save has yet to price, each with its new total. */
+  readonly next = new Map<string, number>();
   private readonly deps: { prisma: PrismaService; creditNotes: CreditNotesService; gateway: any };
   private tries = 0;
   private credits: any[] = [];
@@ -423,7 +440,9 @@ export class ReturnCreditSwaps {
 
   async lock(tx: any, inv: any): Promise<void> {
     const lastTry = ++this.tries >= TX_CONFLICT_MAX_ATTEMPTS;
-    this.credits = await lockReturnCredits(tx, this.deps.prisma.getTenantId(), inv, lastTry);
+    this.next.delete(inv.id);
+    const tenantId = this.deps.prisma.getTenantId();
+    this.credits = await lockReturnCredits(tx, tenantId, inv, lastTry, this.next);
   }
 
   /** The invoice as the price change is to judge it. */

@@ -4179,6 +4179,7 @@ export class InvoicesService {
       const kept = await bulkWriteOrder(this.prisma.forTenant(), toKeep, toWrite, creditOn);
       sourceInScope = kept.some((p) => p.inv.id === invoice.id);
       // SA-651 MED-1: each tx re-judges under its own lock; a race refusal is named, and a partial batch is reported.
+      for (const p of kept) credits.next.set(p.inv.id, toWrite.get(p.inv.id)!);
       await applyBulkPriceAdjustment(kept, applyToInvoice, invoice.id);
     }
 

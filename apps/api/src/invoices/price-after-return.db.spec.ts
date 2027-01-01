@@ -394,7 +394,7 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
           tenantId,
         );
     };
-    type Dates = { memo: Date; refunded: Date | null; on: Array<[string, Date]> };
+    type Dates = { memo: Date; refunded: Date | null; on: Array<[string, Date]>; since?: Date };
     /** The dates of each return's live memo, and where its credit sits, without dates. */
     const memoDates = async () => {
       const found = new Map<string, Dates & { place: string }>();
@@ -411,6 +411,7 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
           memo: memo.createdAt,
           refunded: ret.refundedAt,
           on: pays.map((p) => [p.invoiceId, p.paidAt]),
+          since: cents(memo.amount) === cents(memo.amountUsed) ? pays.at(-1)?.paidAt : undefined,
           place: pays.map((p) => `${p.id} ${cents(p.amount)}`).join(),
         });
       }
@@ -423,6 +424,8 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     const firstDates = new Map<string, Dates>();
     const firstPaid = new Map<string, Date>();
     const left = new Map<string, string>();
+    /** Returns without a memo at the first price change after them. */
+    const worthless = new Set<string>();
     /**
      * Every row's own check: a price change keeps the date of each memo, of each part of it on an invoice and of each paid
      * invoice, also of what was gone in between. A part that was never there before is of today, and so is a PAID with it.
@@ -438,16 +441,27 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
       for (const [id, at] of await paidDates()) firstPaid.set(id, at);
       const returns = await prisma.return.findMany({
         where: { tenantId },
-        include: { items: { take: 1 } },
+        include: { items: true },
       });
-      const soldOn = new Map<string, [string, Date]>();
+      const soldOn = new Map<string, Array<[string, Date]>>();
       for (const { id, createdAt, items } of returns) {
-        const line = { items: { some: { id: items[0]?.sourceInvoiceItemId ?? "" } } };
-        const inv = await prisma.invoice.findFirst({ where: line });
-        if (inv) soldOn.set(id, [inv.id, inv.issueDate > createdAt ? inv.issueDate : createdAt]);
+        if (!firstDates.has(id)) worthless.add(id);
+        const ids = items.flatMap((i) => i.sourceInvoiceItemId ?? []);
+        const from = await prisma.invoice.findMany({
+          where: { items: { some: { id: { in: ids } } } },
+        });
+        const day = (d: Date) => (d > createdAt ? d : createdAt);
+        if (worthless.has(id))
+          soldOn.set(id, from.map((i) => [i.id, day(i.issueDate)] as const) as any);
       }
       await change();
       const now = await memoDates();
+      const issued = new Map(
+        (await prisma.invoice.findMany({ where: { tenantId } })).map((i) => [i.id, i.issueDate]),
+      );
+      // what moves to another invoice: from when a memo used in full was paying, else today
+      const moved = (on: string, since?: Date) =>
+        since ? new Date(Math.max(Number(since), Number(issued.get(on)))) : new Date();
       const say = (d?: Date | null) => (!d ? "none" : recent(d) ? "today" : d.toISOString());
       const [got, want]: string[][] = [[], []];
       for (const { id, createdAt } of returns) {
@@ -457,16 +471,19 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
         const was = firstDates.get(id) ?? {
           memo: createdAt,
           refunded: createdAt,
-          on: [soldOn.get(id)].flatMap((on) => (on ? [on] : [])),
+          on: [],
         };
         // after 0.00 the return takes the memo's own time, some milliseconds before its first one
         if (Math.abs(Number(d.refunded) - Number(was.refunded)) < 1000) d.refunded = was.refunded;
         got.push(`memo ${say(d.memo)}`, `refunded ${say(d.refunded)}`);
         want.push(`memo ${say(was.memo)}`, `refunded ${say(was.refunded)}`);
         for (const [on, at] of d.on) {
-          const dates = was.on.filter(([i]) => i === on).map(([, w0]) => say(w0));
+          const from = [...was.on, ...(soldOn.get(id) ?? [])];
+          const dates = from.filter(([i]) => i === on).map(([, w0]) => say(w0));
           got.push(`credit ${say(at)}`);
-          want.push(`credit ${dates.includes(say(at)) ? say(at) : (dates[0] ?? "today")}`);
+          want.push(
+            `credit ${dates.includes(say(at)) ? say(at) : (dates[0] ?? say(moved(on, was.since)))}`,
+          );
         }
       }
       for (const [id, at] of await paidDates()) {
@@ -520,12 +537,12 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
           }
         }),
       /** The same panel, "all of this customer's invoices since". */
-      adjustAll: (tea: number) =>
+      adjustAll: (tea: number, from = 0) =>
         priced(async () => {
-          const line = (await itemsOf(invoices[0]))[0];
+          const line = (await itemsOf(invoices[from]))[0];
           said.push(
             await inTenant(() =>
-              h.invoicesService.applyPriceAdjustment(invoices[0], {
+              h.invoicesService.applyPriceAdjustment(invoices[from], {
                 scope: "ALL_CUSTOMER_SINCE",
                 sinceDate: "2020-01-01",
                 items: [{ itemId: line.id, newUnitPrice: tea }],
@@ -828,9 +845,9 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
   const LEVY: Sale = { levy: 0.1 };
   const ON_FILE: Sale = { lineOff: 120, onFile: true };
   const all =
-    (tea: number): Step =>
+    (tea: number, from?: number): Step =>
     (w) =>
-      w.adjustAll(tea);
+      w.adjustAll(tea, from);
   const steps =
     (...list: Step[]): Step =>
     async (w) => {
@@ -1668,6 +1685,66 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
       [50, days[1]],
     ]);
   });
+
+  // prettier-ignore
+  const TWO: Sale = { bills: [[6, 3], [4, 2]] }; // 330.00 and 220.00
+  // prettier-ignore
+  const THREE: Sale = { bills: [[5, 1], [3, 2], [2, 2]] }; // 260.00, 170.00 and 120.00
+  const one =
+    (i: number, tea: number): Step =>
+    (w) =>
+      w.adjust(tea, 10, [w.invoices[i]]);
+  const cash =
+    (amount: number): Step =>
+    async (w) => {
+      const data = { tenantId: w.tenantId, invoiceId: w.invoices[0], amount };
+      await h.prisma.invoicePayment.create({ data: { ...data, method: "CASH", status: "PAID" } });
+      await h.prisma.invoice.update({ where: { id: data.invoiceId }, data: { status: "PAID" } });
+    };
+  /** No price change pays an invoice in full whose own price is still to come. What Acme is billed, the memo, what Acme owes, credit to spend; then the credit on each. */
+  // prettier-ignore
+  const NEXT_ONE: Array<[string, Sale, Step[], number[], number[]]> = [
+    ["0.00 and 50.00", TWO, [back(6), all(0), all(50)], [550, 300, 250, 0], [300, 0]],
+    ["0.00 and 50.00, and once more", TWO, [back(6), all(0), all(50), adjust(50)], [550, 300, 250, 0], [300, 0]],
+    ["0.00 and 50.00, opened on the second", TWO, [back(6), all(0, 1), all(50, 1)], [550, 300, 250, 0], [300, 0]],
+    ["0.00, 20.00 and 50.00", TWO, [back(6), all(0), all(20), all(50)], [550, 300, 250, 0], [300, 0]],
+    ["0.00 and 50.00, cash on the first", { ...TWO, paid: 20 }, [back(6), all(0), all(50)], [550, 300, 230, 0], [300, 0]],
+    ["0.00, then the second alone at 50.00", TWO, [back(6), all(0), one(1, 50)], [250, 200, 50, 0], [0, 200]],
+    ["0.00, then the second and the first at 50.00", TWO, [back(6), all(0), one(1, 50), one(0, 50)], [550, 300, 250, 0], [300, 0]],
+    ["0.00, then the first and the second at 50.00", TWO, [back(6), all(0), one(0, 50), one(1, 50)], [550, 300, 250, 0], [300, 0]],
+    ["two returns, 20.00, the first at 10.00, then 50.00", TWO, [back(1), back(2), all(20), one(0, 10), all(50)], [550, 150, 400, 0], [50, 100]],
+    ["three invoices, two returns, the second at 10.00, then 60.00 and 45.00", THREE, [back(5), back(1), one(1, 10), all(60), all(45)], [530, 300, 230, 0], [225, 75, 0]],
+    ["three invoices, two of them paid by the memo, 0.00 and 50.00 from the last", THREE, [back(9), all(0, 2), all(50, 2)], [550, 450, 100, 0], [260, 170, 20]],
+    ["three invoices, the first paid with cash, 0.00 and 50.00 on the others", THREE, [back(5), cash(10), all(0, 1), all(50, 1)], [550, 250, 290, 0], [250, 0, 0]],
+    ["three invoices, the first paid with cash, the others at 0.00, then all at 60.00", THREE, [back(5), cash(10), all(0, 1), all(60)], [650, 300, 340, 0], [180, 0, 120]],
+  ];
+  it.each(NEXT_ONE)("every invoice gets its price: %s", async (_n, sale, list, sums, parts) => {
+    const { w, got } = await run(sale, list);
+    expect([[got.invoiced, got.memo, got.owes, got.open], await creditOn(w)]).toEqual([
+      sums,
+      parts,
+    ]);
+    // the sale, the cash, the return and its credit are all of that month, wherever the credit sits now
+    expect((await w.months()).owedThen).toBe(sums[2]);
+  });
+
+  // prettier-ignore
+  const FIRST_MEMO: Array<[string, Sale, Step[]]> = [
+    ["two at once", TWO, [all(50)]],
+    ["the first, then the second", TWO, [one(0, 50), one(1, 50)]],
+    ["the second, then the first", TWO, [one(1, 50), one(0, 50)]],
+    ["three at once", THREE, [all(50)]],
+    ["three at once, opened on the last", THREE, [all(50, 2)]],
+    ["three, one by one", THREE, [one(2, 50), one(0, 50), one(1, 50)]],
+  ];
+  it.each(FIRST_MEMO)(
+    "all 10 came back at 0.00, then 50.00, %s: every credit is of that month",
+    async (_n, sale, list) => {
+      const { w, got } = await run(sale, [all(0), back(10), ...list]);
+      expect([got.invoiced, got.memo, got.owes, got.open]).toEqual([550, 500, 50, 0]);
+      expect(await w.months()).toEqual({ owedThen: 50, netThen: 50, netNow: 0 });
+    },
+  );
 
   /** How each part of the live memo was put on its invoice, in the order of their days, then the memo's own automatic mark. */
   const putBy = async (w: W) => {

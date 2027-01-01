@@ -576,8 +576,10 @@ export class CreditNotesService {
 
   /**
    * W-3907, the one placement rule of a replaced return memo: first back where it sat, at most what was there
-   * (`was`). Then they fill up, each order's in all to `mostOf` that order: the re-priced one first (`mayClose`),
-   * and no other in full. So no other invoice's next price change is refused for credit it got here.
+   * (`was`). Then they fill up, each order's in all to `mostOf` that order: the re-priced one first (`priced`).
+   * Another invoice ends up paid in full only if it was (`paid`), or if it gets back all it had and its own price in
+   * this save is not still to come; else it keeps at most what it has now (`is`). One whose price is still to come gets
+   * no more than its new total (`next`) holds. So no price change blocks the next.
    */
   async applyReturnCreditInTx(
     tx: any,
@@ -586,7 +588,10 @@ export class CreditNotesService {
     places: Array<{
       id: string;
       was: number;
-      mayClose: boolean;
+      is: number;
+      priced: boolean;
+      paid: boolean;
+      next?: number;
       since: ReadonlyArray<readonly [number, Date?, KeptPart?]>;
       paidAt?: Date | null;
     }>,
@@ -596,24 +601,28 @@ export class CreditNotesService {
     const tz = await tenantTimeZone(tx, { tenantId });
     const { amount } = await tx.creditNote.findUniqueOrThrow({ where: { id: creditNoteId } });
     const rows: any[] = [];
-    for (const { id, was, mayClose, since, paidAt } of places) {
+    for (const place of places) {
+      const { id, next = Infinity } = place;
       const inv = await tx.invoice.findUniqueOrThrow({
         where: { id },
         include: { payments: true },
       });
       const open = !CREDIT_SETTLE_EXCLUDED.includes(inv.status);
-      const room = open ? remainingCapacity(Number(inv.total), inv.payments) : 0;
-      rows.push({ inv, was, mayClose, since, paidAt, put: 0, room });
+      const total = Number(inv.total);
+      const upTo = (t: number) => (open ? remainingCapacity(t, inv.payments) : 0);
+      rows.push({ ...place, inv, put: 0, room: upTo(total), most: upTo(Math.min(total, next)) });
     }
     let left = Number(amount);
-    const byPrice = [...rows].sort((a, b) => Number(b.mayClose) - Number(a.mayClose));
+    const byPrice = [...rows].sort((a, b) => Number(b.priced) - Number(a.priced));
     for (const fill of [false, true])
       for (const r of fill ? byPrice : rows) {
         const { orderId } = r.inv;
         const there = rows.reduce((t, o) => (o.inv.orderId === orderId ? t + o.put : t), 0);
         const want = fill ? mostOf(orderId) - there : r.was;
-        const part = roundMoney(Math.max(0, Math.min(left, r.room - r.put, want)));
-        if (fill && !r.mayClose && part >= roundMoney(r.room - r.put)) continue;
+        const room = roundMoney(r.room - r.put);
+        let part = roundMoney(Math.max(0, Math.min(left, room, r.most - r.put, want)));
+        const mayClose = r.priced || r.paid || (!fill && part === r.was && r.next === undefined);
+        if (part >= room && !mayClose) part = !fill && r.is < room ? r.is : 0;
         r.put = roundMoney(r.put + part);
         left = roundMoney(left - part);
       }
