@@ -14,7 +14,7 @@ import { HeldCustomerRow } from "@/components/customers/HeldCustomerRow";
 import { noCustomersText } from "@/lib/customer-search-copy";
 import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
 import { useProduct, useProducts } from "@/lib/api/products";
-import { addDays, customerTierFor, keptPieceMark, unitWords } from "@routeflow/pricing";
+import { addDays, countsPieces, customerTierFor, pieceMark, unitWords } from "@routeflow/pricing";
 import { tenantTodayIso, useResyncOnZone, useTenantTimeZone } from "@/lib/tenant-timezone";
 import { useCustomerLinePricing } from "@/lib/useCustomerLinePricing";
 import { PRICE_LAYER_FAILED_COPY, PriceLayerNotice } from "@/components/PriceLayerNotice";
@@ -280,6 +280,7 @@ interface LineItemState {
   priceEdited: boolean;
   taxRate: number;
   discount: number;
+  unitLabel?: string; // W-3898: "Piece" = this line counts pieces, until its product or words change
 }
 
 function createEmptyItem(): LineItemState {
@@ -306,6 +307,7 @@ function itemsFromInitial(initial?: RecurringInvoice): LineItemState[] {
     priceEdited: true,
     taxRate: Number(it.taxRate ?? 0),
     discount: Number(it.discount ?? 0),
+    ...pieceMark(it),
   }));
 }
 
@@ -466,6 +468,7 @@ export function RecurringInvoiceForm({
         unitPrice: Number(it.unitPrice),
         taxRate: Number(it.taxRate) || undefined,
         discount: Number(it.discount) || undefined,
+        ...pieceMark(it),
       })),
     };
 
@@ -605,13 +608,19 @@ export function RecurringInvoiceForm({
                         : "Description / product…"
                   }
                   onTextChange={(description) =>
-                    updateItem(item.key, { description, productId: undefined, product: undefined })
+                    updateItem(item.key, {
+                      description,
+                      productId: undefined,
+                      product: undefined,
+                      unitLabel: undefined,
+                    })
                   }
                   onPick={(description, product) =>
                     updateItem(item.key, {
                       description,
                       productId: product.id,
                       product,
+                      unitLabel: undefined,
                       unitPrice: suggestedPrice(product),
                       priceEdited: false,
                     })
@@ -645,12 +654,11 @@ export function RecurringInvoiceForm({
                     priceFor={suggestedPrice}
                   />
                 )}
-                {keptPieceMark(initial?.items, item.productId).unitLabel &&
-                  Number.isInteger(item.qty) && (
-                    <p className="col-span-full text-xs text-navy/70">
-                      {item.qty} {unitWords().baseFor(item.qty)}, not boxes
-                    </p>
-                  )}
+                {countsPieces(item) && Number.isInteger(item.qty) && (
+                  <p className="col-span-full text-xs text-navy/70">
+                    {item.qty} {unitWords().baseFor(item.qty)}, not boxes
+                  </p>
+                )}
               </div>
             ))}
             <button

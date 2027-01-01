@@ -23,13 +23,9 @@ export function pieceCountSplit(
 }
 
 /**
- * The mark an edit keeps: a saved list replaces the stored lines and carries no unit, so a product that was counted in
- * pieces stays so. The server and the edit windows ask this same question, so the window shows what will be saved.
+ * The mark of ONE line, spread into each copy of it (row, window, save); no mark, no field. Never take it from another
+ * line of the same product: a list can hold 2 boxes and 10 pieces of one.
  */
-export function keptPieceMark(
-  stored: ReadonlyArray<{ productId?: string | null; unitLabel?: string | null }> | undefined,
-  productId: string | null | undefined,
-): { unitLabel?: string } {
-  const kept = !!productId && stored?.some((s) => s.productId === productId && countsPieces(s));
-  return kept ? { unitLabel: PIECE_LABEL } : {};
+export function pieceMark(line: { unitLabel?: string | null }): { unitLabel?: string } {
+  return countsPieces(line) ? { unitLabel: PIECE_LABEL } : {};
 }

@@ -295,7 +295,11 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
       const t = await s.standing([{ qty: 10, unitLabel: MARK }]);
       const save = (qty: number, user = s.staff) =>
         s.as(() =>
-          templates.updateForUser(t.id, { items: [{ productId: s.product.id, qty }] }, user),
+          templates.updateForUser(
+            t.id,
+            { items: [{ productId: s.product.id, qty, unitLabel: MARK }] },
+            user,
+          ),
         );
       await save(11);
       const saved = (await save(12)) as any;
@@ -319,19 +323,57 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
       const t = await s.standing([{ qty: 10, unitLabel: MARK }]);
       const edit = (qty: number) =>
         s.as(() =>
-          templates.updateForUser(t.id, { items: [{ productId: s.product.id, qty }] }, s.buyer),
+          templates.updateForUser(
+            t.id,
+            { items: [{ productId: s.product.id, qty, unitLabel: MARK }] },
+            s.buyer,
+          ),
         );
       await expect(edit(60_000)).resolves.toBeTruthy(); // 60,000 x 24 = 1,440,000 on master: refused
     });
+
+    it("2 boxes and 10 pieces of one product stay what they are after an edit: 29.00 (it was 1.00 + 5.00)", async () => {
+      const s = await seed();
+      const t = await s.standing([{ qty: 2 }, { qty: 10, unitLabel: MARK }]);
+      const items = [
+        { productId: s.product.id, qty: 2, notes: "leave at the door" },
+        { productId: s.product.id, qty: 10, unitLabel: MARK },
+      ];
+      const saved = (await s.as(() => templates.updateForUser(t.id, { items }, s.staff))) as any;
+      expect(saved.items.map((i: any) => [i.qty, i.unitLabel]).sort()).toEqual([
+        [10, MARK],
+        [2, null],
+      ]);
+      expect((await s.generate(t.id)).total).toBe(29);
+      expect(await s.taken()).toBe(58);
+    });
+
+    it("a second window that still shows 11 pieces saves 11 pieces after the line was removed: 5.50 (it was 132.00)", async () => {
+      const s = await seed();
+      const t = await s.standing([{ qty: 10, unitLabel: MARK }]);
+      await h.prisma.orderTemplateItem.deleteMany({ where: { templateId: t.id } });
+      const items = [{ productId: s.product.id, qty: 11, unitLabel: MARK }];
+      await s.as(() => templates.updateForUser(t.id, { items }, s.staff));
+      expect((await s.generate(t.id)).total).toBe(5.5);
+      expect(await s.taken()).toBe(11);
+    });
+
+    it("a page that sends no reading, and a line added alone, count boxes as on master", async () => {
+      const s = await seed();
+      const t = await s.standing([{ qty: 10, unitLabel: MARK }]);
+      const added = await s.as(() =>
+        templates.addItemForUser(t.id, { productId: s.product.id, qty: 2 }, s.staff),
+      );
+      expect(added.unitLabel).toBeNull();
+      const items = [{ productId: s.product.id, qty: 10 }];
+      const saved = (await s.as(() => templates.updateForUser(t.id, { items }, s.staff))) as any;
+      expect(saved.items.map((i: any) => [i.qty, i.unitLabel])).toEqual([[10, null]]);
+    });
   });
 
-  it("a promotion counts the pieces of a marked line, and a line added for the same product counts them too", async () => {
+  it("a promotion counts the pieces of a marked line", async () => {
     const s = await seed();
-    const t = await s.standing([{ qty: 10, unitLabel: MARK }]);
-    const added = await s.as(() =>
-      templates.addItemForUser(t.id, { productId: s.product.id, qty: 2 }, s.staff),
-    );
-    expect(added.unitLabel).toBe(MARK);
+    const t = await s.standing([{ qty: 12, unitLabel: MARK }]);
     h.orders.promotionsService = {
       activeForCatalog: async () => [
         { id: "p", type: "PERCENT", value: 10, scope: "PRODUCTS", productIds: [s.product.id] },
@@ -389,6 +431,7 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
                   productId: s.product.id,
                   qty,
                   unitPrice: 12,
+                  unitLabel: MARK,
                 },
               ],
             },
@@ -399,6 +442,18 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
       const saved = (await save(12)) as any;
       expect(saved.items.map((i: any) => [Number(i.qty), i.unitLabel])).toEqual([[12, MARK]]);
       expect((await s.bill(ri.id)).total).toBe(6);
+    });
+
+    it("a note-only edit leaves 2 boxes and 10 pieces of one product as they are: 29.00 (it was 6.00)", async () => {
+      const s = await seed();
+      const ri = await s.schedule([{ qty: 2 }, { qty: 10, unitLabel: MARK }]);
+      const line = { description: s.product.name, productId: s.product.id, unitPrice: 12 };
+      const items = [
+        { ...line, qty: 2 },
+        { ...line, qty: 10, unitLabel: MARK },
+      ];
+      await s.as(() => recurring.update(ri.id, { notes: "Back door", items }, s.staff));
+      expect((await s.bill(ri.id)).total).toBe(29);
     });
   });
 });

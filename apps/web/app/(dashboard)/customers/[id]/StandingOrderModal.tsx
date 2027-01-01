@@ -3,7 +3,7 @@
 import * as React from "react";
 import { X } from "lucide-react";
 import { Modal, Button, cn, useToast } from "@routeflow/ui/web";
-import { keptPieceMark, unitWords } from "@routeflow/pricing";
+import { countsPieces, pieceMark, unitWords } from "@routeflow/pricing";
 import { SearchPickList } from "@/components/SearchPickList";
 import { useProducts } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
@@ -12,6 +12,7 @@ import {
   useCreateOrderTemplate,
   useUpdateOrderTemplate,
   type OrderTemplate,
+  type OrderTemplateItem,
 } from "@/lib/api/order-templates";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { closeListFirst, keepScreenFillingWindow } from "@/lib/keep-screen-filling-window";
@@ -38,17 +39,20 @@ interface LineItem {
   unit: string;
   qty: number;
   notes?: string;
+  unitLabel?: string; // W-3898: "Piece" = this line counts pieces, until it is removed
 }
 
 /**
  * Order-free canonical form of an item list: the modal's own rows and the loaded
- * template's items compare equal when they carry the same products, quantities and
+ * template's items compare equal when they carry the same products, quantities, units and
  * notes, whatever order they are in (a remove + re-add of the same product is not a
  * change). Used to decide whether the edit PATCH needs to carry `items` at all.
  */
-const itemSignature = (items: { productId: string; qty: number; notes?: string }[]) =>
+const itemSignature = (
+  items: Pick<OrderTemplateItem, "productId" | "qty" | "notes" | "unitLabel">[],
+) =>
   items
-    .map((i) => `${i.productId}:${i.qty}:${i.notes ?? ""}`)
+    .map((i) => `${i.productId}:${i.qty}:${countsPieces(i)}:${i.notes ?? ""}`)
     .sort()
     .join("|");
 
@@ -122,6 +126,7 @@ export function StandingOrderModal({
             unit: item.product?.unit ?? "each",
             qty: item.qty,
             notes: item.notes,
+            ...pieceMark(item),
           })),
         );
       } else {
@@ -225,6 +230,7 @@ export function StandingOrderModal({
                   productId: li.productId,
                   qty: li.qty,
                   notes: li.notes,
+                  ...pieceMark(li),
                 })),
               }
             : {}),
@@ -386,9 +392,7 @@ export function StandingOrderModal({
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium text-navy">{li.productName}</p>
                       <p className="text-xs text-navy/70">
-                        {keptPieceMark(template?.items, li.productId).unitLabel
-                          ? `${li.qty} ${unitWords().baseFor(li.qty)}`
-                          : li.unit}
+                        {countsPieces(li) ? `${li.qty} ${unitWords().baseFor(li.qty)}` : li.unit}
                       </p>
                     </div>
                     <div className="flex items-center gap-1">

@@ -40,8 +40,9 @@ import {
   categoryTaxSnapshotOf,
   computeCategoryTax,
   computeLineSubtotal,
-  keptPieceMark,
+  countsPieces,
   pieceCountSplit,
+  pieceMark,
   roundMoney,
 } from "@routeflow/pricing";
 import { assertBuyerLinesWithinCap } from "../orders/buyer-line-cap";
@@ -345,34 +346,25 @@ export class OrderTemplatesService {
    * B1386 (SA-1285 section 4): a buyer's template quantity counts packs (generation reads qty x unitsPerBox) and is
    * capped on its piece total, rise-only. Template items carry no line id, so each product's new items are matched
    * one-to-one with its stored items, largest to largest: a second item never borrows a stored item another one
-   * already kept. The pack is the live one. A product the template counts in pieces is judged in pieces (W-3898).
+   * already kept. The pack is the live one. A line that counts pieces is judged in pieces (W-3898).
    */
   private async assertBuyerTemplateCap(
-    items: ReadonlyArray<{ productId: string; qty: number }>,
+    items: ReadonlyArray<{ productId: string; qty: number; unitLabel?: string | null }>,
     stored: ReadonlyArray<{ productId: string | null; qty: unknown; unitLabel?: string | null }>,
   ): Promise<void> {
     const packs = await loadLiveUnitsPerBoxByProduct(
       this.prisma.forTenant(),
       items.map((i) => i.productId),
     );
-    const heldQty = (productId: string) =>
-      stored
-        .filter((s) => s.productId === productId)
-        .map((s) => Number(s.qty ?? 0))
-        .sort((a, b) => b - a);
     const lines = [...new Set(items.map((i) => i.productId))].flatMap((productId) => {
       const upb = packs.get(productId) ?? 0;
-      const held = heldQty(productId);
-      const inPieces = !!keptPieceMark(stored, productId).unitLabel;
-      return items
-        .filter((i) => i.productId === productId)
-        .map((i) => Number(i.qty))
-        .sort((a, b) => b - a)
-        .map((qty, k) => ({
-          productId,
-          pieces: buyerLinePieces(qty, inPieces, upb),
-          storedPieces: buyerLinePieces(held[k] ?? 0, inPieces, upb),
-        }));
+      const piecesOf = (list: typeof stored) =>
+        list
+          .filter((l) => l.productId === productId)
+          .map((l) => buyerLinePieces(Number(l.qty ?? 0), countsPieces(l), upb))
+          .sort((a, b) => b - a);
+      const had = piecesOf(stored);
+      return piecesOf(items).map((pieces, k) => ({ productId, pieces, storedPieces: had[k] ?? 0 }));
     });
     assertBuyerLinesWithinCap(lines);
   }
@@ -423,6 +415,7 @@ export class OrderTemplatesService {
             productId: item.productId,
             qty: item.qty,
             notes: item.notes,
+            ...pieceMark(item), // W-3898
             tenantId: this.prisma.getTenantId(), // nested creates bypass forTenant() extension
           })),
         },
@@ -442,7 +435,7 @@ export class OrderTemplatesService {
     editor?: { role: string; userId: string } | null,
   ) {
     assertPositiveTemplateQty(dto.items); // before any read or write
-    const held = await this.findOne(id);
+    await this.findOne(id);
     const include = {
       items: { include: { product: { select: { id: true, name: true, unit: true } } } },
       customer: { select: { id: true, businessName: true } },
@@ -518,7 +511,7 @@ export class OrderTemplatesService {
                 productId: item.productId,
                 qty: item.qty,
                 notes: item.notes,
-                ...keptPieceMark(held.items, item.productId), // W-3898
+                ...pieceMark(item), // W-3898
                 ...(keep
                   ? { suspendedAt: keep.suspendedAt, suspendedReason: keep.suspendedReason }
                   : {}),
@@ -583,7 +576,7 @@ export class OrderTemplatesService {
 
   async addItem(templateId: string, dto: AddTemplateItemDto, editor?: { role: string } | null) {
     assertPositiveTemplateQty([dto]); // before any read or write
-    const held = await this.findOne(templateId);
+    await this.findOne(templateId);
     const product = await this.prisma
       .forTenant()
       .product.findUnique({ where: { id: dto.productId } });
@@ -591,9 +584,8 @@ export class OrderTemplatesService {
     assertSellableLines([product]); // WS8
 
     await this.markItemsEdited(templateId, editor);
-    const { productId, qty, notes } = dto;
     return this.prisma.forTenant().orderTemplateItem.create({
-      data: { templateId, productId, qty, notes, ...keptPieceMark(held.items, productId) }, // W-3898
+      data: { templateId, productId: dto.productId, qty: dto.qty, notes: dto.notes },
       include: { product: { select: { id: true, name: true, unit: true } } },
     });
   }

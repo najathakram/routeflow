@@ -25,9 +25,10 @@ jest.mock("@/lib/api/products", () => ({
   useProducts: () => ({ data: { data: [SODA] } }),
   useProduct: () => ({ data: SODA }),
 }));
+const mockSaved = jest.fn();
 jest.mock("@/lib/api/order-templates", () => ({
   useCreateOrderTemplate: () => ({ mutate: jest.fn(), isPending: false, reset: jest.fn() }),
-  useUpdateOrderTemplate: () => ({ mutate: jest.fn(), isPending: false, reset: jest.fn() }),
+  useUpdateOrderTemplate: () => ({ mutate: mockSaved, isPending: false, reset: jest.fn() }),
 }));
 jest.mock("@/lib/api/customers", () => ({
   ...jest.requireActual("@/lib/api/customers"),
@@ -129,8 +130,11 @@ describe("the buyer's review window", () => {
   });
 });
 
+/** 2 boxes and 10 pieces of one product on one list. */
+const MIXED = [line(null, 2), { ...line("Piece"), id: "i2" }];
+
 describe("the standing order window", () => {
-  const open = (unitLabel: string | null) =>
+  const open = (unitLabel: string | null, items: unknown[] = [line(unitLabel)]) =>
     renderWithProviders(
       <StandingOrderModal
         isOpen
@@ -141,13 +145,13 @@ describe("the standing order window", () => {
             id: "t1",
             name: "Weekly",
             daysOfWeek: [1],
-            items: [line(unitLabel)],
+            items,
           } as unknown as OrderTemplate
         }
       />,
     );
 
-  it("says 10 pieces, follows + and still says pieces when the product is taken off and added again", async () => {
+  it("says 10 pieces and follows +; the product taken off and added again is an ordinary line, and is saved so", async () => {
     open("Piece");
     expect(screen.getByText("10 pieces")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "+" }));
@@ -157,7 +161,25 @@ describe("the standing order window", () => {
       target: { value: "soda" },
     });
     fireEvent.click(await screen.findByRole("button", { name: /Acme Soda/ }));
-    expect(screen.getByText("1 piece")).toBeInTheDocument(); // the server keeps the mark by product
+    expect(screen.getByText("bottle")).toBeInTheDocument();
+    for (let i = 1; i < 10; i++) fireEvent.click(screen.getByRole("button", { name: "+" }));
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    // 10 again, but boxes now: not the list it opened with
+    expect(mockSaved.mock.lastCall[0].items).toEqual([{ productId: SODA.id, qty: 10 }]);
+  });
+
+  it("reads and saves each line of one product on its own", () => {
+    open(null, MIXED);
+    expect(screen.getByText("bottle")).toBeInTheDocument(); // the 2 boxes: it said "2 pieces"
+    expect(screen.getByText("10 pieces")).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "+" })[1]);
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    const { items } = mockSaved.mock.lastCall[0];
+    expect(items[0]).not.toHaveProperty("unitLabel"); // an older server refuses a field it doesn't know
+    expect(items).toEqual([
+      { productId: SODA.id, qty: 2, notes: null },
+      { productId: SODA.id, qty: 11, notes: null, unitLabel: "Piece" },
+    ]);
   });
 
   it("a line without the mark reads as before", () => {
@@ -168,7 +190,8 @@ describe("the standing order window", () => {
 });
 
 describe("the recurring invoice form", () => {
-  const open = (unitLabel: string | null) =>
+  const onSubmit = jest.fn();
+  const open = (unitLabel: string | null, items: object[] = [line(unitLabel)]) =>
     renderWithProviders(
       <RecurringInvoiceForm
         mode="edit"
@@ -180,10 +203,10 @@ describe("the recurring invoice form", () => {
             frequency: "MONTHLY",
             dayOfMonth: 1,
             nextRunAt: "2027-02-01T00:00:00.000Z",
-            items: [{ ...line(unitLabel), description: SODA.name, unitPrice: "12.00" }],
+            items: items.map((i) => ({ ...i, description: SODA.name, unitPrice: "12.00" })),
           } as unknown as RecurringInvoice
         }
-        onSubmit={jest.fn()}
+        onSubmit={onSubmit}
         isPending={false}
         submitLabel="Save"
       />,
@@ -195,5 +218,26 @@ describe("the recurring invoice form", () => {
     unmount();
     open(null);
     expect(screen.queryByText(/10 pieces/)).not.toBeInTheDocument();
+  });
+
+  it("reads and saves each line of one product on its own", () => {
+    open(null, MIXED);
+    expect(screen.queryByText("2 pieces, not boxes")).not.toBeInTheDocument();
+    expect(screen.getByText("10 pieces, not boxes")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const { items } = onSubmit.mock.lastCall[0];
+    expect(items[0]).not.toHaveProperty("unitLabel");
+    expect(items.map((i: any) => [i.qty, i.unitLabel])).toEqual([
+      [2, undefined],
+      [10, "Piece"],
+    ]);
+  });
+
+  it("another product, or other words, on a marked line is an ordinary line", () => {
+    open("Piece");
+    fireEvent.change(screen.getByDisplayValue(SODA.name), { target: { value: "Delivery" } });
+    expect(screen.queryByText(/not boxes/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSubmit.mock.lastCall[0].items[0]).not.toHaveProperty("unitLabel");
   });
 });

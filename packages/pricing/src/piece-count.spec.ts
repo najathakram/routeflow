@@ -1,4 +1,4 @@
-import { computeLineSubtotal, countsPieces, keptPieceMark, pieceCountSplit } from "./index";
+import { computeLineSubtotal, countsPieces, pieceCountSplit, pieceMark } from "./index";
 
 /** W-3898: a stored standing order or recurring invoice line that counts pieces of a product that now has a box size. */
 describe("a line that counts pieces", () => {
@@ -36,20 +36,15 @@ describe("a line that counts pieces", () => {
     for (const qty of [2.5, 0, -1, "x"]) expect(pieceCountSplit({ ...marked, qty }, 24)).toBeNull();
   });
 
-  it("an edit keeps the mark for the same product only", () => {
-    const stored = [
-      { productId: "a", unitLabel: "Piece" },
-      { productId: "b", unitLabel: null },
-      { productId: "c", unitLabel: "Case" },
-      { productId: null, unitLabel: "Piece" },
-    ];
-    expect(["a", "b", "c", "d", null].map((id) => keptPieceMark(stored, id))).toEqual([
+  it("the mark goes with its own line, in the one spelling; any other line carries no field", () => {
+    const lines = ["piece", "Piece", null, undefined, "Case"].map((unitLabel) => ({ unitLabel }));
+    expect(lines.map(pieceMark)).toEqual([
+      { unitLabel: "Piece" },
       { unitLabel: "Piece" },
       {},
       {},
       {},
-      {},
     ]);
-    expect(keptPieceMark(undefined, "a")).toEqual({});
+    expect(Object.keys(pieceMark({ unitLabel: null }))).toEqual([]);
   });
 });
