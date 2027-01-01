@@ -232,6 +232,7 @@ describeDb("#2094 — a return inside POST /orders through create(), real Postgr
     await raw.route.deleteMany({ where: { tenantId } });
     await raw.driver.deleteMany({ where: { tenantId } });
     await raw.systemConfig.deleteMany({ where: { tenantId } });
+    await raw.numberingSequence.deleteMany({ where: { tenantId } });
     await raw.user.deleteMany({ where: { id: { in: userIds } } });
     await raw.tenant.deleteMany({ where: { id: tenantId } });
     await prisma?.$disconnect();
@@ -305,6 +306,21 @@ describeDb("#2094 — a return inside POST /orders through create(), real Postgr
       .map((c) => c.creditNoteNumber)
       .sort();
     expect(numbers).toEqual([...reserved].sort()); // a retry reuses the reserved number, never re-reserves
+  }, 60_000);
+
+  it("W-2959: two saves of ONE customer with a return each, at once: both saved, two numbers, no deadlock", async () => {
+    const f = await seedCustomer("w2959-pair");
+    const warn = jest.spyOn(Logger.prototype, "warn");
+    const pair = await Promise.all(
+      ["a", "b"].map((k) => create(f, 1, ret(f.productId, 3, `k-w2959-${k}-${run}`))),
+    );
+    orderIds.push(...pair.map((o) => o.id));
+    const retried = warn.mock.calls.filter(([m]) => String(m).includes("transaction conflict"));
+    warn.mockRestore();
+    expect(retried).toEqual([]);
+    expect(new Set(pair.map((o) => o.orderNumber)).size).toBe(2);
+    expect(await raw.return.count({ where: { orderId: { in: pair.map((o) => o.id) } } })).toBe(2);
+    expect(await raw.creditNote.count({ where: { customerId: f.customerId } })).toBe(2);
   }, 60_000);
 
   it("R2d a FORCED order-number P2002 on attempt 1: the retry reuses the number reserved before the loop (3-attempt loop, one Return, one credit note)", async () => {

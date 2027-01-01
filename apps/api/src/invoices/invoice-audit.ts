@@ -9,6 +9,7 @@ import { sumConfirmed } from "./payment-predicates";
 import { confirmedBalance } from "./invoice-balance-classify";
 import { auditActorOf, type AuditActor } from "../audit/request-actor";
 import { bestEffortLine } from "../audit/best-effort-line";
+import { BILL_TO_ADDRESS_ORDER, invoiceAddresses } from "./invoice-bill-to";
 import { currentRequestRole, currentRequestUserId } from "../tenant/impersonation-context";
 
 /**
@@ -18,6 +19,8 @@ import { currentRequestRole, currentRequestUserId } from "../tenant/impersonatio
  * system writer).
  */
 type AuditTx = { auditLog: { create(args: { data: Record<string, unknown> }): Promise<unknown> } };
+/** W-3914: a revision also reads its own invoice. */
+type RevisedTx = AuditTx & { invoice: { findFirst(args: any): Promise<any> } };
 
 function write(
   tx: AuditTx,
@@ -102,9 +105,21 @@ export function revisionFigures(v: RevisionView, paid: number | null) {
 const paidOf = (v: { payments?: unknown }) =>
   Array.isArray(v.payments) ? roundMoney(sumConfirmed(v.payments as any)) : null;
 
+/** W-3914: whom and where this invoice is billed and shipped to as it is saved, so its version keeps that day's. */
+async function billedToOf(tx: RevisedTx, id: string) {
+  const parts = { line1: true, line2: true, city: true, state: true, zip: true };
+  const addresses = { orderBy: BILL_TO_ADDRESS_ORDER, take: 1, select: parts };
+  const customer = { select: { businessName: true, addresses } };
+  const inv = await tx.invoice.findFirst({
+    where: { id },
+    select: { billTo: true, shipTo: true, customer },
+  });
+  return { name: text(inv?.customer?.businessName), ...invoiceAddresses(inv ?? {}) };
+}
+
 /** The ONE `invoice.revised` write: both writers build their meta here, through `revisionFigures` (census-pinned). */
-function writeRevised(
-  tx: AuditTx,
+async function writeRevised(
+  tx: RevisedTx,
   p: {
     source: InvoiceRevisionSource;
     invoiceId: string;
@@ -148,7 +163,16 @@ function writeRevised(
   // IF-2b: the support user rides on every writer, passed or read from the request's support session.
   const impersonatedBy = p.impersonatedBy ?? currentImpersonatedBy();
   const extra = impersonatedBy ? { impersonatedBy } : {};
-  return write(tx, AUDIT_ACTIONS.INVOICE_REVISED, p.invoiceId, p.actor, meta, extra);
+  // One per row: no save that writes a version moves the customer or the addresses.
+  const billedTo = await billedToOf(tx, p.invoiceId);
+  return write(
+    tx,
+    AUDIT_ACTIONS.INVOICE_REVISED,
+    p.invoiceId,
+    p.actor,
+    { ...meta, billedTo },
+    extra,
+  );
 }
 
 /**
@@ -158,7 +182,7 @@ function writeRevised(
  * `impersonatedBy` rides only when a support session did the edit.
  */
 export function auditIssuedInvoiceEdit(
-  tx: AuditTx,
+  tx: RevisedTx,
   p: {
     invoiceId: string;
     actor: string | null;
@@ -297,7 +321,7 @@ export function countLinesChanged(prior: PriorLine[], next: PriorLine[]): number
  * sent sale's edit writes it, and then the row carries both days).
  */
 export async function auditRestatement(
-  tx: AuditTx,
+  tx: RevisedTx,
   p: {
     orderId: string | null;
     actor: string | null;
