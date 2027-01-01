@@ -276,6 +276,8 @@ const CODE_COPY: Record<string, string> = {
   // B987-B (#3053) registers them, then switch to the constants.
   [API_ERROR_CODES.BILL_PAYMENT_NOT_CASH]:
     "That payment was made with supplier credit, so there is nothing to move. Voiding the bill hands the credit back. Refresh the page to see its payments.",
+  [API_ERROR_CODES.BILL_PAYMENT_IN_GROUP]:
+    "This is part of a payment recorded on the supplier's page, so it can't be changed on one bill. Move it to supplier credit to take it off this bill.",
   [API_ERROR_CODES.BILL_PAYMENT_NO_SUPPLIER]:
     "This bill has no supplier, so there is no account to hold the credit.",
   [API_ERROR_CODES.UNIT_NOT_OFFERED]:
@@ -453,7 +455,7 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.INVOICE_SALE_HAS_SIBLINGS]:
     "This sale is billed on more than one invoice, so it can't be changed from one of them. Open the order to handle it.",
   [API_ERROR_CODES.INVOICE_ALREADY_WRITTEN_OFF]:
-    "An invoice for this order was written off, so the order can't be changed.",
+    "An invoice for this order was written off, so the order can't be changed. To change that, take the write-off back on the invoice first.",
   // SA-750r3: the end-of-day close refusals. The FALLBACK for any dialog with no copy of its own (a void-payment, a bookkeeping
   // payment, a refund): a surface with a better next step (Void: Return, Refund: store credit) says it itself.
   [API_ERROR_CODES.COUNTER_SALE_DAY_CLOSED]: COUNTER_SALE_DAY_CLOSED_COPY,
@@ -603,7 +605,7 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.SUPPLIER_PAYMENT_KEY_CONFLICT]:
     "Your first try was saved, so nothing was recorded this time. Check the saved payment, then record only what's missing.",
   [API_ERROR_CODES.SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED]:
-    "The payment from your first try was moved to supplier credit, so nothing was recorded this time. Check the supplier's credit before you pay again.",
+    "The payment from your first try has since been removed or moved to supplier credit, so nothing was recorded this time. Check the bill and the supplier's credit before you pay again.",
 };
 
 /** Exact server sentences (already product text) for refusals with no `code`; matched whole, never partially. */

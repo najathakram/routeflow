@@ -112,7 +112,10 @@ export class BuyerAdminService {
     // link mailed before a suspension or removal cannot work after a later reactivation.
     await this.prisma.$transaction(async (tx) => {
       await tx.buyerAccount.update({ where: { id }, data });
-      if (status !== "ACTIVE") await revokeBuyerLinkTokens(tx, id);
+      if (status !== "ACTIVE") {
+        await revokeBuyerLinkTokens(tx, id);
+        await tx.buyerRefreshToken.deleteMany({ where: { buyerAccountId: id } });
+      }
     });
     return { id, status, message: `Buyer account ${status.toLowerCase()}` };
   }

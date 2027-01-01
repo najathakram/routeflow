@@ -263,13 +263,13 @@ export const INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY: {
     "A payment on this invoice hasn't cleared yet. Use Void payment on it first, then try again.",
   nextStep: null,
 };
-/** A written-off invoice is locked and cannot be voided, so the only way out is a new invoice. */
+/** A written-off invoice is locked: the way out is to take the write-off back (W-3625). */
 export const INVOICE_CUSTOMER_MOVE_WRITTEN_OFF_COPY: {
   message: string;
   nextStep: InvoiceCustomerMoveNextStep | null;
 } = {
   message:
-    "This invoice is written off, so its customer can't change. Create a new invoice for the right customer.",
+    "This invoice is written off, so its customer can't change. To change that, take the write-off back on the invoice first.",
   nextStep: null,
 };
 

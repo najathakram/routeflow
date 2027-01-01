@@ -1,4 +1,5 @@
 import { ValidationPipe } from "@nestjs/common";
+import { UpdateOrderTemplateDto } from "../../order-templates/dto/update-order-template.dto";
 
 /**
  * F13 / B92 — `PATCH /recurring-invoices/:id` is unvalidated today (paramtype
@@ -39,6 +40,20 @@ describe("UpdateRecurringInvoiceDto", () => {
     await expect(
       pipe.transform({ items: [{ description: "x", qty: "abc", unitPrice: 1 }] }, meta),
     ).rejects.toMatchObject({ status: 400 });
+  });
+
+  it("W-3898 — a line may say it counts pieces, on both lists; no other unit word is taken", async () => {
+    const recurring = { description: "d", qty: 10, unitPrice: 12 };
+    const standing = { productId: "p", qty: 10 };
+    const standingMeta = { ...meta, metatype: UpdateOrderTemplateDto };
+    for (const [line, m] of [
+      [recurring, meta],
+      [standing, standingMeta],
+    ] as const) {
+      const body = (unitLabel?: string) => ({ items: [{ ...line, unitLabel }] });
+      await expect(pipe.transform(body("Piece"), m)).resolves.toMatchObject(body("Piece"));
+      await expect(pipe.transform(body("Case"), m)).rejects.toMatchObject({ status: 400 });
+    }
   });
 
   it("T30 — accepts a full create-shaped body", async () => {

@@ -77,7 +77,7 @@ export const LINE_LOCKED_COPY: Record<Exclude<LineLockedReason, "ROLE" | "STATUS
   SPLIT_BILL:
     "Part of this order is billed on another invoice. Mark the order delivered again, then record a return or add a new order.",
   WRITTEN_OFF:
-    "Invoice {invoiceNumber} was written off, so this order is closed. Add anything missed on a new order.",
+    "Invoice {invoiceNumber} was written off, so this order is closed. Add anything missed on a new order. To change that, take the write-off back on the invoice first.",
   SHIPMENT_BILLED:
     "This order was billed when it shipped. Mark the order delivered again, then record a return for the difference.",
   UNIT: "{item} is sold by unit and already invoiced. Mark the order delivered again, then record a return.",

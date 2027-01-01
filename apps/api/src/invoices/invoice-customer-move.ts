@@ -247,7 +247,7 @@ export const MOVE_UNCLEARED_MESSAGE =
 export const MOVE_ASK_ADMIN_MESSAGE = "Ask an admin to change the customer.";
 export const MOVE_VOID_PAYMENT_FIRST_MESSAGE = "Void the payment first, then change the customer.";
 export const MOVE_WRITTEN_OFF_MESSAGE =
-  "This invoice is written off, so its customer can't change. Create a new invoice for the right customer.";
+  "This invoice is written off, so its customer can't change. To change that, take the write-off back on the invoice first.";
 
 /** A closed invoice (paid, part-paid, void) has no draft step; a credit alone does not stop a void. */
 export const MOVE_CLOSED_MESSAGE =

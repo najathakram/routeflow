@@ -1,20 +1,26 @@
-import { Injectable, UnauthorizedException } from "@nestjs/common";
+import { Injectable, Optional, UnauthorizedException } from "@nestjs/common";
 import { PassportStrategy } from "@nestjs/passport";
 import { ExtractJwt, Strategy } from "passport-jwt";
 import { ConfigService } from "@nestjs/config";
 import { JwtPayload } from "../jwt-payload.interface";
 import { AppConfig } from "../../config/configuration";
+import { PrismaService } from "../../prisma/prisma.service";
+import { LiveAccount } from "../live-account";
 import { hasForeignAudience, isStaffSessionPayload, STAFF_ACCESS_AUDIENCE } from "../session-token";
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
-  constructor(configService: ConfigService<AppConfig>) {
+  private readonly account?: LiveAccount;
+
+  // @Optional() for the specs that build the strategy by hand; `jwt.strategy.account.spec.ts` pins that the app injects it.
+  constructor(configService: ConfigService<AppConfig>, @Optional() prisma?: PrismaService) {
     const jwtConfig = configService.get<AppConfig["jwt"]>("jwt");
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
       secretOrKey: jwtConfig?.secret ?? "",
     });
+    if (prisma) this.account = new LiveAccount(prisma);
   }
 
   async validate(payload: JwtPayload) {
@@ -24,6 +30,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       throw new UnauthorizedException("Use buyer auth endpoint");
     if (!isStaffSessionPayload(payload)) throw new UnauthorizedException();
     if (hasForeignAudience(payload, STAFF_ACCESS_AUDIENCE)) throw new UnauthorizedException();
+    // W-3901: a 401, so the page refreshes quietly (new rights) or shows its sign-in sheet.
+    if (this.account && !(await this.account.fits(payload))) throw new UnauthorizedException();
     return {
       sub: payload.sub,
       id: payload.sub,
@@ -40,7 +48,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       impersonatedBy: payload.impersonatedBy ?? undefined,
       // Capability claim minted at login — RolesGuard's dual-role branch reads it
       // (operators/tenant-admins with canActAsDriver also satisfy DRIVER). A driver-permit
-      // change still needs re-login to take effect.
+      // change refuses the old token (LiveAccount), and the refresh mints this claim anew.
       // `isAdmin` is deliberately NOT propagated: it is not a role-hierarchy input but the
       // gate on PATCH /users/:id/admin (users.controller.ts — `user.isAdmin ||
       // role === TENANT_ADMIN`), which today only TENANT_ADMINs pass. Surfacing it here would

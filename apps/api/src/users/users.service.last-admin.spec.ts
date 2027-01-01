@@ -128,12 +128,14 @@ describe("UsersService.changeStatus: no lockout (SA M2)", () => {
         await service.changeStatus("o1", { status } as any, UserRole.TENANT_ADMIN, "a1");
         expect(revoked()).toEqual([["o1"]]);
         expect(burned("UserEmailVerificationToken")).toEqual([["o1"]]);
+        expect(burned('"RefreshToken"')).toEqual(["o1"]); // W-3901: and the saved sessions
 
         executeRaw.mockClear();
         prisma.user.findUnique.mockResolvedValue(admin("a2"));
         activeAdmins = [{ id: "a2" }, { id: "a3" }];
         await service.changeStatus("a2", { status } as any, UserRole.TENANT_ADMIN, "a3");
         expect(revoked()).toEqual([["a2"]]);
+        expect(burned('"RefreshToken"')).toEqual(["a2"]);
       },
     );
 
@@ -141,6 +143,7 @@ describe("UsersService.changeStatus: no lockout (SA M2)", () => {
       prisma.user.findUnique.mockResolvedValue({ ...operator("o1"), status: "INACTIVE" });
       await service.changeStatus("o1", { status: "ACTIVE" } as any, UserRole.TENANT_ADMIN, "a1");
       expect(revoked()).toEqual([]);
+      expect(burned('"RefreshToken"')).toEqual([]);
 
       prisma.user.findUnique.mockResolvedValue(admin("last"));
       activeAdmins = [{ id: "last" }];

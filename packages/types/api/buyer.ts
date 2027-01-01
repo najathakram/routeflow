@@ -203,6 +203,8 @@ export interface OrderTemplateItem {
   product?: { id: string; name: string; unit: string };
   qty: number;
   notes?: string;
+  /** "Piece" when the line counts pieces, whatever box size the product has now (W-3898). A save sends it back with its line. */
+  unitLabel?: string | null;
 }
 
 /**

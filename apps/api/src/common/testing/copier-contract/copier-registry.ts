@@ -284,7 +284,7 @@ export const COPIERS: Copier[] = [
       ...P0A_LABELS,
       ...SA772_ORDER_TAX_GAP,
       ...W3345_STOCK_GAP,
-      boxes: "B647",
+      boxes: "B647", // W-3898 writes the three through `...split` for a line that counts pieces; a box line has none yet
       pieces: "B647",
       unitsPerBox: "B647",
       trackedSubcategoryId: "B658",

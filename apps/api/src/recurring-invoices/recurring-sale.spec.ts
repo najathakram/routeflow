@@ -434,4 +434,11 @@ describe("recurringSaleShape: the reasons, in rule 2 order", () => {
     expect(isPartialBoxLine({ ...l, unitLabel: "each" }, 12)).toBe(false); // a selling-unit line
     expect(isPartialBoxLine({ ...l, productId: null }, 12)).toBe(false);
   });
+
+  it("W-3898: a line that counts pieces is no selling-unit line; a part of a piece still is no sale", () => {
+    const shape = (qty: number) =>
+      recurringSaleShape(tpl([line(1), line(2, { unitLabel: "Piece", qty })]), ctx());
+    expect(shape(10)?.reasonCode).toBeNull();
+    expect(isPartialBoxLine({ productId: "pA", qty: 2.5, unitLabel: "Piece" }, 12)).toBe(true);
+  });
 });
