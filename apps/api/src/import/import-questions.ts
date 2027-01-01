@@ -14,10 +14,13 @@ export const dayText = (d: Date): string =>
 /**
  * W-3478: one upload of an invoices or payments file. Nothing is remembered between uploads: "Finish import" sends the
  * same file with the answers, and only the rows they name run. Answers for another file don't count.
+ * `choices` are the questions of the last result, "" when left open; `earlier` are the answers before them: they answer a
+ * row's first question again, and never make a finished row run.
  */
 export class ImportRun {
   readonly result: ImportAsked;
   private readonly answers: Record<string, unknown> | null = null;
+  private earlier: Record<string, unknown> = {};
   private stuck = false;
 
   constructor(
@@ -30,7 +33,10 @@ export class ImportRun {
     this.result = { file, questions: [], report: [] };
     try {
       const sent = JSON.parse(answers ?? "null");
-      if (sent?.file === file && sent.choices) this.answers = sent.choices;
+      if (sent?.file === file && sent.choices) {
+        this.answers = sent.choices;
+        this.earlier = sent.earlier ?? {};
+      }
     } catch {
       // unreadable answers are no answers: the run asks again
     }
@@ -41,9 +47,13 @@ export class ImportRun {
     return !!this.answers && !keys.some((k) => Object.hasOwn(this.answers!, k));
   }
 
+  chosen(key: string): unknown {
+    return this.answers?.[key] || this.earlier[key];
+  }
+
   /** The chosen answer, or null after the question was put in the result (once per key). */
   ask(key: string, text: string, choices: Record<string, string>): string | null {
-    const answer = this.answers?.[key];
+    const answer = this.chosen(key);
     if (typeof answer === "string" && Object.hasOwn(choices, answer)) return answer;
     if (!this.result.questions.some((q: ImportQuestion) => q.key === key)) {
       this.errors.push(text);
@@ -135,12 +145,23 @@ export class ImportCustomers {
     const found = await this.find(name, true);
     if (found.sure) return found.sure;
     if (!found.like.length) return "new";
-    const shown = found.like.slice(0, 10);
+    const key = customerKey(name);
+    // closest first: names that start with it, then the shorter ones
+    const far = (c: Customer) => {
+      const k = customerKey(c.businessName);
+      return (k.startsWith(key) ? 0 : 1000) + k.length;
+    };
+    const shown = [...found.like].sort((a, b) => far(a) - far(b)).slice(0, 10);
+    const more =
+      found.like.length > 10
+        ? ` ${found.like.length} names are close, 10 are shown. If yours isn't here, leave it out, write the full name in the file and import it again.`
+        : "";
     const choice = this.run.ask(
-      `name:${customerKey(name)}`,
-      found.like.every((c) => customerKey(c.businessName) === customerKey(name))
+      `name:${key}`,
+      (found.like.every((c) => customerKey(c.businessName) === key)
         ? `${found.like.length} customers are called "${name}". Which one is it? Nothing was written for this name yet.`
-        : `No customer is called "${name}", but some names are close. Who is it? Nothing was written for this name yet.`,
+        : `No customer is called "${name}", but some names are close. Who is it? Nothing was written for this name yet.`) +
+        more,
       {
         ...Object.fromEntries(
           shown.map((c) => [

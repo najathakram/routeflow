@@ -27,6 +27,8 @@ type Step =
   | { send: "invoices" | "payments"; csv: string }
   /** "Finish import" on the last result: the same file (or `csv`) with one answer for every question. */
   | { finish: string; csv?: string; times?: number }
+  /** "Finish import" as the page sends it: a choice for some open questions (key, choice), every earlier one goes along. */
+  | { press: Record<string, string> }
   /** Something a person does by hand between two uploads. */
   | { by: (w: World) => Promise<unknown> };
 type World = {
@@ -44,6 +46,9 @@ type Right = {
   customers?: string[];
   /** Words the last result must say about a row. */
   says?: string;
+  /** What the last result counts: imported, updated, skipped, duplicates. */
+  counts?: [number, number, number, number];
+  due?: string;
 };
 
 const DAY = "2026-09-15";
@@ -202,7 +207,11 @@ const TABLE: [string, Step[], Right][] = [
   [
     "the number belongs to another customer than the file names",
     [inv1(), have("Acme Deli"), send(inv(`,INV-1,Acme Deli,${DAY},200,0,Paid`))],
-    { asked: [1], books: ["Acme LLC 200 SENT 0"] },
+    {
+      asked: [1],
+      books: ["Acme LLC 200 SENT 0"],
+      says: "Invoice INV-1 is already here: Acme LLC, $200.00. The file says Acme Deli, $200.00.",
+    },
   ],
   [
     "the number belongs to another customer, and it is the same invoice",
@@ -375,6 +384,169 @@ const TABLE: [string, Step[], Right][] = [
     ],
     { asked: [1, 0, 0], books: ["Acme LLC 200 PARTIAL 50"] },
   ],
+  // two questions, answered one at a time; a finished row never runs again
+  ...(
+    [
+      ["payer first", { "payer:1": "invoice" }, { "payment:1": "another" }, 100, [1, 0, 0, 0]],
+      ["payment first", { "payment:1": "another" }, { "payer:1": "invoice" }, 100, [1, 0, 0, 0]],
+    ] as const
+  ).map(([name, one, two, sum, counts]): [string, Step[], Right] => [
+    `two questions on one payment, ${name}`,
+    [
+      inv1({ reference: "1042" }),
+      have("Acme Deli"),
+      sendPays(check("77", 50, "", "Acme Deli")),
+      { press: one as Record<string, string> },
+      { press: two as Record<string, string> },
+    ],
+    { asked: [2, 1, 0], books: [`Acme LLC 200 PARTIAL ${sum}`], counts: [...counts] },
+  ]),
+  [
+    "the same payment, its customer still open: the row is done, and listed once",
+    [
+      inv1({ reference: "1042" }),
+      have("Acme Deli"),
+      sendPays(check("77", 50, "", "Acme Deli")),
+      { press: { "payment:1": "same" } },
+    ],
+    { asked: [2, 0], books: ["Acme LLC 200 PARTIAL 50"], counts: [0, 0, 0, 1] },
+  ],
+  [
+    "an earlier row took the payment here; the next press still knows it",
+    [
+      inv1({ reference: "1042" }),
+      have("Acme Deli"),
+      sendPays(check("77"), check("88", 50, "", "Acme Deli")),
+      { press: { "payment:1": "same" } },
+      { press: { "payer:2": "invoice" } },
+    ],
+    { asked: [3, 1, 0], books: ["Acme LLC 200 PARTIAL 100"], counts: [1, 0, 0, 0] },
+  ],
+  ...(
+    [
+      ["with a reference", check("77")],
+      ["without a reference", `${check("")}\n${check("1042")}`],
+      ["with a payment ID", check("77", 50, "P-1")],
+      ["with a payment ID, without a reference", check("", 50, "P-1")],
+    ] as const
+  ).map(([name, rows]): [string, Step[], Right] => {
+    const other = rows.split("\n").length + 1;
+    return [
+      `another payment ${name}, then a press for another row`,
+      [
+        inv1({ reference: "1042" }),
+        have("Acme Deli"),
+        sendPays(rows, check("5", 20, "", "Acme Deli")),
+        { press: { "payment:1": "another" } },
+        { press: { [`payer:${other}`]: "invoice" } },
+      ],
+      { asked: [2, 1, 0], books: ["Acme LLC 200 PARTIAL 120"], counts: [1, 0, 0, 0] },
+    ];
+  }),
+  [
+    "a new customer, then a press for another name",
+    [
+      have("Acme LLC", "Birch Cafe LLC"),
+      send(inv(`${open("A", "Acme")}\n${open("B", "Birch Cafe", 70)}`)),
+      { press: { "name:acme": "new" } },
+      { press: { "name:birchcafe": "new" } },
+    ],
+    {
+      asked: [2, 1, 0],
+      books: ["Acme 100 SENT 0", "Birch Cafe 70 SENT 0"],
+      customers: ["Acme", "Acme LLC", "Birch Cafe", "Birch Cafe LLC"],
+      counts: [1, 0, 0, 0],
+    },
+  ],
+  [
+    "a new invoice, then a press for another name",
+    [
+      have("Birch Cafe LLC"),
+      send(inv(open("A", "Acme"))),
+      send(inv(`${open("A", "Acme", 100, "2026-09-20")}\n${open("B", "Birch Cafe", 70)}`)),
+      { press: { "invoice:A": "new" } },
+      { press: { "name:birchcafe": "new" } },
+    ],
+    {
+      asked: [0, 2, 1, 0],
+      books: ["Acme 100 SENT 0", "Acme 100 SENT 0", "Birch Cafe 70 SENT 0"],
+      counts: [1, 0, 0, 0],
+    },
+  ],
+  [
+    "the name first, then the date of its earlier invoice",
+    [
+      have("Acme Deli LLC"),
+      send(inv(open("A", "Cedar Market"))),
+      send(inv(open("A", "Acme Deli LLC", 70))),
+      send(inv(open("A", "Acme Deli", 70, "2026-09-20"))),
+      { press: { "name:acmedeli": "Acme Deli LLC" } },
+      { press: { "invoice:A": "new" } },
+    ],
+    {
+      asked: [0, 0, 1, 1, 0],
+      books: ["Acme Deli LLC 70 SENT 0", "Acme Deli LLC 70 SENT 0", "Cedar Market 100 SENT 0"],
+      counts: [1, 0, 0, 0],
+    },
+  ],
+  // real payments and a file that says Paid
+  [
+    "60 in the payments file, then Paid with a new due date, then the payments file with 60 and 40",
+    [
+      { by: (w) => w.invoice("INV-1", "Acme LLC", 100) },
+      sendPays(check("1", 60)),
+      send(`${INV},Due Date\n,INV-1,Acme LLC,${DAY},100,0,Paid,2027-03-31\n`),
+      sendPays(check("1", 60), check("2", 40)),
+    ],
+    { asked: [0, 0, 0], books: ["Acme LLC 100 PAID 100"], due: "2027-03-31" },
+  ],
+  [
+    "Paid in the file, 60 here: the next step is the payments file, and the due date is saved",
+    [
+      { by: (w) => w.invoice("INV-1", "Acme LLC", 100) },
+      sendPays(check("1", 60)),
+      send(`${INV},Due Date\n,INV-1,Acme LLC,${DAY},100,0,Paid,2027-03-31\n`),
+    ],
+    {
+      asked: [0, 0],
+      books: ["Acme LLC 100 PARTIAL 60"],
+      due: "2027-03-31",
+      says: "$40.00 of what the file says was paid is not recorded here. Import the payments file next. Only if the payment isn't in it, record $40.00 on the invoice.",
+      counts: [0, 1, 0, 0],
+    },
+  ],
+  [
+    "a file without a due date leaves the one that is here",
+    [
+      send(`${INV},Due Date\n,INV-1,Acme LLC,${DAY},200,200,Sent,2027-03-31\n`),
+      { by: (w) => w.pay("INV-1", 50, { reference: "1" }) },
+      send(inv(`,INV-1,Acme LLC,${DAY},200,0,Paid`)),
+    ],
+    { asked: [0, 0], books: ["Acme LLC 200 PARTIAL 50"], due: "2027-03-31" },
+  ],
+  [
+    "a payment on its way: the due date is saved all the same",
+    [
+      inv1({ status: "PENDING" }),
+      send(`${INV},Due Date\n,INV-1,Acme LLC,${DAY},200,0,Paid,2027-03-31\n`),
+    ],
+    {
+      asked: [0],
+      books: ["Acme LLC 200 PARTIAL 50"],
+      due: "2027-03-31",
+      says: "Finish or cancel that payment",
+    },
+  ],
+  [
+    "the same invoice with a lower total in the file: paid against the total that is here",
+    [inv1(), send(inv(`,INV-1,Acme LLC,${DAY},150,0,Paid`)), { finish: "same" }],
+    { asked: [1, 0], books: ["Acme LLC 200 PARTIAL 150"], says: "from sent to partial" },
+  ],
+  [
+    "the same invoice with a higher total in the file",
+    [inv1(), send(inv(`,INV-1,Acme LLC,${DAY},250,50,Partially Paid`)), { finish: "same" }],
+    { asked: [1, 0], books: ["Acme LLC 200 PAID 200"], says: "from sent to paid" },
+  ],
   // rows that were skipped without a word
   [
     "a payment for an invoice that isn't here",
@@ -425,6 +597,8 @@ describeDb("W-3478 imports of invoices and payments: questions, and nothing twic
     await prisma.invoicePayment.deleteMany({ where: { invoice: where } });
     await prisma.invoiceItem.deleteMany({ where: { invoice: where } });
     await prisma.invoice.deleteMany({ where });
+    await prisma.orderReviewFlag.deleteMany({ where });
+    await prisma.order.deleteMany({ where });
     await prisma.numberingSequence.deleteMany({ where });
     await prisma.customer.deleteMany({ where });
     await prisma.user.deleteMany({ where });
@@ -530,11 +704,25 @@ describeDb("W-3478 imports of invoices and payments: questions, and nothing twic
       const asked: number[] = [];
       let last: any;
       let sent: Extract<Step, { send: unknown }> | undefined;
+      let earlier: Record<string, string> = {};
       for (const step of steps) {
         if ("by" in step) await step.by(w);
         else if ("send" in step) {
           sent = step;
           last = await upload(w, step.send, step.csv);
+          asked.push(last.questions?.length ?? 0);
+          earlier = {};
+        } else if ("press" in step) {
+          const open: [string, string][] = (last.questions ?? []).map((q: any) => {
+            const pick = step.press[q.key];
+            const choice = q.choices.find(
+              (c: any) => pick && (c.value === pick || c.label.includes(pick)),
+            );
+            return [q.key, choice?.value ?? ""];
+          });
+          earlier = { ...earlier, ...Object.fromEntries(open.filter(([, v]) => v)) };
+          const answers = { file: last.file, choices: Object.fromEntries(open), earlier };
+          last = await upload(w, sent!.send, sent!.csv, JSON.stringify(answers));
           asked.push(last.questions?.length ?? 0);
         } else {
           const answers = answer(last, step.finish);
@@ -555,6 +743,19 @@ describeDb("W-3478 imports of invoices and payments: questions, and nothing twic
       expect({ asked, books: await books(w) }).toEqual({ asked: right.asked, books: right.books });
       if (right.customers) expect(customers).toEqual(right.customers);
       if (right.says) expect(words).toContain(right.says);
+      if (right.counts)
+        expect([
+          last.imported,
+          last.updated ?? 0,
+          last.skipped - (last.questions?.length ?? 0),
+          last.duplicates ?? 0,
+        ]).toEqual(right.counts);
+      if (right.due) {
+        const { dueDate } = await prisma.invoice.findFirstOrThrow({
+          where: { tenantId: w.tenantId },
+        });
+        expect(dueDate?.toISOString().slice(0, 10)).toBe(right.due);
+      }
     },
     30_000,
   );
@@ -594,6 +795,58 @@ describeDb("W-3478 imports of invoices and payments: questions, and nothing twic
     },
     30_000,
   );
+
+  it.each([
+    ["without a payment", "200,200,Overdue"],
+    ["with a payment", "200,0,Paid"],
+  ])(
+    "an invoice whose order has a price change to review is held back, in a file %s",
+    async (_name, cells) => {
+      const w = await world();
+      const id = await w.invoice("INV-1", "Acme LLC", 200);
+      const { customerId } = await w.prisma.invoice.findFirstOrThrow({ where: { id } });
+      const order = await w.prisma.order.create({
+        data: { tenantId: w.tenantId, customerId, orderNumber: "SO-1" } as never,
+      });
+      await w.prisma.invoice.update({ where: { id }, data: { orderId: order.id } });
+      const flag = await w.prisma.orderReviewFlag.create({
+        data: {
+          tenantId: w.tenantId,
+          orderId: order.id,
+          kind: "PRICE_CHANGED_OFFLINE",
+          detail: {},
+        },
+      });
+      const csv = inv(`,INV-1,Acme LLC,${DAY},${cells}`);
+      const held: any = await upload(w, "invoices", csv);
+      expect(held.errors).toEqual([expect.stringContaining("price change to review")]);
+      expect(await books(w)).toEqual(["Acme LLC 200 SENT 0"]);
+      // the flag alone held it back: once it is settled the same file is written
+      await w.prisma.orderReviewFlag.update({
+        where: { id: flag.id },
+        data: { resolvedAt: new Date(), resolution: "KEPT" },
+      });
+      const after: any = await upload(w, "invoices", csv);
+      expect([after.updated, after.errors]).toEqual([1, []]);
+    },
+    30_000,
+  );
+
+  it("12 close names: the closest 10 are shown, and the way out for the others is named", async () => {
+    const w = await world();
+    const far = ["Big Acme", "The Old Acme Market"];
+    const near = Array.from({ length: 10 }, (_, i) => `Acme ${"x".repeat(10 - i)}`);
+    for (const c of [...far, ...near]) await w.customer(c);
+    const { questions }: any = await upload(w, "invoices", inv(open("A", "Acme")));
+    expect(questions[0].choices.map((c: any) => c.label)).toEqual([
+      ...near.reverse().map((c) => `Use ${c}`),
+      "Add as a new customer",
+      "Leave out",
+    ]);
+    expect(questions[0].text).toContain(
+      "12 names are close, 10 are shown. If yours isn't here, leave it out, write the full name in the file and import it again.",
+    );
+  }, 30_000);
 
   it("a key that master stored for a reused Invoice ID is found again, same text", async () => {
     const w = await world();

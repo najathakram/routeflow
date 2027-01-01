@@ -66,6 +66,15 @@ interface ImportResult {
 }
 type AskedResult = ImportResult & Partial<ImportAsked>;
 
+/** True when the browser can't read the chosen file any more: it was changed or moved after it was chosen. */
+const isGone = (file: File): Promise<boolean> =>
+  new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(false);
+    reader.onerror = () => resolve(true);
+    reader.readAsArrayBuffer(file.slice(0, 1));
+  });
+
 /** Every row that was not simply written: what the result says about it, then what it lists only as an error. */
 const linesOf = (r: AskedResult): ImportAsked["report"] => {
   const told = new Set([...(r.report ?? []), ...(r.questions ?? [])].map((l) => l.text));
@@ -237,7 +246,11 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
       if (open) {
         // a question without a choice goes along empty, so it is asked again
         const picked = Object.fromEntries(asked.map((q) => [q.key, choices[q.key] ?? ""]));
-        formData.append("answers", JSON.stringify({ file: open.file, choices: picked }));
+        // `choices` holds every answer given for this file; the server runs only the rows that are still open
+        formData.append(
+          "answers",
+          JSON.stringify({ file: open.file, choices: picked, earlier: choices }),
+        );
       }
       const res = await apiClient.post(section.endpoint, formData, {
         headers: { "Content-Type": "multipart/form-data" },
@@ -245,9 +258,9 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
       });
       const d = res.data;
       // "Finish import" runs the asked rows only: what the first run said about the others stays on the page
-      const kept = open ? linesOf(open) : [];
-      setResult(open ? { ...d, report: [...kept, ...(d.report ?? [])] } : d);
-      setChoices({});
+      const same = open?.file === d.file ? open : undefined;
+      setResult(same ? { ...d, report: [...linesOf(same), ...(d.report ?? [])] } : d);
+      if (!same) setChoices({});
       const skipped = d.skipped ?? 0;
       const duplicates = d.duplicates ?? 0;
       const created = d.created ?? d.imported ?? 0;
@@ -287,7 +300,11 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
     } catch (err: any) {
       toast({
         title: "Import failed",
-        description: err?.response?.data?.message ?? "Check your file format and try again.",
+        description:
+          err?.response?.data?.message ??
+          (!err?.response && (await isGone(file))
+            ? "Choose the file again."
+            : "Check your file format and try again."),
         variant: "error",
       });
       if (section.id === "inventory") setResult(null);

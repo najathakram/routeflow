@@ -223,14 +223,15 @@ describe("the InvoicePayment write census, review-gate axis (SA-1124 PR-1b)", ()
     }
   });
 
-  it("import.service.ts asks the non-throwing predicate in exactly 3 places (the 3 existing-invoice branches) and never the throwing guard (SA-1130)", () => {
+  it("import.service.ts asks the non-throwing predicate in exactly 2 places (the one existing-invoice branch, with or without a payment in the file, and the payment row) and never the throwing guard (SA-1130)", () => {
     const text = stripComments(read("import/import.service.ts"));
-    expect((text.match(/hasOpenReviewBlock\(/g) ?? []).length).toBe(3);
+    // 2, not 3: W-3478 made the two copies of the existing-invoice branch one; no check is gone
+    expect((text.match(/hasOpenReviewBlock\(/g) ?? []).length).toBe(2);
     expect((text.match(/assertOrderReviewed\(/g) ?? []).length).toBe(0);
-    // one named reason, shared by the three skips
+    // one named reason, shared by the two skips
     expect(
       (text.match(/new ImportRowRefused\(IMPORT_REVIEW_REQUIRED_REASON\)/g) ?? []).length,
-    ).toBe(3);
+    ).toBe(2);
   });
 
   it("no createMany / upsert / nested payments create exists anywhere (it would bypass this census)", () => {

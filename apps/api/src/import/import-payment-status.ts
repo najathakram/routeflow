@@ -38,10 +38,7 @@ export function importPaymentStatus(
 }
 
 /** A row the import refuses on purpose (reported by reason, not the generic "import failed"). */
-export class ImportRowRefused extends Error {
-  /** The invoice the person should open, when the next step is there. */
-  invoiceId?: string;
-}
+export class ImportRowRefused extends Error {}
 
 /**
  * SA-424 N1: an imported payment never lands on a VOID or WRITTEN_OFF invoice — checked on the row

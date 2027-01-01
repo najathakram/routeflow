@@ -114,7 +114,11 @@ describe("W-3478: the questions of an import", () => {
       { file: "invoices.csv", answers: undefined },
       {
         file: "invoices.csv",
-        answers: { file: "hash-1", choices: { "name:acme": "c1", "name:birch": "" } },
+        answers: {
+          file: "hash-1",
+          choices: { "name:acme": "c1", "name:birch": "" },
+          earlier: { "name:acme": "c1" },
+        },
       },
     ]);
     // the first run's line stays, the answered question is gone, the open one is asked again
@@ -122,6 +126,66 @@ describe("W-3478: the questions of an import", () => {
     expect(card.getByText(/INV-7: record a payment/)).toBeInTheDocument();
     expect(card.queryByText(two[0].text)).toBeNull();
     expect(card.getAllByText(two[1].text)).toHaveLength(1);
+  });
+
+  it("the next press sends the earlier answers too; the server runs only what is open", async () => {
+    post
+      .mockResolvedValueOnce(firstRun)
+      .mockResolvedValueOnce(answer({ questions: [two[1]], errors: [two[1].text] }))
+      .mockResolvedValueOnce(answer({}));
+    const card = await upload();
+    await userEvent.click(card.getAllByRole("radio", { name: "Use Acme LLC" })[0]);
+    await userEvent.click(card.getByRole("button", { name: "Finish import" }));
+    await waitFor(() => expect(card.getAllByRole("radio")).toHaveLength(3));
+    await userEvent.click(card.getByRole("radio", { name: "Leave out" }));
+    await userEvent.click(card.getByRole("button", { name: "Finish import" }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
+    expect(sent(2).answers).toEqual({
+      file: "hash-1",
+      choices: { "name:birch": "skip" },
+      earlier: { "name:acme": "c1", "name:birch": "skip" },
+    });
+    await waitFor(() => expect(card.queryByRole("button", { name: "Finish import" })).toBeNull());
+    expect(card.getAllByText(/INV-7: record a payment/)).toHaveLength(1);
+  });
+
+  it("another file: the kept answers and the lines of the first file are gone", async () => {
+    post
+      .mockResolvedValueOnce(firstRun)
+      .mockResolvedValueOnce(answer({ file: "hash-2", questions: two }));
+    const card = await upload();
+    await userEvent.click(card.getByRole("button", { name: "Add all as new customers" }));
+    await userEvent.click(card.getByRole("button", { name: "Finish import" }));
+    await waitFor(() => expect(card.queryByText(/INV-7: record a payment/)).toBeNull());
+    expect(card.getByRole("button", { name: "Finish import" })).toBeDisabled();
+    for (const r of card.getAllByRole("radio")) expect(r).not.toBeChecked();
+  });
+
+  it.each([
+    ["the browser can't read the file any more", true, "Choose the file again."],
+    ["any other failure", false, "Check your file format and try again."],
+  ])("a failed import, %s", async (_name, gone, words) => {
+    const read = jest.spyOn(FileReader.prototype, "readAsArrayBuffer");
+    read.mockImplementation(function (this: FileReader) {
+      setTimeout(() => (gone ? this.onerror : this.onload)?.call(this, {} as never));
+    });
+    post.mockRejectedValueOnce(new Error("Network Error"));
+    await upload();
+    expect(mockToast.mock.calls[0][0]).toMatchObject({
+      title: "Import failed",
+      description: words,
+    });
+    read.mockRestore();
+  });
+
+  it("the words about the other rows are true, and closing the page is safe", async () => {
+    post.mockResolvedValueOnce(firstRun);
+    const card = await upload();
+    const words = card.getByRole("region", { name: "Questions about this file" }).textContent!;
+    expect(words).toContain("The other rows are done or listed below.");
+    expect(words).toContain(
+      "You can close this page. Import the same file again later, and it asks what is still open.",
+    );
   });
 
   it("Add all as new customers answers every name", async () => {

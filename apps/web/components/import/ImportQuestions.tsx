@@ -27,7 +27,10 @@ export function ImportQuestions({
     >
       <p className="font-medium">
         {questions.length === 1 ? "1 question" : `${questions.length} questions`} before this import
-        is finished. The other rows are done.
+        is finished. The other rows are done or listed below.
+      </p>
+      <p>
+        You can close this page. Import the same file again later, and it asks what is still open.
       </p>
       {names.length > 1 && (
         <div className="flex flex-wrap gap-2">
