@@ -21,12 +21,7 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import { asReadableConflict, cnBad, cnConflict, codeOf, messageOf } from "./credit-note-errors";
 import { writtenOffLocked } from "../invoices/written-off-rule";
 import { SOURCE_DELETED_MESSAGE, hasSourceDeletedMarker } from "./sourced-credit-guard";
-import {
-  noteActor,
-  snapshotCreditNoteInTx,
-  sourceRefs,
-  writeCreditNoteEventInTx,
-} from "./credit-audit";
+import { noteActor, sourceRefs, writeReplacedNoteEventsInTx } from "./credit-audit";
 
 export interface ReissueInput {
   amount: number;
