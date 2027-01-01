@@ -24,6 +24,7 @@ import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { NumberingService } from "../import/numbering.service";
 import { OFFICE_MARKED_NOTE } from "../orders/office-evidence-completion";
 import { recordRefund } from "../refunds/refund-writer";
+import { PolicyService } from "../policy/policy.service";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { InlineReturnsQuoteService } from "../returns/inline-returns-quote.service";
 import { InlineReturnsService } from "../returns/inline-returns.service";
@@ -52,6 +53,14 @@ type Sale = {
   check?: number;
   /** Tea is a tracked category: its sale has rows in the tax ledger. */
   regulated?: boolean;
+  /** An excise of this share of the Tea's amount, on top. */
+  levy?: number;
+  /** Tea is sold by the box of this many, at the box's price. */
+  box?: number;
+  /** This many of the 10 Tea were free. */
+  free?: number;
+  /** The most Acme may owe. */
+  limit?: number;
   switchOff?: boolean;
 };
 
@@ -59,6 +68,7 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
   let h: Awaited<ReturnType<typeof buildInvoiceLedHarness>>;
   let creditNotes: CreditNotesService;
   let inline: any;
+  let policies: PolicyService;
   const tenants: string[] = [];
   let seq = 0;
 
@@ -95,7 +105,8 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
       idempotency: new IdempotencyService(),
       logger: new Logger("price-after-return"),
     });
-    Object.assign(h.invoicesService, { creditNotes });
+    policies = new PolicyService(prisma);
+    Object.assign(h.invoicesService, { creditNotes, policies });
     Object.assign(h.orders, { creditNotes, inlineReturns: inline, systemConfig });
   }, 120_000);
 
@@ -145,22 +156,47 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
           userId: await user("c", "CUSTOMER"),
           businessName: "Acme Retail",
           contactName: "Tester",
+          creditLimit: o.limit ?? null,
           tenantId,
         },
       })
     ).id;
+    if (o.limit) {
+      await prisma.policyValue.create({
+        data: {
+          tenantId,
+          key: "credit.limitMode",
+          scopeType: "TENANT",
+          scopeId: tenantId,
+          value: "block",
+          reason: "test",
+        } as any,
+      });
+      policies.invalidate(tenantId);
+    }
     const admin = {
       sub: await user("a", "TENANT_ADMIN"),
       role: "TENANT_ADMIN",
       tenantId,
     } as JwtPayload;
+    const box = o.box ?? 1;
+    const asBoxes = o.box
+      ? { boxes: 10 / o.box, pieces: 0, unitsPerBox: o.box }
+      : { promoFreeUnits: o.free ?? null };
     const goods = [
-      { name: "Tea", qty: 10, price: 50, off: o.lineOff ?? 0 },
-      { name: "Mugs", qty: 5, price: 10, off: 0 },
+      {
+        name: "Tea",
+        qty: 10,
+        price: 50 * box,
+        sold: 50 * (10 - (o.free ?? 0)),
+        off: o.lineOff ?? 0,
+      },
+      { name: "Mugs", qty: 5, price: 10, sold: 50, off: 0 },
     ];
-    const subtotal = 550 - (o.lineOff ?? 0);
+    const subtotal = goods.reduce((t, g) => t + g.sold - g.off, 0);
     const off = o.orderOff ?? 0;
-    const tax = roundMoney((subtotal - off) * rate);
+    const levy = roundMoney((goods[0].sold - goods[0].off) * (o.levy ?? 0));
+    const tax = roundMoney((subtotal - off) * rate + levy);
     const order = await prisma.order.create({
       data: {
         customerId,
@@ -174,19 +210,26 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     });
     const bills = o.bills ?? [[10, 5]];
     const lines: Array<{ id: string; productId: string }> = [];
-    const trackedCategoryId = o.regulated
-      ? (
-          await prisma.trackedCategory.create({
-            data: { name: "Tracked", taxType: "NONE", tenantId },
-          })
-        ).id
-      : null;
+    const trackedCategoryId =
+      o.regulated || o.levy
+        ? (
+            await prisma.trackedCategory.create({
+              data: {
+                name: "Tracked",
+                taxType: o.levy ? "PERCENT_OF_SALE" : "NONE",
+                rate: o.levy ?? 0,
+                tenantId,
+              },
+            })
+          ).id
+        : null;
     for (const [i, g] of goods.entries()) {
       const { id: productId } = await prisma.product.create({
         data: {
           name: `${g.name} ${slug}`,
           unit: "ea",
           pricePerUnit: g.price,
+          unitsPerBox: i ? null : (o.box ?? null),
           currentStock: 1000,
           trackedCategoryId: i ? null : trackedCategoryId,
           tenantId,
@@ -202,7 +245,8 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
           deliveredQty: g.qty,
           invoicedQty: bills.reduce((n, b) => n + b[i], 0),
           unitPrice: g.price,
-          subtotal: g.qty * g.price - g.off,
+          subtotal: g.sold - g.off,
+          ...(i ? {} : asBoxes),
         },
       });
       await prisma.deliveryMutation.create({
@@ -237,16 +281,24 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
                 qty: bill[i],
                 unitPrice: g.price,
                 discount: n ? 0 : g.off,
-                subtotal: bill[i] * g.price - (n ? 0 : g.off),
+                subtotal: (g.sold * bill[i]) / g.qty - (n ? 0 : g.off),
                 taxRate: rate,
                 trackedCategoryId: i ? null : trackedCategoryId,
+                ...(i ? {} : asBoxes),
+                ...(o.levy && !i
+                  ? {
+                      categoryTaxAmount: levy,
+                      categoryTaxType: "PERCENT_OF_SALE" as const,
+                      categoryTaxRate: o.levy,
+                    }
+                  : {}),
               },
             ]
           : [],
       );
       const sub = items.reduce((t, l) => t + l.subtotal, 0);
       const less = n ? 0 : off;
-      const taxAmount = roundMoney((sub - less) * rate);
+      const taxAmount = roundMoney((sub - less) * rate + levy);
       const inv = await prisma.invoice.create({
         data: {
           tenantId,
@@ -274,7 +326,7 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
             trackedCategoryId: l.trackedCategoryId,
             qty: Number(l.qty),
             netSales: Number(l.subtotal),
-            categoryTax: 0,
+            categoryTax: Number(l.categoryTaxAmount ?? 0),
           })),
           db: prisma,
           lockedPeriod: "REFUSE",
@@ -288,6 +340,7 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
           amount: o.check,
           method: "CHECK",
           status: "PENDING",
+          checkStatus: "DEPOSITED",
         },
       });
     if (o.paid) {
@@ -306,7 +359,11 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     const inTenant = <T>(run: () => Promise<T>): Promise<T> => h.tenantCtx.run(tenantId, run);
     const itemsOf = (invoiceId: string) =>
       prisma.invoiceItem.findMany({ where: { invoiceId }, orderBy: { position: "asc" } });
+    /** What each price change answered. */
+    const said: any[] = [];
     const w = {
+      said,
+      products: lines.map((l) => l.productId),
       tenantId,
       customerId,
       orderId: order.id,
@@ -314,44 +371,107 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
       admin,
       inTenant,
       /** "Record return" on the invoice page. */
-      back: (tea: number, mugs = 0, over: object = {}) =>
+      back: (tea: number, mugs = 0, over: object = {}, sale = order.id, more: object[] = []) =>
         inTenant<any>(() =>
           inline.capture(
             {
               customerId,
-              orderId: order.id,
-              preferOrderId: order.id,
-              items: [tea, mugs].flatMap((n, i) =>
-                n ? [{ productId: lines[i].productId, boxes: 0, pieces: n, ...over }] : [],
-              ),
+              orderId: sale,
+              preferOrderId: sale,
+              items: [
+                ...[tea, mugs].flatMap((n, i) =>
+                  n ? [{ productId: lines[i].productId, boxes: 0, pieces: n, ...over }] : [],
+                ),
+                ...more,
+              ],
               returnKey: randomUUID(),
             },
             admin,
           ),
         ),
       /** "Adjust prices" on the invoice page, on every invoice that bills the goods. */
-      adjust: async (tea: number, mugs = 10) => {
-        for (const id of invoices) {
+      adjust: async (tea: number, mugs = 10, on = invoices) => {
+        for (const id of on) {
           const items = (await itemsOf(id)).map((l) => ({
             itemId: l.id,
             newUnitPrice: l.productId === lines[0].productId ? tea : mugs,
           }));
-          await inTenant(() =>
-            h.invoicesService.applyPriceAdjustment(id, { scope: "SINGLE", items }),
+          said.push(
+            await inTenant(() =>
+              h.invoicesService.applyPriceAdjustment(id, { scope: "SINGLE", items }),
+            ),
           );
         }
       },
       /** The same panel, "all of this customer's invoices since". */
       adjustAll: async (tea: number) => {
         const line = (await itemsOf(invoices[0]))[0];
-        await inTenant(() =>
-          h.invoicesService.applyPriceAdjustment(invoices[0], {
-            scope: "ALL_CUSTOMER_SINCE",
-            sinceDate: "2020-01-01",
-            items: [{ itemId: line.id, newUnitPrice: tea }],
-          }),
+        said.push(
+          await inTenant(() =>
+            h.invoicesService.applyPriceAdjustment(invoices[0], {
+              scope: "ALL_CUSTOMER_SINCE",
+              sinceDate: "2020-01-01",
+              items: [{ itemId: line.id, newUnitPrice: tea }],
+            }),
+          ),
         );
       },
+      /** The same sale once more, on its own order and invoice. Gives the new order's id. */
+      again: async () => {
+        const was = await prisma.order.findUniqueOrThrow({
+          where: { id: order.id },
+          include: { lineItems: true, deliveryMutations: true },
+        });
+        const bill = await prisma.invoice.findUniqueOrThrow({
+          where: { id: invoices[0] },
+          include: { items: true },
+        });
+        const { lineItems, deliveryMutations, orderNumber: _n, ...head } = was;
+        const id = randomUUID();
+        await prisma.order.create({ data: { ...head, id } as any });
+        const idOf = new Map(lineItems.map((l) => [l.id, randomUUID()]));
+        for (const l of lineItems)
+          await prisma.orderItem.create({
+            data: { ...l, id: idOf.get(l.id)!, orderId: id } as any,
+          });
+        for (const m of deliveryMutations)
+          await prisma.deliveryMutation.create({
+            data: {
+              ...m,
+              id: randomUUID(),
+              orderId: id,
+              orderItemId: idOf.get(m.orderItemId!),
+            } as any,
+          });
+        const { items, ...top } = bill;
+        const invoiceId = randomUUID();
+        await prisma.invoice.create({
+          data: {
+            ...top,
+            id: invoiceId,
+            orderId: id,
+            invoiceNumber: `${top.invoiceNumber}-${id.slice(0, 4)}`,
+          } as any,
+        });
+        for (const it of items)
+          await prisma.invoiceItem.create({
+            data: {
+              ...it,
+              id: randomUUID(),
+              invoiceId,
+              orderItemId: idOf.get(it.orderItemId!),
+            } as any,
+          });
+        return id;
+      },
+      /** Every memo so far, oldest number first: its state and what it is worth. */
+      memos: async () =>
+        (
+          await prisma.creditNote.findMany({
+            where: { tenantId },
+            orderBy: { creditNoteNumber: "asc" },
+          })
+        ).map((m) => `${m.status === "VOID" ? "void" : "live"} ${cents(m.amount)}`),
       /** "Save changes" on the invoice's edit page. */
       saveInvoice: async (tea: number) => {
         const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: invoices[0] } });
@@ -382,8 +502,8 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
             admin,
           ),
         ),
-      /** The memo is taken off its invoice and put on another one of Acme's, 300.00. Gives that invoice's id. */
-      moveMemo: async () => {
+      /** The memo is taken off its invoice and put on another one of Acme's. */
+      moveMemo: async (total = 300) => {
         const memo = await w.memo();
         const other = await prisma.invoice.create({
           data: {
@@ -391,8 +511,8 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
             customerId,
             invoiceNumber: `INV-PR-${RUN}-${seq}-other`,
             status: "SENT",
-            subtotal: 300,
-            total: 300,
+            subtotal: total,
+            total,
           },
         });
         await inTenant(() => creditNotes.unapplyFromInvoice(memo.id, invoices[0], admin.sub));
@@ -408,8 +528,9 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
         });
         await inTenant(() => inline.cancel(ret.id, admin));
       },
-      /** A driver's return held for the office, who types 70.00 over the 100.00 it is worth (the route takes an amount). */
-      approveHeld: async () => {
+      /** A driver's return of 2 Tea, waiting for the office. */
+      hold: async () => {
+        const [line] = await itemsOf(invoices[0]);
         const held = await prisma.return.create({
           data: {
             tenantId,
@@ -429,14 +550,22 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
                 productId: lines[0].productId,
                 qty: 2,
                 sourceOrderId: order.id,
+                sourceInvoiceItemId: line.id,
+                sourceOrderItemId: lines[0].id,
                 unitPrice: 50,
                 subtotal: 100,
+                taxAmount: 0,
+                categoryTax: 0,
                 priceSource: "SOURCE_INVOICE",
               },
             },
           },
         });
-        await inTenant(() => inline.approve(held.id, admin, { amount: 70 }));
+        return held.id;
+      },
+      approve: async (amount?: number) => {
+        const held = await prisma.return.findFirstOrThrow({ where: { tenantId } });
+        await inTenant(() => inline.approve(held.id, admin, amount ? { amount } : undefined));
       },
       /** What the return's memo leaves in the books. */
       books: async () => {
@@ -471,11 +600,15 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
           ledgerNet: cents(ledger.reduce((t, l) => t + Number(l.netSales), 0)),
         };
       },
-      memo: () => prisma.creditNote.findFirstOrThrow({ where: { tenantId } }),
+      memo: () =>
+        prisma.creditNote.findFirstOrThrow({
+          where: { tenantId },
+          orderBy: { creditNoteNumber: "desc" },
+        }),
       figures: async () => {
         const o2 = await prisma.order.findUniqueOrThrow({ where: { id: order.id } });
         const invs = await prisma.invoice.findMany({
-          where: { orderId: order.id, status: { not: "VOID" } },
+          where: { tenantId, orderId: { not: null }, status: { not: "VOID" } },
           include: { payments: { where: { status: "PAID" } } },
         });
         const memos = (
@@ -552,6 +685,16 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
   // prettier-ignore
   const SPLIT: Sale = { bills: [[6, 5], [4, 0]] };
   const TAX = 0.0825;
+  const LEVY: Sale = { levy: 0.1 };
+  const all =
+    (tea: number): Step =>
+    (w) =>
+      w.adjustAll(tea);
+  const steps =
+    (...list: Step[]): Step =>
+    async (w) => {
+      for (const step of list) await step(w);
+    };
 
   /** Name, the sale, the return(s), the new price, then what both orders of steps must give: the memo, what Acme owes. */
   // prettier-ignore
@@ -581,18 +724,26 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     // The memo only fills what the check leaves open; the rest of it is still to spend.
     ["45.00, a 500.00 check not cleared", { check: 500 }, [back(2)], adjust(45), 90, 500],
     ["55.00, a 500.00 check not cleared", { check: 500 }, [back(2)], adjust(55), 110, 500],
-    ["55.00, 500.00 already paid, the order page", { paid: 500 }, [back(2)], (w) => w.saveOrder(55), 110, 0],
-    ["55.00, 500.00 already paid, Save changes", { paid: 500 }, [back(2)], (w) => w.saveInvoice(55), 110, 0],
     ["45.00, draft invoice", { status: "DRAFT" }, [back(2)], adjust(45), 90, 410],
     ["45.00, stock switch off", { switchOff: true }, [back(2)], adjust(45), 90, 410],
     ["45.00 and Mugs 8.00, only Tea back", {}, [back(2)], adjust(45, 8), 90, 400],
-    ["45.00, every invoice since", {}, [back(2)], (w) => w.adjustAll(45), 90, 410],
-    ["55.00, Save changes on the sent invoice", {}, [back(2)], (w) => w.saveInvoice(55), 110, 490],
-    ["55.00, Save changes on a draft", { status: "DRAFT" }, [back(2)], (w) => w.saveInvoice(55), 110, 490],
-    ["55.00, the order page", {}, [back(2)], (w) => w.saveOrder(55), 110, 490],
-    ["45.00 saved twice", {}, [back(2)], async (w) => { await w.adjust(45); await w.adjust(45); }, 90, 410],
+    ["45.00, every invoice since", {}, [back(2)], all(45), 90, 410],
+    ["45.00, every invoice since, one return from two invoices", SPLIT, [back(6)], all(45), 270, 230],
+    ["55.00, every invoice since, one return from two invoices", SPLIT, [back(6)], all(55), 330, 270],
+    ["45.00, one return from two invoices", SPLIT, [back(6)], adjust(45), 270, 230],
+    ["45.00 saved twice", {}, [back(2)], steps(adjust(45), adjust(45)), 90, 410],
+    ["45.00, then 40.00", {}, [back(2)], steps(adjust(45), adjust(40)), 80, 370],
+    ["45.00, memo taken off the invoice", {}, [back(2), takeOff], adjust(45), 90, 500],
+    ["45.00, 2 of the 10 free", { free: 2 }, [back(2)], adjust(45), 72, 338],
+    ["55.00, 2 of the 10 free", { free: 2 }, [back(2)], adjust(55), 88, 402],
+    ["225.00 a box of 5", { box: 5 }, [back(2)], adjust(225), 90, 410],
+    ["275.00 a box of 5", { box: 5 }, [back(2)], adjust(275), 110, 490],
+    ["45.00, a levy of 10 %", LEVY, [back(2)], adjust(45), 99, 446],
+    ["55.00, a levy of 10 %", LEVY, [back(2)], adjust(55), 121, 534],
+    ["0.00", {}, [back(2)], adjust(0), 0, 50],
     // Right on master already, and must stay so.
-    ["45.00, then 50.00 again", {}, [back(2)], async (w) => { await w.adjust(45); await w.adjust(50); }, 100, 450],
+    ["45.00, then 50.00 again", {}, [back(2)], steps(adjust(45), adjust(50)), 100, 450],
+    ["0.00, then 50.00 again", {}, [back(2)], steps(adjust(0), adjust(50)), 100, 450],
     ["45.00, a return without a credit memo", {}, [noCredit], adjust(45), 0, 500],
     // A credit price typed by a person is never overwritten.
     ["45.00, credit typed at 40.00", {}, [typed(40)], adjust(45), 80, 420],
@@ -607,10 +758,24 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     expect((await run(sale, [...returns, price])).got).toEqual(first);
   });
 
-  /** Master's answer today where the memo is not on its own invoice any more. Held until the owner rules. */
+  /** The two other roads to a new price: as on master until part 2 of W-3907. */
+  // prettier-ignore
+  const LATER: Array<[string, Sale, Step, number]> = [
+    ["Save changes on the sent invoice", {}, (w) => w.saveInvoice(55), 500],
+    ["Save changes on a draft", { status: "DRAFT" }, (w) => w.saveInvoice(55), 500],
+    ["the order page", {}, (w) => w.saveOrder(55), 500],
+    ["the order page, 500.00 already paid", { paid: 500 }, (w) => w.saveOrder(55), 0],
+    ["Save changes, 500.00 already paid", { paid: 500 }, (w) => w.saveInvoice(55), 0],
+  ];
+
+  it.each(LATER)("55.00, %s: saved, the memo unchanged", async (_name, sale, price, owes) => {
+    const { got } = await run(sale, [back(2), price]);
+    expect(got).toMatchObject({ invoiced: 600, memo: 100, owes });
+  });
+
+  /** A memo that is spent elsewhere, paid out or void stays as it is. */
   // prettier-ignore
   const HELD: Array<[string, Step[], string, number, number]> = [
-    ["taken off the invoice, unused", [back(2), takeOff], "ISSUED", 100, 0],
     ["paid out in cash", [back(2), takeOff, payOut], "APPLIED", 100, 100],
     ["void, its return undone", [undoReturn], "VOID", 100, 0],
   ];
@@ -626,7 +791,7 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     expect(got).toMatchObject({ invoiced: 500, owes: 500 });
   });
 
-  /** The memo moved to another invoice of Acme's, 300.00: master's answer in both orders. Held as above. */
+  /** The memo moved to another invoice of Acme's, 300.00: master's answer in both orders. Its own row, later. */
   // prettier-ignore
   const MOVED: Array<[string, Step[], number, number, number]> = [
     ["45.00, price first", [adjust(45), back(2), (w) => w.moveMemo()], 90, 500, 210],
@@ -654,7 +819,7 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     const same = await run({}, [typed(50)]);
     expect((await same.w.books()).returnLines).toEqual(["SOURCE_INVOICE 50 "]);
 
-    const held = await run({}, [(w) => w.approveHeld(), adjust(45)]);
+    const held = await run({}, [(w) => w.hold(), (w) => w.approve(70), adjust(45)]);
     expect(held.got).toMatchObject({ memo: 70, owes: 430 });
     const books = await held.w.books();
     expect(books.returnLines).toEqual(["SOURCE_INVOICE 50 "]);
@@ -683,7 +848,12 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
 
   it.each(LEDGER)("%d.00: the tax ledger is right on master already", async (price, net, row) => {
     const after = await (await run(BOOKS, [back(2), adjust(price)])).w.books();
-    expect(after.ledger.at(-1)).toBe(row);
+    // The memo's own swap adds nothing here.
+    expect(after.ledger).toEqual([
+      "SALE sale 10 500 this month",
+      "REVERSAL return -2 -100 this month",
+      row,
+    ]);
     expect(after.ledgerNet).toBe(net);
     expect((await (await run(BOOKS, [adjust(price), back(2)])).w.books()).ledgerNet).toBe(net);
   });
@@ -704,6 +874,297 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
       return { payments, intents, returns };
     };
     expect(await live([back(2), adjust(price)])).toEqual(await live([adjust(price), back(2)]));
+  });
+
+  const undo: Step = (w) => w.undo();
+
+  /** Undone: the ledger holds the sale at its last price. The last number: the rows it took. */
+  // prettier-ignore
+  const UNDONE: Array<[string, Sale, Step[], number, number]> = [
+    ["45.00, 55.00 and 50.00 again", BOOKS, [back(2), adjust(45), adjust(55), adjust(50), undo], 500, 6],
+    ["45.00, then 55.00", BOOKS, [back(2), adjust(45), adjust(55), undo], 550, 6],
+    ["price never changed", BOOKS, [back(2), undo], 500, 3],
+    ["price changed before the return", BOOKS, [adjust(45), back(2), undo], 450, 4],
+    ["not a regulated product", {}, [back(2), adjust(45), undo], 0, 0],
+  ];
+
+  it.each(UNDONE)("undone after %s: the tax ledger", async (_name, sale, list, net, rows) => {
+    const books = await (await run(sale, list)).w.books();
+    expect([books.ledgerNet, books.ledger.length]).toEqual([net, rows]);
+  });
+
+  it("a fault after the undo: the return, its memo and the tax ledger are as before", async () => {
+    const { w, got } = await run(BOOKS, [back(2), adjust(45)]);
+    const books = await w.books();
+    const sync = jest
+      .spyOn(h.module.get(RegulatedLedgerService), "correctSaleForPriceChange")
+      .mockRejectedValueOnce(new Error("the power went"));
+    await expect(w.undo()).rejects.toThrow("the power went");
+    sync.mockRestore();
+    expect(await w.figures()).toEqual(got);
+    expect(await w.books()).toEqual(books);
+  });
+
+  it("45.00, then the return undone: the memo is void, the goods are off the shelf again", async () => {
+    const { w, got } = await run({}, [back(2), adjust(45), undo]);
+    expect(got).toMatchObject({ memo: 0, owes: 500, open: 0, shelf: 1000 - 10 });
+    expect(await w.memos()).toEqual(["void 100", "void 90"]);
+  });
+
+  // prettier-ignore
+  const SWAPS: Array<[string, Sale, Step[], string[]]> = [
+    ["45.00 saved twice", {}, [back(2), adjust(45), adjust(45)], ["void 100", "live 90"]],
+    ["45.00, then 50.00 again", {}, [back(2), adjust(45), adjust(50)], ["void 100", "void 90", "live 100"]],
+    ["two returns", {}, [back(2), back(3), adjust(45)], ["void 100", "void 150", "live 90", "live 135"]],
+    ["the price of the goods that stayed", {}, [back(2), adjust(50, 8)], ["live 100"]],
+    ["a third Tea back at 45.00", {}, [back(2), adjust(45), back(1)], ["void 100", "live 90", "live 45"]],
+  ];
+
+  it.each(SWAPS)("the memos after %s", async (_name, sale, list, memos) => {
+    expect(await (await run(sale, list)).w.memos()).toEqual(memos);
+  });
+
+  it("400.00 cash paid, then 45.00, then 40.00: no refusal, what is left is credit", async () => {
+    const { w, got } = await run({ paid: 400 }, [back(2), adjust(45)]);
+    expect(got).toMatchObject({ memo: 90, owes: 10, open: 0 });
+    await w.adjust(40);
+    expect(await w.figures()).toMatchObject({ memo: 80, owes: 0, open: 30 });
+  });
+
+  it("the same, every invoice since", async () => {
+    const { w } = await run({ paid: 400 }, [back(2), all(45), all(40)]);
+    expect(await w.figures()).toMatchObject({ memo: 80, owes: 0, open: 30 });
+  });
+
+  it("a 500.00 check clears after 45.00: paid, the credit is still Acme's", async () => {
+    const { w } = await run({ check: 500 }, [back(2), adjust(45)]);
+    const check = await h.prisma.invoicePayment.findFirstOrThrow({
+      where: { tenantId: w.tenantId, method: "CHECK" },
+    });
+    await w.inTenant(() =>
+      h.invoicesService.setCheckStatus(
+        w.invoices[0],
+        check.id,
+        { status: "CLEARED" } as any,
+        w.admin as any,
+      ),
+    );
+    expect(await w.figures()).toMatchObject({ owes: 0, memo: 90, open: 90 });
+    const inv = await h.prisma.invoice.findUniqueOrThrow({ where: { id: w.invoices[0] } });
+    expect(inv.status).toBe("PAID");
+  });
+
+  // prettier-ignore
+  const ONE_OF_TWO: Array<[string, number, number, number]> = [
+    ["first", 0, 290, 230],
+    ["second", 1, 280, 250],
+  ];
+
+  it.each(ONE_OF_TWO)(
+    "one return from two invoices, only the %s at 45.00",
+    async (_n, i, memo, owes) => {
+      const { got } = await run(SPLIT, [back(6), (w) => w.adjust(45, 10, [w.invoices[i]])]);
+      expect(got).toMatchObject({ memo, owes, open: 0 });
+    },
+  );
+
+  it("every invoice since, three sales each with a return", async () => {
+    const w = await sold();
+    const sales = [w.orderId, await w.again(), await w.again()];
+    for (const sale of sales) await w.back(2, 0, {}, sale);
+    await w.adjustAll(45);
+    expect(await w.figures()).toMatchObject({ memo: 270, owes: 3 * 410, open: 0 });
+    expect(await w.memos()).toEqual([...Array(3).fill("void 100"), ...Array(3).fill("live 90")]);
+    expect(w.said[0].memos.map((m: any) => [m.from, m.to])).toEqual(Array(3).fill([100, 90]));
+  });
+
+  it("a return waiting for approval follows, and nothing is issued yet", async () => {
+    const { w } = await run({}, [(w) => w.hold(), adjust(45)]);
+    const ret = await h.prisma.return.findFirstOrThrow({
+      where: { tenantId: w.tenantId },
+      include: { items: true },
+    });
+    expect([ret.heldAmount, ret.creditSubtotal, ret.items[0].subtotal].map(cents)).toEqual([
+      90, 90, 90,
+    ]);
+    expect(await w.memos()).toEqual([]);
+    await w.approve();
+    expect(await w.figures()).toMatchObject({ memo: 90, owes: 410 });
+  });
+
+  it("a raise at the credit limit still saves", async () => {
+    const { got } = await run({ limit: 450 }, [back(2), adjust(55)]);
+    expect(got).toMatchObject({ memo: 110, owes: 490 });
+  });
+
+  it("last month's memo keeps its date, its expiry and its place out of the sweep", async () => {
+    const { w } = await run({}, [back(2)]);
+    const day = new Date();
+    day.setUTCMonth(day.getUTCMonth() - 1);
+    const expiresAt = new Date(Date.now() + 90 * 86_400_000);
+    const old = await w.memo();
+    const keep = { createdAt: day, expiresAt, autoApplyExcluded: true };
+    await h.prisma.creditNote.update({ where: { id: old.id }, data: keep });
+    await h.prisma.return.updateMany({
+      where: { tenantId: w.tenantId },
+      data: { createdAt: day, refundedAt: day },
+    });
+    await w.adjust(45);
+    const memo = await w.memo();
+    expect(memo).toMatchObject({ ...keep, amount: expect.anything() });
+    expect(cents(memo.amount)).toBe(90);
+    expect(memo.reason).toMatch(new RegExp(`^Replaces ${old.creditNoteNumber} — Inline return `));
+    const ret = await h.prisma.return.findFirstOrThrow({ where: { tenantId: w.tenantId } });
+    expect([ret.refundedAt, ret.creditNoteId]).toEqual([day, memo.id]);
+
+    await w.adjust(40);
+    expect((await w.memo()).reason).toMatch(
+      new RegExp(`^Replaces ${memo.creditNoteNumber} — Inline return `),
+    );
+  });
+
+  it("the history names both memos", async () => {
+    const { w } = await run({}, [back(2)]);
+    const old = await w.memo();
+    await w.adjust(45);
+    const fresh = await w.memo();
+    const rows = await h.prisma.auditLog.findMany({
+      where: { tenantId: w.tenantId, entityType: "CreditNote" },
+    });
+    const of = (id: string) => rows.filter((r) => r.entityId === id).map((r) => r.action);
+    expect(of(old.id)).toContain("credit-note.superseded");
+    expect(of(fresh.id)).toContain("credit-note.reissued");
+  });
+
+  it("a fault after the old memo is void: nothing is changed", async () => {
+    const { w, got } = await run(BOOKS, [back(2)]);
+    const books = await w.books();
+    const mint = jest
+      .spyOn(creditNotes, "mintStandaloneInTx")
+      .mockRejectedValueOnce(new Error("the power went"));
+    await expect(w.adjust(45)).rejects.toThrow("the power went");
+    mint.mockRestore();
+    expect(await w.figures()).toEqual(got);
+    expect(await w.memos()).toEqual(["live 108.25"]);
+    expect(await w.books()).toEqual(books);
+  });
+
+  /** Both start while the order is held, so neither can finish before the other has read. */
+  async function together(w: W, a: Step, b: Step) {
+    const going: Array<Promise<unknown>> = [];
+    await h.prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT id FROM "Order" WHERE id = ${w.orderId} FOR UPDATE`;
+        going.push(a(w), b(w));
+        for (const p of going) p.catch(() => undefined);
+        await new Promise((done) => setTimeout(done, 1500));
+      },
+      { timeout: 20_000 },
+    );
+    await Promise.all(going);
+  }
+
+  it.each([0, 1])("45.00 while one more Tea comes back (%d): no refusal", async (turn) => {
+    const { w } = await run({}, [back(2)]);
+    await (turn ? together(w, adjust(45), back(1)) : together(w, back(1), adjust(45)));
+    expect(await w.figures()).toMatchObject({ memo: 135, owes: 365, open: 0 });
+  });
+
+  it.each([0, 1])("45.00 while the return is undone (%d): no refusal", async (turn) => {
+    const { w } = await run(BOOKS, [back(2)]);
+    await (turn ? together(w, adjust(45), undo) : together(w, undo, adjust(45)));
+    expect(await w.figures()).toMatchObject({ memo: 0, open: 0 });
+    expect((await w.books()).ledgerNet).toBe(450);
+  });
+
+  it("the answer names the memos", async () => {
+    const { w } = await run({}, [back(2), adjust(45)]);
+    const [old, fresh] = await h.prisma.creditNote.findMany({
+      where: { tenantId: w.tenantId },
+      orderBy: { creditNoteNumber: "asc" },
+    });
+    expect(w.said[0]).toMatchObject({
+      memos: [{ old: old.creditNoteNumber, new: fresh.creditNoteNumber, from: 100, to: 90 }],
+      kept: [],
+    });
+  });
+
+  it("two invoices of one return, every invoice since: the first old and the last new memo", async () => {
+    const { w } = await run(SPLIT, [back(6), all(45)]);
+    const notes = await h.prisma.creditNote.findMany({
+      where: { tenantId: w.tenantId },
+      orderBy: { creditNoteNumber: "asc" },
+    });
+    expect(w.said[0].memos).toEqual([
+      { old: notes[0].creditNoteNumber, new: notes.at(-1)!.creditNoteNumber, from: 300, to: 270 },
+    ]);
+  });
+
+  /** The memo stays, the price is saved, and the answer gives both amounts and why. */
+  // prettier-ignore
+  const STAYS: Array<[string, Step[], number, number, string]> = [
+    ["typed at 40.00", [typed(40)], 80, 90, "TYPED"],
+    ["approved at 70.00", [(w) => w.hold(), (w) => w.approve(70)], 70, 90, "APPROVED_LOWER"],
+    ["half used on another invoice", [back(2), (w) => w.moveMemo(50)], 100, 90, "USED"],
+    ["paid out in cash", [back(2), takeOff, payOut], 100, 90, "USED"],
+  ];
+
+  it.each(STAYS)(
+    "45.00, memo %s: it stays and says why",
+    async (_n, list, amount, worth, reason) => {
+      const { w, got } = await run({}, [...list, adjust(45)]);
+      expect(got).toMatchObject({ invoiced: 500, memo: amount });
+      expect(await w.memos()).toEqual([`live ${amount}`]);
+      const number = (await w.memo()).creditNoteNumber;
+      const { memos, kept } = w.said[0];
+      expect({ memos, kept }).toEqual({
+        memos: [],
+        kept: [{ number, amount, atNewPrice: worth, reason }],
+      });
+    },
+  );
+
+  it("a typed Mug beside Tea: the Mug stays, the Tea follows", async () => {
+    const { w } = await run({}, [
+      (w) =>
+        w.back(2, 0, {}, w.orderId, [
+          {
+            productId: w.products[1],
+            boxes: 0,
+            pieces: 1,
+            creditUnitPrice: 4,
+            overrideReason: "chipped",
+          },
+        ]),
+      adjust(45, 8),
+    ]);
+    expect(await w.memos()).toEqual(["void 104", "live 94"]);
+  });
+
+  it("goods Acme never bought beside Tea: their list price stays, the Tea follows", async () => {
+    const w = await sold();
+    const jar = await h.prisma.product.create({
+      data: { name: "Jar", unit: "ea", pricePerUnit: 7, currentStock: 10, tenantId: w.tenantId },
+    });
+    await w.back(2, 0, {}, w.orderId, [{ productId: jar.id, boxes: 0, pieces: 1 }]);
+    await w.adjust(45);
+    expect(await w.memos()).toEqual(["void 107", "live 97"]);
+  });
+
+  it("a memo made by hand stays", async () => {
+    const { w } = await run({}, [
+      (w) =>
+        w.inTenant(() =>
+          creditNotes.create({
+            customerId: w.customerId,
+            invoiceId: w.invoices[0],
+            amount: 30,
+            reason: "goodwill",
+          } as any),
+        ),
+      adjust(45),
+    ]);
+    expect(await w.memos()).toEqual(["live 30"]);
   });
 
   /** What master refuses, and why. Nothing is written. */
