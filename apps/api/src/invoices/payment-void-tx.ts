@@ -30,16 +30,17 @@ export interface PaymentVoidTxDeps {
   tenantId: string | null | undefined;
 }
 
-/** The VOID write of one payment row and its `payment.voided` audit row. The caller holds the invoice lock and settles the rest. */
+/** The VOID write of ONE payment row, by its own id, and its `payment.voided` audit row. The caller holds the invoice lock and settles the rest. */
 async function stampPaymentVoidInTx(
   tx: any,
   tenantId: string | null | undefined,
+  paymentId: string,
   payment: any,
   why: PaymentVoidWhy,
 ) {
   const voidedAt = new Date();
   await tx.invoicePayment.update({
-    where: { id: payment.id },
+    where: { id: paymentId },
     data: {
       status: "VOID" as any,
       voidedAt,
@@ -50,7 +51,7 @@ async function stampPaymentVoidInTx(
   await auditPaymentEvent(tx, {
     tenantId,
     kind: "voided",
-    paymentId: payment.id,
+    paymentId,
     invoiceId: payment.invoiceId,
     groupId: payment.paymentGroupId ?? null,
     actor: why.actor,
@@ -87,7 +88,7 @@ export async function voidGoneCreditUsesInTx(
   for (const { advancePayment, ...use } of uses) {
     const bounced = await isFrozenByBouncedCheck(tx, advancePayment);
     const reason = bounced ? "SOURCE_BOUNCED" : "SOURCE_VOIDED";
-    await stampPaymentVoidInTx(tx, tenantId, use, { reason, actor });
+    await stampPaymentVoidInTx(tx, tenantId, use.id, use, { reason, actor });
   }
   return uses.map((u) => u.id);
 }
@@ -167,7 +168,7 @@ export async function voidPaymentInTx(
     );
   }
 
-  await stampPaymentVoidInTx(tx, deps.tenantId, payment, why);
+  await stampPaymentVoidInTx(tx, deps.tenantId, paymentId, payment, why);
 
   // Recompute invoice status treating this payment as $0. F03/R1: CONFIRMED
   // (PAID) rows only — an unconfirmed DRAFT payment left on the invoice must

@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { fireEvent, renderWithProviders, screen, within } from "@/test-utils/render";
+import { act, fireEvent, renderWithProviders, screen, within } from "@/test-utils/render";
 import { seedSession } from "@/test-utils/session";
 import InvoiceDetailPage from "./page";
 
@@ -294,6 +294,57 @@ describe("invoices/[id]: Take write-off back (W-3625)", () => {
       .map((p) => p.textContent!);
     expect(said).toHaveLength(starts.length);
     starts.forEach((s, n) => expect(said[n]!.startsWith(s)).toBe(true));
+  });
+
+  // Someone took it back in another window, and went on from there: the dialog says what the invoice is now.
+  const paid = (amount: string) => ({ payments: [payment(amount, "CHECK")], paidAmount: amount });
+  const elsewhere: [string, string, Record<string, unknown>, string, boolean][] = [
+    ["void", "VOID", { balanceDue: "0.00" }, "now Void. Nothing is owed on it.", false],
+    ["paid", "PAID", paid("107.00"), "now Paid. Nothing is owed on it.", false],
+    [
+      "part paid",
+      "PARTIAL",
+      { ...paid("40.00"), balanceDue: "67.00" },
+      "now Partial · Due in 10 days. The customer owes $67.00.",
+      true,
+    ],
+    ["still sent", "SENT", {}, "now Issued · Due in 10 days. The customer owes $107.00.", true],
+  ];
+  it.each(
+    elsewhere.flatMap(([name, ...rest]) => [
+      [`${name}, before the press`, false, ...rest] as const,
+      [`${name}, after the press`, true, ...rest] as const,
+    ]),
+  )(
+    "taken back in another window, now %s",
+    async (_c, pressed, status, facts, sentence, payable) => {
+      const { view } = await open();
+      mockTakenBack = pressed;
+      mockStatus = status;
+      mockInvoice = { ...mockInvoice, ...facts };
+      view.rerender(<InvoiceDetailPage />);
+      const dialog = screen.getByRole("dialog");
+      expect(within(dialog).getByTestId("take-back-result")).toHaveTextContent(sentence);
+      expect(dialog).not.toHaveTextContent(/profit|no date/);
+      expect(within(dialog).queryByRole("textbox")).not.toBeInTheDocument();
+      expect(within(dialog).queryByRole("button", { name: LABEL })).not.toBeInTheDocument();
+      expect(!!within(dialog).queryByRole("button", { name: "Record payment" })).toBe(payable);
+    },
+  );
+
+  it("claims no debt between the answer and the invoice read again", async () => {
+    const { view } = await open();
+    mockTakenBack = true;
+    view.rerender(<InvoiceDetailPage />);
+    expect(screen.getByTestId("take-back-result")).not.toHaveTextContent(/owes|owed/);
+  });
+
+  it("a lost answer is not called a failure", async () => {
+    const { dialog } = await open();
+    fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "paid" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: LABEL }));
+    act(() => mockTakeBack.mock.calls[0][1].onError(new Error("Network Error")));
+    expect(await screen.findByText("Take-back not confirmed")).toBeInTheDocument();
   });
 
   it("asks for a reason, sends it once, then offers Record payment", async () => {

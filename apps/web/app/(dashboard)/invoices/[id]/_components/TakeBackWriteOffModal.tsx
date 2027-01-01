@@ -8,10 +8,12 @@ import { resolveConfirmedAmounts, roundMoney } from "@routeflow/pricing";
 import { ReasonField } from "@/components/audit/ReasonField";
 import { useReinstateInvoice, type Invoice } from "@/lib/api/invoices";
 import { afterMenuCloses } from "@/lib/after-menu-closes";
+import { noResponse } from "@/lib/credit-note-error-copy";
 import { daysPastDue } from "@/lib/days-past-due";
 import { fmt } from "@/lib/formatting";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { invoiceTwoFactInput } from "@/lib/invoice-status-display";
+import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
 import { WriteButton } from "@/lib/read-only-gate";
 import { useTenantToday } from "@/lib/tenant-timezone";
 
@@ -21,7 +23,10 @@ const TAKE_BACK = "Take write-off back";
 export const takeBackItems = (status: string, disabled: boolean, open: () => void) =>
   status === "WRITTEN_OFF" ? [{ label: TAKE_BACK, onSelect: afterMenuCloses(open), disabled }] : [];
 
-/** The status and debt the invoice comes back with: the server's own rule (`statusFromPayments`), read before the click. */
+/**
+ * The status and debt the invoice comes back with: the server's own rule (`statusFromPayments`), read before the click.
+ * Once it is no longer written off, here or in another window, its own status and balance.
+ */
 export function reopenedView(invoice: Invoice, tenantDay: string | undefined) {
   const paid = resolveConfirmedAmounts(
     { ...invoice, totalPaid: invoice.paidAmount },
@@ -34,13 +39,16 @@ export function reopenedView(invoice: Invoice, tenantDay: string | undefined) {
       paid.advanceApplied +
       (invoice.goneCredit ?? 0),
   );
-  const owed = Math.max(0, open);
+  const reopened = invoice.status !== "WRITTEN_OFF";
+  const owed = !reopened
+    ? Math.max(0, open)
+    : isOpenInvoiceStatus(invoice.status)
+      ? Number(invoice.balanceDue ?? Math.max(0, open))
+      : 0;
   const isOverdue = !!tenantDay && daysPastDue(tenantDay, invoice.dueDate) > 0;
   const facts = invoiceTwoFactInput({ ...invoice, balanceDue: owed, isOverdue }, tenantDay)!;
-  return {
-    owed,
-    label: invoiceTwoFactView({ ...facts, status: open === 0 ? "PAID" : "SENT" }).label,
-  };
+  const status = reopened ? invoice.status : open === 0 ? "PAID" : "SENT";
+  return { owed, reopened, label: invoiceTwoFactView({ ...facts, status }).label };
 }
 
 export function TakeBackWriteOffModal({
@@ -57,15 +65,16 @@ export function TakeBackWriteOffModal({
   const [reason, setReason] = React.useState("");
   const { toast } = useToast();
   const takeBack = useReinstateInvoice();
-  const { owed, label } = reopenedView(invoice, useTenantToday());
-  const done = takeBack.isSuccess;
+  const { owed, label, reopened } = reopenedView(invoice, useTenantToday());
+  // only a take-back ends a write-off (a void never claims one), so a reopened invoice was taken back, here or elsewhere
+  const done = takeBack.isSuccess || reopened;
   const submit = () =>
     takeBack.mutate(
       { id: invoice.id, reason: reason.trim() },
       {
         onError: (err) =>
           toast({
-            title: "Couldn't take the write-off back",
+            title: noResponse(err) ? "Take-back not confirmed" : "Couldn't take the write-off back",
             description: genericToastCopy(err, "Refresh to see where this invoice stands."),
             variant: "error",
           }),
@@ -86,14 +95,12 @@ export function TakeBackWriteOffModal({
             <WriteButton onClick={submit} loading={takeBack.isPending} disabled={!reason.trim()}>
               {TAKE_BACK}
             </WriteButton>
-          ) : owed > 0 ? (
-            // the page still reads "written off" until its reload lands, and the payment form needs the new balance
+          ) : reopened && owed > 0 ? (
             <WriteButton
               onClick={() => {
                 onClose();
                 onRecordPayment();
               }}
-              loading={invoice.status === "WRITTEN_OFF"}
             >
               Record payment
             </WriteButton>
@@ -103,13 +110,21 @@ export function TakeBackWriteOffModal({
     >
       {notice}
       <p data-testid="take-back-result" className="mb-3 text-sm text-navy">
-        {done ? "The status is now" : "The status changes to"} <strong>{label}</strong>.{" "}
-        {owed > 0 ? (
-          <>
-            The customer owes <strong className="money">{fmt(owed)}</strong> again.
-          </>
+        {done && !reopened ? (
+          // what it is now may differ from what was promised: another window can have gone on from there
+          "Reading the invoice again."
         ) : (
-          "Nothing is owed on it."
+          <>
+            {done ? "The status is now" : "The status changes to"} <strong>{label}</strong>.{" "}
+            {owed > 0 ? (
+              <>
+                The customer owes <strong className="money">{fmt(owed)}</strong>
+                {done ? "." : " again."}
+              </>
+            ) : (
+              "Nothing is owed on it."
+            )}
+          </>
         )}
       </p>
       {!done && !!invoice.goneCredit && (
