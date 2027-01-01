@@ -206,6 +206,16 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
     return { created: false };
   };
 
+  /** Reads the order again: was more received than the page showed when the receipt was sent? */
+  const receivedSince = async (before: Map<string, number>) => {
+    const r = (await refetch()) as
+      { isError?: boolean; status?: string; data?: unknown } | undefined;
+    // A failed refetch hands back the cached order: that says nothing, so it never counts.
+    const ok = !!r && r.isError !== true && r.status !== "error";
+    const fresh = ok ? (r.data as PurchaseOrder | undefined) : undefined;
+    return !!fresh?.items?.some((i) => Number(i.qtyReceived ?? 0) > (before.get(i.id) ?? 0));
+  };
+
   const send = (sent: NonNullable<typeof frozenRef.current>) => {
     // A Retry (the receipt is frozen) may follow a receipt that saved: only a first send's refusal is definitive.
     const isRetry = frozenRef.current !== null;
@@ -248,14 +258,24 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
             keyRef.current = { key: newKey() };
             frozenRef.current = null;
             setUnsure(false);
+            setChecking(true);
+            const moved = await receivedSince(sent.before);
+            setChecking(false);
+            if (moved) {
+              // W-3632: this delivery may be the one just received, so what was counted for it never goes in twice.
+              arrivingSet.current.clear();
+              entriesRef.current = {};
+              setEntries({});
+            }
             toast({
-              title: genericToastCopy(
-                err,
-                "The server refused this receipt, usually because the order changed. The page has refreshed; check the quantities and confirm again.",
-              ),
+              title: moved
+                ? "Someone received goods on this order just now, so the counts here were reset. Check what is left on each line before you confirm."
+                : genericToastCopy(
+                    err,
+                    "The server refused this receipt, usually because the order changed. The page has refreshed; check the quantities and confirm again.",
+                  ),
               variant: "error",
             });
-            void refetch();
             return;
           }
           // No response (timeout, dropped connection) or a 5xx: the receipt may have saved. Freeze the receipt
@@ -264,17 +284,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
           setUnsure(true);
           setChecking(true);
           try {
-            const r = (await refetch()) as
-              { isError?: boolean; status?: string; data?: unknown } | undefined;
-            // A failed refetch hands back the cached order: that says nothing, so it never counts.
-            const ok = !!r && r.isError !== true && r.status !== "error";
-            const fresh = r?.data as PurchaseOrder | undefined;
-            const landed =
-              ok &&
-              (fresh?.items ?? []).some(
-                (i) => Number(i.qtyReceived ?? 0) > (sent.before.get(i.id) ?? 0),
-              );
-            if (landed) done();
+            if (await receivedSince(sent.before)) done();
           } finally {
             setChecking(false);
           }
@@ -559,7 +569,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
         </Button>
         <Button
           type="submit"
-          loading={receive.isPending}
+          loading={receive.isPending || (checking && !unsure)}
           disabled={unsure ? checking : blocked !== null || saved}
         >
           {unsure ? (checking ? "Checking…" : "Retry") : "Confirm receipt"}

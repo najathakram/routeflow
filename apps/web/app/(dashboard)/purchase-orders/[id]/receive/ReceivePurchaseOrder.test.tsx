@@ -693,6 +693,132 @@ describe("ReceivePurchaseOrder", () => {
     expect(await screen.findByText("This order is already fully received.")).toBeInTheDocument();
   });
 
+  describe("W-3632: refused because someone else received the delivery meanwhile", () => {
+    const received = (...qty: string[]) => {
+      const base = plainPo.items[0];
+      const second = {
+        ...base,
+        id: "i2",
+        productId: "p2",
+        product: { id: "p2", name: "Gadget", unit: "ea" },
+      };
+      return {
+        ...plainPo,
+        status: "PARTIAL",
+        items: [base, second].map((i, n) => ({ ...i, qtyReceived: qty[n] })),
+      };
+    };
+    const val = (name: string) => (screen.getByLabelText(name) as HTMLInputElement).value;
+    const type = (name: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(name), { target: { value } });
+    const confirmButton = () => screen.getByRole("button", { name: "Confirm receipt" });
+    /** The first person's receipt is in; this page still shows nothing received and is refused (409). */
+    const refused = (fresh: unknown, status = 409) => {
+      po = received("0", "0");
+      post.mockRejectedValueOnce({ response: { status, data: { message: "only 0 outstanding" } } });
+      refetch.mockImplementationOnce(async () => ({ data: (po = fresh) }));
+    };
+    const said = () => waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
+
+    it("12 and 10 of 10 and 10 typed by two people: the second press books nothing more", async () => {
+      refused(received("12", "10"));
+      show();
+      type("Arriving Widget", "12");
+      type("Damaged Widget", "1");
+      type("Arriving Gadget", "10");
+      type("Notes", "Pallet 2");
+      type("Supplier reference", "DN-77");
+      fireEvent.click(screen.getByRole("button", { name: "Add cost" }));
+      type("Cost amount", "5");
+      fireEvent.click(confirmButton());
+      fireEvent.click(await screen.findByRole("button", { name: "Confirm without it" }));
+      await said();
+      expect([val("Arriving Widget"), val("Damaged Widget"), val("Arriving Gadget")]).toEqual([
+        "0",
+        "0",
+        "0",
+      ]);
+      expect([val("Notes"), val("Supplier reference"), val("Cost amount")]).toEqual([
+        "Pallet 2",
+        "DN-77",
+        "5",
+      ]);
+      expect(confirmButton()).toBeDisabled();
+      fireEvent.submit(confirmButton().closest("form")!);
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(toast.mock.calls[0][0].title).toMatch(/received .*just now/i);
+    });
+
+    it("2 more typed on purpose after the refusal still go in, on top of what is there now", async () => {
+      refused(received("12", "10"));
+      post.mockResolvedValueOnce({ data: {} });
+      show();
+      type("Arriving Widget", "12");
+      fireEvent.click(confirmButton());
+      await said();
+      type("Arriving Widget", "2");
+      fireEvent.click(confirmButton());
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+      expect(post.mock.calls[1][1].items).toEqual([
+        { id: "i1", receivedQty: 2, receivedBefore: 12 },
+        { id: "i2", receivedQty: 0 },
+      ]);
+    });
+
+    it("partly received meanwhile: each count goes to what is still to come", async () => {
+      refused(received("4", "0"), 400);
+      show();
+      type("Arriving Widget", "12");
+      type("Arriving Gadget", "3");
+      fireEvent.click(confirmButton());
+      await said();
+      expect([val("Arriving Widget"), val("Arriving Gadget")]).toEqual(["6", "10"]);
+    });
+
+    it("scanned counts go to 0, and the next scan counts from 0", async () => {
+      refused(received("4", "0"));
+      show();
+      fireEvent.click(screen.getByText("scan on order x3"));
+      fireEvent.click(confirmButton());
+      await said();
+      expect([val("Arriving Widget"), val("Arriving Gadget")]).toEqual(["0", "0"]);
+      fireEvent.click(screen.getByText("scan on order"));
+      expect(val("Arriving Widget")).toBe("1");
+    });
+
+    it("a press while the page reads the order again sends nothing", async () => {
+      refused(received("12", "10"));
+      let release: () => void = () => {};
+      refetch.mockReset();
+      refetch.mockImplementationOnce(
+        () => new Promise((r) => (release = () => r({ data: (po = received("12", "10")) }))),
+      );
+      show();
+      type("Arriving Widget", "12");
+      fireEvent.click(confirmButton());
+      await waitFor(() => expect(refetch).toHaveBeenCalled());
+      fireEvent.submit(screen.getByLabelText("Notes").closest("form")!);
+      await act(async () => release());
+      await said();
+      expect(post).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["nothing was received meanwhile", () => ({ data: received("0", "0") })],
+      ["the order could not be read again", () => ({ isError: true, data: received("12", "10") })],
+    ])("%s: everything typed stays", async (_name, answer) => {
+      refused(null);
+      refetch.mockReset();
+      refetch.mockImplementationOnce(async () => answer());
+      show();
+      type("Arriving Widget", "12");
+      fireEvent.click(confirmButton());
+      await said();
+      expect(toast.mock.calls[0][0].title).toMatch(/refreshed/i);
+      expect(val("Arriving Widget")).toBe("12");
+    });
+  });
+
   describe("D2 minors", () => {
     const LOCKED =
       "We couldn't confirm this receipt. Retry sends the same receipt and never posts it twice.";
