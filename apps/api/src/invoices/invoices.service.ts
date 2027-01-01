@@ -160,6 +160,7 @@ import {
   bulkChangedPrices,
   leavePaid,
   assertAdjustedTotalsSane,
+  bringDraftInStep,
   buildPriceAdjustmentUpdates,
   commitPriceAdjustment,
   loadPriceAdjustmentReference,
@@ -4038,6 +4039,7 @@ export class InvoicesService {
 
     const priceMap = new Map(dto.items.map((i) => [i.itemId, i.newUnitPrice]));
 
+    const labels = await adjustedLabel(this.prisma, invoice, actor, this.entitlements);
     let notice: string | undefined; // W-3647
     // Helper: update items on a single invoice and recalculate totals
     const applyToInvoice = async (
@@ -4060,11 +4062,13 @@ export class InvoicesService {
       // B662 (N-1/N-2): the status guard, the lines and the payments are all re-read UNDER the Invoice
       // lock (lockInvoiceForPriceAdjustment), and the writes are built from THOSE lines.
       // B662: item writes, invoice totals and the regulated-ledger sync commit or fail TOGETHER.
-      const label = await adjustedLabel(this.prisma, inv, actor, this.entitlements);
       const syncOrder = async (tx: any) =>
         inv.orderId && this.recomputeOrderFromInvoices(inv.orderId, tx, actor?.sub);
       await saveWithOrder(this.prisma, syncOrder, async (tx: any) => {
-        if (inv.orderId) await withOrderBillingLock(tx, iGate.tenantId(this.prisma), inv.orderId);
+        if (inv.orderId) {
+          await withOrderBillingLock(tx, iGate.tenantId(this.prisma), inv.orderId);
+          await bringDraftInStep(this, tx, inv); // W-3195: the order's own change first, then the prices
+        }
         // W-2009: customer-credit before the Invoice row lock (Block with a limit only), re-checked under it
         const creditFor = await lockRaiseCredit(tx, creditOn, iGate.tenantId(this.prisma), inv);
         const live = await lockInvoiceForPriceAdjustment(tx, inv); // Invoice FIRST, then its rows
@@ -4080,7 +4084,7 @@ export class InvoicesService {
         const itemUpdates = buildPriceAdjustmentUpdates({
           items: live.items,
           localPriceMap: prices,
-          label,
+          label: await labels(tx, inv.id),
           categoriesById,
           unitsPerBoxByProduct,
           isTaxExempt,

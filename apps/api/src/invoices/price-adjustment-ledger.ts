@@ -46,6 +46,9 @@ import { creditModeOf, type CreditCheck } from "../orders/credit-sites";
 import { assertIssuedRaiseCredit, judgeInvoiceRaise } from "./invoice-credit-gate";
 import { paidByDiscounts } from "./order-edit-revert-set";
 import { giveWay } from "../orders/line-discounts";
+import { AfterCommit } from "../common/after-commit";
+import { RECONCILE_PARTIALS } from "./invoice-partition";
+import type { InvoicesService } from "./invoices.service";
 
 const logger = new Logger("PriceAdjustment");
 
@@ -1008,8 +1011,8 @@ export async function loadPriceAdjustmentReference(
  * decides on is then re-read UNDER the lock (N-1/N-2): the status guard is re-checked (a payment or
  * write-off that landed after the pre-lock read is a 409, never an adjustment of a settled invoice),
  * the payments feed the recomputed status, and the returned `items` are the lines the caller builds
- * its writes from. A line added or removed since the pre-lock read is a 409 too, but not a line of the order: an
- * order save makes those anew (`pricesNow`).
+ * its writes from. A line added or removed since the pre-lock read is a 409 too, but not on an order's invoice: an order
+ * save makes its lines anew (`pricesNow`).
  */
 export async function lockInvoiceForPriceAdjustment(tx: any, inv: any): Promise<any> {
   await tx.$executeRaw`SELECT id FROM "Invoice" WHERE id = ${inv.id} FOR UPDATE`;
@@ -1030,11 +1033,10 @@ export async function lockInvoiceForPriceAdjustment(tx: any, inv: any): Promise<
   }
   const ids = (rows: any[]) =>
     rows
-      .filter((r) => !inv.orderId || !r.orderItemId)
       .map((r) => r.id)
       .sort()
       .join("|");
-  if (ids(live.items ?? []) !== ids(inv.items ?? [])) {
+  if (!inv.orderId && ids(live.items ?? []) !== ids(inv.items ?? [])) {
     throw new ConflictException({
       code: API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY,
       message: "The invoice's lines changed while the price was being adjusted. Retry.",
@@ -1046,12 +1048,42 @@ export async function lockInvoiceForPriceAdjustment(tx: any, inv: any): Promise<
   return merged;
 }
 
-/** W-3195: a line an order save made anew takes the price typed for it; one it took off or gave another product or unit, none. */
+/**
+ * W-3195: with "Invoice edits move stock" off, an order save brings its open drafts in step only after its own commit, and
+ * says so in its revision (`later`). While that still waits, the same step runs here first. A part draft nothing waits for
+ * stays one, and an issued invoice is never rebuilt here. Called under the Order lock.
+ */
+export async function bringDraftInStep(invoices: InvoicesService, tx: any, inv: any) {
+  const { id, orderId, updatedAt } = inv;
+  const edit = await tx.orderRevision.findFirst({
+    where: { orderId, source: "EDIT", createdAt: { gt: updatedAt } },
+    orderBy: { revisionNumber: "desc" },
+    include: { order: { include: { invoices: { where: { status: { not: "VOID" } } } } } },
+  });
+  const later = edit?.snapshot?.later;
+  if (!later) return;
+  const drafts = edit.order.invoices.filter((i: any) => i.status === InvoiceStatus.DRAFT);
+  const done = drafts.some((d: any) => d.updatedAt >= edit.createdAt);
+  if (done || !drafts.some((d: any) => d.id === id)) return;
+  if (later.delivered && drafts.length < edit.order.invoices.length) return; // it would rebuild the issued one too
+  if (later.delivered)
+    return invoices.resyncOrderInvoicesForEdit(orderId, undefined, tx, new AfterCommit());
+  const split = later.split ? { shortDraftIsPartial: false } : {};
+  const opts = { basis: "order", owed: true, ...split, tx } as const;
+  const out = await invoices.reconcileOrderDraftInvoice(orderId, opts);
+  if (later.split && out === RECONCILE_PARTIALS) await invoices.followPartialPrices(orderId, tx);
+}
+
+/** W-3195: a line an order save made anew takes the price typed for it: found by its link, else as its product's one line. */
 export function pricesNow(was: any[], now: any[], prices: Map<string, number>) {
   const next = new Map<string, number>();
-  const key = (l: any) => [l.orderItemId, l.productId, l.unitLabel ?? ""].join("|");
+  const key = (l: any) => [l.productId ?? l.description, l.unitLabel ?? ""].join("|");
   for (const r of was) {
-    const line = now.find((l) => l.id === r.id) ?? now.find((l) => key(l) === key(r));
+    const [mine, same] = [was, now].map((rows) => rows.filter((l) => key(l) === key(r)));
+    const line =
+      now.find((l) => l.id === r.id) ??
+      same.find((l) => l.orderItemId && l.orderItemId === r.orderItemId) ??
+      (mine.length === 1 && same.length === 1 ? same[0] : undefined);
     if (line && prices.has(r.id)) next.set(line.id, prices.get(r.id)!);
   }
   return next;

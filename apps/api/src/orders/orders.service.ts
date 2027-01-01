@@ -3433,13 +3433,15 @@ export class OrdersService implements OnApplicationBootstrap {
           user,
         });
         if (inlineRet && creditGate) await creditGate();
+        const { restatedInTx, skipInvoiceSync, fullyBilledBefore: split } = dl.restatement();
+        const waits = !restatedInTx && !skipInvoiceSync && (follows || !postDeliveryEdit);
         // Row 372 MF1: the revision commits WITH the edit, under the Order lock the stale check read under.
         await appendOrderRevisionInTx(
           tx,
           this.prisma.getTenantId(),
           orderId,
           user,
-          { subtotal, tax, total, shippingFee },
+          { subtotal, tax, total, shippingFee, later: waits && { delivered: follows, split } },
           "EDIT",
           dto.orderNotes,
         );

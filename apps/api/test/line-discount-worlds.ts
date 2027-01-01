@@ -35,6 +35,8 @@ export interface Opt {
   paid?: [number, string?];
   /** NO_BILL: nothing records what the lines' amounts lack. */
   unrecorded?: boolean;
+  /** Both invoice switches off, as a new business has them. */
+  switchesOff?: boolean;
 }
 export const A: Line = { qty: 10, price: 20, less: 10 };
 export const B: Line = { qty: 5, price: 10, less: 5 };
@@ -53,9 +55,10 @@ export async function lineDiscountWorlds() {
   h.invoicesService.systemConfig = config;
   // the invoice page before delivery: open for every business here
   const inner = h.orders.featureConfig;
+  const off = new Set<string>();
   const featureConfig = {
     getEffectiveMode: async (t: string, key: string) =>
-      key === "invoice_edit_before_delivery" ? "on" : inner.getEffectiveMode(t, key),
+      key === "invoice_edit_before_delivery" && !off.has(t) ? "on" : inner.getEffectiveMode(t, key),
   };
   h.orders.featureConfig = featureConfig;
   h.invoicesService.featureConfig = featureConfig;
@@ -412,6 +415,11 @@ export async function lineDiscountWorlds() {
     };
     if (state === "NO_BILL" && !o.unrecorded) await record((await order()).id);
     if (o.paid) await pay(...o.paid);
+    if (o.switchesOff) {
+      off.add(tenantId);
+      h.switchOn.delete(tenantId);
+      await p.tenantFeatureConfig.deleteMany({ where: { tenantId } });
+    }
     return {
       p,
       products,
