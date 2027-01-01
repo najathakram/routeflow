@@ -145,12 +145,12 @@ export function linesAsStored<L extends { productId: string | null; suspendedAt?
 
 /**
  * W-3898: a list window's lines, moved on by every "for one piece" answer given since it read their product, as
- * `applyPiecePrices` moved the stored ones: 10 typed while it was sold one by one stays 10 pieces. By time and not by size,
- * because an answer "for a box" changes no line. Waits for an answer being saved.
+ * `applyPiecePrices` moved the stored ones: 10 typed while it was sold one by one stays 10 pieces. An answer "for a box"
+ * changes no line. Waits for an answer being saved.
  *
- * A window that read the product the answer replaced sends its `readAt`. An earlier time is either an older window or a save
- * that landed after the answer with a time from before it: then the line moves only when the window read another box size
- * than the answer's new one. So no answer is ever applied twice, and a price changed by hand in between doesn't matter.
+ * Not the answer's new box size: the window is from before it, whatever price was changed by hand since. That same size (12 to
+ * 24 and back to 12): the product's time tells. A window that read the product as it stands now missed no answer, also when
+ * the product was last written by a server whose clock is behind.
  */
 export async function linesSinceRead<
   L extends {
@@ -164,23 +164,27 @@ export async function linesSinceRead<
 >(tx: any, tenantId: string | null, lines: L[]): Promise<L[]> {
   const ids = lines.flatMap((l) => (l.productId && l.productUpdatedAt ? [l.productId] : []));
   if (ids.length === 0) return lines;
-  await lockProductsForList(tx, tenantId as string, ids);
+  const products = await lockProductsForList(tx, tenantId as string, ids);
+  const now = new Map(products.map((p) => [p.id, p.updatedAt.getTime()]));
   const action = AUDIT_ACTIONS.PRODUCT_PRICES_PER_PIECE;
   const answers: any[] = await tx.auditLog.findMany({
     where: { tenantId, entityType: "Product", entityId: { in: ids }, action },
     orderBy: { createdAt: "asc" },
   });
   return lines.map((sent) => {
-    if (!sent.productUpdatedAt) return sent;
+    if (!sent.productId || !sent.productUpdatedAt) return sent;
     const read = Date.parse(sent.productUpdatedAt);
+    if (read === now.get(sent.productId)) return sent;
     const size = sent.productUnitsPerBox; // null: no box; undefined: not sent, so it can't tell
     let line = sent;
     let older = false; // than this answer, and so than every later one
-    for (const { entityId, meta } of answers) {
+    for (const { entityId, meta, createdAt } of answers) {
       if (entityId !== sent.productId) continue;
       const { from, to, readAt } = meta;
       const replaced = Date.parse(readAt);
-      older ||= read === replaced || (read < replaced && size !== undefined && sizeOf(size) !== to);
+      older ||=
+        read === replaced ||
+        (size !== undefined && read < (sizeOf(size) === to ? replaced : createdAt.getTime()));
       if (!older) continue;
       if (!countsPieces(line)) line = { ...line, qty: line.qty * from, unitLabel: PIECE_LABEL };
       if (line.unitPrice != null)
@@ -263,8 +267,8 @@ export async function lockProductsForList(
   tx: any,
   tenantId: string,
   productIds: Array<string | null | undefined>,
-): Promise<void> {
+): Promise<Array<{ id: string; updatedAt: Date }>> {
   const ids = productIds.filter(Boolean);
-  if (ids.length > 0)
-    await tx.$queryRaw`SELECT "id" FROM "Product" WHERE "tenantId" = ${tenantId} AND "id" = ANY(${ids}::text[]) ORDER BY "id" FOR KEY SHARE`;
+  if (ids.length === 0) return [];
+  return tx.$queryRaw`SELECT "id", "updatedAt" FROM "Product" WHERE "tenantId" = ${tenantId} AND "id" = ANY(${ids}::text[]) ORDER BY "id" FOR KEY SHARE`;
 }

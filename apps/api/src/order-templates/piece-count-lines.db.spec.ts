@@ -947,18 +947,109 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
         expect((await s.bill(ri.id)).total).toBe(4.8);
       });
 
-      it("the list price set to 0.60 by hand in between: 10 pieces bill today's 6.00, a recurring line its own 5.00", async () => {
+      /** A save of the product by a server whose clock is a minute behind. */
+      const late = async (s: Shop) => {
+        const { updatedAt } = await h.prisma.product.findUniqueOrThrow({
+          where: { id: s.product.id },
+        });
+        const data = { description: "New text", updatedAt: new Date(+updatedAt - 60_000) };
+        await h.prisma.product.update({ where: { id: s.product.id }, data });
+      };
+      const box = (s: Shop, unitsPerBox: number) => s.save({ unitsPerBox, priceAnswer: "box" });
+      const ONE_BY_ONE = { size: null, price: 0.5, own: 0.4, line: 0.48 };
+      const BY_12 = { size: 12, price: 12, own: 9.6, line: 11.52 };
+      type Steps = (s: Shop) => Promise<unknown>;
+      // billed: a standing order at the list price and at the customer's own price, a recurring line at its own price
+      it.each<[string, typeof BY_12 | typeof ONE_BY_ONE, Steps, number[], number]>([
+        [
+          "the list price set to 0.60 by hand, then the answer",
+          ONE_BY_ONE,
+          async (s) => [await s.levels({ pricePerUnit: 0.6 }), await s.piece(24)],
+          [6, 4, 4.8],
+          10,
+        ],
+        [
+          "the answer, then the list price set to 13.20 by hand",
+          ONE_BY_ONE,
+          async (s) => [await s.piece(24), await s.levels({ pricePerUnit: 13.2 })],
+          [5.5, 4, 4.8],
+          10,
+        ],
+        [
+          "a save by a server a minute behind, then the answer",
+          ONE_BY_ONE,
+          async (s) => [await late(s), await s.piece(24)],
+          [5, 4, 4.8],
+          10,
+        ],
+        [
+          "the answer, then a save by a server a minute behind",
+          ONE_BY_ONE,
+          async (s) => [await s.piece(24), await late(s)],
+          [5, 4, 4.8],
+          10,
+        ],
+        [
+          "12 to 24 and back, both for one piece",
+          BY_12,
+          async (s) => [await s.piece(24), await s.piece(12)],
+          [120, 96, 115.2],
+          120,
+        ],
+        [
+          "12 to 24 for one piece, back for a box",
+          BY_12,
+          async (s) => [await s.piece(24), await box(s, 12)],
+          [240, 192, 230.4],
+          120,
+        ],
+        [
+          "12 to 24 for a box, back for one piece",
+          BY_12,
+          async (s) => [await box(s, 24), await s.piece(12)],
+          [120, 96, 115.2],
+          240,
+        ],
+      ])(
+        "%s: 10 saved unchanged from the old window bills what the line nobody saved bills",
+        async (_name, { size, price, own, line }, between, billed, pieces) => {
+          const totals: number[][] = [];
+          for (const agreed of [null, own]) {
+            const s = await shop({ size, price });
+            if (agreed) await s.agreed(agreed);
+            const [saved, left] = [
+              await s.standing([{ qty: 10 }]),
+              await s.standing([{ qty: 10 }]),
+            ];
+            const ri = await s.schedule([{ qty: 10, price: line }]);
+            const other = await s.schedule([{ qty: 10, price: line }]);
+            const read = await opened(s.product.id);
+            await between(s);
+            await saveStanding(s, saved.id, [{ qty: 10, ...read }]);
+            await saveRecurring(s, ri.id, [{ qty: 10, unitPrice: line, ...read }]);
+            const before = await s.taken();
+            const { total: first, order } = await s.generate(saved.id);
+            expect((await s.taken()) - before).toBe(pieces);
+            // or the second list joins this order
+            await h.prisma.order.update({ where: { id: order.id }, data: { status: "DELIVERED" } });
+            const ours = [first, (await s.bill(ri.id)).total];
+            expect([(await s.generate(left.id)).total, (await s.bill(other.id)).total]).toEqual(
+              ours,
+            );
+            totals.push(ours);
+          }
+          expect([totals[0][0], totals[1][0], totals[0][1]]).toEqual(billed);
+        },
+      );
+
+      it("a tab from before this release sends neither: saved as sent, never refused", async () => {
         const s = await shop();
         const t = await s.standing([{ qty: 10 }]);
-        const ri = await s.schedule([{ qty: 10, price: 0.5 }]);
-        const read = await opened(s.product.id);
-        await s.levels({ pricePerUnit: 0.6 });
+        const ri = await s.schedule([{ qty: 10, price: 0.48 }]);
         await s.piece(24);
-        await saveStanding(s, t.id, [{ qty: 10, ...read }]);
-        await saveRecurring(s, ri.id, [{ qty: 10, unitPrice: 0.5, ...read }]);
-        expect(await s.lists()).toEqual({ standing: [[10, MARK]], recurring: [[10, MARK, 12]] });
-        expect((await s.generate(t.id)).total).toBe(6);
-        expect((await s.bill(ri.id)).total).toBe(5);
+        await saveStanding(s, t.id, [{ qty: 10 }]);
+        await saveRecurring(s, ri.id, [{ qty: 10, unitPrice: 0.48 }]);
+        expect(await s.lists()).toEqual({ standing: [[10, null]], recurring: [[10, null, 0.48]] });
       });
 
       it("the list and the answer saved at the same moment: 11 pieces", async () => {

@@ -202,6 +202,16 @@ describe("order template input validation", () => {
     await expect(pipe.transform({ ...base, items: lines(500) }, opts)).resolves.toBeDefined();
   });
 
+  it.each([
+    ["a box size", { productUnitsPerBox: 24 }],
+    ["no box", { productUnitsPerBox: null }],
+    ["nothing (an old tab)", {}],
+  ])("(i) W-3898: a line that says the window read %s is taken", async (_n, read) => {
+    const body = { items: [{ ...line, ...read }] };
+    const saved = pipe.transform(body, { type: "body", metatype: UpdateOrderTemplateDto });
+    await expect(saved).resolves.toMatchObject(body);
+  });
+
   it.each([-3, 0, Number.NaN])(
     "(d) a stored line with quantity %s is refused on a run: nothing is ordered and no stock moves",
     async (qty) => {
