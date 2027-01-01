@@ -4,6 +4,7 @@ import type { POStatus } from "../../inventory/_components/purchase-orders-share
 export interface PoActions {
   edit: boolean;
   send: boolean;
+  /** W-3632: also on a draft, and on a received order (more can arrive). */
   receive: boolean;
   close: boolean;
   /** W-1477 S2b: DRAFT or SENT only (nothing received yet); the server also refuses a PO with a live bill. */
@@ -17,10 +18,10 @@ export interface PoActions {
  * enforces. Keyed by the shared status type, so a new status does not compile until it has a row.
  */
 const PO_ACTIONS: Record<PurchaseOrderStatus, PoActions> = {
-  DRAFT: { edit: true, send: true, receive: false, close: false, cancel: true, reopen: false },
+  DRAFT: { edit: true, send: true, receive: true, close: false, cancel: true, reopen: false },
   SENT: { edit: true, send: false, receive: true, close: true, cancel: true, reopen: false },
   PARTIAL: { edit: true, send: false, receive: true, close: true, cancel: false, reopen: false },
-  RECEIVED: { edit: true, send: false, receive: false, close: true, cancel: false, reopen: false },
+  RECEIVED: { edit: true, send: false, receive: true, close: true, cancel: false, reopen: false },
   CLOSED: { edit: false, send: false, receive: false, close: false, cancel: false, reopen: true },
   CANCELLED: {
     edit: false,

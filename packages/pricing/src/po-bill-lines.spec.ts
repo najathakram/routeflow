@@ -117,7 +117,7 @@ describe("billLinesFromPO (SA-1207 P2a)", () => {
     expect(billPlanFromPO([line], [1.5]).byHand).toEqual([]);
   });
 
-  it("starts from what was received, else what was ordered (a PO is never billed past what it ordered)", () => {
+  it("starts from what was received, also above the order (W-3632), else what was ordered", () => {
     const a = boxes(5);
     const b = boxes(3);
     expect(billQuantitiesFromPO([a, b])).toEqual([120, 72]);
@@ -127,7 +127,16 @@ describe("billLinesFromPO (SA-1207 P2a)", () => {
         { ...b, qtyReceived: 0 },
       ]),
     ).toEqual([48, 0]);
-    expect(billQuantitiesFromPO([{ ...a, qtyReceived: 999 }])).toEqual([120]);
+    expect(billQuantitiesFromPO([{ ...a, qtyReceived: 999 }])).toEqual([999]);
+  });
+
+  it("W-3632: more arrived than ordered fills the order's total plus the extra pieces", () => {
+    const sum = (l: Parameters<typeof billLinesFromPO>[0][number], n: number) =>
+      billLinesFromPO([l], [n]).reduce((t, b) => t + b.qty * b.unitCost, 0);
+    const caseLine = poLine({ packSize: 12, caseCost: 60, cases: 1, loosePieces: 0 });
+    expect([10, 12, 14].map((n) => sum(caseLine, n))).toEqual([50, 60, 70]);
+    const pieces = poLine({ unitCost: 2, qtyOrdered: 10 });
+    expect([8, 10, 12].map((n) => sum(pieces, n))).toEqual([16, 20, 24]);
   });
 });
 

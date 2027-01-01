@@ -1011,18 +1011,34 @@ it("W-3657: asks for flavors that are single products, with an Undo on each line
   ]);
 });
 
-it("a line with a discount is not asked, and is named; an old count of pieces is no discount", async () => {
+it("a discount the server keeps moves (W-3670); one it would drop stays and is named; an old count of pieces is none", async () => {
   const pieces = { boxes: null, pieces: null, subtotal: 26 };
   const user = await open([
     line("Lime"),
     line("Mango", 13, pieces),
-    line("Peach", 13, { subtotal: 16 }),
+    line("Kiwi", 13, { subtotal: 16, lineDiscount: "10" }),
+    line("Peach", 13, { subtotal: 16, lineDiscount: 0 }),
+    line("Plum", 13, { subtotal: 3, lineDiscount: 0, promoFreeUnits: 1 }),
   ]);
   await type(user, row("Lime"), "12");
-  expect(screen.getByText(/Peach has a discount, so it stays at \$13\.00\./)).toBeInTheDocument();
-  await tap(user, "Make it $12.00 too");
+  expect(
+    screen.getByText(/Peach and Plum would lose their discounts, so they stay at \$13\.00\./),
+  ).toBeInTheDocument();
+  await tap(user, "Make the other 2 $12.00");
   expect(await pricesSent(user)).toEqual([
     ["li-Lime", 12],
     ["li-Mango", 12],
+    ["li-Kiwi", 12],
   ]);
+});
+
+it("a part box whose discount the server would drop stays and is named (W-3670)", async () => {
+  const partBox = counted("Date", 10, { qty: 1.5, subtotal: 9.5, lineDiscount: 0 });
+  const user = await open([line("Lime"), line("Mango"), partBox]);
+  await type(user, row("Lime"), "12");
+  expect(
+    screen.getByText(/Date would lose its discount, so it stays at \$13\.00\./),
+  ).toBeInTheDocument();
+  await tap(user, "Make it $12.00 too");
+  expect(values()).toEqual(["12.00", "12.00", "13.00"]);
 });

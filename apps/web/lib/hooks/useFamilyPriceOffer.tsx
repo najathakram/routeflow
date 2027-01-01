@@ -28,6 +28,7 @@ export const STAYS = {
   unreadable: { one: "can't be changed here", many: "can't be changed here" },
   credited: { one: "was credited or returned", many: "were credited or returned" },
   discount: { one: "has a discount", many: "have discounts" },
+  loses: { one: "would lose its discount", many: "would lose their discounts" },
   waiting: {
     one: "is waiting for its unit",
     many: "are waiting for their units",
@@ -56,7 +57,14 @@ export type FamilyLine<T> = FamilyPriceLine & {
  */
 type Anchor = { key: string; before: number | null; of?: string; open?: Anchor };
 /** The last tap, for its Undo. */
-type Done<T> = { anchor: Anchor; target: number; byLine: boolean; lines: FamilyLine<T>[] };
+type Done<T> = {
+  anchor: Anchor;
+  target: number;
+  byLine: boolean;
+  lines: FamilyLine<T>[];
+  /** Left out for a discount nobody could say is kept: still named beside the Undo once that is known. */
+  discounted: string[];
+};
 /** A second tap of a double tap is neither an Undo nor a new offer. */
 const TAP_GUARD_MS = 600;
 
@@ -105,8 +113,8 @@ export function storedFamilyLine<T>(l: {
   locked?: boolean;
   credited?: boolean;
   stays?: StayReason;
-  /** The row its amount is stored on; `kept` = the discount a save here keeps. */
-  amount?: object;
+  /** The row its amount is stored on; `kept` = the discount a save here keeps, null while nobody knows. */
+  amount?: { kept?: unknown };
   list?: number | null;
   unsized?: boolean;
   layerOf?: (productId: string | undefined) => unknown;
@@ -121,7 +129,11 @@ export function storedFamilyLine<T>(l: {
     : pack
       ? { unit: l.product?.unit, unitsPerBox: pack }
       : undefined;
-  const held = dropsDiscount(l.amount) ? STAYS.discount : size ? undefined : STAYS.noSize;
+  const held = dropsDiscount(l.amount)
+    ? STAYS[l.amount?.kept == null ? "discount" : "loses"]
+    : size
+      ? undefined
+      : STAYS.noSize;
   const stays = l.stays ?? (l.credited ? STAYS.credited : held);
   return {
     key: l.key,
@@ -400,6 +412,7 @@ export function useFamilyPriceOffer<T>({
       target: offer.target,
       byLine: offer.byLine,
       lines: lines.filter((l) => movers.has(l.key)),
+      discounted: lines.filter((l) => l.stays === STAYS.discount).map((l) => l.key),
     });
     // an added line's offer stays one: its own price (maybe special) is never read as typed
     setAnchor(
@@ -476,7 +489,10 @@ export function useFamilyPriceOffer<T>({
     );
   }
 
-  function undoAt({ target, byLine, lines: moved }: Done<T>) {
+  function undoAt({ target, byLine, lines: moved, discounted }: Done<T>) {
+    const now = lines.map((l) =>
+      l.saved && !l.stays && discounted.includes(l.key) ? { ...l, stays: STAYS.discount } : l,
+    );
     const family = moved[0].familyName;
     const was = [...back.values()].map((l) => l.price);
     const same = was.every((p) => p === was[0]);
@@ -485,7 +501,7 @@ export function useFamilyPriceOffer<T>({
     return (
       <FamilyPriceOffer
         key={seq}
-        text={`You set ${back.size} ${family} ${nouns(back.size, byLine)} to ${money(target)}.${asked ? "" : stayNotes(lines, moved[0], target)}`}
+        text={`You set ${back.size} ${family} ${nouns(back.size, byLine)} to ${money(target)}.${asked ? "" : stayNotes(now, moved[0], target)}`}
         action={`Undo: back to ${same ? money(was[0]) : "earlier prices"}`}
         onAction={undo}
         onScanKey={toScan && (() => toScan(true))}
