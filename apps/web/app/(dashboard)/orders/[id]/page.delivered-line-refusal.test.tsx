@@ -362,9 +362,18 @@ describe("W-1762: a refused edit of a delivered line", () => {
       ]);
     });
 
-    it("keeps a line added and a line removed before the reopen", async () => {
+    /** The one message Reload has, naming the lines put back. */
+    const namedBack = () =>
+      mockToast.mock.calls.filter(([t]) => /^Back on the list.*Gum/.test(t.title)).length;
+    const bin = () => fireEvent.click(screen.getByRole("button", { name: "Remove Gum" }));
+    const answer = async (word: "Take off" | "Keep") => {
+      const ask = await screen.findByRole("alertdialog", { name: "Take Gum off this order?" });
+      fireEvent.click(within(ask).getByRole("button", { name: word }));
+    };
+
+    it("keeps a line added; a line removed before is back on the list, named, and asked again", async () => {
       await openEditor();
-      fireEvent.click(screen.getByRole("button", { name: "Remove Gum" }));
+      bin();
       fireEvent.click(screen.getByRole("button", { name: "Add custom item" }));
       const name = screen.getByPlaceholderText(/Pallet delivery/);
       const form = within(name.closest<HTMLElement>(".flex-wrap")!);
@@ -374,6 +383,9 @@ describe("W-1762: a refused edit of a delivered line", () => {
       save();
       await reopenInNote();
       await reopenDone();
+      expect(namedBack()).toBe(1);
+      bin();
+      await answer("Take off");
       save();
       await waitFor(() => expect(itemsSent()).toHaveLength(2));
       expect(itemsSent()[1].items).toContainEqual({ id: "li-2", action: "DELETE", deliveredTo: 0 });
@@ -381,6 +393,77 @@ describe("W-1762: a refused edit of a delivered line", () => {
         expect.objectContaining({ name: "Pallet fee", qty: 1, unitPrice: 15 }),
       );
       expect(itemsSent()[1].items).toHaveLength(2);
+    });
+
+    it("a line removed before and not answered again stays: the save never takes it off", async () => {
+      await openEditor();
+      type(0, "3");
+      bin();
+      await confirmReopen(screen.getByRole("button", { name: "Reopen order" }));
+      await reopenDone();
+      save();
+      await waitFor(() => expect(itemsSent()).toHaveLength(1));
+      expect(itemsSent()[0].items).toEqual([
+        expect.objectContaining({ id: "li-1", qty: 3, correctDelivered: true }),
+      ]);
+    });
+
+    it("a line removed after the reopen asks first; no keeps it, yes takes it off", async () => {
+      await openEditor();
+      type(0, "3");
+      await confirmReopen(screen.getByRole("button", { name: "Reopen order" }));
+      await reopenDone();
+      expect(mockToast).not.toHaveBeenCalled();
+      bin();
+      await answer("Keep");
+      expect(screen.getByRole("button", { name: "Remove Gum" })).toBeInTheDocument();
+      save();
+      await waitFor(() => expect(itemsSent()).toHaveLength(1));
+      expect(itemsSent()[0].items).toEqual([expect.objectContaining({ id: "li-1", qty: 3 })]);
+    });
+
+    it("'Not available' before is undone and named; after, the button is not offered", async () => {
+      await openEditor();
+      fireEvent.click(screen.getAllByRole("button", { name: "Not available" })[1]);
+      type(0, "3");
+      await confirmReopen(screen.getByRole("button", { name: "Reopen order" }));
+      await reopenDone();
+      expect(namedBack()).toBe(1);
+      expect(screen.queryByText("Not available")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Substitute" })).toBeNull();
+      save();
+      await waitFor(() => expect(itemsSent()).toHaveLength(1));
+      expect(itemsSent()[0].items).toEqual([expect.objectContaining({ id: "li-1", qty: 3 })]);
+    });
+
+    it("a typed count on a delivered line says what it changes", async () => {
+      await openEditor();
+      type(0, "3");
+      const note = /Changing this corrects what was delivered/;
+      expect(screen.queryByText(note)).toBeNull();
+      await confirmReopen(screen.getByRole("button", { name: "Reopen order" }));
+      await reopenDone();
+      expect(screen.getAllByText(note)).toHaveLength(2);
+      expect(qty(0)).toHaveValue(3);
+    });
+
+    it("an order that can't be read again keeps the typed lines and offers Reload", async () => {
+      await openEditor();
+      type(0, "3");
+      bin();
+      patch.mockImplementationOnce(() => {
+        served = () => Promise.reject({ response: { status: 500, data: {} } });
+        return Promise.resolve({ data: {} });
+      });
+      await confirmReopen(screen.getByRole("button", { name: "Reopen order" }));
+      const notice = await screen.findByTestId("order-stale-notice", {}, { timeout: 4000 });
+      expect(qty(0)).toHaveValue(3);
+      expect(screen.queryByRole("button", { name: "Remove Gum" })).toBeNull();
+      served = () => Promise.resolve({ data: now("CONFIRMED", correct) });
+      fireEvent.click(within(notice).getByRole("button", { name: "Reload" }));
+      await waitFor(() => expect(namedBack()).toBe(1));
+      expect(qty(0)).toHaveValue(3);
+      expect(screen.queryByTestId("order-stale-notice")).toBeNull();
     });
 
     it("works the same when reopened from the page header", async () => {

@@ -119,14 +119,17 @@ export function useOrderStaleRevision<L extends { id: string } = { id: string }>
     );
   };
 
-  const reload = async () => {
-    if (!order) return;
-    await qc.invalidateQueries({ queryKey: ["orders", order.id] });
+  /** Lays the typed edit on the order as just read: after Reload, and after this person's own reopen (W-3624). */
+  const adopt = () => {
+    if (!order || !editing) return;
+    // the read failed: the edit stays on the lines it has, and the notice offers the read again
+    if (qc.getQueryState(["orders", order.id])?.status === "error") return setStale(true);
     const fresh = snapshotOf(qc.getQueryData<OrderLike<L>>(["orders", order.id]));
     if (fresh.lines) onRebase?.(fresh, base ?? snapshotOf(undefined));
     rebased.current = fresh;
     setStale(false);
   };
+  const reload = () => qc.invalidateQueries({ queryKey: ["orders", order?.id] }).then(adopt);
 
   const node = stale ? (
     <div
@@ -143,5 +146,5 @@ export function useOrderStaleRevision<L extends { id: string } = { id: string }>
     </div>
   ) : null;
 
-  return { expected, baseLines, baseFee, feeChanged, capture, ownsToast, isOwnReplay, node };
+  return { expected, baseLines, baseFee, feeChanged, capture, ownsToast, isOwnReplay, adopt, node };
 }

@@ -127,7 +127,7 @@ import {
 import { resolveRefusalToast, resolvedToastTitle } from "./_components/change-request-toasts";
 import { Figure, OrderEditTotalBox } from "./_components/OrderEditTotalBox";
 import { figuresLine, useOrderEditTotal } from "@/lib/api/order-edit-total";
-import { deleteUpdates, deliveredLockedLineIds, reopened, savedTitle } from "@/lib/order-line-lock";
+import { deleteUpdates, deliveredLockedLineIds, savedTitle } from "@/lib/order-line-lock";
 import { orderEditSavedToast } from "@/lib/order-edit-saved-toast";
 import { findLockedUnitLineEdit, lockedUnitLineRefusal } from "./_components/unit-line-lock";
 import { parseRegulatedAuthError, type BlockedCategory } from "@/lib/api/authorizations";
@@ -349,7 +349,7 @@ export default function OrderDetailPage() {
   const { cardRef: linesCardRef, markSaved: markLinesSaved } = useScrollAfterSave(isEditing);
   const overpay = useOrderOverpayGuard(order, isEditing, () => handleSaveItems()); // B1659 C2
   const stale = useOrderStaleRevision(order, isEditing, (fresh, base) => {
-    const n = rebaseOnReload(
+    const title = rebaseOnReload(
       {
         editItems,
         editShippingFee,
@@ -365,7 +365,7 @@ export default function OrderDetailPage() {
       fresh,
       base,
     );
-    if (n > 0) toast({ title: "Someone else changed this order — re-check it", variant: "error" });
+    if (title) toast({ title, variant: "error" });
   });
   const updateItems = useUpdateOrderItems({
     localErrorToast: (e) => overpay.ownsToast(e) || stale.ownsToast(e) || sentEdit.ownsToast(e),
@@ -490,7 +490,7 @@ export default function OrderDetailPage() {
     );
   }
 
-  if (isError || !order) {
+  if (!order || (isError && !isEditing)) {
     return (
       <div className="flex flex-col items-center gap-4 p-12 text-center">
         <p className="text-base font-medium text-navy">Order not found.</p>
@@ -639,10 +639,9 @@ export default function OrderDetailPage() {
 
   /** What Save and Publish send: a hard delete (or CANCEL) for each removed line, then the edits. */
   function lineUpdates(mayPrice: boolean): ItemUpdate[] {
-    const lines = reopened(stale.baseLines() ?? order!.lineItems, order!.lineItems);
     return [
-      ...deleteUpdates(lines, pendingDeletes),
-      ...buildItemUpdates(editItems, lines, mayPrice, allLeft),
+      ...deleteUpdates(stale.baseLines() ?? order!.lineItems, pendingDeletes),
+      ...buildItemUpdates(editItems, stale.baseLines() ?? order!.lineItems, mayPrice, allLeft),
     ];
   }
 
@@ -880,6 +879,7 @@ export default function OrderDetailPage() {
       {
         onSuccess: () => {
           setLocalStatus(demoteTarget);
+          stale.adopt(); // W-3624: an open editor gets the reopened lines, as Reload gives them
           setDemoteTarget(null);
           setDeliveredRefused(null);
         },

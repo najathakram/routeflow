@@ -273,6 +273,29 @@ describe("order edit rebase (row 372 MF3)", () => {
       expect(buildItemUpdates(r.items, delivered)).toEqual([]);
     });
 
+    it("W-3624: a typed box split stays, with the delivered note of the fresh line", () => {
+      const edits = seedAll(base);
+      edits[0] = { ...edits[0], qty: 30, unitsPerBox: 12, boxSplit: true };
+      const r = rebaseEditItems(edits, base, delivered, deps);
+      expect(r.conflicts).toBe(0);
+      expect(r.items[0]).toMatchObject({ qty: 30, boxSplit: true });
+      expect(r.items[0]).toMatchObject({ correctable: true, deliveredNote: 5 });
+    });
+
+    it.each([
+      ["a substitute", { substituteProductId: "p-sub" }],
+      ["another unit", { unitLabel: "Case" }],
+    ])(
+      "W-3624: %s picked before is undone and named, a delivered line can't take it",
+      (_n, pick) => {
+        const edits = seedAll(base);
+        edits[0] = { ...edits[0], ...pick };
+        const r = rebaseEditItems(edits, base, delivered, deps);
+        expect(r.back).toEqual(["Item a"]);
+        expect(buildItemUpdates(r.items, delivered)).toEqual([]);
+      },
+    );
+
     it("a removal queued on a line that was delivered already stands", () => {
       const r = rebaseEditItems(seedAll([delivered[1]]), delivered, delivered, deps);
       expect(rebasePendingDeletes(["a"], delivered, delivered)).toEqual(["a"]);
@@ -294,7 +317,7 @@ describe("rebaseOnReload: fee and credits follow the same rule as a line field (
       touched: state.touched,
       pending: state.pending ?? [],
     };
-    const n = rebaseOnReload(
+    const said = rebaseOnReload(
       {
         editItems: [] as EditItemState[],
         editShippingFee: state.fee,
@@ -318,7 +341,7 @@ describe("rebaseOnReload: fee and credits follow the same rule as a line field (
       { lines: [], fee: fresh.fee, credits: fresh.credits },
       { lines: [], fee: base.fee, credits: base.credits },
     );
-    return { n, ...out };
+    return { n: said ? 1 : 0, ...out };
   }
 
   it("the user did not touch the fee: another writer's fee is taken and nothing is counted", () => {

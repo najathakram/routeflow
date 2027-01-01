@@ -1,6 +1,5 @@
 import {
   DELIVERED_LINE_LOCK_HINT,
-  reopened,
   deleteUpdates,
   takeOffFields,
   deliveredLockedLineIds,
@@ -194,25 +193,5 @@ describe("IF-1S PR 1: a mode this screen does not know (BILL_ONLY)", () => {
       expect(isLineDeliveredLocked("DELIVERED", line(mode))).toBe(
         isLineDeliveredLocked("DELIVERED", line("LOCKED")),
       );
-  });
-});
-
-describe("reopened (W-3624): which lines a reopen with the editor open makes correctable", () => {
-  const line = (id: string, lineEditMode?: "EDIT" | "CORRECT" | "LOCKED") => ({ id, lineEditMode });
-  it.each([
-    ["locked at the start, correctable now", "LOCKED", "CORRECT", "CORRECT"],
-    ["locked at the start, still locked", "LOCKED", "LOCKED", "LOCKED"],
-    [
-      "delivered meanwhile by someone else: asked again, never taken off unseen",
-      "EDIT",
-      "CORRECT",
-      "EDIT",
-    ],
-    ["correctable all along", "CORRECT", "CORRECT", "CORRECT"],
-  ] as const)("%s", (_name, opened, now, expected) => {
-    expect(reopened([line("a", opened)], [line("a", now)])).toEqual([line("a", expected)]);
-  });
-  it("a line gone from the order keeps its own state", () => {
-    expect(reopened([line("a", "LOCKED")], [line("b", "CORRECT")])).toEqual([line("a", "LOCKED")]);
   });
 });
