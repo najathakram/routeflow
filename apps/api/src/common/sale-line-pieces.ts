@@ -28,17 +28,25 @@ export interface SoldUnits {
 }
 
 /**
- * W-1999: a sold line in today's pieces. Its own unit or a split: its qty. Its own pack: qty x pack (a stored 1 is what a
- * product without a pack writes, so it says nothing). No pack stored: today's pack, unless a pack answer came after the
- * line, then its qty as written (never a guess, B786). A Boxes answer after the line changed what a piece is.
+ * W-1999: a sold line in today's pieces. Its own unit or a split: its qty. Its own pack: qty x pack. No pack stored: the
+ * `barePack`, unless a pack answer came after the line, then its qty as written (never a guess, B786). A Boxes answer after
+ * the line changed what a piece is. Once a product was answered, a stored pack of 1 says no more than none.
  */
-export function salePieces(line: SoldUnits, answers: readonly PackIntroRow[] = []): number {
+export function salePieces(
+  line: SoldUnits,
+  answers: readonly PackIntroRow[] = [],
+  barePack = line.product?.unitsPerBox,
+): number {
   const { createdAt } = line;
-  const todaysPack = line.product?.unitsPerBox;
-  const unitsPerBox = Number(line.unitsPerBox) > 1 ? Number(line.unitsPerBox) : null;
+  const own = Number(line.unitsPerBox) || null;
+  const unitsPerBox = answers.length > 0 && own === 1 ? null : own;
   const answered = answers.some((a) => a.at > createdAt);
+  const boxes = introsAfterLine(
+    boxIntrosIn(answers),
+    { createdAt, unitsPerBox },
+    line.product?.unitsPerBox,
+  );
   return (
-    toPieces({ ...line, unitsPerBox }, line.qty, answered ? null : todaysPack) *
-    packFactor(introsAfterLine(boxIntrosIn(answers), { createdAt, unitsPerBox }, todaysPack))
+    toPieces({ ...line, unitsPerBox }, line.qty, answered ? null : barePack) * packFactor(boxes)
   );
 }

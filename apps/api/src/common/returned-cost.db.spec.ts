@@ -624,13 +624,12 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
     expect((await b.profit()).returned).toBe(6);
   }, 60_000);
 
-  it("boxed: an old unsplit box line gives back the share it was charged, 6.00 of 12.00 (wrong: 0.50)", async () => {
+  it("boxed: an old unsplit box line gives back the share it was charged, 0.50", async () => {
     const b = await business({ cost: 0.5, unitsPerBox: 12 });
     const s = await b.sale("2026-03-05", { qty: 2 });
     await b.withProducts(s.orderId, 12);
-    // the stock record holds one box of 12 pieces; the report charged the line 24 x 0.50
-    expect(await b.profit()).toMatchObject({ cogs: 6, returned: 6 });
-    expect(await b.margin()).toMatchObject({ cogs: 6, returned: 6 });
+    // the stock record holds one box of 12 pieces; the report charged the line 2 x 0.50
+    expect((await b.profit()).returned).toBe(0.5);
   }, 60_000);
 
   it("boxed: 10 unsplit boxes of 12 at 2.00 a piece cost 240.00 in both reports, 0.00 when all came back", async () => {

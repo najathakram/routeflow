@@ -922,7 +922,8 @@ export function resolveUnitCost(
 
 /**
  * W-1999: what one sold line cost, at the cost in force on its sale day (`soldLineCost`); with no cost from that day, at
- * today's. Both profit reports and `returnedCost` price a line here.
+ * today's. Both profit reports and `returnedCost` price a line here. A bare line of a product nobody answered for may be
+ * loose pieces sold before its pack was set, so it stays at its qty: nothing on record says it was boxes.
  */
 export function lineCost(
   line: { productId: string; issueDate: Date; sold: SoldUnits },
@@ -931,7 +932,7 @@ export function lineCost(
   intros: Map<string, PackIntroRow[]>,
 ): number {
   const answers = intros.get(line.productId) ?? [];
-  const pieces = salePieces(line.sold, answers);
+  const pieces = salePieces(line.sold, answers, answers.length > 0 ? undefined : null);
   const row = costRowAt(index, line.productId, line.issueDate);
   return row
     ? soldLineCost(pieces, row, costAnswersIn(answers))

@@ -38,9 +38,11 @@ interface Row {
   costs?: Cost[];
   todaysCost?: number;
   answers?: ReturnType<typeof answer>[];
-  /** All of the line in today's pieces. */
+  /** All of the line in today's pieces, as a full return puts them on the shelf. */
   pieces: number;
   cost: number;
+  /** What a full return gives back, when not all of `cost`. */
+  back?: number;
 }
 
 const TABLE: Record<string, Row> = {
@@ -163,7 +165,19 @@ const TABLE: Record<string, Row> = {
     pieces: 120,
     cost: 240,
   },
-  "the same with no pack stored and no answer": { line: { qty: 10 }, pieces: 120, cost: 240 },
+  "sold loose, pack set later with no answer: as live, never 288.00": {
+    line: { qty: 24 },
+    costs: [OLD(1)],
+    pieces: 24,
+    cost: 24,
+    back: 2, // live: a return still reads today's pack, 24 of 288
+  },
+  "a stored pack of 1 and no answer: as live": {
+    line: { qty: 24, unitsPerBox: 1 },
+    costs: [OLD(1)],
+    pieces: 24,
+    cost: 24,
+  },
   "a split line": { line: SPLIT, pieces: 24, cost: 48 },
   "a product with no pack": { line: { qty: 10 }, pack: null, pieces: 10, cost: 20 },
 };
@@ -254,7 +268,8 @@ describe.each(Object.entries(REPORTS))("W-1999: cost of goods, %s", (_name, run)
   it.each(Object.entries(TABLE))("%s", async (_case, row) => {
     const sold = await run(world(row));
     const back = await run(world(row, row.pieces));
-    expect([sold.cogs, back.returnedCost, back.cogs]).toEqual([row.cost, row.cost, 0]);
+    const given = row.back ?? row.cost;
+    expect([sold.cogs, back.returnedCost, back.cogs]).toEqual([row.cost, given, row.cost - given]);
   });
 
   it("half of 10 boxes returned: 120.00 back, 120.00 left", async () => {
