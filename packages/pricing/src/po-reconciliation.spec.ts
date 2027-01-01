@@ -24,6 +24,17 @@ describe("reconcilePoLines", () => {
       computeLineSubtotal({ unitPrice: 11, qty: 2, boxes: 2, pieces: 6, unitsPerBox: 12 }),
     );
   });
+  it("W-3632: values pieces above the order, and leaves every figure at or below it", () => {
+    const at = (qtyReceived: number) =>
+      row([po({ qtyOrdered: 10, unitCost: "2.0000", totalCost: "20.00", qtyReceived })]).received
+        .value;
+    expect([4, 10, 12].map(at)).toEqual([8, 20, 24]);
+    const cases = (qtyReceived: number) =>
+      row([
+        po({ qtyOrdered: 12, unitCost: "5.0000", totalCost: "60.00", packSize: 12, qtyReceived }),
+      ]).received.value;
+    expect([10, 12, 14].map(cases)).toEqual([50, 60, 70]);
+  });
   it("does not drift a 1,000-case line stored at 11,000.00 to 11,000.40", () => {
     const r = row([
       po({ ...case12, qtyOrdered: 12000, qtyReceived: 12000, totalCost: "11000.00" }),
@@ -347,8 +358,9 @@ describe("reconcilePoLines: case-price rounding", () => {
     const { totals } = rec([got(line(48, 11.568, 8), 6)], [billed(48, 11.57, 6)]);
     expect(totals).toMatchObject({ variance: 0.01, roundingOnly: true });
   });
-  it("110 received of 100 ordered keeps the label", () => {
-    expect(hidden([got(line(12, 11), 110)], [billed(12, 11.0004, 110)])).toBe(false);
+  it("W-3632: 110 received of 100 ordered is judged like 100 of 100, a real cent keeps the label", () => {
+    expect(hidden([got(line(12, 11), 110)], [billed(12, 11.0004, 110)])).toBe(true);
+    expect(hidden([got(line(12, 11), 110)], [billed(12, 11.01, 110)])).toBe(false);
   });
   it("the order's total must be what its side of the rounding stores: 96 a case, 1000 cases", () => {
     expect(hidden([line(96, 38.5057, 1000)], [billed(96, 38.51, 1000)])).toBe(false);
