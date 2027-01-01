@@ -1025,6 +1025,33 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     },
   );
 
+  it.each(["DRIVER_CAP", "ALREADY_RETURNED"])(
+    "a return on hold (%s), 0.00, then approved: the goods are back, no memo",
+    async (reason) => {
+      const approve: Step = (w) => w.approve(undefined, "checked");
+      const { w, got } = await run({}, [(w) => w.hold(reason), adjust(0), approve]);
+      expect(got).toMatchObject({ memo: 0, owes: 50, shelf: 992 });
+      expect(await w.memos()).toEqual([]);
+      const where = { tenantId: w.tenantId };
+      const ret = await h.prisma.return.findFirstOrThrow({ where });
+      expect([ret.status, ret.holdReason, ret.heldAmount, ret.approvedById]).toEqual([
+        "RECEIVED",
+        null,
+        null,
+        w.admin.sub,
+      ]);
+      // 50.00 again: its credit memo comes, the goods don't come back twice
+      await w.adjust(50);
+      expect(await w.figures()).toMatchObject({ memo: 100, owes: 450, shelf: 992 });
+    },
+  );
+
+  it("0.00 typed for a return on hold worth 100.00: refused, and it still waits", async () => {
+    const { w } = await run({}, [(w) => w.hold()]);
+    await expect(w.approve(0)).rejects.toThrow("Approved amount must be greater than 0");
+    expect(await w.figures()).toMatchObject({ memo: 0, owes: 550, shelf: 990 });
+  });
+
   const undoOldest: Step = (w) => w.undo("asc");
 
   /** The later return was worked out after the earlier one, so alone it can be a cent off. */
@@ -1365,6 +1392,7 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     ["a return, its price set by hand", [typed(40)], [], ["live 80"]],
     ["a return, its memo half used elsewhere", [back(2), (w) => w.moveMemo(50)], [], ["live 100"]],
     ["a memo made by hand for a line", [byHand(true)], [], ["live 30"]],
+    ["a memo made by hand for the whole invoice", [byHand()], [], ["live 30"]],
     ["a return from the Returns page", [standard], [], ["live 100"]],
     ["a return, and a memo made by hand for its line", [back(2), byHand(true)], ["live 100"], ["live 30"]],
     ["nothing came back", [], [], []],

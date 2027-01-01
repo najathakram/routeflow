@@ -173,7 +173,8 @@ export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?
       : {
           ...(await invoiceStaffDetailFields(deps.prisma, deps.featureConfig, user, inv)), // + SA-1508 editAction / editBlocked
           creditedLineIds,
-          returnMemos: creditedLineIds.length ? await returnMemosOf(db, inv) : undefined, // W-3907
+          // W-3907: a memo for the whole invoice credits no line (a buyer's read comes without a user)
+          returnMemos: user || creditedLineIds.length ? await returnMemosOf(db, inv) : undefined,
           // a buyer's read comes without a user
           movedPrices:
             user && user.role !== UserRole.DRIVER

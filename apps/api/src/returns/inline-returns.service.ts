@@ -184,6 +184,10 @@ export const INLINE_HOLD_REASONS = ["DRIVER_CAP", ALREADY_RETURNED_HOLD_REASON] 
 const isInlineHold = (reason: string | null | undefined): boolean =>
   reason != null && (INLINE_HOLD_REASONS as readonly string[]).includes(reason);
 
+/** W-3907: a hold whose goods are worth 0.00 by its own stored figures, not one that somebody types 0.00 for. */
+const isWorthNothing = (ret: any): boolean =>
+  ret.creditSubtotal != null && inlineReturnAmount(ret) === 0 && Number(ret.heldAmount) === 0;
+
 /** B961: the readable sentences (driver hold; staff reason refusal). One place, so web/mobile never hand-roll them. */
 export const ALREADY_RETURNED_HOLD_MESSAGE =
   "This product was already returned or credited for this customer, so the credit is held for the office to confirm. The goods are recorded; no credit is issued until staff approve it with a reason.";
@@ -1542,7 +1546,7 @@ export class InlineReturnsService {
     // Re-review LOW-MED: a zero (or near-zero) amount is never a real "approval" — that's
     // what reject() is for. Thrown here, BEFORE the transaction opens, so a garbage/zero
     // amount never triggers a restock or regulated-ledger reversal at all.
-    if (!(requestedPre > 0.001)) {
+    if (!(requestedPre > 0.001) && !isWorthNothing(pre)) {
       throw new BadRequestException(
         "Approved amount must be greater than 0 — use reject() to decline a hold entirely",
       );
@@ -1595,7 +1599,7 @@ export class InlineReturnsService {
       }
       // Authoritative re-check under the row lock — same rule as the pre-check above, in
       // case a concurrent write shrank `heldAmount` to ~0 between the two reads.
-      if (!(amount > 0.001)) {
+      if (!(amount > 0.001) && !isWorthNothing(fresh)) {
         throw new BadRequestException(
           "Approved amount must be greater than 0 — use reject() to decline a hold entirely",
         );
@@ -1628,6 +1632,17 @@ export class InlineReturnsService {
         approvedById: user.sub,
         refrozenSplit,
       });
+      // W-3907: worth 0.00 since the price change, so no memo: the goods are back and nothing waits any more.
+      if (!minted)
+        await tx.return.update({
+          where: { id },
+          data: {
+            holdReason: null,
+            heldAmount: null,
+            approvedById: user.sub,
+            approvedAt: new Date(),
+          },
+        });
       if (fresh.holdReason === ALREADY_RETURNED_HOLD_REASON) {
         await tx.auditLog.create({
           data: {
