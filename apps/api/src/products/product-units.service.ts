@@ -17,6 +17,8 @@ import {
 } from "@routeflow/pricing";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import type { PermissionPrincipal } from "../auth/permissions/operator-permissions.service";
+import { priceEditRefusal } from "../orders/staff-override";
 import { PrismaService } from "../prisma/prisma.service";
 import { isPieceSynonym, unitNameKey } from "../units/piece-words";
 import { sqlKeyOf } from "../units/unit-name-sql";
@@ -28,6 +30,7 @@ import { readFamilyPriceMode, recipeFamilyIdOf } from "./family-price";
 import { assertUnitPriceWritable } from "./product-units-price-guard";
 import { rematerializePack } from "./pack-rematerialize";
 import { unitPriceDiff, writePriceLines, type PriceChange } from "./price-audit";
+import { assertMayPrice, pricesHeld } from "./product-price-right";
 
 interface PackInfo {
   label: string;
@@ -134,7 +137,13 @@ export class ProductUnitsService {
     });
   }
 
-  create(productId: string, dto: CreateProductUnitDto, actorId: string | null = null) {
+  async create(
+    productId: string,
+    dto: CreateProductUnitDto,
+    actorId: string | null = null,
+    viewer?: PermissionPrincipal,
+  ) {
+    if (unitPriceDiff("", {}, dto)) await assertMayPrice(this.prisma, viewer);
     return this.locked(productId, async (tx) => {
       const created = await this.createInTransaction(tx, productId, dto, actorId);
       // W-930 slice 6: a priced level can anchor the pack, so the pack columns follow it (SA-795 h, R-1315).
@@ -198,16 +207,24 @@ export class ProductUnitsService {
     return withNotListed(created, link);
   }
 
-  update(
+  async update(
     productId: string,
     unitId: string,
     dto: UpdateProductUnitDto,
     actorId: string | null = null,
+    viewer?: PermissionPrincipal,
   ) {
+    const held =
+      PRICE_KEYS.some((k) => dto[k] !== undefined) && (await pricesHeld(this.prisma, viewer));
     return this.locked(productId, async (tx) => {
       const pack = await this.loadPack(tx, productId);
       const row = await tx.productUnit.findFirst({ where: { id: unitId, productId } });
       if (!row) throw new NotFoundException("Unit not found");
+      if (held) {
+        const price = dto.price === undefined ? row.price : dto.price;
+        if (unitPriceDiff("", row, { ...dto, price })) throw priceEditRefusal();
+        for (const k of PRICE_KEYS) delete dto[k];
+      }
       assertUnitPriceWritable(pack.governed, dto, {
         mode: await this.priceMode(),
         level: (dto.factorToBase ?? row.factorToBase) === 1 ? "base" : "other",
@@ -279,7 +296,8 @@ export class ProductUnitsService {
    * charged. (Their `unitLabel` then names a level that no longer exists — a later re-resolution
    * of that label must fall back to the line's own snapshot, never throw.)
    */
-  remove(productId: string, unitId: string) {
+  async remove(productId: string, unitId: string, viewer?: PermissionPrincipal) {
+    const held = await pricesHeld(this.prisma, viewer);
     return this.locked(productId, async (tx) => {
       const pack = await this.loadPack(tx, productId);
       const row = await tx.productUnit.findFirst({
@@ -295,6 +313,8 @@ export class ProductUnitsService {
         },
       });
       if (!row) throw new NotFoundException("Unit not found");
+      const units = unitPriceDiff(row.label, row, null);
+      if (held && units) throw priceEditRefusal();
       const child = (await this.siblings(tx, productId)).find((s) => s.parentUnitId === unitId);
       if (child) {
         throw new ConflictException(
@@ -303,7 +323,6 @@ export class ProductUnitsService {
       }
       await tx.productUnit.delete({ where: { id: unitId } });
       // W-930 slice 6: removing a priced level can move the pack's anchor.
-      const units = unitPriceDiff(row.label, row, null);
       const changes: PriceChange[] = [{ productId, before: {}, after: {}, units }];
       if (isPriced(row)) await this.rematerialize(tx, productId, pack, changes);
       await this.writeLine(tx, changes);

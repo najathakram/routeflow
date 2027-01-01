@@ -6,6 +6,7 @@ import { ImagePlus, X as XIcon } from "lucide-react";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
 import { pricedPerLabel, unitWords, validateSetPrice } from "@routeflow/pricing";
 import type { SavePricesRequest } from "@routeflow/types";
+import { usePriceGridEditAllowed } from "@/lib/api/my-permissions";
 import { useCreateProduct, uploadProductImages } from "@/lib/api/products";
 import { apiClient } from "@/lib/api-client";
 import { fetchPriceGrid } from "@/lib/api/usePriceGrid";
@@ -15,6 +16,7 @@ import { NameAfterSave } from "@/components/family/NameAfterSave";
 import { isPackUnit } from "@/lib/product-unit-label";
 import { priceQtyHint } from "@/lib/price-qty-hint";
 import { BarcodeScannerButton } from "./BarcodeScannerButton";
+import { PriceRightNote } from "./PriceRightNote";
 import { PackSizePrompt } from "./PackSizePrompt";
 import { UnitCombobox } from "./UnitCombobox";
 import { RestoreDraftBanner } from "./product-create/RestoreDraftBanner";
@@ -232,6 +234,9 @@ export function ProductCreateModal({
   // loading, and an id-only key ran once with nothing to read and never again (K11-27: Unit and Price stayed blank,
   // the browser refused the submit, and no toast could appear).
   const prefillParent = allProducts.find((p) => p.id === form.parentProductId);
+  // W-3980: without the price right the price is the family's, or none
+  const mayPrice = usePriceGridEditAllowed();
+  const price = mayPrice ? form.pricePerUnit : String(prefillParent?.pricePerUnit ?? "");
   React.useEffect(() => {
     if (!form.parentProductId) return;
     const parent = prefillParent;
@@ -261,7 +266,8 @@ export function ProductCreateModal({
   // it beside Units per box without typing first. Creating WITH a piece price still needs a whole Units per box of 2
   // or more (a factor-1 unit equal to the pack's is refused): submit checks `piecesPerPack`, not visibility.
   const piecesPerPack = /^\d+$/.test(form.unitsPerBox.trim()) ? Number(form.unitsPerBox) : 0;
-  const showPiecePrice = pricesV2 && unitsV1 && isPackUnit(form.unit) && !form.parentProductId;
+  const showPiecePrice =
+    mayPrice && pricesV2 && unitsV1 && isPackUnit(form.unit) && !form.parentProductId;
   // The cell appears one row below the field being typed in, possibly past the visible part of the scroll body (on a
   // phone, behind the pinned footer). Reveal it by the minimum scroll; focus stays where it is.
   const pieceCellRef = React.useRef<HTMLDivElement>(null);
@@ -379,7 +385,7 @@ export function ProductCreateModal({
   };
 
   const submitProduct = async () => {
-    if (!form.pricePerUnit || parseFloat(form.pricePerUnit) < 0) {
+    if (mayPrice && (!price || parseFloat(price) < 0)) {
       setPriceError("Please enter a valid price.");
       return;
     }
@@ -418,7 +424,7 @@ export function ProductCreateModal({
         barcode: form.barcode.trim() || undefined,
         unitSku: form.unitSku.trim() || undefined,
         unit: form.unit,
-        pricePerUnit: form.pricePerUnit,
+        pricePerUnit: price || "0",
         // One category axis: a regulated type's structured Category picker
         // drives `category` server-side — never send the free-text value
         // (which is hidden/cleared in the form) when a type is selected.
@@ -426,7 +432,9 @@ export function ProductCreateModal({
         description: form.description || undefined,
         costingMethod: form.costingMethod || "AVCO",
         standardCost:
-          form.costingMethod === "STANDARD" && form.standardCost ? form.standardCost : undefined,
+          mayPrice && form.costingMethod === "STANDARD" && form.standardCost
+            ? form.standardCost
+            : undefined,
         // K12 O1: a count typed into the pack-size prompt but not confirmed there is still sent, never dropped.
         unitsPerBox: form.unitsPerBox
           ? parseInt(form.unitsPerBox, 10)
@@ -530,7 +538,7 @@ export function ProductCreateModal({
   }).label;
   const qtyHint = packUnit
     ? priceQtyHint({
-        price: form.pricePerUnit,
+        price,
         unitsPerBox: form.unitsPerBox,
         packWord: w.pack.lower,
       })
@@ -822,7 +830,7 @@ export function ProductCreateModal({
             >
               <div>
                 <label htmlFor="product-price" className="mb-1 block text-sm font-medium text-navy">
-                  {`${priceLabel} *`}
+                  {mayPrice ? `${priceLabel} *` : priceLabel}
                 </label>
                 <div className="flex items-center">
                   <span className="flex h-[38px] items-center rounded-l border border-r-0 border-surface-border bg-surface-raised px-2.5 text-sm text-navy/70">
@@ -830,20 +838,24 @@ export function ProductCreateModal({
                   </span>
                   <input
                     id="product-price"
-                    required
+                    required={mayPrice}
+                    disabled={!mayPrice}
                     type="number"
                     min="0"
                     step="0.01"
                     placeholder="0.00"
-                    aria-describedby={qtyHint ? "price-qty-hint" : undefined}
-                    value={form.pricePerUnit}
+                    aria-describedby={
+                      !mayPrice ? "price-right-note" : qtyHint ? "price-qty-hint" : undefined
+                    }
+                    value={price}
                     onChange={(e) => {
                       set("pricePerUnit", e.target.value);
                       setPriceError("");
                     }}
-                    className={`w-full rounded-r border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500 ${priceError ? "border-danger focus:ring-danger" : "border-surface-border"}`}
+                    className={`w-full rounded-r border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500 disabled:bg-surface-raised ${priceError ? "border-danger focus:ring-danger" : "border-surface-border"}`}
                   />
                 </div>
+                {!mayPrice && <PriceRightNote id="price-right-note" price={price} />}
                 {priceError && <p className="mt-1 text-xs text-danger">{priceError}</p>}
                 <p
                   id="price-qty-hint"
@@ -852,7 +864,7 @@ export function ProductCreateModal({
                 >
                   {qtyHint}
                 </p>
-                {initialCost != null && initialCost > 0 && (
+                {mayPrice && initialCost != null && initialCost > 0 && (
                   <p className="mt-1 text-[11px] text-navy/70">
                     {!costShown
                       ? "Suggested from the invoice cost. "
@@ -1085,17 +1097,20 @@ export function ProductCreateModal({
 
             {form.costingMethod === "STANDARD" && (
               <div>
-                <label className="mb-1 block text-sm font-medium text-navy">Standard cost *</label>
-                <CostField value={form.standardCost} label="Standard cost">
+                <label className="mb-1 block text-sm font-medium text-navy">
+                  {mayPrice ? "Standard cost *" : "Standard cost"}
+                </label>
+                <CostField value={mayPrice ? form.standardCost : ""} label="Standard cost">
                   <input
-                    required={form.costingMethod === "STANDARD"}
+                    required={mayPrice}
+                    disabled={!mayPrice}
                     type="number"
                     min="0"
                     step="0.0001"
-                    value={form.standardCost}
+                    value={mayPrice ? form.standardCost : ""}
                     onChange={(e) => set("standardCost", e.target.value)}
                     placeholder="e.g. 1.2500"
-                    className="w-full rounded border border-surface-border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
+                    className="w-full rounded border border-surface-border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500 disabled:bg-surface-raised"
                   />
                 </CostField>
               </div>

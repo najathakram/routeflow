@@ -1,6 +1,8 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import type { PermissionPrincipal } from "../auth/permissions/operator-permissions.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { writePriceLines } from "../products/price-audit";
+import { assertMayPrice, firstPrice } from "../products/product-price-right";
 import { ProductsService } from "../products/products.service";
 import { recordKeptPack } from "../products/pack-intro-apply";
 import { ProductAliasService } from "./product-alias.service";
@@ -147,7 +149,9 @@ export class VariantResolutionService {
   async completeSetup(
     id: string,
     dto: { pricePerUnit?: number; unit?: string; unitsPerBox?: number; category?: string },
+    viewer?: PermissionPrincipal,
   ) {
+    await assertMayPrice(this.prisma, viewer);
     const tenantId = requireTenantContext(this.prisma);
     return this.prisma.tenantTransaction(async (tx: any) => {
       // units_v1: confirming a pack word / size must not invalidate the product's levels. Same guarded
@@ -191,6 +195,7 @@ export class VariantResolutionService {
           ...(dto.unit !== undefined && { unit: dto.unit }),
           ...(dto.unitsPerBox !== undefined && { unitsPerBox: dto.unitsPerBox }),
           ...(dto.category !== undefined && { category: dto.category }),
+          ...firstPrice(product, dto),
           detailsIncomplete: false,
         },
       });

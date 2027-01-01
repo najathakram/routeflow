@@ -1,7 +1,6 @@
 import { Logger } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
 import type { OperatorPermissionGroup } from "@prisma/client";
-import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { operatorDeniedGroups } from "../auth/permissions/operator-denied-groups";
 import type { PermissionPrincipal } from "../auth/permissions/operator-permissions.service";
 import type { PrismaService } from "../prisma/prisma.service";
@@ -46,7 +45,7 @@ export async function costVisibleFor(
 /** An admin, or an operator holding at least one of `groups`; a deny list that cannot be read refuses. */
 export async function mayHoldAnyOf(
   prisma: PrismaService,
-  user: JwtPayload | undefined,
+  user: PermissionPrincipal | undefined,
   groups: readonly OperatorPermissionGroup[],
 ): Promise<boolean> {
   if (user?.role === UserRole.TENANT_ADMIN || user?.role === UserRole.SUPER_ADMIN) return true;

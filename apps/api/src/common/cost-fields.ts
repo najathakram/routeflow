@@ -31,11 +31,11 @@ export function maySeeCost(p: CostViewerPrincipal): boolean {
 
 /**
  * W-2234: how a handler's response follows the cost rule, enforced by the one `CostReadInterceptor`.
- * "refuse" = the PRICING 403 before the handler runs; `{ anyOf }` = 403 unless the operator holds one of the groups;
+ * "refuse" = the PRICING 403 before the handler runs; "price" = the same right, with the price sentence (W-3980); `{ anyOf }` = 403 unless the operator holds one of the groups;
  * a redactor = runs on the body when the caller may not see cost (null amounts + `costVisible: false`).
  */
 export type CostReadTreatment =
-  "refuse" | { anyOf: readonly OperatorPermissionGroup[] } | ((body: never) => unknown); // a redactor; `never` lets each declare its own body shape
+  "refuse" | "price" | { anyOf: readonly OperatorPermissionGroup[] } | ((body: never) => unknown); // a redactor; `never` lets each declare its own body shape
 export const COST_READ_KEY = "cost-read";
 export const CostRead = (treatment: CostReadTreatment) => SetMetadata(COST_READ_KEY, treatment);
 

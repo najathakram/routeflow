@@ -7,6 +7,7 @@ import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { PlanFlagGuard } from "../billing/plan-flag.guard";
 import { RequirePlanFlag } from "../billing/require-plan-flag.decorator";
+import { CostRead } from "../common/cost-fields";
 import { SavePricesDto, UndoPricesDto } from "./dto/save-prices.dto";
 import { ProductCustomerPricesService } from "./product-customer-prices.service";
 import { ProductPriceGridService } from "./product-price-grid.service";
@@ -45,6 +46,7 @@ export class ProductPricingController {
   }
 
   /** One Save: patches, keeps, customer moves, one audit row, priceRevision + 1 (SA-799 b). */
+  @CostRead("price")
   @Post("prices")
   @HttpCode(200)
   @Roles(UserRole.OPERATOR)
@@ -57,6 +59,7 @@ export class ProductPricingController {
   }
 
   /** Undo = the stored inverse of one Save, once, under the same precondition. */
+  @CostRead("price")
   @Post("prices/undo")
   @HttpCode(200)
   @Roles(UserRole.OPERATOR)

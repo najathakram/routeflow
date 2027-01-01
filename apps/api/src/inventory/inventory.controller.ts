@@ -248,6 +248,7 @@ export class InventoryController {
   }
 
   @RequirePermission("PRICING")
+  @CostRead("price")
   @Patch("products/:id/cost-basis")
   setCostBasis(
     @Param("id") id: string,
@@ -258,6 +259,7 @@ export class InventoryController {
   }
 
   @RequirePermission("PRICING")
+  @CostRead("price")
   @Post("cost-basis/bulk")
   bulkSetCostBasis(
     @Body() dto: BulkSetCostBasisDto,

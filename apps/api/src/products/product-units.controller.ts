@@ -36,7 +36,7 @@ export class ProductUnitsController {
     @Body() dto: CreateProductUnitDto,
     @CurrentUser() user: JwtPayload,
   ) {
-    return this.units.create(productId, dto, user.sub);
+    return this.units.create(productId, dto, user.sub, user);
   }
 
   @Patch(":unitId")
@@ -47,12 +47,16 @@ export class ProductUnitsController {
     @Body() dto: UpdateProductUnitDto,
     @CurrentUser() user: JwtPayload,
   ) {
-    return this.units.update(productId, unitId, dto, user.sub);
+    return this.units.update(productId, unitId, dto, user.sub, user);
   }
 
   @Delete(":unitId")
   @Roles(UserRole.OPERATOR)
-  remove(@Param("productId") productId: string, @Param("unitId") unitId: string) {
-    return this.units.remove(productId, unitId);
+  remove(
+    @Param("productId") productId: string,
+    @Param("unitId") unitId: string,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.units.remove(productId, unitId, user);
   }
 }

@@ -51,6 +51,7 @@ import {
   baseBackingUnit,
   type PriceModel,
 } from "./product-price-grid.service";
+import { firstPrice } from "./product-price-right";
 import { ProductUnitsService } from "./product-units.service";
 
 type Tx = any;
@@ -617,6 +618,7 @@ export class ProductPriceWriteService {
         priceTier5: roundMoney(pack.priceTier5),
         packAuto: pack.packAuto,
         priceRevision: { increment: 1 },
+        ...firstPrice(m.product, pack),
       },
     });
 

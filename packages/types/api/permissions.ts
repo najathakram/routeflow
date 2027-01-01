@@ -45,7 +45,8 @@ export const PERMISSION_GROUPS: readonly PermissionGroupInfo[] = [
   {
     key: "PRICING",
     label: "Pricing, costs & margins",
-    description: "Customer prices, promotions, cost basis, valuation and margin settings.",
+    description:
+      "Product and customer prices, promotions, cost basis, valuation and margin settings.",
     order: 5,
   },
   {

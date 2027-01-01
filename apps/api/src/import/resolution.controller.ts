@@ -3,6 +3,8 @@ import { UserRole } from "@prisma/client";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { Roles } from "../auth/decorators/roles.decorator";
+import { CurrentUser } from "../auth/decorators/current-user.decorator";
+import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { CostRead, redactProductRow, redactProductRows } from "../common/cost-fields";
 import { VariantResolutionService } from "./variant-resolution.service";
 import {
@@ -51,7 +53,11 @@ export class ResolutionController {
 
   @CostRead(redactProductRow)
   @Patch(":id/complete")
-  complete(@Param("id") id: string, @Body() dto: CompleteSetupDto) {
-    return this.resolution.completeSetup(id, dto);
+  complete(
+    @Param("id") id: string,
+    @Body() dto: CompleteSetupDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.resolution.completeSetup(id, dto, user);
   }
 }

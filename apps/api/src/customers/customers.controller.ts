@@ -352,6 +352,7 @@ export class CustomersController {
   }
 
   @RequirePermission("PRICING")
+  @CostRead("price")
   @Post(":id/prices")
   @Roles(UserRole.OPERATOR)
   @UseGuards(PlanFlagGuard)
@@ -365,6 +366,7 @@ export class CustomersController {
   }
 
   @RequirePermission("PRICING")
+  @CostRead("price")
   @Delete(":id/prices/:priceId")
   @Roles(UserRole.OPERATOR)
   @UseGuards(PlanFlagGuard)

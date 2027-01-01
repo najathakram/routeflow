@@ -8,6 +8,7 @@ import { X } from "lucide-react";
 import { Button, ModalNoticeContext, useToast } from "@routeflow/ui/web";
 import { formatReceiptMoney, unitWords } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "@routeflow/types";
+import { usePriceGridEditAllowed } from "@/lib/api/my-permissions";
 import { useCreateProduct } from "@/lib/api/products";
 import { apiClient } from "@/lib/api-client";
 import { NameAfterSave } from "@/components/family/NameAfterSave";
@@ -16,6 +17,7 @@ import { isReadOnlyRefusal } from "@/lib/product-reactivation-refusal";
 import { BarcodeScannerButton } from "./BarcodeScannerButton";
 import { UnitCombobox } from "./UnitCombobox";
 import { CategoryCombobox } from "./CategoryCombobox";
+import { PriceRightNote } from "./PriceRightNote";
 import { SearchableProductPicker } from "./SearchableProductPicker";
 
 interface CreatedProduct {
@@ -125,13 +127,6 @@ export function InlineCreateProductModal({
     variantName: "",
   });
 
-  const priceOk = Number(form.pricePerUnit) > 0;
-  const priceBelowZero = form.pricePerUnit.trim() !== "" && Number(form.pricePerUnit) < 0;
-  // The price line: a typed negative is wrong on every door; a blank price only matters where one is required (the counter).
-  const priceError = fieldErrors.price ?? (priceBelowZero ? PRICE_BELOW_ZERO_COPY : null);
-  const priceHint = priceError ? null : requirePrice && !priceOk ? PRICE_REQUIRED_COPY : null;
-  const priceCheck = Number(form.pricePerUnit) >= NEW_ITEM_PRICE_CHECK;
-
   // Loading state while resolving a scanned barcode → parent product
   const [variantOfScanLoading, setVariantOfScanLoading] = React.useState(false);
 
@@ -143,6 +138,16 @@ export function InlineCreateProductModal({
 
   // Derived: the selected parent product object (for name preview)
   const selectedParent = parentCandidates.find((p: any) => p.id === form.parentProductId) as any;
+
+  // W-3980: without the price right the price is the family's, or none
+  const mayPrice = usePriceGridEditAllowed();
+  const price = mayPrice ? form.pricePerUnit : String(selectedParent?.pricePerUnit ?? "");
+  const priceMissing = mayPrice && requirePrice && !(Number(price) > 0);
+  const priceBelowZero = price.trim() !== "" && Number(price) < 0;
+  // The price line: a typed negative is wrong on every door; a blank price only matters where one is required (the counter).
+  const priceError = fieldErrors.price ?? (priceBelowZero ? PRICE_BELOW_ZERO_COPY : null);
+  const priceHint = priceError ? null : priceMissing ? PRICE_REQUIRED_COPY : null;
+  const priceCheck = mayPrice && Number(price) >= NEW_ITEM_PRICE_CHECK;
 
   // Sync initial prefills when modal opens
   React.useEffect(() => {
@@ -231,8 +236,8 @@ export function InlineCreateProductModal({
         : "Enter a name for this item.";
     if (!form.unit.trim()) found.unit = "Choose a unit, like each or case.";
     if (priceBelowZero) found.price = PRICE_BELOW_ZERO_COPY;
-    else if (requirePrice && !priceOk) found.price = PRICE_REQUIRED_COPY;
-    else if (!/^\d*(\.\d{0,2})?$/.test(form.pricePerUnit.trim())) found.price = PRICE_DECIMALS_COPY;
+    else if (priceMissing) found.price = PRICE_REQUIRED_COPY;
+    else if (!/^\d*(\.\d{0,2})?$/.test(price.trim())) found.price = PRICE_DECIMALS_COPY;
     const units = form.unitsPerBox.trim();
     if (units && (!/^\d+$/.test(units) || Number(units) < 1)) found.units = UNITS_PER_BOX_COPY;
     if (found.name || found.unit || found.price || found.units) {
@@ -258,13 +263,15 @@ export function InlineCreateProductModal({
         name: productName,
         sku: form.sku.trim() || undefined,
         unit: form.unit,
-        pricePerUnit: form.pricePerUnit || "0",
+        pricePerUnit: price || "0",
         category: form.category.trim() || undefined,
         unitsPerBox: form.unitsPerBox ? parseInt(form.unitsPerBox, 10) : undefined,
         parentProductId: form.parentProductId || undefined,
         variantName: form.variantName.trim() || undefined,
         // Purchase cost carried from a vendor-bill line (finish-later quick create).
-        ...(initialCost != null && initialCost > 0 ? { standardCost: String(initialCost) } : {}),
+        ...(mayPrice && initialCost != null && initialCost > 0
+          ? { standardCost: String(initialCost) }
+          : {}),
       },
       {
         onSuccess: (product: CreatedProduct) => {
@@ -481,7 +488,8 @@ export function InlineCreateProductModal({
                 type="number"
                 min={0}
                 step={0.01}
-                value={form.pricePerUnit}
+                disabled={!mayPrice}
+                value={price}
                 onChange={(e) => {
                   setForm((f) => ({ ...f, pricePerUnit: e.target.value }));
                   setFieldErrors((x) => ({ ...x, price: undefined }));
@@ -502,11 +510,14 @@ export function InlineCreateProductModal({
                   e.currentTarget.select();
                 }}
                 aria-invalid={priceError ? true : undefined}
-                aria-describedby={priceError || priceHint || priceCheck ? priceNoteId : undefined}
-                className="w-full rounded border border-surface-border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
+                aria-describedby={
+                  !mayPrice || priceError || priceHint || priceCheck ? priceNoteId : undefined
+                }
+                className="w-full rounded border border-surface-border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500 disabled:bg-surface-raised"
                 placeholder="0.00"
               />
               <div id={priceNoteId}>
+                {!mayPrice && <PriceRightNote price={price} />}
                 {priceError && (
                   <p role="alert" className="mt-1 text-[11px] text-danger">
                     {priceError}
@@ -515,12 +526,12 @@ export function InlineCreateProductModal({
                 {priceHint && <p className="mt-1 text-[11px] text-navy/70">{priceHint}</p>}
                 {!priceError && priceCheck && (
                   <p className="mt-1 text-[11px] text-navy">
-                    That&apos;s {formatReceiptMoney(Number(form.pricePerUnit))} each. Check the
-                    price before you save.
+                    That&apos;s {formatReceiptMoney(Number(price))} each. Check the price before you
+                    save.
                   </p>
                 )}
               </div>
-              {initialCost != null && initialCost > 0 && (
+              {mayPrice && initialCost != null && initialCost > 0 && (
                 <p className="mt-1 text-[11px] text-navy/70">
                   {costShown
                     ? `Suggested from invoice cost $${initialCost.toFixed(2)} + 30%.`
@@ -570,11 +581,7 @@ export function InlineCreateProductModal({
             <Button variant="secondary" type="button" onClick={() => closeRef.current()}>
               Cancel
             </Button>
-            <Button
-              type="submit"
-              loading={createProduct.isPending}
-              disabled={requirePrice && !priceOk}
-            >
+            <Button type="submit" loading={createProduct.isPending} disabled={priceMissing}>
               Create product
             </Button>
           </div>

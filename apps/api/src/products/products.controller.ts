@@ -41,7 +41,7 @@ import { ListProductsDto } from "./dto/list-products.dto";
 import { ImportProductsDto } from "./dto/import-products.dto";
 import { BulkDeleteProductsDto } from "./dto/bulk-delete-products.dto";
 import { BulkSetMsrpDto } from "./dto/bulk-set-msrp.dto";
-import { redactProductCost } from "../common/cost-fields";
+import { CostRead, redactProductCost } from "../common/cost-fields";
 import { MB, uploadLimits } from "../common/upload-limits";
 
 import { RequirePermission, PermissionBase } from "../auth/permissions/permission.decorators";
@@ -137,6 +137,7 @@ export class ProductsController {
       actorId: user.sub ?? null,
       actorName: user.username ?? null,
       impersonatedBy: user.impersonatedBy ?? null,
+      viewer: user,
     });
     // W-3743: a family picked by hand stays; else the new product joins the one its name fits
     const familyJoin = dto.parentProductId
@@ -158,6 +159,7 @@ export class ProductsController {
   // gate only when the DTO carries an msrp key, this route has no other
   // purpose a flag-less tenant needs).
   @RequirePermission("PRICING")
+  @CostRead("price")
   @Post("msrp/bulk")
   @Roles(UserRole.OPERATOR)
   @UseGuards(PlanFlagGuard)

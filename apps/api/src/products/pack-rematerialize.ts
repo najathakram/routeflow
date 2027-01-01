@@ -11,6 +11,7 @@ import {
 import { lockFamilyRow, propagateFamilyPrice } from "./family-price";
 import type { PriceChange } from "./price-audit";
 import { PRODUCT_SELECT, UNIT_PRICE_SELECT, packViewOf } from "./product-price-grid.service";
+import { firstPrice } from "./product-price-right";
 
 /**
  * W-930 slice 6 (SA-795 h, plan-w1504 Lens (b)): re-materialize a product's pack columns (`pricePerUnit`, `priceTier2-5`,
@@ -82,6 +83,7 @@ export async function rematerializePack(
       priceTier5: data.priceTier5,
       packAuto: data.packAuto,
       priceRevision: { increment: 1 },
+      ...firstPrice(product, data),
     },
   });
   // Mode off: the family save propagates nothing ("Off = nothing runs"), so neither does a unit edit; the FAMILY's own

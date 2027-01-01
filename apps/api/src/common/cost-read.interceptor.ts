@@ -3,6 +3,7 @@ import { Reflector } from "@nestjs/core";
 import { from, map, switchMap } from "rxjs";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { permissionDeniedException } from "../auth/permissions/permission-errors";
+import { priceEditRefusal } from "../orders/staff-override";
 import { PrismaService } from "../prisma/prisma.service";
 import { costVisibleFor, mayHoldAnyOf } from "./cost-read-viewer";
 import { COST_READ_KEY, costNeededForReport, type CostReadTreatment } from "./cost-fields";
@@ -36,10 +37,11 @@ export class CostReadInterceptor implements NestInterceptor {
     const allowed =
       treatment === "refuse"
         ? costVisibleFor(this.prisma, user)
-        : mayHoldAnyOf(this.prisma, user, treatment.anyOf);
+        : mayHoldAnyOf(this.prisma, user, treatment === "price" ? ["PRICING"] : treatment.anyOf);
     return from(allowed).pipe(
       switchMap((ok) => {
         if (ok) return next.handle();
+        if (treatment === "price") throw priceEditRefusal();
         throw treatment === "refuse"
           ? costNeededForReport()
           : permissionDeniedException([...treatment.anyOf]);

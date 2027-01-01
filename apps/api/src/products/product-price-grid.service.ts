@@ -69,6 +69,7 @@ export const PRODUCT_SELECT = {
   priceTier5: true,
   packAuto: true,
   priceRevision: true,
+  detailsIncomplete: true,
   orderUnitRef: true,
   parentProductId: true,
   kind: true,

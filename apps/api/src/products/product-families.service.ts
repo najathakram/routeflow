@@ -15,6 +15,7 @@ import { AuditService } from "../audit/audit.service";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
+import type { PermissionPrincipal } from "../auth/permissions/operator-permissions.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { writeCostChanged } from "./cost-audit";
 import { recordKeptPack } from "./pack-intro-apply";
@@ -48,6 +49,7 @@ import {
   type FamilyPriceColumn,
 } from "./family-price";
 import { UnitsPricesV2FlagCache, variantTierValue } from "./new-product-tiers";
+import * as priceRight from "./product-price-right";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { writeFamilyAssigned } from "./product-parent";
 import { lockProductName } from "./product-name-rules";
@@ -543,7 +545,7 @@ export class ProductFamiliesService {
     dto: UpdateFamilyVariantsDto,
     actorId: string | null,
     /** W-1504 R9: the support session behind the actor, named on a cost row. */
-    opts?: { impersonatedBy?: string | null },
+    opts?: { impersonatedBy?: string | null; viewer?: PermissionPrincipal },
   ) {
     const tenantId = this.tenant();
     const add = dto.add ?? [];
@@ -593,6 +595,11 @@ export class ProductFamiliesService {
 
     // S4: one cached flag read, before the transaction opens.
     const unitsV2 = await this.unitsPricesV2.isOn(this.entitlements, tenantId);
+    const pricing = update.some(
+      (u) => u.pricePerUnit !== undefined || u.standardCost !== undefined,
+    );
+    const closed =
+      (pricing || add.length > 0) && (await priceRight.pricesHeld(this.prisma, opts?.viewer));
     const run = () =>
       this.prisma.tenantTransaction(async (tx: CatalogTx) => {
         // House order (Opus #2881 B4): the family row FIRST (an add must not race propagateFamilyPrice), then every code
@@ -618,6 +625,7 @@ export class ProductFamiliesService {
             priceTier4: true,
             priceTier5: true,
             unitsPerBox: true,
+            detailsIncomplete: true,
           },
         });
         if (!family) {
@@ -777,6 +785,7 @@ export class ProductFamiliesService {
                     priceTier3: true,
                     priceTier4: true,
                     priceTier5: true,
+                    detailsIncomplete: true,
                   },
                 })
               ).map((p: { id: string } & Record<FamilyPriceColumn, Prisma.Decimal | null>) => [
@@ -785,6 +794,14 @@ export class ProductFamiliesService {
               ])
             : [],
         );
+        if (closed) {
+          for (const u of update)
+            priceRight.holdPrices({ ...oldRows.get(u.id), ...oldPrices.get(u.id) }, u);
+          for (const v of add) {
+            priceRight.holdNewPrices(family, v);
+            v.pricePerUnit = String(family.pricePerUnit);
+          }
+        }
         // SA-1082 ruling 7: an own Retail takes the tiers still at the family's value with it.
         const ladders = new Map(
           priceEdits.length > 0
@@ -802,6 +819,7 @@ export class ProductFamiliesService {
             where: { id: u.id },
             data: {
               ...this.variantPatch(u, renamed.get(u.id), oldPrices.get(u.id)),
+              ...priceRight.firstPrice(oldPrices.get(u.id), u),
               ...(ladder
                 ? ownRetailTierBlanks({
                     family,
@@ -864,13 +882,16 @@ export class ProductFamiliesService {
             : undefined;
           // eslint-disable-next-line no-await-in-loop
           const created = await tx.product.create({
-            data: this.variantData(
-              family,
-              v,
-              familyPrices,
-              family.standardCost == null ? null : family.standardCost.toString(),
-              unitsV2,
-            ),
+            data: {
+              ...this.variantData(
+                family,
+                v,
+                familyPrices,
+                family.standardCost == null ? null : family.standardCost.toString(),
+                unitsV2,
+              ),
+              ...priceRight.unpriced(closed, family),
+            },
           });
           added.push(created.id);
           // eslint-disable-next-line no-await-in-loop

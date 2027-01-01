@@ -5,6 +5,7 @@ import { RolesGuard } from "../auth/guards/roles.guard";
 import { Roles } from "../auth/decorators/roles.decorator";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { CostRead } from "../common/cost-fields";
 import { ProductFamiliesService } from "./product-families.service";
 import { ProductFamilyLinksService } from "./product-family-links.service";
 import { BulkAssignParentDto, UndoFamilyLinkDto } from "./dto/bulk-assign-parent.dto";
@@ -31,6 +32,7 @@ export class ProductFamiliesController {
     return this.families.skuAvailable(code, excludeProductId);
   }
 
+  @CostRead("price")
   @Post("families")
   @Roles(UserRole.OPERATOR)
   create(@Body() dto: CreateFamilyDto, @CurrentUser() user: JwtPayload) {
@@ -64,6 +66,7 @@ export class ProductFamiliesController {
   ) {
     return this.families.updateVariants(id, dto, user.sub ?? null, {
       impersonatedBy: user.impersonatedBy ?? null,
+      viewer: user,
     });
   }
 }

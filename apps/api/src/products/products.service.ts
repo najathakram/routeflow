@@ -32,6 +32,7 @@ import type { PermissionPrincipal } from "../auth/permissions/operator-permissio
 import { maySeeCost } from "../common/cost-fields";
 import { costVisibleFor } from "../common/cost-read-viewer";
 import { PrismaService } from "../prisma/prisma.service";
+import * as priceRight from "./product-price-right";
 import { StorageService } from "../storage/storage.service";
 import { compressImage } from "../storage/compress.util";
 import { AddonService } from "../billing/addon.service";
@@ -902,6 +903,8 @@ export class ProductsService {
       reparentVia?: FamilyAssignVia;
       /** The catalog copy: `name` is a complete name already, taken over with its flavor (or none) as it is. */
       nameIsWhole?: boolean;
+      /** W-3980: the person making it, for the price right. Absent: an internal writer. */
+      viewer?: PermissionPrincipal;
     },
   ) {
     // SA-823 R11: a product born under a parent is audited with its door; refuse before any read or write.
@@ -971,10 +974,8 @@ export class ProductsService {
       ? await this.prisma.forTenant().product.findFirst({
           where: { id: dto.parentProductId },
           select: {
-            priceTier2: true,
-            priceTier3: true,
-            priceTier4: true,
-            priceTier5: true,
+            ...PRICE_SELECT,
+            detailsIncomplete: true,
             category: true,
             unitsPerBox: true,
             costingMethod: true,
@@ -991,6 +992,9 @@ export class ProductsService {
     if (dto.parentProductId && !parent) {
       throw parentInvalid(PRODUCT_PARENT_REASONS.NOT_FOUND, "Parent product not found");
     }
+    const held = await priceRight.pricesHeld(this.prisma, options?.viewer);
+    if (held) priceRight.holdNewPrices(parent, dto);
+    const pricePerUnit = dto.pricePerUnit ?? parent?.pricePerUnit.toString() ?? "0";
     // Phase 4: regulated section + subcategory. Explicit DTO wins; when the DTO
     // omits the section entirely, a variant inherits the parent family's pair
     // (kept together so they stay same-section). Absent/"" section → null.
@@ -1083,7 +1087,7 @@ export class ProductsService {
     const familyMode = dto.parentProductId
       ? await readFamilyPriceMode(this.featureConfig, tenantId)
       : "off";
-    const tierFallback = newProductTierFallback(unitsV2, dto.pricePerUnit);
+    const tierFallback = newProductTierFallback(unitsV2, pricePerUnit);
     // Row 232 (SA-855): every lock below waits at most 5 s (55P03 -> the coded 503), never the whole time another
     // writer holds a code; a single attempt, the client retries on Retry-After.
     const created = await boundedTenantTx(this.prisma, async (tx: any) => {
@@ -1130,7 +1134,7 @@ export class ProductsService {
               flagged: unitsV2,
             })
           : {
-              pricePerUnit: dto.pricePerUnit,
+              pricePerUnit,
               priceTier2: dto.priceTier2 ?? (parent ? parent.priceTier2.toString() : tierFallback),
               priceTier3: dto.priceTier3 ?? (parent ? parent.priceTier3.toString() : tierFallback),
               priceTier4: dto.priceTier4 ?? (parent ? parent.priceTier4.toString() : tierFallback),
@@ -1163,6 +1167,7 @@ export class ProductsService {
             unitSku: dto.unitSku,
             unit: dto.unit,
             ...priceColumns,
+            ...priceRight.unpriced(held, parent),
             category: syncedCategory ?? dto.category ?? parent?.category ?? undefined,
             description: dto.description,
             isActive: dto.isActive,
@@ -1351,6 +1356,8 @@ export class ProductsService {
         deniedGroups: await operatorDeniedGroups(this.prisma, options.viewer),
       });
     const existing = await this.findOne(id);
+    if (await priceRight.pricesHeld(this.prisma, options.viewer))
+      priceRight.holdPrices(existing, dto);
     // SA-804 (1): FIFO/LIFO are retired: refuse SETTING one (400 COSTING_METHOD_RETIRED) before any write.
     assertCostingMethodAllowed(dto.costingMethod, existing.costingMethod);
     if (
@@ -1977,9 +1984,11 @@ export class ProductsService {
           category: true,
           ...LINK_STATE_SELECT,
           standardCost: true,
+          detailsIncomplete: true,
           ...PRICE_SELECT,
         },
       });
+      Object.assign(data, priceRight.firstPrice(before, data));
       assertAsLinked(before, options.link);
       let row;
       try {

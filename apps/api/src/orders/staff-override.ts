@@ -69,7 +69,7 @@ export function decideTierOverride(
   };
 }
 
-const priceEditRefusal = () =>
+export const priceEditRefusal = () =>
   new ForbiddenException({
     code: API_ERROR_CODES.PRICE_EDIT_NOT_PERMITTED,
     message: "You can't change prices. Ask your account admin.",

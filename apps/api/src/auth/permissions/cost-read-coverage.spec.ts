@@ -35,6 +35,15 @@ const COST_READ_MAP: Readonly<Record<string, string>> = {
   "TobaccoController.generate": "refuse",
   "TobaccoController.downloadCsv": "refuse",
   "TobaccoController.downloadPdf": "refuse",
+  // W-3980: price changes follow the price right
+  "ProductPricingController.savePrices": "price",
+  "ProductPricingController.undoPrices": "price",
+  "ProductsController.bulkSetMsrp": "price",
+  "ProductFamiliesController.create": "price",
+  "CustomersController.upsertCustomerPrice": "price",
+  "CustomersController.deleteCustomerPrice": "price",
+  "InventoryController.setCostBasis": "price",
+  "InventoryController.bulkSetCostBasis": "price",
 };
 
 /**
@@ -58,8 +67,6 @@ const WITHOUT_COST_READ: Readonly<Record<string, string>> = {
   "InventoryController.removeStockCountLine": NO_COST,
   "InventoryController.commitStockCountSession": NO_COST,
   "InventoryController.discardStockCountSession": NO_COST,
-  "InventoryController.setCostBasis": "answers the cost this caller just typed",
-  "InventoryController.bulkSetCostBasis": NO_COST,
   "InventoryController.recomputeCosts": "admins only",
   "InventoryController.listSuppliers": NO_COST,
   "InventoryController.createSupplier": NO_COST,
