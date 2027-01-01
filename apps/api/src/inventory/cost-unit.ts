@@ -95,13 +95,19 @@ export async function readTypedCost(
     const levelPrice = Number(ladderPack.pricePerUnit);
     // "Above the price of one piece" only judges a figure typed per piece; a per-pack figure is judged by the last bill
     // alone, and a last bill that is itself above 2x the price is the booking error being repaired, so it is no anchor.
-    const ask = costUnitAsk({
-      pieceCost,
-      factor: pack,
-      levelPrice: perPiece ? levelPrice : undefined,
-      lastReceivePieceCost:
-        !perPiece && lastCost && isCaseCostSuspect(lastCost * pack, levelPrice) ? null : lastCost,
-    });
+    // W-3902: a "pack" of one piece is a page that saw no pack. What it called a piece may be today's pack: always ask.
+    const ask =
+      perPiece && fields.per === "pack"
+        ? { asTyped: pieceCost, alt: pieceCost / pack }
+        : costUnitAsk({
+            pieceCost,
+            factor: pack,
+            levelPrice: perPiece ? levelPrice : undefined,
+            lastReceivePieceCost:
+              !perPiece && lastCost && isCaseCostSuspect(lastCost * pack, levelPrice)
+                ? null
+                : lastCost,
+          });
     if (ask) {
       throw new ConflictException({
         code: API_ERROR_CODES.COST_UNIT_CHECK,

@@ -2,27 +2,46 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { X } from "lucide-react";
 import { SupplierSelect } from "@/components/SupplierSelect";
 import { useSuppliers } from "@/lib/api/inventory";
-import { useVendorBills } from "@/lib/api/vendor-bills";
+import { useDeniedGroupsState } from "@/lib/api/my-permissions";
+import { useVendorBills, type VendorBillStatus } from "@/lib/api/vendor-bills";
+import { useOptionalAuth } from "@/lib/auth-context";
+import { OldDraftsCount } from "../../invoices/old-drafts-line";
+
+// Typed against the shared `VendorBillStatus` (same import the suppliers detail page uses for
+// its STATUS_LABELS/STATUS_VARIANTS records), so a status added to the schema-pinned union can
+// no longer go missing from this filter unnoticed — which is exactly how `OVERDUE` was absent
+// while the table below renders an "Overdue" badge for it.
+export const STATUS_OPTIONS: Array<{ value: "" | VendorBillStatus; label: string }> = [
+  { value: "", label: "All statuses" },
+  { value: "DRAFT", label: "Draft" },
+  { value: "RECEIVED", label: "Received" },
+  { value: "PARTIAL", label: "Partial" },
+  { value: "PAID", label: "Paid" },
+  { value: "OVERDUE", label: "Overdue" },
+  { value: "VOID", label: "Void" },
+];
 
 /** W-2214 B: `?supplier=<id>` shows one supplier's bills. A push, so Back restores the previous filter. */
 export function useSupplierFilter() {
-  const router = useRouter();
   const pathname = usePathname();
   const supplierId = useSearchParams().get("supplier") ?? "";
   const { data } = useSuppliers();
   const options: Array<{ id: string; name: string }> = Array.isArray(data) ? data : [];
-  const setSupplier = (id: string) => {
+  const setSupplier = (id: string, dropSearch = false) => {
     const params = new URLSearchParams(window.location.search);
     params.delete("page");
+    if (dropSearch) params.delete("search"); // in the same step, so Back restores both
     if (id) params.set("supplier", id);
     else params.delete("supplier");
     const qs = params.toString();
     if (qs === window.location.search.replace(/^\?/, "")) return;
-    router.push(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    // Not router.push: Next drops one still loading when the page clamp replaces the URL, and the old supplier stays.
+    // The state is null because Next ignores a pushState that carries its own state.
+    window.history.pushState(null, "", qs ? `${pathname}?${qs}` : pathname);
   };
   return { supplierId, setSupplier, options };
 }
@@ -31,6 +50,36 @@ export function useSupplierFilter() {
 export function useSupplierBills(params: Parameters<typeof useVendorBills>[0]) {
   const { supplierId } = useSupplierFilter();
   return useVendorBills({ ...params, supplierId: supplierId || undefined });
+}
+
+/**
+ * W-3665: every supplier's old drafts, for a person who may see bills. "Show them" clears the supplier too.
+ * The row is always there, so the list stays put when the count arrives, and it takes the focus when the button goes.
+ */
+export function OldBillDraftsLine(props: { dateTo: string; shown: boolean; onShow: () => void }) {
+  const { dateTo, shown, onShow } = props;
+  const row = React.useRef<HTMLDivElement>(null);
+  const role = useOptionalAuth()?.user?.role;
+  const { denied, pending } = useDeniedGroupsState();
+  const maySee =
+    role !== "CUSTOMER" && role !== "DRIVER" && !pending && !denied.includes("FINANCE");
+  const enabled = maySee && !!dateTo && !shown;
+  const read = useVendorBills({ status: "DRAFT", dateTo, limit: 1 }, { enabled });
+  const show = () => {
+    row.current?.focus({ preventScroll: true });
+    onShow();
+  };
+  return (
+    <div
+      ref={row}
+      role="group"
+      aria-label="Old drafts"
+      tabIndex={-1}
+      className="!-mb-5 !mt-0 flex min-h-[44px] items-center gap-x-3 md:min-h-7"
+    >
+      {enabled && <OldDraftsCount read={read} onShow={show} />}
+    </div>
+  );
 }
 
 export function SupplierFilterSelect() {
