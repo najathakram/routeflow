@@ -374,14 +374,14 @@ describeDb("W-3683: the answer is what the Save stores", () => {
       const o = await sell([{ productId: a, qty: 9, unitPrice: 10 }]);
       expect((await askThenSave(o, { items: [{ productId: b, qty: 1 }] })).total).toBe(108.25);
     });
-    it("nothing changed but today's rate 9 for a stored 8, goods 100.00: 109.00", async () => {
+    it("W-3928: nothing changed but today's rate 9 for a stored 8, goods 100.00: still 108.00", async () => {
       state.taxRate = "9";
       const o = await sell([{ productId: await product(), qty: 10, unitPrice: 10 }], {
         tax: 8,
         total: 108,
       });
       const id = (await linesOf(o))[0].id;
-      expect((await askThenSave(o, { items: [{ id, qty: 10 }] })).total).toBe(109);
+      expect((await askThenSave(o, { items: [{ id, qty: 10 }] })).total).toBe(108);
     });
     it("boxes and pieces, one line removed, one product on two lines", async () => {
       const [a, b] = [await product({ unitsPerBox: BOX, pricePerUnit: 12 }), await product()];

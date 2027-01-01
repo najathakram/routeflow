@@ -1470,7 +1470,7 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
 
   it("W-2907, with a sales tax and an order discount: a note is saved at the same total, one cent more is refused", async () => {
     salesTax = "8.25";
-    const o = await seedOther(50, { discountAmount: 3 });
+    const o = await seedOther(50, { discountAmount: 3, tax: 1.4, total: 18.4 });
     const total = await storedTotal(o);
     expect(total).toBe(18.4); // 17.00 + 8.25%
     await edit(o, [entryOf(o.line, NOTE)]);

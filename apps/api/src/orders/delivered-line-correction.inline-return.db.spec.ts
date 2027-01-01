@@ -613,7 +613,7 @@ describeDb(
         await raw.orderItem.update({ where: { id: f.lineX }, data: { ...line, ...qty } as any });
         await raw.order.update({
           where: { id: f.orderId },
-          data: { subtotal, tax: tax + levy, discountAmount: o.off ?? 0, total },
+          data: { subtotal, tax, discountAmount: o.off ?? 0, total }, // an order keeps its levies on the lines
         });
         await raw.invoiceItem.updateMany({
           where: { orderItemId: f.lineX },
@@ -818,7 +818,8 @@ describeDb(
         const got = await screenAndSave(f, back, { typed: 45 });
         expect(got).toMatchObject({ credit: 450, order: 500 });
       }, 120_000);
-      // Read on master's code first: a return saved without a new price leaves exactly what it left there.
+      // Read on master's code first: a return saved without a new price leaves exactly what it left there, but for the
+      // tax the goods were sold with: it stays (W-3928), though the business charges none today.
       const levy = {
         categoryTaxType: "PERCENT_OF_SALE",
         categoryTaxRate: 10,
@@ -858,7 +859,7 @@ describeDb(
           {},
           { rate: 0.0825 },
           [3],
-          "credit 162.38 order 550 owes 387.62 shelf 1003 | invoice 550 0 0 550 PARTIAL | line 10 50 500 0 | 3 150 12.38 0",
+          "credit 162.38 order 595.38 owes 433 shelf 1003 | invoice 550 45.38 0 595.38 PARTIAL | line 10 50 500 0 | 3 150 12.38 0",
         ],
         [
           "category tax",
@@ -879,12 +880,12 @@ describeDb(
           {},
           { rate: 0.1, invoiceLine: { taxRate: 0 } },
           [3],
-          "credit 165 order 550 owes 385 shelf 1003 | invoice 550 0 0 550 PARTIAL | line 10 50 500 0 | 3 150 15 0",
+          "credit 165 order 605 owes 440 shelf 1003 | invoice 550 55 0 605 PARTIAL | line 10 50 500 0 | 3 150 15 0",
         ],
       ] as Array<
         [string, Row, { rate?: number; off?: number; invoiceLine?: Row }, number[], string]
       >)(
-        "no new price, %s: credit, stock and invoice as on master",
+        "no new price, %s: credit, stock and invoice as sold",
         async (tag, line, o, returns, right) => {
           const f = await sold(`r2-same-${tag.replace(/ /g, "-")}`, line, o);
           for (const pieces of returns) {

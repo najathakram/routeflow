@@ -132,7 +132,7 @@ describeDb(
       const money = (l: Line) =>
         (l.price * l.qty) / (l.byCase ? 1 : (l.pack ?? 1)) - (l.free ?? 0) * l.price;
       const subtotal = lines.reduce((n, l) => n + money(l), 0);
-      const tax = Math.round(subtotal * (o.tax ?? 0) * 100) / 100;
+      const tax = Math.round((subtotal - (o.orderDiscount ?? 0)) * (o.tax ?? 0) * 100) / 100;
       const levies = lines.reduce((n, l) => n + (l.levy ?? 0), 0);
       h.orders.systemConfig = {
         get: async () => (o.tax ? String(o.tax * 100) : null),

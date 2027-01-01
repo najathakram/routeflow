@@ -139,7 +139,7 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
     const lines = o.lines ?? [A, B, C];
     const subtotal = lines.reduce((n, l) => n + money(l), 0);
     const levies = lines.reduce((n, l) => n + (l.levy ?? 0) * l.qty, 0);
-    const tax = Math.round(subtotal * (o.tax ?? 0) * 100) / 100;
+    const tax = Math.round((subtotal - (o.discount ?? 0)) * (o.tax ?? 0) * 100) / 100;
     h.orders.systemConfig = {
       get: async () => (o.tax ? String(o.tax * 100) : null),
       getAll: async () => ({}),
@@ -821,11 +821,11 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
         expect(await figures(s)).toMatchObject({ order: 28.14, billed: 28.14 });
         expect((await other(s)).updatedAt).toEqual(updatedAt);
         expect(await note(s)).toBe("saved");
-        expect(await figures(s)).toMatchObject({ order: 28.15, billed: 28.15 });
+        expect(await figures(s)).toMatchObject({ order: 28.14, billed: 28.14 });
       }, 90_000);
 
       it.each([
-        [false, 93.1], // an open draft may move by a cent at the note, and the order with it
+        [false, 93.09], // W-3928: a note moves no cent, on an open draft either
         [true, 93.09],
       ])(
         "A at 6.00: 93.09 billed and ordered; both sent (%s), then a note: %s",
