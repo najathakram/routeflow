@@ -1,5 +1,7 @@
 import { Logger } from "@nestjs/common";
 import { finiteStoredLevy, finiteStoredMoney } from "../common/money-invariants.util";
+import type { PrismaService } from "../prisma/prisma.service";
+import type { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 
 const logger = new Logger("packAtSale");
 
@@ -101,5 +103,23 @@ export function toSaleLedgerLines(items: any[], packMap: Map<string, number>) {
       // SA-816: a stored non-finite levy is refused (400), never booked as a SALE row's categoryTax NaN.
       categoryTax: finiteStoredLevy(it, `Invoice line ${it.id} category tax`),
     };
+  });
+}
+
+/** SALE ledger rows for a just-created manual invoice; create() and duplicate() share this one path. */
+export async function writeCreatedInvoiceLedger(
+  deps: { ledger: RegulatedLedgerService; prisma: PrismaService },
+  tx: any,
+  created: any,
+): Promise<void> {
+  const packMap = await packAtSaleByProduct(tx, created.items ?? []);
+  await deps.ledger.writeSaleEntries({
+    tenantId: deps.prisma.getTenantId(),
+    orderId: null,
+    invoiceId: created.id,
+    soldAt: created.issueDate ?? new Date(),
+    lines: toSaleLedgerLines(created.items ?? [], packMap),
+    db: tx,
+    lockedPeriod: "REFUSE", // W-965: a date chosen at this request is refused, never rerouted
   });
 }

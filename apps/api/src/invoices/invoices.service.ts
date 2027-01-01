@@ -76,6 +76,7 @@ import { assertCustomPricesAllowed } from "../orders/staff-override";
 import { CONFIRMED_PAYMENT, splitConfirmed, sumConfirmed } from "./payment-predicates";
 import { reconcileDeliveredOrdersInTx as reconcileDeliveredOrdersInTxImpl } from "./delivered-reconcile";
 import { packAtSaleByProduct, priorUnitsPerBoxMap, toSaleLedgerLines } from "./pack-at-sale";
+import { writeCreatedInvoiceLedger } from "./pack-at-sale";
 import { regulatedContentChanged } from "./regulated-content-change";
 import { assertIntegerPieces, billPackOf } from "./unit-line-bill-guard";
 import { resolveRecipientEmail, sendReminder as sendReminderEmail } from "./invoice-reminder-email";
@@ -1792,17 +1793,8 @@ export class InvoicesService {
   }
 
   /** SALE ledger rows for a just-created manual invoice; create() and duplicate() share this one path. */
-  private async writeCreatedInvoiceLedger(tx: any, created: any): Promise<void> {
-    const packMap = await packAtSaleByProduct(tx, created.items ?? []);
-    await this.ledger.writeSaleEntries({
-      tenantId: this.prisma.getTenantId(),
-      orderId: null,
-      invoiceId: created.id,
-      soldAt: created.issueDate ?? new Date(),
-      lines: toSaleLedgerLines(created.items ?? [], packMap),
-      db: tx,
-      lockedPeriod: "REFUSE", // W-965: a date chosen at this request is refused, never rerouted
-    });
+  private writeCreatedInvoiceLedger(tx: any, created: any): Promise<void> {
+    return writeCreatedInvoiceLedger({ ledger: this.ledger, prisma: this.prisma }, tx, created);
   }
 
   /**
