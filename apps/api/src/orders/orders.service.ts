@@ -206,7 +206,7 @@ import { NotificationsService } from "../notifications/notifications.service";
 import { InvoicesService } from "../invoices/invoices.service";
 import { dueStamp } from "../invoices/invoice-due-dates";
 import { assertSaleLinesNotReturnedCheck } from "../invoices/nsf-line-tax-guard";
-import { sentRevertNeedsAck } from "../invoices/order-edit-revert-set"; // B1372 N2
+import { editRevertRules, sentRevertNeedsAck } from "../invoices/order-edit-revert-set"; // B1372 N2, W-3647
 import { assertDoorReachesInvoices } from "../invoices/invoice-order-match"; // B1659
 import {
   decrementStockForSale,
@@ -305,6 +305,7 @@ import {
   settledAtShipment,
 } from "./order-status-invoicing";
 import { CreditNotesService } from "../credit-notes/credit-notes.service";
+import * as ld from "./line-discounts";
 import {
   assertNoSourceGoneRestore,
   assertNoUnspentSourcedCredits,
@@ -2113,19 +2114,19 @@ export class OrdersService implements OnApplicationBootstrap {
     // SA-812a G-1: a failed customer-prices read (503) must surface BEFORE the un-tx'd invoice revert below commits.
     await unitEdit.preflightCustomerPrices(this, order, dto, user, unitCtx);
 
-    // R1: a POST-DELIVERY edit (order already OUT_FOR_DELIVERY / PARTIALLY_DELIVERED /
-    // DELIVERED) re-syncs its finalized / paid / delivery-batch invoice(s) IN PLACE
-    // after the mutation (resyncOrderInvoicesForEdit) — keeping payments and surfacing
-    // the new balance, never blocking. So skip the pre-mutation revert here (which
-    // throws when a SENT invoice has payments). Undelivered edits keep the auto-revert:
-    // a SENT pending-mirror flips to DRAFT so the reconcile below re-syncs into it, and
-    // a paid one throws cleanly before any mutation so money never detaches from a sent
-    // document. No-op when there's no such invoice.
+    // R1: a POST-DELIVERY edit (order already OUT_FOR_DELIVERY / PARTIALLY_DELIVERED / DELIVERED) re-syncs its finalized
+    // / paid / delivery-batch invoice(s) IN PLACE after the mutation (resyncOrderInvoicesForEdit) — keeping payments and
+    // surfacing the new balance, never blocking. So skip the pre-mutation revert here (which throws when a SENT invoice
+    // has payments). Undelivered edits keep the auto-revert: a SENT pending-mirror flips to DRAFT so the reconcile below
+    // re-syncs into it, and a paid one throws cleanly before any mutation so money never detaches from a sent document.
+    // No-op when there's no such invoice.
     await inlineReturn.preflightInlineReturn(inlineRet, order, user, !postDeliveryEdit); // #2178
+    const revertRules = editRevertRules(user, dto, opts, order);
     if (!postDeliveryEdit && !carrier.billsShip && !opts?.sale) {
       // Row 586: read-only here (a paid mirror still refuses cleanly before any mutation); the revert itself runs in the
       // edit tx under the Order lock (carrierRevertUnderLock), so a binding 409 rolls it back instead of stranding DRAFT.
       await this.invoicesService.revertLinkedInvoicesForOrderEdit(orderId, undefined, {
+        paidDeposit: revertRules.paidDeposit,
         preflightOnly: true,
       });
     }
@@ -2282,7 +2283,8 @@ export class OrdersService implements OnApplicationBootstrap {
         // delivered-line lock, unit checks): refuse first, write after. Lock order Order -> Invoice, NOWAIT on the
         // invoice rows (409 INVOICE_BUSY, retryable); the paid-mirror refusal is re-counted under that lock, because
         // the pre-tx preflight is advisory. Any later refusal in this tx rolls the revert back with the edit.
-        const revertOpts = { lockRows: true, requireAck: sentRevertNeedsAck(user, ackOf, opts) };
+        const requireAck = sentRevertNeedsAck(user, ackOf, opts);
+        const revertOpts = { ...revertRules, lockRows: true, requireAck };
         const carrierLocked = await carrierGuard.carrierRevertUnderLock(
           tx,
           orderId,
@@ -2460,7 +2462,7 @@ export class OrdersService implements OnApplicationBootstrap {
                 productId: item.productId,
                 qty,
                 unitPrice: priced.unitPrice,
-                subtotal: computeLineSubtotal({
+                ...ld.keepLineDiscount(keep.ownLineOf(item as any, held), {
                   unitPrice: priced.unitPrice,
                   qty,
                   boxes,
@@ -2632,7 +2634,7 @@ export class OrdersService implements OnApplicationBootstrap {
             // what a folded payload's `sourceLineId` resolves against instead. Extracted to
             // replace-all-line-build.ts (round 5) to keep the size ratchet's ceiling.
             const { existingLineByProduct, existingLineById } = buildExistingLineMaps(
-              order.lineItems ?? [],
+              (order.lineItems ?? []).map((l) => ({ ...l, ...heldById.get(l.id) })),
               preEditLinesByProduct,
               incomingLinesByProduct,
             );
@@ -3049,7 +3051,7 @@ export class OrdersService implements OnApplicationBootstrap {
                   // product doesn't carry to a different one (this branch never
                   // re-runs applyBestPromotion; B13 non-staff-price posture above).
                   promoFreeUnits: null,
-                  subtotal,
+                  ...ld.lessDiscount(subtotal), // W-3647: nor does its discount
                   status: "PENDING",
                   notes: item.notes,
                   priceType,
@@ -3220,7 +3222,7 @@ export class OrdersService implements OnApplicationBootstrap {
                       oldUnits: li.boxes != null ? Number(li.boxes) : Number(li.qty),
                       newUnits: boxes != null ? boxes : qty,
                     });
-                const subtotal = computeLineSubtotal({
+                const money = ld.keepLineDiscount(li, {
                   unitPrice,
                   qty,
                   boxes,
@@ -3241,7 +3243,7 @@ export class OrdersService implements OnApplicationBootstrap {
                     // Allow renaming an unlisted line; catalog lines keep name null.
                     ...(isUnlisted && item.name !== undefined ? { name: item.name } : {}),
                     unitPrice,
-                    subtotal,
+                    ...money,
                     // Keep the snapshot and the money consistent (see above).
                     // Untouched on a line that never earned free units, so every
                     // non-BOGO edit writes exactly the same payload as before.
@@ -3275,9 +3277,7 @@ export class OrdersService implements OnApplicationBootstrap {
           await settleSplitFreeUnits(tx, orderId, [...heldById.values()], settlePromos);
         await this.syncCompositions(tx, orderId);
         // Recalculate order totals from all non-cancelled items
-        const activeItems = await tx.orderItem.findMany({
-          where: { orderId, status: { not: "CANCELLED" } },
-        });
+        const activeItems = await ld.refit(tx, orderId, order, heldItems);
         const subtotal = roundMoney(activeItems.reduce((s, li) => s + Number(li.subtotal), 0));
         // RF-4: re-derive + persist each regulated line's category tax from the
         // edited set and fold Σ into the total (kept out of the `tax` column, which
@@ -3303,15 +3303,14 @@ export class OrdersService implements OnApplicationBootstrap {
 
         // Returns Inside Order Creation PR-1c (design.md §4/§6.4, M7): a DRIVER edit that
         // drops this order's gross below the credit already issued/held against its own
-        // inline returns is refused — a driver could otherwise erase (by editing the sale
-        // down) the very goods the driver-cap check measured against. Read AFTER the
-        // `Order FOR UPDATE` above (:3587 in the pre-PR-1c line numbering) so it sees every
-        // inline return committed before this edit's lock was granted. Staff (OPERATOR/
+        // inline returns is refused — a driver could otherwise erase the very goods the driver-cap
+        // check measured against. Read AFTER the `Order FOR UPDATE` above. Staff (OPERATOR/
         // TENANT_ADMIN) edits are NOT capped here — they can also approve/reduce a held
         // return, so they're trusted with the same edit CUSTOMER/system flows already allow.
         if (user?.role === UserRole.DRIVER) {
           const inlineReturnCredit = await sumInlineReturnCredit(tx, orderId);
-          if (inlineReturnCredit > 0.001 && total < inlineReturnCredit - 0.001) {
+          const before = ld.gross(total, tax, activeItems);
+          if (inlineReturnCredit > 0.001 && before < inlineReturnCredit - 0.001) {
             throw new BadRequestException({
               statusCode: 400,
               code: API_ERROR_CODES.ORDER_BELOW_RETURN_CREDIT,
@@ -3955,7 +3954,10 @@ export class OrdersService implements OnApplicationBootstrap {
           // from a full re-read of the same locked row — the ADD_ITEM idiom below. `src` is what
           // every priced input is taken from; `li` (the pre-tx snapshot) survives only as the
           // fallback for a line the held read never saw.
-          const liveLine = held ? await tx.orderItem.findUnique({ where: { id: targetId } }) : null;
+          const include = ld.LINE_DISCOUNT_INCLUDE;
+          const liveLine = held
+            ? await tx.orderItem.findUnique({ where: { id: targetId }, include })
+            : null;
           if (held && !liveLine) {
             // Defensive, and deliberately FAIL CLOSED: a row held under the Order lock cannot
             // vanish inside this same tx, so a null re-read means the lock did not hold — never
@@ -3976,7 +3978,7 @@ export class OrdersService implements OnApplicationBootstrap {
               data: {
                 status: "CANCELLED",
                 qty: 0,
-                subtotal: 0,
+                ...ld.lessDiscount(0),
                 boxes: null,
                 pieces: null,
                 // A zeroed line has no free units left to show against it.
@@ -4044,7 +4046,7 @@ export class OrdersService implements OnApplicationBootstrap {
                 boxes: split.boxes,
                 pieces: split.pieces,
                 unitsPerBox: split.boxes != null && upb > 1 ? upb : null,
-                subtotal: computeLineSubtotal({
+                ...ld.keepLineDiscount(src, {
                   unitPrice,
                   qty: split.qty,
                   boxes: split.boxes,
@@ -4089,9 +4091,9 @@ export class OrdersService implements OnApplicationBootstrap {
             payload as any,
             upb,
           );
-          const existing = heldMatch
-            ? await tx.orderItem.findUnique({ where: { id: heldMatch.id } })
-            : null;
+          const where = { id: heldMatch?.id };
+          const include = ld.LINE_DISCOUNT_INCLUDE;
+          const existing = heldMatch ? await tx.orderItem.findUnique({ where, include }) : null;
           if (existing) {
             // Same product already on the order → increase THAT line at its stored (agreed) unitPrice.
             // SA-841 (B753): both sides in pieces at the line's OWN pack through the one helper; a box-unaware
@@ -4163,7 +4165,7 @@ export class OrdersService implements OnApplicationBootstrap {
                 boxes: split.boxes,
                 pieces: split.pieces,
                 unitsPerBox: merged.unitsPerBox,
-                subtotal: computeLineSubtotal({
+                ...ld.keepLineDiscount(existing, {
                   unitPrice,
                   qty: split.qty,
                   boxes: split.boxes,
@@ -4283,9 +4285,7 @@ export class OrdersService implements OnApplicationBootstrap {
         await settleSplitFreeUnits(tx, order.id, heldItems, buyerPromos);
         await this.syncCompositions(tx, order.id);
         // ── Totals recompute — identical to updateOrderItems :2163-2168 ──────
-        const activeItems = await tx.orderItem.findMany({
-          where: { orderId: order.id, status: { not: "CANCELLED" } },
-        });
+        const activeItems = await ld.refit(tx, order.id, live, heldItems);
         const subtotal = roundMoney(activeItems.reduce((s, l) => s + Number(l.subtotal), 0));
         // RF-4: re-derive + persist each regulated line's category tax from the
         // post-change set and fold Σ into the total (kept out of the `tax` column).

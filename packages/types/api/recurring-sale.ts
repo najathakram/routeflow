@@ -17,7 +17,7 @@
  *  - LINE_DISCOUNT       a product line carries a line discount; an order line has none to carry.
  *  - OWN_TAX_RATE        a product line's tax rate is not the rate an order would stamp (the business rate; 0 if exempt).
  *  - CUSTOM_WORDING      a product line's text is not the description an order line prints for that product.
- *  - UNIT_LINE           a line carries a selling unit; a unit-aware line has no source line.
+ *  - UNIT_LINE           a line carries a selling unit other than the piece count (W-3898); it has no source line.
  *  - DUPLICATE_PRODUCT   one product sits on two lines; a source line is per product.
  *  - PARTIAL_BOX         a product line's quantity is not a whole number of pieces of the live pack.
  *  - DEPOSIT             the customer (or the business default) takes a deposit (the record's DEPOSIT_DEFAULT).

@@ -215,10 +215,12 @@ export function auditInvoiceWriteOff(
     actor: string | null;
     amount: number;
     preTax: number;
+    /** What the invoice asks for while open, when that is not the ledger's `amount` (returned credit came off with it). */
+    openBalance?: number;
     reason: string;
   },
 ) {
-  const open = { status: p.openStatus, balanceDue: p.amount };
+  const open = { status: p.openStatus, balanceDue: p.openBalance ?? p.amount };
   const off = { status: "WRITTEN_OFF", writtenOff: p.amount };
   // W-1504 PR-2c (R5): the v1 envelope. The old flat keys survive under `meta.extra`; the history reader branches on
   // `meta.v === 1`, so rows written before this stay on the legacy adapter.

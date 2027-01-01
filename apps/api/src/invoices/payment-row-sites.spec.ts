@@ -368,9 +368,10 @@ const ROWS: Record<string, Row> = {
       kind: "update",
       removedBy: "kept: restore shrink, its payment.edited row follows in the same helper (K3)",
     },
-  [`${A}/invoices/payment-void-tx.ts::voidPaymentInTx::invoicePayment.update`]: {
+  [`${A}/invoices/payment-void-tx.ts::stampPaymentVoidInTx::invoicePayment.update`]: {
     kind: "update",
-    removedBy: "kept: VOID writer, stamps voidedById and voidReason (K2a)",
+    removedBy:
+      "kept: VOID writer, one row by its id, stamps voidedById and voidReason (K2a): the payment void and the returned credit of a write-off taken back (W-3625)",
   },
   [`${A}/invoices/invoice-payments.ts::setCheckStatus::invoicePayment.updateMany`]: {
     kind: "update",

@@ -32,7 +32,7 @@
  */
 
 import { BadRequestException } from "@nestjs/common";
-import { editableFreeUnits } from "@routeflow/pricing";
+import { editableFreeUnits, roundMoney } from "@routeflow/pricing";
 import { issueDateStamp } from "../common/calendar-date";
 import { finiteStoredLevy, finiteStoredMoney } from "../common/money-invariants.util";
 import { assertSellableLines } from "../products/sellable-lines";
@@ -113,6 +113,9 @@ const same = (a: unknown, b: unknown): boolean =>
 const storedUnitCount = (row: StoredEditRow): unknown =>
   Number(row.unitsPerBox ?? 1) <= 1 ? (row.boxes ?? row.qty) : row.boxes;
 
+/** W-3647: what the edit page's box shows: the bill's own discount in full, else (an old row) what it took off. */
+const shownDiscount = (row: StoredEditRow): unknown => row.lineDiscount ?? row.discount ?? 0;
+
 /**
  * qty, boxes, pieces, unitPrice, discount, taxRate, free units — the tuple SA-184 calls "untouched" — plus the unit
  * (VU-4a). A unit line's payload qty counts the UNIT (stored as `boxes`; its `qty` column is base pieces).
@@ -136,7 +139,7 @@ const sameMoneyTuple = (
     ? same(item.qty, storedUnitCount(row))
     : same(item.qty, row.qty) && same(item.boxes, row.boxes) && same(item.pieces, row.pieces)) &&
   same(item.unitPrice, row.unitPrice) &&
-  same(item.discount ?? 0, row.discount ?? 0) &&
+  same(item.discount ?? 0, shownDiscount(row)) &&
   // A4-L5: the screen-shown value OR the raw stored one (an over-cap row echoed back as stored) is no change.
   (same(item.promoFreeUnits ?? 0, editableFreeUnits(row as any)) ||
     same(item.promoFreeUnits ?? 0, row.promoFreeUnits ?? 0)) &&
@@ -236,11 +239,15 @@ export interface EditedLine {
   untouched: boolean;
   /** The operator's explicit pack when it was the ONLY source of this line's pack (SA-189: audited). */
   attestedPack?: number;
+  /** W-3647: a person changed the recorded discount of this order-linked line. */
+  typed?: boolean;
   /** Every column the line writes (create shape minus tenantId, which the caller adds). */
   data: Record<string, any>;
 }
 
 interface PlanCtx {
+  /** W-3647: what each line gives way to the invoice's own discount. */
+  give?: ReadonlyArray<number>;
   items: EditPayloadLine[];
   /** The invoice's stored rows (the same ones `matches` were computed against). */
   stored: StoredEditRow[];
@@ -420,21 +427,34 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
       unitRes?.unitLabel ?? null,
       productChanged ? null : row,
     );
+    const box = rawItem.discount ?? 0;
+    const keepsRow = row != null && !productChanged;
+    // W-3647: a box left alone keeps its discount, as far as the new figures are worth it (`worth`: before discount)
+    const billed = keepsRow && !!row.orderItemId;
+    const recorded = billed && row.lineDiscount != null;
+    const keepsDiscount = billed && same(box, shownDiscount(row));
+    const discountOf = (worth: () => number) =>
+      keepsDiscount ? roundMoney(Math.min(box, worth()) - (ctx.give?.[i] ?? 0)) : box;
+    const typed = recorded && !keepsDiscount;
+    // a row that records none does from the save that can't take all of it: the box goes on showing it in full
+    const lineDiscountOf = (taken: unknown) =>
+      recorded || (keepsDiscount && Number(taken) < box) ? box : null;
     if (product && unitRes && isUnitAware(unitRes)) {
       // VU-4a (D3): the SAME builder create() uses for a unit line; a changed line writes its whole data.
       const category = product.trackedCategoryId
         ? ctx.categoryMap.get(product.trackedCategoryId)
         : null;
-      const { tenantId: _t, ...built } = buildInvoiceUnitLine({
-        item: rawItem as any,
-        product,
-        resolved: unitRes,
-        category,
-        tenantId: undefined,
-      });
+      const unitLine = (discount: number) =>
+        buildInvoiceUnitLine({
+          item: { ...rawItem, discount } as any,
+          product,
+          resolved: unitRes,
+          category,
+          tenantId: undefined,
+        });
+      const { tenantId: _t, ...built } = unitLine(discountOf(() => Number(unitLine(0).subtotal)));
       // M2: the levy follows the SAME R3 rule as a pack row — a kept row (same product, same unit or a
       // re-denomination of it) keeps its category, subcategory and rate snapshot; the basis is base pieces.
-      const keepsRow = row != null && !productChanged;
       const levy = rowLevy(ctx, {
         row,
         keepsRow,
@@ -455,8 +475,9 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
           : (product.trackedSubcategoryId ?? null),
         categoryTaxAmount: levy.amount,
         ...levy.categoryTrio,
+        lineDiscount: lineDiscountOf(built.discount),
       };
-      return { rowId: row?.id ?? null, untouched: false, data };
+      return { rowId: row?.id ?? null, untouched: false, typed, data };
     }
     const livePack = product?.unitsPerBox ?? null;
     // A unit row re-sent as a pack line with a bare count: the count is boxes at the LIVE pack (as the unit count was);
@@ -526,8 +547,9 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
       );
     }
     const freeUnits = ctx.clampFreeUnits(item.promoFreeUnits ?? undefined, boxes, qty);
-    const lineSub = priceReplacedLine(item as any, { qty, boxes, pieces, unitsPerBox, freeUnits });
-    const keepsRow = row != null && !productChanged;
+    const priced = { qty, boxes, pieces, unitsPerBox, freeUnits };
+    const discount = discountOf(() => priceReplacedLine({ ...item, discount: 0 } as any, priced));
+    const lineSub = priceReplacedLine({ ...item, discount } as any, priced);
     // The levy basis reads the SAME resolved pack the money used (SA-180): never the live pack for a stored line.
     const basisPack = Number(unitsPerBox ?? ownPack ?? (row ? 0 : livePack) ?? 0);
     const pieceQty = regulatedUnitBasis(
@@ -546,6 +568,7 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
       rowId: row?.id ?? null,
       untouched: false,
       attestedPack,
+      typed,
       data: {
         description: displayLineDescription(item.description, product), // a bare variant name is stored composed
         productId: item.productId,
@@ -553,7 +576,8 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
         orderItemId: item.orderItemId ?? (productChanged ? null : (row?.orderItemId ?? null)),
         qty,
         unitPrice: item.unitPrice,
-        discount: item.discount ?? 0,
+        discount,
+        lineDiscount: lineDiscountOf(discount),
         taxRate: item.taxRate ?? 0,
         subtotal: lineSub,
         boxes,

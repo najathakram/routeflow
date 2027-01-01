@@ -540,6 +540,7 @@ describe("OrdersService.replayMergeReconcile — the convergent post-fold tail (
     expect(invoices.reconcileOrderDraftInvoice).toHaveBeenCalledWith("ord-1", {
       basis: "order",
       owed: true, // W-2846
+      paidDeposit: true, // W-3647
     });
     // An UNDELIVERED order takes the draft-reconcile branch, so the post-delivery in-place
     // resync never runs here (T2d/T2e cover the post-delivery routing).

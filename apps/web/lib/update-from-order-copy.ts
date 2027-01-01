@@ -16,7 +16,7 @@ export const UFO_REASON_COPY: Record<UpdateFromOrderRefusal, string> = {
   CREDITED_TOTAL:
     "This update would lower an invoice that already has a credit memo. Void the credit memo first, or leave the invoice as it is.",
   WRITTEN_OFF:
-    "Another invoice for this order was written off, so this one can't be updated from it.",
+    "Another invoice for this order was written off, so this one can't be updated from it. Take the write-off back on that invoice first.",
   UNLINKED_ELSEWHERE:
     "Another invoice for this order has a line that matches none of the order's lines, so this one can't be updated yet. Open that invoice and fix that line first.",
 };

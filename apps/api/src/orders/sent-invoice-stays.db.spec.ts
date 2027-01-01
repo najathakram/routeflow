@@ -22,6 +22,7 @@ import {
   buildInvoiceLedHarness,
   deleteTestTenants,
 } from "../invoices/correction/testing/invoice-led-db-harness";
+import { lineDiscountWorlds, type World } from "../../test/line-discount-worlds";
 import { OrdersController } from "./orders.controller";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -332,5 +333,69 @@ describeDb("W-3887: a save of notes alone leaves the invoices as they are", () =
       expect(mail).not.toHaveBeenCalled();
     },
     90_000,
+  );
+});
+
+/** W-3647 beside W-3887: the line has a discount of its own, and the business's tax went from 8% to 10% since the sale. */
+describeDb("W-3887: a note alone on a line with its own discount", () => {
+  let all: Awaited<ReturnType<typeof lineDiscountWorlds>>;
+  beforeAll(async () => {
+    all = await lineDiscountWorlds();
+  }, 120_000);
+  afterAll(() => all?.close(), 120_000);
+
+  const cases = { boxes: 2, pieces: 0, unitsPerBox: 12, unitLabel: "Case" };
+  const invoiceOf = async (w: World) => {
+    const i = await w.inv();
+    const [l] = i.items;
+    const money = `${i.status} ${Number(i.total)}, tax ${Number(i.taxAmount)}`;
+    return [`${money}, line less ${Number(l.discount)}`, i.sentAt, i.paidAt];
+  };
+
+  it.each([
+    [
+      "a deposit invoice paid in full, two Cases, the note beside the line's count and price",
+      { qty: 24, price: 60, less: 20, line: cases, product: { unitsPerBox: 12 } },
+      { status: "PAID", depositPercent: 50, paidAt: new Date("2026-12-01T00:00:00Z") },
+      { unitLabel: "Case", qty: 2, unitPrice: 60 },
+      "PAID 108, tax 8, line less 20",
+    ],
+    [
+      "a sent invoice, confirmed for an earlier edit",
+      { qty: 6, price: 20, less: 20 },
+      { status: "SENT" },
+      {},
+      "SENT 108, tax 8, line less 20",
+    ],
+  ])(
+    "%s: money, state and dates stay",
+    async (_name, line, invoice: any, beside, want) => {
+      const w = await all.world("UNDELIVERED", { lines: [line], taxRate: "8" });
+      const where = { tenantId: w.tenantId };
+      if ("unitLabel" in beside) {
+        const unit = { label: "Case", factorToBase: 12, price: "60.00" };
+        await w.p.productUnit.create({ data: { ...where, productId: w.products[0].id, ...unit } });
+      }
+      const sentAt = new Date("2026-11-30T00:00:00Z");
+      await w.p.invoice.updateMany({ where, data: { ...invoice, sentAt } });
+      if (invoice.status === "PAID") await w.pay(108);
+      await all.taxNow(w.tenantId, "10");
+      const before = await invoiceOf(w);
+      expect(before[0]).toBe(want);
+
+      const { id, lineItems } = await w.order();
+      const door: any = Object.assign(Object.create(OrdersController.prototype), {
+        ordersService: all.h.orders,
+      });
+      const items = [{ id: lineItems[0].id, action: "UPDATE", notes: "ring the bell", ...beside }];
+      await w.run(() =>
+        door.updateOrderItems(id, { items, ackSentRevert: true }, w.users.TENANT_ADMIN),
+      );
+
+      expect(await invoiceOf(w)).toEqual(before);
+      const order = await w.order();
+      expect([Number(order.total), order.lineItems[0].notes]).toEqual([108, "ring the bell"]);
+    },
+    120_000,
   );
 });

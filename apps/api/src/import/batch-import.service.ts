@@ -1,13 +1,15 @@
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
   Injectable,
   Logger,
   NotFoundException,
 } from "@nestjs/common";
-import { ImportFileStatus } from "@prisma/client";
+import { ImportFileStatus, type ImportQueueItem, type VendorBill } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import { PrismaService } from "../prisma/prisma.service";
+import { billLinesTotal } from "../vendor-bills/bill-lines-total";
 import { VendorBillsService } from "../vendor-bills/vendor-bills.service";
 import {
   DuplicateMatchService,
@@ -51,13 +53,14 @@ interface ExtractedInvoice {
   notDuplicateOf?: string[];
 }
 
-type HeldBill = { id: string; billNumber: string; supplierInvoiceNumber: string | null };
+type HeldBill = Pick<VendorBill, "id" | "billNumber" | "supplierInvoiceNumber" | "taxAmount">;
+type HeldRow = Pick<ImportQueueItem, "invoiceNumber" | "supplierMatchId" | "duplicateOfInvoiceId">;
 
 /** The bills that held rows point at. */
 async function heldBills(prisma: PrismaService, ids: Array<string | null | undefined>) {
   const rows: HeldBill[] = await prisma.forTenant().vendorBill.findMany({
     where: { id: { in: ids.filter((id): id is string => !!id) } },
-    select: { id: true, billNumber: true, supplierInvoiceNumber: true },
+    select: { id: true, billNumber: true, supplierInvoiceNumber: true, taxAmount: true },
   });
   return new Map(rows.map((b) => [b.id, b]));
 }
@@ -72,6 +75,12 @@ function canDismiss(invoiceNumber: string | null, bill: HeldBill | undefined): b
   return !!bill && normalizeInvoiceNumber(bill.supplierInvoiceNumber) !== number;
 }
 
+/** W-3478: with no supplier, number and total matched. A bill that now holds its tax newly matches: one press frees it. */
+function canFree(row: HeldRow, bill: HeldBill | undefined): boolean {
+  const newlyHeld = bill ? Number(bill.taxAmount) > 0 : !!row.duplicateOfInvoiceId;
+  return canDismiss(row.invoiceNumber, bill) || (!row.supplierMatchId && newlyHeld);
+}
+
 /**
  * B666: `{ packSize }` for a scanned line that printed a whole units-per-case above 1; `{}` otherwise (no
  * pack, 1, or a value that is not a whole number is NOT guessed at: the line keeps today's pieces path).
@@ -79,6 +88,25 @@ function canDismiss(invoiceNumber: string | null, bill: HeldBill | undefined): b
 export function packSizeOf(raw: unknown): { packSize?: number } {
   const n = Number(raw);
   return raw != null && Number.isInteger(n) && n > 1 ? { packSize: n } : {};
+}
+
+/**
+ * W-3478: the read tax that is owed on top of the lines, else 0. The printed total decides: the tax counts when it
+ * brings the bill nearer to that total, and above it only by rounding (a cent per line, at least 0.05). Without a
+ * total, the printed subtotal must equal the lines.
+ */
+function taxOnTop(
+  tax: number,
+  lines: number,
+  total: number,
+  subtotal: number,
+  lineCount: number,
+): number {
+  const over = roundMoney(lines + tax - total);
+  const fits = total
+    ? over <= Math.max(5, lineCount) / 100 && Math.abs(over) < Math.abs(roundMoney(total - lines))
+    : subtotal === lines && tax <= lines;
+  return tax > 0 && fits ? tax : 0;
 }
 
 /** The date the scan read, or null when it read none or an unreadable one. */
@@ -338,7 +366,7 @@ export class BatchImportService {
         return {
           ...this.annotateItem(item),
           duplicateBillNumber: bill?.billNumber,
-          canDismiss: isHeld(item) && canDismiss(item.invoiceNumber, bill),
+          canDismiss: isHeld(item) && canFree(item, bill),
         };
       }),
     };
@@ -456,7 +484,7 @@ export class BatchImportService {
     const unmatchedLines = lines.filter((l) => !l.matchedProductId).length;
     if (item.status === "DUPLICATE") {
       const bills = await heldBills(this.prisma, [item.duplicateOfInvoiceId]);
-      if (!canDismiss(item.invoiceNumber, bills.get(item.duplicateOfInvoiceId!))) {
+      if (!canFree(item, bills.get(item.duplicateOfInvoiceId!))) {
         throw new BadRequestException(
           "This item matches an existing vendor bill — resolve the duplicate first.",
         );
@@ -507,22 +535,28 @@ export class BatchImportService {
    *
    * `posted` counts bills this run actually created; `adopted` counts items
    * resolved onto a bill that already existed, and `duplicates` counts items
-   * handed back for a human decision. The three are reported separately so the
+   * handed back for a human decision. They are reported separately so the
    * client never claims to have posted a bill it did not write.
+   *
+   * W-3478: a row that throws stays CLEAN with its reason, is counted in `failed`, and the others
+   * go on. When nothing else came of the run, its error is still the answer.
    */
   async postBatch(id: string, performedById?: string) {
     const tenantId = requireTenantContext(this.prisma);
     await this.getBatchOrThrow(id, tenantId);
     const clean = await this.prisma.forTenant().importQueueItem.findMany({
       where: { batchId: id, tenantId, status: "CLEAN" },
+      orderBy: { createdAt: "asc" },
     });
 
     let posted = 0;
     let adopted = 0;
     let duplicates = 0;
     let backToReview = 0;
+    let failed = 0;
+    let refusal: Error | undefined;
     const zone = await tenantTimeZone(this.prisma);
-    for (const item of clean) {
+    const postRow = async (item: (typeof clean)[number]) => {
       const payload = (item.extractedPayload ?? {}) as ExtractedInvoice;
       // W-2016: items made CLEAN before this rule (or by any path that skipped it) are re-checked here.
       if ((payload.items ?? []).some(lineNeedsReview)) {
@@ -532,7 +566,7 @@ export class BatchImportService {
           data: { status: "NEEDS_REVIEW" },
         });
         backToReview += count;
-        continue;
+        return;
       }
       // Map scan lines to the vendor-bill item shape: the scanner emits the
       // resolved product under `matchedProductId`, which create() expects as
@@ -556,6 +590,12 @@ export class BatchImportService {
       const notes = item.invoiceNumber
         ? formatSupplierInvoiceNote(item.invoiceNumber)
         : "Batch import";
+      const total = Number(item.total);
+      const readTax = roundMoney(Number(payload.tax));
+      const lines = billLinesTotal(billItems);
+      const tax = billItems.length
+        ? taxOnTop(readTax, lines, total, roundMoney(Number(payload.subtotal)), billItems.length)
+        : 0;
       let billId: string;
       let existing: DuplicateVendorBill | null = null;
       // W-3087: one bill per row. The row remembers its bill; the key covers two posts at once.
@@ -575,6 +615,7 @@ export class BatchImportService {
                   supplierId: item.supplierMatchId ?? undefined,
                   supplierInvoiceNumber: item.invoiceNumber ?? undefined,
                   totalOwed: item.total != null ? Number(item.total) : undefined,
+                  taxAmount: tax || undefined,
                   billDate,
                   items: billItems,
                   notes,
@@ -625,7 +666,7 @@ export class BatchImportService {
             },
           });
           duplicates += count;
-          continue;
+          return;
         }
         billId = existing.billId;
         this.logger.warn(
@@ -650,27 +691,61 @@ export class BatchImportService {
               where: { id: item.id },
               data: { errorMessage: BILL_GONE_MESSAGE },
             });
-            continue;
+            failed++;
+            return;
           }
           if (!isAlreadyReceived(err)) throw err;
         }
       }
 
+      // W-3478: the row's own bill decides, for an earlier post may have made it without the tax. A bill
+      // found by its number is another one: what tax it holds is not this row's to say.
+      const made =
+        readTax > 0 && existing?.matchedBy !== "number"
+          ? await this.prisma.forTenant().vendorBill.findFirst({
+              where: { id: billId },
+              select: { taxAmount: true, totalOwed: true },
+            })
+          : null;
+      const taxLeftOut =
+        made && !Number(made.taxAmount) && !(total && Number(made.totalOwed) === total);
       await this.prisma.forTenant().importQueueItem.update({
         where: { id: item.id },
         data: {
           status: "POSTED",
           vendorBillId: billId,
-          errorMessage: null,
+          errorMessage: taxLeftOut
+            ? `Tax ${roundMoney(readTax).toFixed(2)} was read but not added`
+            : null,
           ...(existing ? { duplicateOfInvoiceId: existing.billId } : {}),
         },
       });
       if (existing) adopted++;
       else posted++;
+    };
+    for (const item of clean) {
+      try {
+        await postRow(item);
+      } catch (err) {
+        refusal ??= err as Error;
+        this.logger.warn(`postBatch: queue item ${item.id} not posted: ${String(err)}`);
+        // Only while it waits: another post may have posted it. A fault that is no refusal can name tables: logged only.
+        const { count } = await this.prisma.forTenant().importQueueItem.updateMany({
+          where: { id: item.id, tenantId, status: "CLEAN" },
+          data: {
+            errorMessage:
+              err instanceof HttpException
+                ? err.message
+                : "This bill couldn't be posted. Post it again.",
+          },
+        });
+        failed += count;
+      }
     }
 
     const batch = await this.recomputeBatch(id);
-    return { posted, adopted, duplicates, backToReview, batchStatus: batch.status };
+    if (refusal && posted + adopted + duplicates + backToReview === 0) throw refusal;
+    return { posted, adopted, duplicates, backToReview, failed, batchStatus: batch.status };
   }
 
   // ── internals ──────────────────────────────────────────────────────────────

@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
 import { badDebtPreTax, roundMoney } from "@routeflow/pricing";
+import { auditActorOf } from "../audit/request-actor";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import type { WriteOffDto } from "./dto/create-invoice.dto";
@@ -9,6 +10,7 @@ import { auditInvoiceWriteOff } from "./invoice-audit";
 import { lockInvoiceRow, writeOffRefusal } from "./invoice-send-guard";
 import { statusFromPayments } from "./invoice-status";
 import { sumConfirmed } from "./payment-predicates";
+import { voidGoneCreditUsesInTx } from "./payment-void-tx";
 
 /** The collaborators the write-off needs, bound by the caller (InvoicesService passes its own). */
 export interface WriteOffDeps {
@@ -148,9 +150,16 @@ export async function reinstateInTx(
       { id, tenantId: locked.tenantId },
       { kind: "REINSTATE", at: new Date(), byId: actorId, reason },
     );
+  const gone = await voidGoneCreditUsesInTx(
+    tx,
+    locked.tenantId,
+    id,
+    auditActorOf({ sub: actorId }),
+  );
   // SENT stands in for the current status: `statusFromPayments` hands WRITTEN_OFF straight back
+  const payments = locked.payments.filter((p: any) => !gone.includes(p.id));
   const status = statusFromPayments(
-    sumConfirmed(locked.payments),
+    sumConfirmed(payments),
     Number(locked.total),
     locked.dueDate,
     InvoiceStatus.SENT,
@@ -176,6 +185,7 @@ export async function reinstateInTx(
     actor: actorId,
     amount: open.amount,
     preTax: open.preTax,
+    openBalance: confirmedBalance(locked.total, payments),
     reason,
   });
   await deps.commissionEngine.syncInvoiceCommissionSafe(id, tx);
@@ -320,6 +330,18 @@ export async function appendWriteOffEvent(
       );
   }
   return event;
+}
+
+/**
+ * W-3625: the part of a write-off that a profit report here counted as a loss, before tax. An undated write-off is in no
+ * report (0.00), but what a returned payment added to it is dated, so that part is.
+ */
+export async function bookedLossOf(db: any, invoiceId: string): Promise<number> {
+  const dated = await db.invoiceWriteOffEvent.aggregate({
+    where: { invoiceId, kind: "WRITE_OFF", at: { not: null } },
+    _sum: { preTax: true },
+  });
+  return roundMoney(Number(dated._sum.preTax ?? 0));
 }
 
 /**

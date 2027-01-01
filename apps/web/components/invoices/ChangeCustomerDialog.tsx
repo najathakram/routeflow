@@ -7,7 +7,6 @@ import { Button, Card, Modal, useToast } from "@routeflow/ui/web";
 import {
   API_ERROR_CODES,
   INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY,
-  invoiceCustomerMoveNeedsReason,
   INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY,
   INVOICE_CUSTOMER_MOVE_PAID_REOPEN_COPY,
   INVOICE_CUSTOMER_MOVE_PAID_REOPEN_ORDER_COPY,
@@ -22,7 +21,6 @@ import {
   INVOICE_CUSTOMER_MOVE_WHO_PAID_NO_AMOUNT,
   INVOICE_CUSTOMER_MOVE_PAID_BY_VALUES,
   INVOICE_CUSTOMER_MOVE_REASON_EXAMPLE,
-  INVOICE_CUSTOMER_MOVE_REASON_HINT,
   MAX_INVOICE_CUSTOMER_MOVE_REASON,
   invoiceCustomerMoveCheckNotice,
   invoiceCustomerMovePaidByLabel,
@@ -36,6 +34,9 @@ import {
   invoiceCustomerMoveVoidMoved,
   invoiceCustomerMoveVoidNotice,
   invoiceCustomerMoveVoidReopened,
+  invoiceCustomerMoveTogetherMoved,
+  invoiceCustomerMoveUndoDrafts,
+  invoiceCustomerMoveUndoRecorded,
   unvoidAmendedPeriodNote,
   type InvoiceCustomerMoveNextStep,
   type InvoiceCustomerMovePaidBy,
@@ -52,9 +53,11 @@ import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry"
 import type { IdWithAck } from "@/lib/api/restriction-warning";
 import { emailedOf } from "@routeflow/types/invoice-send-state";
 import { moveFailureCopy } from "@/lib/invoice-customer-move-failure-copy";
+import { saleChangedMeanwhile } from "@/lib/sale-changed-meanwhile";
 import { unvoidFailureCopy } from "@/lib/unvoid-refusal-copy";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { useChangeInvoiceCustomer, type Invoice } from "@/lib/api/invoices";
+import { issuedBeforeUndo, SaleMoveList, useSaleToMove } from "./SaleMoveList";
 import { useOptionalAuth } from "@/lib/auth-context";
 import { fmt, fmtDate } from "@/lib/formatting";
 import {
@@ -132,13 +135,11 @@ function refusalOf(
           atStop: body.atStop === true,
           saleStep: body.saleStep,
           otherInvoice: body.otherInvoice,
+          otherStatus: body.otherStatus,
         })
       : undefined;
   return {
     message:
-      (body.code === API_ERROR_CODES.AUDIT_REASON_REQUIRED
-        ? "Add a reason for this change."
-        : null) ??
       copy?.message ??
       moveFailureCopy(e, targetName) ??
       "The customer could not be changed. Try again.",
@@ -175,7 +176,6 @@ export function ChangeCustomerDialog({
   onReopen,
   from,
   canMoveSent = false,
-  routed = false,
   onGiveCredit,
 }: {
   open: boolean;
@@ -193,8 +193,6 @@ export function ChangeCustomerDialog({
   >;
   /** W-1909 PR-3: a tenant admin may move a SENT, unpaid invoice in one step (the server decides; this only shows the picker). */
   canMoveSent?: boolean;
-  /** W-1913 PR-B: the invoice's order sits on a delivery stop; that move records a reason (the server asks for it). */
-  routed?: boolean;
   /** W-1913: opens the Give credit form for this invoice; absent where the tenant cannot issue credit memos. */
   onGiveCredit?: () => void;
   /** W-2588: false where the page offers no plain void, so no "Void this invoice" button either. */
@@ -235,11 +233,8 @@ export function ChangeCustomerDialog({
     id: string;
     name: string;
     note?: string | null;
-    /** For Undo: the invoice token after the move, and the customer it left. */
-    token?: string;
-    /** The move just written (`customerMoveId`): Move back names it as `undoOf`. */
-    moveId?: string | null;
-    backId?: string;
+    /** Undo, and the customer it left: takes the move back and answers what to say under "Back to {old}". */
+    takeBack?: () => Promise<string | undefined>;
     backName?: string;
     /** One-step: the date the old customer's copy went out (apple-ux P06/P07). */
     sentOn?: string;
@@ -260,16 +255,15 @@ export function ChangeCustomerDialog({
     canMoveSent &&
     revertable(invoice.status) &&
     (invoice.payments ?? []).every((p) => sale && p.status === "VOID");
-  const paidAdmin = canMoveSent && invoice.status === "PAID";
-  const reasonRequired = invoiceCustomerMoveNeedsReason({
-    oneStep,
-    paid: paidAdmin,
-    routed,
-    undo: false, // Move back and the toast Undo send no reason; the server records "Undo of move <id>"
-  });
+  const together = useSaleToMove(invoice, open && !!picked);
+  const paidOthers = together.others.filter((i) => i.status === "PAID");
+  const paidAdmin = canMoveSent && (invoice.status === "PAID" || paidOthers.length > 0);
   const canMove = invoice.status === "DRAFT" || isVoid || oneStep || paidAdmin;
   const livePaid = (invoice.payments ?? []).filter((p) => p.status !== "VOID");
-  const paidTotal = roundMoney(livePaid.reduce((sum, p) => sum + Number(p.amount), 0));
+  const paidTotal = roundMoney(
+    livePaid.reduce((sum, p) => sum + Number(p.amount), 0) +
+      paidOthers.reduce((sum, i) => sum + Number(i.total), 0),
+  );
   const paidByCheck = livePaid.some((p) => p.method === "CHECK" && p.checkStatus !== "CLEARED"); // a bounce can only come from a check not yet cleared
   const oldName = invoice.customer?.businessName ?? "the old customer";
   const held = heldPayments(invoice.payments);
@@ -288,6 +282,15 @@ export function ChangeCustomerDialog({
     setWorking(false);
   }, [open]);
 
+  // W-3910: read again, the sale is already with the customer picked here (another window, or an answer that got lost).
+  const already = !phase && !move.isPending && !!picked && picked.id === invoice.customer?.id;
+  React.useEffect(() => {
+    if (!already) return;
+    setPicked(null);
+    setPaidBy(null);
+    setRefusal({ message: `This sale is already billed to ${oldName}.`, nextStep: null });
+  }, [already, oldName]);
+
   // An inactive customer cannot be billed (W-1909): the one sellable-customers rule, shared with every picker.
   const { data, inactiveMatches, inactiveFirst, pending } = useSellableCustomers(
     { search: debounced || undefined, limit: 50 },
@@ -302,10 +305,21 @@ export function ChangeCustomerDialog({
     onNextStep(s);
   };
 
+  /** Money taken after the move, on this invoice or another of the sale: an Undo can't answer who paid. */
+  const undoRecorded = (e: any): string | null => {
+    const b: Partial<InvoiceCustomerMoveRefusalBody> = e?.response?.data ?? {};
+    return b.reason === "NOT_DRAFT" && (b.otherInvoice ? b.otherStatus === "PAID" : paidAdmin)
+      ? invoiceCustomerMoveUndoRecorded(b.otherInvoice?.invoiceNumber ?? "this invoice")
+      : null;
+  };
+
   const submit = () => {
     if (!picked) return;
     setRefusal(null);
     const target = picked;
+    const allMoved = together.others.length
+      ? invoiceCustomerMoveTogetherMoved(together.others.length + 1, target.businessName)
+      : null;
     move.mutate(
       rw.attach({
         id: invoice.id,
@@ -313,80 +327,66 @@ export function ChangeCustomerDialog({
         expectedUpdatedAt: invoice.updatedAt,
         reason: reason.trim() || undefined,
         ...(paidAdmin && paidBy ? { paidBy } : {}),
+        ...(together.siblings && { siblings: together.siblings }),
       }),
       {
         onSuccess: (moved) => {
-          const note = moved.needsStop ? INVOICE_CUSTOMER_MOVE_NEEDS_STOP_NOTE : undefined;
-          if (oneStep) {
-            const mail = invoice.sendState;
-            // Stays open on the result, with Move back and Done, no timer (apple-ux #4).
-            setPhase({
-              kind: "moved",
-              id: target.id,
-              name: target.businessName,
-              token: moved.updatedAt,
-              moveId: moved.customerMoveId,
-              note,
-              backId: invoice.customer?.id,
-              backName: oldName,
-              oneStep: true,
-              sentOn: emailedOf(mail) && mail?.lastSentAt ? fmtDate(mail.lastSentAt) : undefined,
+          const stop = moved.needsStop ? INVOICE_CUSTOMER_MOVE_NEEDS_STOP_NOTE : undefined;
+          const note = [allMoved, stop].filter(Boolean).join(" ");
+          const back = invoice.customer?.id;
+          const takeBack = async () => {
+            const drafts = together.order ? await issuedBeforeUndo(invoice.id, together.order) : [];
+            // mutateAsync: the dialog is unmounted by the time Undo is tapped, so per-call callbacks would not fire.
+            const undone = await move.mutateAsync({
+              id: invoice.id,
+              customerId: back!,
+              expectedUpdatedAt: moved.updatedAt,
+              ...(moved.customerMoveId ? { undoOf: moved.customerMoveId } : {}),
             });
-            onMoved?.();
-            return;
-          }
-          if (isVoid) {
-            // Stays void: the dialog stays open on its result, with Unvoid now (W-1909).
+            const named = drafts.length > 0 && invoiceCustomerMoveUndoDrafts(drafts, oldName);
+            const needsStop = undone.needsStop && INVOICE_CUSTOMER_MOVE_NEEDS_STOP_NOTE;
+            return [named, needsStop].filter(Boolean).join(" ") || undefined;
+          };
+          if (oneStep || isVoid) {
+            const mail = invoice.sendState;
+            // Stays open on the result, no timer: Move back and Done (apple-ux #4), a void one with Unvoid now (W-1909).
             setPhase({
               kind: "moved",
               id: target.id,
               name: target.businessName,
-              token: moved.updatedAt,
-              moveId: moved.customerMoveId,
               note,
-              backId: invoice.customer?.id,
+              takeBack: back ? takeBack : undefined,
               backName: oldName,
+              oneStep,
+              sentOn: emailedOf(mail) && mail?.lastSentAt ? fmtDate(mail.lastSentAt) : undefined,
             });
             onMoved?.();
             return;
           }
           onClose();
           onMoved?.();
-          const back = invoice.customer?.id;
           toast({
-            title: `Moved to ${target.businessName}.`,
-            description: note,
+            title: allMoved ?? `Moved to ${target.businessName}.`,
+            description: stop,
             variant: "success",
             duration: 8000,
             action: back
               ? {
                   label: "Undo",
-                  // mutateAsync: the dialog is unmounted by the time Undo is tapped, so per-call callbacks would not fire.
                   onClick: () =>
-                    move
-                      .mutateAsync({
-                        id: invoice.id,
-                        customerId: back,
-                        expectedUpdatedAt: moved.updatedAt,
-                        ...(moved.customerMoveId ? { undoOf: moved.customerMoveId } : {}),
-                      })
-                      .then((undone) => {
+                    takeBack()
+                      .then((description) => {
                         onMoved?.(); // the page re-reads the invoice: its token moved again
                         toast({
                           title: `Back to ${oldName}.`,
-                          description: undone.needsStop
-                            ? INVOICE_CUSTOMER_MOVE_NEEDS_STOP_NOTE
-                            : undefined,
+                          description,
                           variant: "success",
                         });
                       })
                       .catch((e) =>
                         toast({
                           title: "Could not undo",
-                          description:
-                            paidAdmin && e?.response?.data?.reason === "NOT_DRAFT"
-                              ? "Something was recorded on this invoice after the move, so it can't move back on its own. Use Change and say who paid."
-                              : refusalOf(e).message,
+                          description: undoRecorded(e) ?? refusalOf(e).message,
                           variant: "error",
                         }),
                       ),
@@ -400,6 +400,8 @@ export function ChangeCustomerDialog({
           // W-1954: re-read the switch on close (see onClose), not now.
           if ((e as any)?.response?.data?.code === API_ERROR_CODES.CHANGE_CUSTOMER_OFF)
             switchedOff.current = true;
+          // The sale is read again; the answer was for what it held before.
+          if (saleChangedMeanwhile(e)) setPaidBy(null);
           setRefusal(refusalOf(e, invoice.status, target.businessName, from, oldName));
         },
       },
@@ -408,29 +410,29 @@ export function ChangeCustomerDialog({
 
   /** W-1909: Undo in the moved view puts the invoice back with the customer it left (the fresh token, and still void). */
   const undoMove = () => {
-    if (phase?.kind !== "moved" || !phase.backId || !phase.token) return;
-    const { backId, backName, token, moveId } = phase;
+    if (phase?.kind !== "moved" || !phase.takeBack) return;
+    const { backName } = phase;
     setRefusal(null);
     setWorking(true);
-    move
-      .mutateAsync({
-        id: invoice.id,
-        customerId: backId,
-        expectedUpdatedAt: token,
-        ...(moveId ? { undoOf: moveId } : {}),
-      })
-      .then((undone) => {
+    phase
+      .takeBack()
+      .then((description) => {
         onMoved?.();
         onClose();
         toast({
           title: phase.oneStep
             ? invoiceCustomerMoveSentUndone(backName ?? oldName)
             : `Back to ${backName}.`,
-          description: undone.needsStop ? INVOICE_CUSTOMER_MOVE_NEEDS_STOP_NOTE : undefined,
+          description,
           variant: "success",
         });
       })
-      .catch((e) => setRefusal(refusalOf(e, invoice.status, undefined, from)))
+      .catch((e) => {
+        const message = undoRecorded(e);
+        setRefusal(
+          message ? { message, nextStep: null } : refusalOf(e, invoice.status, undefined, from),
+        );
+      })
       .finally(() => setWorking(false));
   };
 
@@ -484,7 +486,7 @@ export function ChangeCustomerDialog({
             <Button variant="secondary" onClick={onClose} disabled={working}>
               Done
             </Button>
-            {phase.kind === "moved" && phase.backId ? (
+            {phase.kind === "moved" && phase.takeBack ? (
               <Button variant="secondary" onClick={undoMove} disabled={working}>
                 {phase.oneStep
                   ? invoiceCustomerMoveSentBackLabel(phase.backName ?? oldName)
@@ -505,10 +507,8 @@ export function ChangeCustomerDialog({
             <Button
               variant="primary"
               onClick={submit}
-              disabled={
-                !picked || (reasonRequired && !reason.trim()) || (paidAdmin && paidBy === null)
-              }
-              loading={move.isPending}
+              disabled={!picked || (paidAdmin && paidBy === null)}
+              loading={move.isPending || together.loading}
             >
               {picked ? `Move to ${picked.businessName}` : "Move"}
             </Button>
@@ -628,7 +628,10 @@ export function ChangeCustomerDialog({
                 title="Pick a different customer"
                 aria-label="Pick a different customer"
                 className="rounded p-1 text-navy/70 hover:text-danger"
-                onClick={() => setPicked(null)}
+                onClick={() => {
+                  setPicked(null);
+                  setPaidBy(null);
+                }}
               >
                 <X className="h-4 w-4" />
               </button>
@@ -686,6 +689,13 @@ export function ChangeCustomerDialog({
               {invoiceCustomerMoveNotice(oldName)}
             </p>
           )}
+          {picked && (
+            <SaleMoveList
+              pressedId={invoice.id}
+              order={together.order}
+              newName={picked.businessName}
+            />
+          )}
           {picked && oneStep && (
             <p role="note" className="rounded-lg bg-surface-raised px-3 py-2 text-navy/80">
               {INVOICE_CUSTOMER_MOVE_ONE_STEP_NOTICE}
@@ -728,21 +738,16 @@ export function ChangeCustomerDialog({
             </p>
           )}
           <label className="block">
-            <span className="mb-1 block text-xs font-medium text-navy/70">
-              {reasonRequired ? "Reason" : "Reason (optional)"}
-            </span>
+            <span className="mb-1 block text-xs font-medium text-navy/70">Reason (optional)</span>
             <input
               type="text"
-              placeholder={reasonRequired ? INVOICE_CUSTOMER_MOVE_REASON_EXAMPLE : undefined}
+              placeholder={INVOICE_CUSTOMER_MOVE_REASON_EXAMPLE}
               value={reason}
               maxLength={MAX_INVOICE_CUSTOMER_MOVE_REASON}
               onChange={(e) => setReason(e.target.value)}
               className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy"
             />
           </label>
-          {picked && reasonRequired && !reason.trim() ? (
-            <p className="-mt-2 text-xs text-navy/70">{INVOICE_CUSTOMER_MOVE_REASON_HINT}</p>
-          ) : null}
           {refusal && (
             <div
               role="alert"
@@ -890,7 +895,6 @@ export function ChangeCustomerAction({
           onUnvoid={onUnvoid}
           onReopen={onReopen}
           canMoveSent={canMoveSent}
-          routed={routed}
           onGiveCredit={
             invoiceTakesCredit(invoice.status) && (modes.products || modes.amount)
               ? () => setGiveCredit(true)
@@ -949,6 +953,7 @@ export function ChangeCustomerCard({
           invoice={invoice}
           onNextStep={onNextStep}
           onMoved={onMoved}
+          canMoveSent={role === "TENANT_ADMIN"}
         />
       )}
     </Card>

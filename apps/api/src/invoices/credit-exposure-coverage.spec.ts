@@ -244,7 +244,7 @@ const IDENTIFIER_FORM_ALLOWLIST: Record<string, { hits: number; reason: string }
  * an allow-listed file fails too, and an entry whose literal disappears fails (no stale allowances).
  */
 const ALLOWLIST: Record<string, { hits: number; reason: string }> = {
-  "invoices/invoices.service.ts": {
+  "invoices/price-adjustment-ledger.ts": {
     hits: 1,
     reason:
       "bulk price edit (scope ALL_CUSTOMER_SINCE): DRAFT invoices are VALID edit targets there — " +
