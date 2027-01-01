@@ -19,6 +19,7 @@ import { lessDiscount, orderLineDiscount } from "./line-discounts";
  *    even when the edit left one line.
  *  - `promos` empty is a strict no-op with no query. `canEarnNew` is false: an edit never gives a product a
  *    promo it had not earned.
+ *  - `asBefore` (W-3487, staff's Merge): first the same on the lines as the credit limit is judged on, in memory only.
  */
 export async function settleSplitFreeUnits(
   tx: any,
@@ -26,8 +27,12 @@ export async function settleSplitFreeUnits(
   /** The order's lines read UNDER THE ROW LOCK, before this edit's writes (the baseline). */
   held: ReadonlyArray<any>,
   promos: ReadonlyArray<PromotionRule>,
+  asBefore?: Map<string, object>,
+  look = false,
 ): Promise<void> {
   if (promos.length === 0) return;
+  if (asBefore?.size && !look)
+    await settleSplitFreeUnits(tx, orderId, held, promos, asBefore, true);
   const pre = held;
   const preLive = pre.filter((l) => l.productId && l.status !== "CANCELLED");
   if (preLive.length < 2) return; // nothing can have been split
@@ -35,6 +40,7 @@ export async function settleSplitFreeUnits(
     where: { orderId, status: { not: "CANCELLED" }, productId: { not: null } },
     orderBy: [{ createdAt: "asc" }, { position: "asc" }, { id: "asc" }],
   });
+  if (look) for (const l of lines) Object.assign(l, asBefore!.get(l.id));
 
   // Which products did this edit touch?
   const sig = (l: any) =>
@@ -103,6 +109,10 @@ export async function settleSplitFreeUnits(
     // the row as written, with what the locked read knows of its discount
     const held = { ...pre.find((l) => l.id === c.key), ...postById.get(c.key) };
     const { subtotal, lineDiscount } = lessDiscount(c.subtotal, orderLineDiscount(held));
+    if (look) {
+      asBefore!.set(c.key, { ...asBefore!.get(c.key), subtotal, lineDiscount });
+      continue;
+    }
     await tx.orderItem.update({
       where: { id: c.key },
       data: { promoFreeUnits: c.free > 0 ? c.free : null, subtotal, lineDiscount },

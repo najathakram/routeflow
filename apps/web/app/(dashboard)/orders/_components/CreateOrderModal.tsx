@@ -60,7 +60,7 @@ import { CounterDateChip } from "./CounterDateChip";
 import { LineCountChip } from "./LineCountChip";
 import { PlaceTotals } from "@/components/ProductTotals";
 import { totalsProduct, type TotalsProduct } from "@/lib/totals-product";
-import { ACTION_TOAST_MS, addedLineQty, showOrderCreatedToast } from "./order-created-toast";
+import { addedLineQty, posFinishToast, showOrderCreatedToast } from "./order-created-toast";
 import {
   mergePieceIntoLine,
   mergeQtyIntoLine,
@@ -76,7 +76,7 @@ import {
   type SellLevel,
   mayCompleteAtCounter,
 } from "@routeflow/pricing";
-import { applyTypedPrice } from "@/lib/staff-price-override";
+import { applyTypedPrice, typedMark, typedPriceOf } from "@/lib/staff-price-override";
 import { useMarginConfig, floorForCategory } from "@/lib/api/margin";
 import { MoneyInput, DecimalInput } from "@/components/MoneyInput";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -163,6 +163,7 @@ import {
   OrderInlineReturnsSection,
   type OrderInlineReturnsSectionHandle,
 } from "./OrderInlineReturnsSection";
+import { MergeChanges } from "./MergeChanges";
 import { useMergeReturnChange } from "./use-merge-return-change";
 import { RETURN_SAVE_BLOCKED, useOrderInlineReturnSave } from "./use-order-inline-return-save";
 import {
@@ -228,6 +229,7 @@ interface LineItem extends DerivedBaseMarker {
   listPrice: number; // standard pricePerUnit from product catalog
   specialPrice?: number; // permanent customer-specific price (from CustomerPrice)
   discountedPrice?: number; // one-time ad-hoc override (below list = discount, above = upsell)
+  typedMark?: string; // W-3487: a person set this very price, see typedPriceOf
   overrideReason?: string; // W-2854: optional, beside a staff price
   unitPrice: number; // effective price used for display totals
   priceType: "STANDARD" | "SPECIAL" | "DISCOUNTED" | "MANUAL";
@@ -1519,6 +1521,7 @@ export function CreateOrderModal({
       : undefined;
   };
 
+  const typedOf = (li: LineItem) => typedPriceOf(li, selectedCustomer?.id);
   /** One line with a typed price; null clears it. */
   const withPrice = (li: LineItem, value: number | null): LineItem => {
     // #2865 (SA-632 H1): a typed price shapes the line and would settle a PENDING one as cases: refused in the
@@ -1530,6 +1533,7 @@ export function CreateOrderModal({
       return {
         ...li,
         discountedPrice: undefined,
+        typedMark: undefined,
         systemPrefill: undefined,
         prefillCustomerId: undefined,
         overrideReason: undefined,
@@ -1547,6 +1551,7 @@ export function CreateOrderModal({
     });
     const consumed = {
       ...next,
+      typedMark: typedMark(next, selectedCustomer?.id),
       startOnDefaultUnit: false,
       systemPrefill: undefined,
       prefillCustomerId: undefined,
@@ -1997,14 +2002,12 @@ export function CreateOrderModal({
 
   /** POS "Confirm and invoice" / "Confirm only": the order exists (PENDING); confirm it, then invoice it. */
   const finishPosOrder = (
-    created: { id: string; orderNumber?: string | null; status?: string | null },
+    created: { id: string; status?: string | null } & Parameters<typeof posFinishToast>[0],
     finish: "invoice" | "confirm",
     viewOrder?: (orderId: string) => void,
     merged?: { fromStatus?: string | null },
   ) => {
-    const action = viewOrder
-      ? { label: "View order", onClick: () => viewOrder(created.id) }
-      : undefined;
+    const rest = posFinishToast(created, viewOrder);
     posFinish
       .mutateAsync({
         ...rw.attach({ orderId: created.id }),
@@ -2015,9 +2018,7 @@ export function CreateOrderModal({
         toast({
           title: finish === "invoice" ? POS_COPY.confirmedInvoiced : POS_COPY.confirmedOnly,
           variant: "success",
-          action,
-          // F17: a toast that carries View order stays until used (the 4 s default is gone before a click lands).
-          ...(action ? { duration: ACTION_TOAST_MS } : {}),
+          ...rest,
         });
       })
       .catch((err: unknown) => {
@@ -2031,8 +2032,7 @@ export function CreateOrderModal({
                 ? POS_COPY.mergedConfirmMissing
                 : POS_COPY.confirmMissing,
           variant: "warning",
-          action,
-          ...(action ? { duration: ACTION_TOAST_MS } : {}),
+          ...rest,
         });
       })
       // POS mode lands on the new order's page (Hand over / Print live there), never back on the list.
@@ -2057,6 +2057,7 @@ export function CreateOrderModal({
     ).map((li) => {
       // Optional per-line note (trimmed) — carried onto the invoice line.
       const note = li.note?.trim() ? { notes: li.note.trim() } : {};
+      const typed = typedOf(li);
       return li.isUnlisted
         ? // Unlisted (ad-hoc) line — no productId; unitPrice required.
           { name: li.productName.trim(), qty: li.qty, unitPrice: li.unitPrice, ...note }
@@ -2065,13 +2066,11 @@ export function CreateOrderModal({
             qty: li.qty,
             ...(li.unitsPerBox ? { boxes: li.boxes ?? 0, pieces: li.pieces ?? 0 } : {}),
             ...unitLabelPayload(li),
-            // Send unitPrice for one-time overrides — discounts (below list) and
-            // upsells (MANUAL, above list). Not for permanent SPECIAL tier prices
-            // (backend handles those via CustomerPrice).
-            ...((li.priceType === "DISCOUNTED" || li.priceType === "MANUAL") &&
-            li.discountedPrice != null
+            // Send unitPrice only when a person set it (or the last sale did). Not for
+            // permanent SPECIAL tier prices (backend handles those via CustomerPrice).
+            ...(typed != null
               ? {
-                  unitPrice: li.discountedPrice,
+                  unitPrice: typed,
                   ...(li.overrideReason?.trim()
                     ? { overrideReason: li.overrideReason.trim() }
                     : {}),
@@ -3453,6 +3452,13 @@ export function CreateOrderModal({
             </div>
             {/* W-3578 (owner Q57): on a merge the typed day counts, and the question says so first. */}
             {mergeDayLine && !orderDate && <p className="text-sm text-navy">{mergeDayLine}</p>}
+            {!orderDate && (
+              <MergeChanges
+                {...{ ...pendingFormValuesRef.current, open: mergePrompt }}
+                lines={lineItems.map((li) => ({ ...li, discountedPrice: typedOf(li) }))}
+                {...{ shippingFee: shippingAmt, mayPrice: priceEditAllowed, pos: posMode }}
+              />
+            )}
             <div role="status" data-testid="merge-return-status">
               {mergeReturnLine && (
                 <p data-testid="merge-return-change" className="text-sm text-navy">

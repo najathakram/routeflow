@@ -48,8 +48,8 @@ export interface EditAsk {
 export interface CorrectionEditOpts {
   sale?: SaleRevisionInput;
   correction?: CorrectionInput;
-  /** W-3578: ONLY the staff Merge. The typed day, saved together with the goods. */
-  requestedDeliveryDate?: Date;
+  /** W-3578, W-3487: ONLY the staff Merge. The day, notes and mark it changes, saved together with the goods. */
+  header?: { requestedDeliveryDate?: Date; notes?: string | null; urgent?: boolean };
   /** W-3683: ONLY `askEditTotal`, never a body field: answer, then roll back. */
   askOnly?: EditAsk;
   /** W-3887: ONLY the order page's save and `askEditTotal`: notes alone are saved on their own, a sent invoice stays sent. */

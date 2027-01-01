@@ -1506,7 +1506,7 @@ describe("CreateOrderModal", () => {
       expect(screen.getByRole("button", { name: /^Add a reason/ })).toBeInTheDocument();
     });
 
-    it("(c) typing the special price back restores it: no reason, nothing overridden", async () => {
+    it("(c) typing the special price back restores it: no reason, sent as typed (W-3487)", async () => {
       mockPriceHistory = {}; // memories known and none here (SA-1068 M18: unknown ones send the price)
       await setup(special, 2);
       const sheet = await openSheet();
@@ -1515,7 +1515,7 @@ describe("CreateOrderModal", () => {
       expect(
         screen.queryByRole("button", { name: /^(Add a reason|Reason:)/ }),
       ).not.toBeInTheDocument();
-      expect(saveDraft()).toEqual([{ productId: "prod-2", qty: 1 }]);
+      expect(saveDraft()).toEqual([{ productId: "prod-2", qty: 1, unitPrice: 2 }]);
       mockPriceHistory = undefined;
     });
   });
