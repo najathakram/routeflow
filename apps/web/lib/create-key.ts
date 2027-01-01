@@ -1,7 +1,9 @@
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { createAttemptKeyHolder, mintSaleKey } from "@routeflow/types/sale-attempt";
+import { useToast } from "@routeflow/ui/web";
 import { apiClient } from "./api-client";
+import { outcomeUnknown } from "./credit-note-error-copy";
 import { formatMoney } from "./format";
 import { CODED_COPY } from "./generic-toast-copy";
 import { keptDraftInvoiceId } from "./kept-draft-invoice";
@@ -17,7 +19,8 @@ export type CreateKeys = ReturnType<typeof newCreateKeys>;
 const targetHolders = new Map<string, { keys: CreateKeys; at: number }>();
 export const targetKeys = (target: string, stored = false): CreateKeys => {
   const held = heldKeys(target, stored);
-  if (!held.keys.peek()) held.at = Date.now(); // no key is held, so the next one is made now
+  // no key is held, so the next one is made now, or another tab has made it
+  if (!held.keys.peek()) held.at = (stored && storedKey(STORE + target)?.at) || Date.now();
   return held.keys;
 };
 function heldKeys(target: string, stored: boolean) {
@@ -30,14 +33,15 @@ function heldKeys(target: string, stored: boolean) {
 
 /** W-3715: a holder that outlives a reload: its key is stored before it is sent, until the outcome is known. */
 const STORE = "rf-create-key:";
+function storedKey(name: string): { key: string; at: number } | null {
+  try {
+    return JSON.parse(localStorage.getItem(name) ?? "null");
+  } catch {
+    return null; // no storage: the key lives in memory, for the page
+  }
+}
 function storedKeys(name: string) {
-  const read = (): { key: string; at: number } | null => {
-    try {
-      return JSON.parse(localStorage.getItem(name) ?? "null");
-    } catch {
-      return null; // no storage: the key lives in memory, for the page
-    }
-  };
+  const read = () => storedKey(name);
   const kept = read();
   const keys = createAttemptKeyHolder(() => {
     const next = read() ?? { key: mintSaleKey(), at: Date.now() }; // another tab may hold one
@@ -50,10 +54,16 @@ function storedKeys(name: string) {
   });
   const settle: CreateKeys["settle"] = (key, outcome) => {
     keys.settle(key, outcome);
-    if (!keys.peek()) forgetStored(name);
+    if (!keys.peek() && read()?.key === key) forgetStored(name); // never another tab's
+  };
+  const keyFor: CreateKeys["keyFor"] = (body) => {
+    const was = read()?.key;
+    const key = keys.keyFor(body);
+    if (key === was) keys.settle(key, { ok: false, error: null }); // sent before, here or in another tab
+    return key;
   };
   if (kept) settle(keys.keyFor(""), { ok: false, error: null }); // a kept key's outcome is unknown
-  return { keys: { ...keys, settle }, at: kept?.at ?? 0 };
+  return { keys: { ...keys, keyFor, settle }, at: kept?.at ?? 0 };
 }
 function forgetStored(name: string) {
   try {
@@ -66,7 +76,8 @@ function forgetStored(name: string) {
 /** W-3715: the server forgets a key after a day, so an older stored one no longer stops a second save. */
 export function keyIsOld(target: string): boolean {
   const { keys, at } = heldKeys(target, true);
-  return !!keys.peek() && Date.now() - at > 24 * 60 * 60 * 1000;
+  const since = keys.peek() ? at : storedKey(STORE + target)?.at; // of the key the next press sends
+  return !!since && Date.now() - since > 24 * 60 * 60 * 1000;
 }
 export function forgetKey(target: string) {
   targetHolders.delete(target);
@@ -104,6 +115,8 @@ export function useScanCreateKeys() {
 /** What the key says about the first try. `link`: it is saved, see it there. No link: it has since been removed. */
 export interface SavedTry {
   text: string;
+  /** W-3715: what it saved was read, so the page knows what is left. */
+  read?: boolean;
   link?: { href: string; text: string };
 }
 
@@ -141,6 +154,49 @@ export const isSavedTry = (err: unknown) => savedTry(err) !== null;
 export const pressAgainCopy = (button: string) =>
   `We couldn't confirm whether this was saved. Press ${button} again: it can't be saved twice.`;
 
+/** W-3715: for a create hook's own onError. That one also runs when the page that pressed has been left. */
+export function useSayLost(title: string, button: string) {
+  const { toast } = useToast();
+  return (err: unknown) => {
+    if (outcomeUnknown(err))
+      toast({ title, description: pressAgainCopy(button), variant: "error" });
+  };
+}
+
+/** W-3715: a read the button waits for ends after 10 seconds; the api client has no limit of its own. */
+export const readSoon = <T>(read: Promise<T>): Promise<T> =>
+  Promise.race([read, new Promise<never>((_, tooLong) => setTimeout(tooLong, 10_000))]);
+
+/**
+ * W-3715: the answer is in, its notice is still being read. The button waits for the notice and 600 ms more, longer than
+ * a double press takes: the second press must not save the changed form before anyone could see the notice. Without a
+ * notice it doesn't wait. A disabled button loses the keyboard focus, so `pressed` gets it back, unless it has moved on.
+ */
+export function useNoticeWait() {
+  const [waits, setWaits] = useState(0);
+  const pressed = useRef<HTMLElement | null>(null);
+  const waiting = waits > 0;
+  useEffect(() => {
+    if (!waiting) return;
+    return () => {
+      // still on the page or on the window around the button: nobody has moved it to a field
+      if (document.activeElement?.contains(pressed.current)) pressed.current?.focus();
+    };
+  }, [waiting]);
+  const waitFor = async <T>(read: Promise<T>): Promise<T> => {
+    const done = () => setWaits((n) => n - 1);
+    setWaits((n) => n + 1);
+    const notice = await read;
+    if (notice) setTimeout(done, 600);
+    else done();
+    return notice;
+  };
+  return { waiting, waitFor, pressed };
+}
+
+/** W-3715: added to the notice while a press really saves the changed form. */
+export const anotherOne = (button: string) => ` Press ${button} again to save it as another one.`;
+
 /**
  * W-3715: the form was changed while the first answer was lost. What was saved, what wasn't, and the saved paper.
  * `amountOf` reads that paper: the page can't know which of its tries landed. Null: another refusal.
@@ -155,13 +211,13 @@ export async function changedTry(
   const { savedInvoiceId, savedPayoutId } = (err as { response: { data: Record<string, string> } })
     .response.data;
   const id = savedInvoiceId ?? savedPayoutId;
-  const was = await amountOf(id).catch(() => NaN);
+  const was = await readSoon(amountOf(id)).catch(() => NaN);
   const text = Number.isNaN(was)
     ? "The first try was saved. Your changes aren't in it."
     : `The first try was saved: ${formatMoney(was)}. ${
         was === now ? "Your changes aren't" : `Your change to ${formatMoney(now)} isn't`
       } in it.`;
-  return { text, link: link(id) };
+  return { text, link: link(id), read: !Number.isNaN(was) };
 }
 
 export async function postWithKey<T>(

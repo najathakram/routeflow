@@ -1,5 +1,5 @@
 import * as React from "react";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, fireEvent, renderHook, waitFor } from "@testing-library/react";
 import { renderWithProviders, screen } from "@/test-utils/render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SplitInvoiceModal } from "@/app/(dashboard)/orders/_components/SplitInvoiceModal";
@@ -21,8 +21,12 @@ let touched: string | null = null;
 let refuseAfter = false;
 /** The next request never arrives: nothing is saved. */
 let dropNext = false;
+/** The next request is refused, nothing is saved. */
+let refuseNext = false;
 /** Pieces the server still has to bill. */
 let left = Infinity;
+/** How long the page waits for what it reads. */
+let readTakes = 0;
 
 let asked = 0;
 let answered = 0;
@@ -30,6 +34,7 @@ const mockPost = async (...a: Parameters<typeof answer>) => {
   asked += 1;
   return answer(...a).finally(() => (answered += 1));
 };
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** The server of #6222: the same key and body answer the first paper, another body 409, no key a new paper each time. */
 async function answer(url: string, body?: Sent, config?: { headers?: Record<string, string> }) {
   const key = config?.headers?.["Idempotency-Key"];
@@ -37,6 +42,10 @@ async function answer(url: string, body?: Sent, config?: { headers?: Record<stri
   if (dropNext) {
     dropNext = false;
     throw Object.assign(new Error("Network Error"), { request: {} });
+  }
+  if (refuseNext) {
+    refuseNext = false;
+    throw { response: { status: 400, data: { message: "raw" } } };
   }
   const first = key ? byKey.get(key) : undefined;
   if (!first && (body?.items ?? []).some((i) => i.qty > left))
@@ -70,6 +79,7 @@ async function answer(url: string, body?: Sent, config?: { headers?: Record<stri
 }
 /** An invoice at $5 a piece, or the statement with its payouts. */
 const mockGet = jest.fn(async (url: string) => {
+  if (readTakes) await sleep(readTakes);
   const paper = papers.find((p) => url === `/invoices/${p.id}`);
   if (!paper) {
     const payouts = papers.map((p) => ({ id: p.id, amount: p.sent.amount }));
@@ -103,6 +113,7 @@ beforeEach(() => {
   refuseAfter = false;
   dropNext = false;
   left = Infinity;
+  readTakes = 0;
   mockToast.mockClear();
 });
 afterEach(() => jest.restoreAllMocks());
@@ -152,8 +163,9 @@ const press = async (name: string, lose = false, times = 1) => {
     for (let i = 0; i < times; i++) button(name).click();
   });
 };
+/** A press as the browser sends it: `detail` counts the clicks, a key gives 0. */
+const click = (name: string, detail: number) => fireEvent.click(button(name), { detail });
 const type = (el: HTMLElement, value: string) => {
-  const { fireEvent } = jest.requireActual("@testing-library/react");
   fireEvent.change(el, { target: { value } });
 };
 
@@ -209,6 +221,74 @@ describe.each(DOORS)("$name", ({ name: door, el, button: name, field }) => {
     expect(saved()).toHaveLength(1);
   });
 
+  it.each([
+    ["Enter twice", 0],
+    ["a double click", 2],
+  ])(
+    "changed, then %s, the notice still being read: one paper, and a later press saves",
+    async (_, detail) => {
+      renderWithProviders(el(8));
+      await press(name, true);
+      type(input(), "7");
+      await waitFor(() => expect(button(name)).toBeEnabled());
+      readTakes = 120;
+      click(name, Math.min(detail, 1));
+      await act(() => sleep(200));
+      click(name, detail);
+      await act(() => sleep(200));
+      expect(papers).toHaveLength(1);
+      expect(screen.getByRole("alert")).toHaveTextContent("The first try was saved");
+      await press(name);
+      expect(papers).toHaveLength(2);
+      expect(saved()).toHaveLength(1);
+    },
+  );
+
+  it("the notice says to press again only once the button is active, and gives it the focus back", async () => {
+    const { rerender } = renderWithProviders(el(8));
+    await press(name, true);
+    type(input(), "2");
+    readTakes = 120;
+    await waitFor(() => expect(button(name)).toBeEnabled());
+    act(() => button(name).focus());
+    click(name, 0);
+    await act(() => sleep(60));
+    expect(button(name)).toBeDisabled();
+    act(() => screen.getByRole("dialog").focus()); // where a browser puts it; jsdom leaves it on the disabled button
+    await act(() => sleep(200));
+    rerender(el(4)); // the page has read it again: there is some left
+    const again = `Press ${name} again to save it as another one.`;
+    expect(screen.getByRole("alert")).not.toHaveTextContent(again);
+    await waitFor(() => expect(button(name)).toBeEnabled());
+    expect(screen.getByRole("alert")).toHaveTextContent(again);
+    expect(button(name)).toHaveFocus();
+    rerender(el(0)); // nothing left: it would not be true
+    expect(screen.getByRole("alert")).not.toHaveTextContent(again);
+  });
+
+  it("a plain refusal: the button is active again at once", async () => {
+    renderWithProviders(el(8));
+    refuseNext = true;
+    act(() => button(name).click());
+    await act(() => sleep(50));
+    expect(answered).toBe(asked);
+    expect(button(name)).toBeEnabled();
+  });
+
+  it.each([
+    ["stayed", false],
+    ["left before the answer is lost", true],
+  ])("%s: one message, the right one", async (_, leave) => {
+    const { rerender } = renderWithProviders(el(8));
+    loseNext = true;
+    act(() => button(name).click());
+    if (leave) rerender(<p>another page</p>);
+    await act(() => sleep(50));
+    expect(mockToast.mock.calls.map(([t]) => t.title)).toEqual([
+      door === "payout" ? "Payout not confirmed" : "Invoice not confirmed",
+    ]);
+  });
+
   it("closed and opened again while the answer is lost: still one paper", async () => {
     const { rerender } = renderWithProviders(el(8));
     await press(name, true);
@@ -236,12 +316,21 @@ it("split: answer lost, nothing left to bill, a wrong custom term: the button wa
   await press("Create invoice", true);
   rerender(split(0));
   expect(button("Create invoice")).toBeEnabled();
+  expect(screen.queryByText(/already been invoiced/)).toBeNull(); // the first try can still go
+  expect(screen.queryByText("$0.00")).toBeNull();
+  expect(screen.getByText("Invoice subtotal").nextSibling).toHaveTextContent("$40.00"); // as it was
   type(screen.getByLabelText("Terms"), "__custom__");
   const days = screen.getByLabelText("Number of days");
   type(days, "0");
   act(() => days.focus());
   act(() => days.blur());
   expect(button("Create invoice")).toBeDisabled();
+});
+
+it("split: nothing left to bill and no first try kept: both lines as always", () => {
+  renderWithProviders(split(0));
+  expect(screen.getByText(/already been invoiced/)).toBeInTheDocument();
+  expect(screen.getByText("Invoice subtotal").nextSibling).toHaveTextContent("$0.00");
 });
 
 it("two different splits in a row: two invoices", async () => {
@@ -310,6 +399,25 @@ it("payout: a day after a lost answer the form reads the statement and shows wha
   expect(button("Record payout").disabled).toBe(false); // it informs, it doesn't refuse
 });
 
+it.each([
+  ["", false, 1],
+  [", and the statement can't be read: it saves, as every press does", true, 2],
+])("payout: the window open for over a day, then pressed%s", async (_, unread, count) => {
+  renderWithProviders(payout(8));
+  await press("Record payout", true);
+  const later = Date.now() + 25 * 60 * 60 * 1000;
+  jest.spyOn(Date, "now").mockReturnValue(later);
+  byKey.clear(); // the server forgets a key after a day
+  if (unread) mockGet.mockRejectedValueOnce(new Error("offline"));
+  act(() => button("Record payout").click());
+  await act(() => sleep(50));
+  expect(papers).toHaveLength(count);
+  if (unread) return;
+  expect(screen.getByRole("alert")).toHaveTextContent("$40.00 of $80.00 is paid");
+  await press("Record payout");
+  expect(papers).toHaveLength(2);
+});
+
 it("payout: answer lost, the page loaded again, pressed again: one payout", async () => {
   const load = () => {
     jest.resetModules(); // what a reload forgets
@@ -372,6 +480,21 @@ describe("doors with nothing to type", () => {
     await go();
     expect(papers).toHaveLength(2);
   });
+
+  it.each<[string, string, () => (id: string) => void]>([
+    ["copy", "Copy not confirmed", () => useDuplicateInvoiceAction().duplicate],
+    ["convert", "Invoice not confirmed", () => useConvertEstimateToInvoice().mutate],
+  ])(
+    "%s: left before the answer is lost: one message, the right one",
+    async (_, title, useDoor) => {
+      const { result, unmount } = renderHook(() => useDoor(), { wrapper });
+      loseNext = true;
+      act(() => result.current(`left-${n}`));
+      unmount();
+      await act(() => sleep(50));
+      expect(mockToast.mock.calls.map(([t]) => t.title)).toEqual([title]);
+    },
+  );
 
   it("convert: answer lost and pressed again is one invoice", async () => {
     const { result } = renderHook(() => useConvertEstimateToInvoice(), { wrapper });

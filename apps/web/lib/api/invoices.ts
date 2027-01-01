@@ -44,7 +44,7 @@ import {
   withAttemptKey,
 } from "@routeflow/types/sale-attempt";
 import { apiClient } from "../api-client";
-import { isSpentKey, postWithKey, targetKeys } from "../create-key";
+import { isSpentKey, postWithKey, targetKeys, useSayLost } from "../create-key";
 import { outcomeUnknown } from "../credit-note-error-copy";
 import { isRecordPaymentLocalRefusal } from "@/lib/duplicate-payment-ref";
 import { isDayClosedRefusal } from "../day-closed-copy";
@@ -637,8 +637,10 @@ export function useCreateInvoice(submitKey?: SubmitKey) {
  */
 export function useDuplicateInvoice() {
   const qc = useQueryClient();
+  const onError = useSayLost("Copy not confirmed", "Duplicate");
   return useMutation<Invoice & { replayed?: boolean }, Error, IdWithAck>({
-    meta: { localErrorToast: outcomeUnknown }, // the action says this one itself
+    meta: { localErrorToast: outcomeUnknown }, // onError says this one
+    onError,
     mutationFn: (v) => {
       const { id, ack } = splitIdAck(v); // row 510: a duplicate is re-judged, so it can carry an ack
       return postWithKey(`/invoices/${id}/duplicate`, ack, targetKeys(`duplicate:${id}`));
@@ -1548,6 +1550,7 @@ export function useCreateInvoiceFromOrder(options?: LocalErrorToastOption) {
 export const splitKey = (orderId: string) => `split:${orderId}`;
 export function useCreatePartialInvoiceFromOrder(options?: LocalErrorToastOption) {
   const qc = useQueryClient();
+  const sayLost = useSayLost("Invoice not confirmed", "Create invoice");
   return useMutation<
     Omit<Invoice, "status"> & {
       status?: Invoice["status"];
@@ -1576,6 +1579,7 @@ export function useCreatePartialInvoiceFromOrder(options?: LocalErrorToastOption
     },
     // Row 466: a send that failed after the partial invoice committed still created it.
     onError: (err, { orderId }) => {
+      sayLost(err);
       if (keptDraftInvoiceId(err) || isSpentKey(err)) {
         qc.invalidateQueries({ queryKey: ["invoices"] });
         qc.invalidateQueries({ queryKey: ["orders", orderId] });
