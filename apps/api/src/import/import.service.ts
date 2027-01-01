@@ -1329,15 +1329,19 @@ export class ImportService {
       // An invoice that reused an ID for another customer or total is under the longer key, so the plain key stays with the
       // ORIGINAL invoice (REG-B268-F).
       const refOf = (customerId: string) => `${importRef}|${customerId}|${total.toFixed(2)}`;
-      const invoiceById = async (customerId?: string) =>
-        importRef
-          ? (customerId && (await invoiceByRef(refOf(customerId)))) ||
-            (await invoiceByRef(importRef))
-          : null;
+      const invoiceById = async (...customerIds: string[]) => {
+        if (!importRef) return null;
+        for (const id of customerIds) {
+          const found = await invoiceByRef(refOf(id));
+          if (found) return found;
+        }
+        return invoiceByRef(importRef);
+      };
 
       // W-3478 rule 2: the invoice that is already here (same ID or number, same total) names the customer, unless the
       // file's name is another live customer. Then the one whole name. Only then a new one.
-      const { sure } = await customers.find(customerName);
+      const { sure, like } = await customers.find(customerName);
+      const called = like.filter((c) => customerKey(c.businessName) === customerKey(customerName));
       const other = (p: { customerId: string }) =>
         !!sure && !sure.deletedAt && sure.id !== p.customerId;
       const sameTotal = (p: { total: unknown }) => !(Math.abs(Number(p.total) - total) > 0.01);
@@ -1345,7 +1349,7 @@ export class ImportService {
         ? await this.prisma
             .forTenant()
             .invoice.findFirst({ where: { invoiceNumber: numberFromSource } })
-        : await invoiceById(sure?.id);
+        : await invoiceById(...(sure ? [sure] : called).map((c) => c.id)); // the answer may have been any of them
       let customer: { id: string } | null = null;
       if (prior && sameTotal(prior) && !other(prior)) customer = { id: prior.customerId };
       else if (prior && numberFromSource) {
@@ -1651,6 +1655,8 @@ export class ImportService {
                   )
                 : null;
             const next = { status, paidAt, ...change };
+            // still paid by the total here: the day it was paid stays
+            if (change?.status === "PAID" && cur.status === "PAID") next.paidAt = cur.paidAt;
             const newDue = (cur.dueDate?.getTime() ?? 0) !== (dueDate?.getTime() ?? 0);
             const needsUpdate =
               missing > 0.01 ||
@@ -1679,7 +1685,7 @@ export class ImportService {
               open = here.some((p) => p.status === "PENDING")
                 ? "a payment is on its way. The status and payments stay as they are. Finish or cancel that payment, then import the row again."
                 : here.some((p) => p.status === "DRAFT")
-                  ? "a payment here is not confirmed yet. Confirm or cancel that payment, then import the row again."
+                  ? "a payment here is not confirmed yet. Void it and record it again as paid, then import the row again."
                   : `${amount} of what the file says was paid is not recorded here. Import the payments file next. Only if the payment isn't in it, record ${amount} on the invoice.`;
               if (!newDue || !dueDate) return false;
               await tx.invoice.update({ where: { id: existing.id }, data: { dueDate } });
@@ -1941,6 +1947,13 @@ export class ImportService {
         const same = found.is === "same" || run.chosen(`payment:${rowIdx + 1}`) === "same";
         if (found.payments.length && same) return alreadyHere(found.payments[0]);
         if (left) return;
+        if (same) {
+          duplicates++;
+          return run.note(
+            `${text}: Another row of the file is the payment that is already here. Nothing was written.`,
+            invoice.id,
+          );
+        }
 
         const onInvoice = !other
           ? "invoice"
@@ -2034,7 +2047,11 @@ export class ImportService {
         else if (!(await run.row(`Row ${i + 1}`, () => importRow(i, rows[i], false)))) skipped++;
       };
       for (const i of turns) await turn(i);
-      for (const i of turns) if (late.has(i)) await turn(i);
+      // the answers may arrive twice: a recorded row finds its payment before an open one, and a left-out row has none
+      const rank = (i: number) =>
+        ({ invoice: 0, skip: 2 })[run.chosen(`payer:${i + 1}`) as string] ?? 1;
+      const waiting = turns.filter((i) => late.has(i) && !(left && rank(i) === 2));
+      for (const i of waiting.sort((a, b) => rank(a) - rank(b))) await turn(i);
     }
 
     // Sweep every invoice's status from its payments (wrapped in a single transaction) with the

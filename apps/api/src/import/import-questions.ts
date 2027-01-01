@@ -163,7 +163,7 @@ export class ImportCustomers {
       `name:${key}`,
       (found.like.every((c) => customerKey(c.businessName) === key)
         ? `${found.like.length} customers are called "${name}". Which one is it? Nothing was written for this name yet.`
-        : `No customer is called "${name}", but some names are close. Who is it? Nothing was written for this name yet.`) +
+        : `No ${shown.some((c) => c.deletedAt) ? "active " : ""}customer is called "${name}", but some names are close. Who is it? Nothing was written for this name yet.`) +
         more,
       {
         ...Object.fromEntries(
