@@ -1726,6 +1726,127 @@ describeDb(
           },
           120_000,
         );
+        /**
+         * The save, or the page's total, of a row's prices beside its return, its transactions watched. `between` runs once
+         * the first one was refused; `conflictAt` ends in a lock conflict instead of its own answer. Never more than 9.
+         */
+        const watched = async (
+          name: string,
+          ask: boolean,
+          more: { between?: (f: F) => Promise<unknown>; conflictAt?: number; stale?: boolean },
+        ) => {
+          const r = new Map(ROWS_3803).get(name)!;
+          if (r.limit) orders.resolveCreditMode = async () => ({ mode: "block" });
+          const { f, back, lineY } = await sale3803(`w3803-again-${++seq}`, r);
+          const at = { where: { orderId: f.orderId }, _max: { revisionNumber: true as const } };
+          const latest = async () => (await raw.orderRevision.aggregate(at))._max.revisionNumber;
+          if (more.stale) await save(f, { items: [], orderNotes: "a first revision" });
+          const expectedRevisionNumber = more.stale ? await latest() : undefined;
+          const items = [
+            { id: f.lineX, unitPrice: r.typed },
+            ...(r.y ? [{ id: lineY, unitPrice: r.y.typed }] : []),
+          ];
+          const inlineReturn = { items: back, returnKey: `again-${f.orderId}` };
+          const real = prisma.tenantTransaction.bind(prisma) as any;
+          let ran = 0;
+          let refused = false;
+          (prisma as any).tenantTransaction = async (fn: any, opts: any) => {
+            if (![5_000, 15_000, 20_000].includes(opts?.timeout)) return real(fn, opts);
+            const nth = ++ran;
+            if (nth > 9) throw new Error("it never stops");
+            const conflict = Object.assign(new Error("lock timeout"), { code: "55P03" });
+            const run = async (tx: any) => {
+              const own = fn(tx);
+              if (nth !== more.conflictAt) return own;
+              await own.catch(() => undefined);
+              throw conflict;
+            };
+            return real(run, opts).catch(async (e: unknown) => {
+              if (!refused && more.between) {
+                refused = true;
+                await more.between(f);
+              }
+              throw e;
+            });
+          };
+          try {
+            const said = await codeOf(
+              ask
+                ? tenantCtx.run(tenantId, () =>
+                    askEditTotal(
+                      orders,
+                      f.orderId,
+                      {
+                        items,
+                        expectedRevisionNumber,
+                        replaceAll: false,
+                        previewReturn: true,
+                      } as any,
+                      admin() as any,
+                    ),
+                  )
+                : save(f, { items, inlineReturn, expectedRevisionNumber }),
+            );
+            return { said, ran, r, after: await state3803(f) };
+          } finally {
+            delete (prisma as any).tenantTransaction;
+            delete orders.resolveCreditMode;
+          }
+        };
+        const CHECK = "part, a check not cleared, down";
+        it.each([
+          ["the save: a colleague saved", false, "ORDER_REVISION_STALE"],
+          ["the save: the order was reopened", false, "ORDER_CHANGED_DURING_EDIT"],
+          ["the total: a colleague saved", true, "ORDER_REVISION_STALE"],
+          ["the total: the order was reopened", true, "ORDER_CHANGED_DURING_EDIT"],
+        ])(
+          "%s between two attempts: it answers, nothing written",
+          async (_n, ask, code) => {
+            const stale = code === "ORDER_REVISION_STALE";
+            const between = async (f: F) => {
+              const where = { orderId: f.orderId };
+              if (!stale)
+                return raw.order.update({
+                  where: { id: f.orderId },
+                  data: { status: "CONFIRMED" },
+                });
+              const { id: _id, ...last } = await raw.orderRevision.findFirstOrThrow({
+                where,
+                orderBy: { revisionNumber: "desc" },
+              });
+              const revisionNumber = last.revisionNumber + 1;
+              return raw.orderRevision.create({ data: { ...last, revisionNumber } as any });
+            };
+            await invoiceLed(true, async () => {
+              const { said, ran, after } = await watched(CHECK, ask, { between, stale });
+              expect({ said, ran }).toEqual({ said: code, ran: 2 });
+              expect(after.money).toEqual([550, 500, 0, 1000]);
+            });
+          },
+          120_000,
+        );
+        it.each([
+          [CHECK, 1, 3],
+          [CHECK, 2, 3],
+          ["part, over the credit limit, up", 1, 3],
+          ["part, over the credit limit, up", 2, 3],
+          ["two prices, a credit limit that holds neither: both stay", 1, 4],
+          ["two prices, a credit limit that holds neither: both stay", 2, 4],
+        ])(
+          "%s: a lock conflict in transaction %i: the return is saved",
+          async (name, conflictAt, runs) => {
+            await invoiceLed(true, async () => {
+              const { said, ran, r, after } = await watched(name, false, { conflictAt });
+              expect({ said, ran, money: after.money }).toEqual({
+                said: "saved",
+                ran: runs,
+                money: r.right,
+              });
+              expect([after.price, after.priceY]).toEqual([50, 10]);
+            });
+          },
+          120_000,
+        );
         it("two people save at once: one save counts, whole, and the other is told", async () => {
           await invoiceLed(true, async () => {
             const { f, back } = await sale3803("w3803-race", { typed: 45, right: "" });

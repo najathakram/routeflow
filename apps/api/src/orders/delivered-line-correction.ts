@@ -450,7 +450,8 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   let behind: any[] = []; // the same: a draft of these that the edit changes is named
   let saleBefore: Map<string, number> | undefined; // IF-1S PR 3: the sale's SALE rows before this attempt's settle
   const after = new AfterCommit();
-  const named = i.dto.items ?? []; // W-1726 PR1b: the one line a runner's cut names (null when the edit names more)
+  const sent = i.dto.items;
+  const named = sent ?? []; // W-1726 PR1b: the one line a runner's cut names (null when the edit names more)
   const cutLine = named.length === 1 ? (named[0].id ?? named[0].orderItemId ?? null) : null;
   const assertWith = (held: DeliveredModeInput["held"], status: string, modes: DeliveredModes) =>
     assertDeliveredLinesUntouched(
@@ -512,8 +513,8 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         .sort((a, b) => (b.moves - a.moves) * way)[0];
       const one = letIn.find((l) => l.id === said.orderItemId) ?? most;
       for (const l of leftOut.size === 0 && one ? [one] : letIn) leftOut.add(l.id);
+      letIn = []; // the next attempt can be refused before `reduce`: then it lets nothing in
       dropCreditWatch();
-      i.dto.items = named; // as it was sent: `reduce` rewrote it
       return true;
     },
     letsIn: () => letIn.length > 0,
@@ -723,6 +724,8 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       after.flush();
     },
     async lockFirst(tx, inlineRet, customerId, creditLock) {
+      i.dto.items = sent; // W-3803: every attempt, one after a lock conflict too, starts from what was sent: `reduce` rewrites it
+      letIn = [];
       if (inLockClass) {
         await lockReturnCustomersOf(tx, [i.order.id]);
         returnsLockTaken = true;
@@ -809,7 +812,6 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         !sentAgain &&
         !leftOut.has(l.id) &&
         !lowersCredited(e, l);
-      letIn = [];
       const withQty = <T extends DeliveredLockEntry>(e: T): T => {
         const line = held.find((l) => l.id === (e.id ?? e.orderItemId)) as CorrectionHeldLine;
         if (!line || line.status === "CANCELLED" || !(inPlace || priced(e, line))) return e;
