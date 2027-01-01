@@ -232,7 +232,7 @@ export default function ProductDetailPage() {
   const packWhenEditStartedRef = React.useRef<ProductPackAtOpen | undefined>(undefined);
   /** K12 O1: the pack size typed into the prompt and not yet confirmed there (null when none). */
   const pendingPackSizeRef = React.useRef<number | null>(null);
-  const packSave = usePackReadingSave(updateProduct);
+  const packSave = usePackReadingSave(updateProduct, tierLabels);
   // The price strings the Details form was SEEDED with: a price is sent only when the draft differs (a dirty field).
   // The value each Details tier box held at its last commit in this edit (an Auto box focuses with no value).
   const lastTierCommitRef = React.useRef<Record<string, number>>({});

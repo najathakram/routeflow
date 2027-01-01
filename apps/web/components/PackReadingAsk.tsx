@@ -11,6 +11,7 @@ import {
 } from "@/app/(dashboard)/products/[id]/CountAdjustModal";
 import { apiClient } from "@/lib/api-client";
 import { usePriceGridEditAllowed } from "@/lib/api/my-permissions";
+import { productTierLabel } from "@/lib/tier-one-label";
 import { DIALOG_FIT, DIALOG_FOOTER_BUTTON } from "@/components/dialog-mobile-fit";
 
 export type PackReading = "box" | "piece";
@@ -151,18 +152,20 @@ export function boxSizeCopy(stock: number, old: number, n: number, cost: number 
 
 type Choice = { label: string; preview: string };
 type PriceCopy = { question: string; box: Choice; piece?: Choice; note?: string };
+/** One of the product's own prices. `name`: "price", or "Tier 2 price". */
+type NamedPrice = { name: string; price: number };
 
 /**
  * W-3898: what the prices were for, when the box size goes `from` one `to` another (1: no box). `prices`: the product's own
  * that this save doesn't type. With none left it asks about the list, or about a customer's own price. Null: nothing to ask.
  */
 export function priceCopy(
-  prices: number[],
+  prices: NamedPrice[],
   { perPiece, list, own, promotion }: PriceQuestion,
   from: number,
   to: number,
 ): PriceCopy | null {
-  const price = prices[0] ?? (list ? undefined : own?.price);
+  const price = prices[0]?.price ?? (list ? undefined : own?.price);
   if (!perPiece || (price === undefined && !list)) return null;
   const next = (p: number) => roundMoney((p * to) / from);
   const sized = (qty: number, size: number) =>
@@ -177,15 +180,18 @@ export function priceCopy(
   const onList = (qty: string) => (list ? ` ${whose(list)}: ${qty}.` : "");
   const agreed = (to: (p: number) => number) =>
     own ? ` ${whose(own)}: ${each(to(own.price))}` : "";
-  const zero = [...prices, own?.price ?? 1].some((p) => next(p) === 0);
+  const all = prices.map((p) => ({ ...p, name: `your ${p.name}` }));
+  if (own) all.push({ name: `the price on ${whose(own)}`, price: own.price });
+  const zero = all.find((p) => next(p.price) === 0);
   const unit = to > 1 ? "box" : "piece";
-  const note = [
-    zero ? "One piece isn't offered: a price would be $0.00." : "",
+  const others = prices.filter((p) => p.price !== price).map((p) => p.name);
+  const notes = [
+    others.length ? `Your answer also counts for your ${others.join(" and ")}.` : "",
     promotion && promotion.value > 0
       ? `${promotion.name} takes ${dollars(promotion.value)} off each ${unit}. That doesn't change.`
       : "",
     promotion?.value === 0 ? `The numbers of ${promotion.name} stay as they are.` : "",
-  ].join(" ");
+  ];
   let copy: Required<Omit<PriceCopy, "note">>;
   if (price === undefined) {
     copy = {
@@ -207,7 +213,7 @@ export function priceCopy(
       unitsPerBox: to,
       ...split,
     });
-    const was = `${prices.length || !own ? "Your price" : `The price on ${whose(own)}`} is ${dollars(price)}`;
+    const was = `${prices.length || !own ? `Your ${prices[0]?.name}` : `The price on ${whose(own)}`} is ${dollars(price)}`;
     copy =
       from > 1
         ? {
@@ -223,10 +229,16 @@ export function priceCopy(
             box: { label: "A box", preview: each(price) },
             piece: { label: "One piece", preview: each(next(price)) },
           };
+    if (prices.length) {
+      copy.box.preview += agreed((p) => p);
+      copy.piece.preview += agreed(next);
+    }
     copy.box.preview += onList(asBoxes);
     copy.piece.preview += onList(asPieces);
   }
-  return { ...copy, piece: zero ? undefined : copy.piece, note: note.trim() };
+  if (zero) notes.unshift(`${copy.piece.label} isn't offered: ${zero.name} would be $0.00.`);
+  const note = notes.filter(Boolean).join(" ");
+  return { ...copy, piece: zero ? undefined : copy.piece, note };
 }
 
 /** The size before and after a save that changes it (1: no box). Not a family's: its flavors hold the lists. */
@@ -375,11 +387,15 @@ type Mutation = {
   mutateAsync: (vars: Vars) => Promise<unknown>;
 };
 
+/** What the server read the prices as (W-3898): "box" when it kept every number, whatever was answered. */
+const readingOf = (saved: unknown) =>
+  (saved as { priceReading?: PackReading } | undefined)?.priceReading;
+
 /**
  * SA-946 MUST 4: a save that introduces a pack goes first, because the server holds the one rule for who has to answer
  * (its 409 writes nothing). The 409 opens the question; the answer re-sends the same save. Closing it saves nothing.
  */
-export function usePackReadingSave(mutation: Mutation) {
+export function usePackReadingSave(mutation: Mutation, tierLabels?: Record<string, string>) {
   const opener = React.useRef<((asked: Asked) => void) | null>(null);
   // The cost step is never offered to a user the server would refuse it (PRICING off; the server still checks).
   const mayCost = usePriceGridEditAllowed();
@@ -419,19 +435,18 @@ export function usePackReadingSave(mutation: Mutation) {
   const sendAsync = async (
     vars: Vars,
     held: PackHeld,
-  ): Promise<{ answered: PackReading | null } | null> => {
+  ): Promise<{ answered: PackReading | null; reading?: PackReading } | null> => {
     let refusal: unknown;
     try {
-      await mutation.mutateAsync(vars);
-      return { answered: null };
+      return { answered: null, reading: readingOf(await mutation.mutateAsync(vars)) };
     } catch (e) {
       if (!isPackReadingRequired(e)) throw e;
       refusal = e;
     }
     const answer = await ask(held, vars, refusal);
     if (!answer) return null;
-    await mutation.mutateAsync({ ...vars, ...answer });
-    return { answered: answer.packReading };
+    const saved = await mutation.mutateAsync({ ...vars, ...answer });
+    return { answered: answer.packReading, reading: readingOf(saved) };
   };
 
   /**
@@ -451,7 +466,8 @@ export function usePackReadingSave(mutation: Mutation) {
 
   /**
    * W-3898: what the prices were for, asked before the save and before the stock question. Null = closed (or a second press
-   * while it asks): nothing is saved. `after` tells a person who may not set prices that they stay.
+   * while it asks): nothing is saved. `after` says that the prices stay: to a person who may not set them, and when the server
+   * kept them although the answer was "one piece".
    */
   const askPrices = async (
     held: PackHeld,
@@ -460,23 +476,34 @@ export function usePackReadingSave(mutation: Mutation) {
   ) => {
     const row = held.product as unknown as Record<string, unknown>;
     const has = TIER_FIELDS.filter((f) => Number(row[f]) > 0);
-    const after = () =>
+    const typed = (f: string) =>
+      vars[f] !== undefined && (Number(vars[f]) || 0) !== (Number(row[f]) || 0);
+    const stay = () =>
       toast({
         title: `Prices stay as they are, now for ${to > 1 ? `a box of ${to}` : "one piece"}.`,
       });
-    if (!mayCost) return { vars, held, after: has.length ? after : undefined };
+    if (!mayCost)
+      return { vars, held, after: has.length && !TIER_FIELDS.some(typed) ? stay : undefined };
     if (asking.current) return null;
     asking.current = true;
     try {
-      // not readable (offline, or a server from before): ask about the product's own prices alone
+      // not readable: ask about the product's own prices alone
       const facts = await apiClient.get<PriceQuestion>(`/products/${vars.id}/price-question`).then(
         (res) => res.data,
-        (): PriceQuestion => ({ perPiece: true, list: null, own: null, promotion: null }),
+        () => null,
       );
-      const typed = (f: string) => vars[f] !== undefined && Number(vars[f]) !== Number(row[f]);
-      const prices = has.filter((f) => !typed(f)).map((f) => Number(row[f]));
-      const copy = priceCopy(prices, facts, from, to);
+      const prices = has
+        .filter((f) => !typed(f))
+        .map((f) => {
+          const tier = TIER_FIELDS.indexOf(f) + 1;
+          const name = tier > 1 ? `${productTierLabel(tierLabels, tier)} price` : "price";
+          return { name, price: Number(row[f]) };
+        });
+      const unread = { perPiece: true, list: null, own: null, promotion: null };
+      const copy = priceCopy(prices, facts ?? unread, from, to);
       if (!copy) return { vars, held };
+      if (!facts)
+        copy.note = `${copy.note} This may not be everything. If your prices stay as they are, you'll see it after you save.`;
       const stock = from === 1 && (held.stock !== 0 || !!held.cost);
       const steps =
         1 +
@@ -488,6 +515,9 @@ export function usePackReadingSave(mutation: Mutation) {
       return {
         vars: { ...vars, priceAnswer: answer.packReading },
         held: { ...held, priced: true },
+        after: (reading?: PackReading) => {
+          if (answer.packReading === "piece" && reading === "box") stay();
+        },
       };
     } finally {
       asking.current = false;
@@ -514,7 +544,10 @@ export function usePackReadingSave(mutation: Mutation) {
     const size = sizeChange(held, vars);
     if (!size) return sizedMutate(vars, options, held);
     void askPrices(held, vars, size).then((p) => {
-      const onSuccess = (...r: unknown[]) => (options.onSuccess?.(...r), p?.after?.());
+      const onSuccess = (...r: unknown[]) => (
+        options.onSuccess?.(...r),
+        p?.after?.(readingOf(r[0]))
+      );
       if (p) sizedMutate(p.vars, { ...options, onSuccess }, p.held);
     });
   };
@@ -524,9 +557,11 @@ export function usePackReadingSave(mutation: Mutation) {
     const p = size ? await askPrices(held, vars, size) : { vars, held };
     const saved = p && (await sizedAsync(p.vars, p.held));
     if (!saved) return null;
-    if ("after" in p) p.after?.();
+    const { answered, reading } = saved;
+    if ("after" in p) p.after?.(reading);
     // converted prices can't be taken back by Undo either
-    return p.vars.priceAnswer === "piece" ? { answered: saved.answered ?? "piece" } : saved;
+    const moved = p.vars.priceAnswer === "piece" && reading !== "box";
+    return { answered: answered ?? (moved ? "piece" : null) };
   };
 
   const closeCount = () => {

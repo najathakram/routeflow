@@ -917,7 +917,7 @@ export default function ProductsPage() {
   const hasMsrpAddon = useHasAddon(MSRP_ADDON);
   const { data: tierLabels } = useTierLabels();
   const updateProduct = useUpdateProduct();
-  const packSave = usePackReadingSave(updateProduct);
+  const packSave = usePackReadingSave(updateProduct, tierLabels);
   const bulkDelete = useBulkDeleteProducts();
 
   // Section names must resolve for deactivated sections too (a product can still

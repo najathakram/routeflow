@@ -45,6 +45,7 @@ function Harness({
   held = { stock: 240, cost: null },
   unitsPerBox = 24,
   typed,
+  tierLabels,
 }: {
   mutation: { mutate: jest.Mock; mutateAsync: jest.Mock };
   onResult?: (r: unknown) => void;
@@ -53,8 +54,9 @@ function Harness({
   held?: Parameters<ReturnType<typeof usePackReadingSave>["mutate"]>[2];
   unitsPerBox?: number | null;
   typed?: Record<string, unknown>;
+  tierLabels?: Record<string, string>;
 }) {
-  const save = usePackReadingSave(mutation as any);
+  const save = usePackReadingSave(mutation as any, tierLabels);
   const vars = { id: "p1", name: "Acme", unitsPerBox, ...typed };
   return (
     <>
@@ -669,6 +671,7 @@ describe("W-3898: a new box size asks what the prices were for", () => {
   const OWN = { customer: "Acme Market", kind: "price list", price: 0.4 };
   const DEAL = { name: "Spring deal", value: 1 };
   const ALL = { ...NO_FACTS, list: LIST, own: OWN, promotion: DEAL };
+  const at = (price: number, name = "price") => ({ price, name });
   beforeEach(() => {
     mockDenied = [];
   });
@@ -680,17 +683,19 @@ describe("W-3898: a new box size asks what the prices were for", () => {
     facts = {} as object,
     typed = {} as Record<string, unknown>,
     useAsync = false,
+    saved = {} as object,
+    tierLabels = undefined as Record<string, string> | undefined,
   } = {}) => {
     mockFacts.mockResolvedValue({ data: { ...NO_FACTS, ...facts } });
     const user = userEvent.setup();
     const onResult = jest.fn();
     const mutation = {
-      mutate: jest.fn((_v, o) => o.onSuccess?.({})),
-      mutateAsync: jest.fn().mockResolvedValue({}),
+      mutate: jest.fn((_v, o) => o.onSuccess?.(saved)),
+      mutateAsync: jest.fn().mockResolvedValue(saved),
     };
     const held = packHeld({ id: "p1", name: "Acme", unit: "Case", unitsPerBox: from, ...row });
     renderWithProviders(
-      <Harness {...{ mutation, held, typed, useAsync, onResult }} unitsPerBox={to} />,
+      <Harness {...{ mutation, held, typed, useAsync, onResult, tierLabels }} unitsPerBox={to} />,
     );
     await user.click(screen.getByRole("button", { name: "Save" }));
     return { user, onResult, sent: useAsync ? mutation.mutateAsync : mutation.mutate };
@@ -741,7 +746,7 @@ describe("W-3898: a new box size asks what the prices were for", () => {
   });
 
   it("ruling 1: 11.00 for 24 becomes 0.46 a piece, and 24 pieces are 11.04", () => {
-    const copy = priceCopy([11], NO_FACTS, 24, 1);
+    const copy = priceCopy([at(11)], NO_FACTS, 24, 1);
     expect(copy?.question).toBe(
       "Your price is $11.00 for a box of 24. For the new size, or the same per piece?",
     );
@@ -750,7 +755,7 @@ describe("W-3898: a new box size asks what the prices were for", () => {
       label: "Same per piece",
       preview: "$11.00 for 24 becomes $0.46 a piece, so 24 pieces are $11.04.",
     });
-    expect(priceCopy([12], NO_FACTS, 24, 12)?.piece?.preview).toBe(
+    expect(priceCopy([at(12)], NO_FACTS, 24, 12)?.piece?.preview).toBe(
       "$12.00 for 24 becomes $6.00 for 12, so 24 pieces are $12.00.",
     );
   });
@@ -758,15 +763,33 @@ describe("W-3898: a new box size asks what the prices were for", () => {
   it("ruling 2: a price that would be 0.00 isn't offered per piece, and it says why", async () => {
     await press({ from: 24, to: 1, row: { pricePerUnit: "12.00", priceTier2: "0.10" } });
     expect(
-      await screen.findByText("One piece isn't offered: a price would be $0.00."),
+      await screen.findByText(
+        "Same per piece isn't offered: your Tier 2 price would be $0.00. Your answer also counts for your Tier 2 price.",
+      ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Same per piece" })).toBeNull();
     expect(screen.getByRole("button", { name: "The new size" })).toBeInTheDocument();
   });
 
   it("ruling 2: nor when only a customer's own price would be 0.00", () => {
-    const copy = priceCopy([12], { ...NO_FACTS, own: { ...OWN, price: 0.1 } }, 24, 1);
+    const copy = priceCopy([at(12)], { ...NO_FACTS, own: { ...OWN, price: 0.1 } }, 24, 1);
     expect(copy?.piece).toBeUndefined();
+    expect(copy?.note).toBe(
+      "Same per piece isn't offered: the price on Acme Market's price list would be $0.00.",
+    );
+  });
+
+  it("names the other prices that move too: a customer's, and each tier that differs", async () => {
+    await press({
+      row: { pricePerUnit: "0.50", priceTier2: "0.45", priceTier3: "0.50", priceTier4: "0.40" },
+      facts: { own: OWN },
+    });
+    for (const line of [
+      "$0.50 a box of 24, $0.02 a piece. Acme Market's price list: $0.40 a box of 24, $0.02 a piece.",
+      "$12.00 a box of 24, $0.50 a piece. Acme Market's price list: $9.60 a box of 24, $0.40 a piece.",
+      "Your answer also counts for your Tier 2 price and Tier 4 price.",
+    ])
+      expect(await screen.findByText(line)).toBeInTheDocument();
   });
 
   describe("ruling 3: a price typed in the same save", () => {
@@ -777,6 +800,17 @@ describe("W-3898: a new box size asks what the prices were for", () => {
       await waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
       expect(sent.mock.lastCall?.[0]).not.toHaveProperty("priceAnswer");
       expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("and another tier's price stays: names that tier, by the business's own word", async () => {
+      const row = { pricePerUnit: "0.50", priceTier2: "0.45" };
+      await press({ typed, row });
+      expect(
+        await screen.findByText("Your Tier 2 price is $0.45. For a box of 24, or for one piece?"),
+      ).toBeInTheDocument();
+      cleanup();
+      await press({ typed, row, tierLabels: { "2": "Wholesale" } });
+      expect(await screen.findByText(/^Your Wholesale price is \$0.45/)).toBeInTheDocument();
     });
 
     it("a price sent back unchanged is not typed", async () => {
@@ -821,14 +855,15 @@ describe("W-3898: a new box size asks what the prices were for", () => {
     await press({ facts: ALL });
     expect(
       await screen.findByText(
-        "$12.00 a box of 24, $0.50 a piece. Acme Retail's standing order: 10 pieces.",
+        "$12.00 a box of 24, $0.50 a piece. Acme Market's price list: $9.60 a box of 24, $0.40 a piece. Acme Retail's standing order: 10 pieces.",
       ),
     ).toBeInTheDocument();
     expect(
       screen.getByText("Spring deal takes $1.00 off each box. That doesn't change."),
     ).toBeInTheDocument();
     expect(
-      priceCopy([0.5], { ...NO_FACTS, promotion: { name: "Buy 5, get 1", value: 0 } }, 1, 24)?.note,
+      priceCopy([at(0.5)], { ...NO_FACTS, promotion: { name: "Buy 5, get 1", value: 0 } }, 1, 24)
+        ?.note,
     ).toBe("The numbers of Buy 5, get 1 stay as they are.");
   });
 
@@ -855,6 +890,29 @@ describe("W-3898: a new box size asks what the prices were for", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it.each([
+    ["the list price", { pricePerUnit: "12.00" }],
+    ["a tier that had none", { priceTier2: "9.00" }],
+  ])("no price rights, and %s was typed: it doesn't say that prices stay", async (_, typed) => {
+    mockDenied = ["PRICING"];
+    const { sent } = await press({ typed });
+    await waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(/Prices stay as they are/)).toBeNull();
+  });
+
+  it.each([false, true])(
+    "answered one piece, and the server kept the prices: it says so, Undo stays (list: %s)",
+    async (useAsync) => {
+      const saved = { priceReading: "box" };
+      const { user, onResult } = await press({ useAsync, saved });
+      await user.click(await screen.findByRole("button", { name: "One piece" }));
+      expect(
+        await screen.findByText("Prices stay as they are, now for a box of 24."),
+      ).toBeInTheDocument();
+      if (useAsync) expect(onResult).toHaveBeenCalledWith({ answered: null });
+    },
+  );
+
   it("the facts can't be read: still asks about the product's own price", async () => {
     mockFacts.mockReset().mockRejectedValue(new Error("offline"));
     const mutation = { mutate: jest.fn(), mutateAsync: jest.fn() };
@@ -865,6 +923,11 @@ describe("W-3898: a new box size asks what the prices were for", () => {
     renderWithProviders(<Harness mutation={mutation} held={held} />);
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText(/Your price is \$0.50/)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "This may not be everything. If your prices stay as they are, you'll see it after you save.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("with stock and a cost: price, stock and cost are 1, 2 and 3 of 3, in one save", async () => {
