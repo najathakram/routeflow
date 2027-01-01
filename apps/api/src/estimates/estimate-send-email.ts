@@ -225,7 +225,8 @@ async function sendLocked(deps: EstimateSendEmailDeps, id: string, body: SendEst
   });
   const pricedAt = est.items.length
     ? Math.max(
-        ...est.items.map((i: { createdAt: Date | string }) => new Date(i.createdAt).getTime()),
+        // every save makes the lines again; their `createdAt` is the age of the price (W-3965)
+        ...est.items.map((i: { updatedAt: Date | string }) => new Date(i.updatedAt).getTime()),
       )
     : new Date(est.createdAt).getTime();
   if (pricedAt < ESTIMATE_TAX_PRICED_SINCE.getTime()) {

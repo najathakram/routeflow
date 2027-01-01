@@ -204,6 +204,7 @@ const CNS = "credit-notes/credit-notes.service.ts";
 const RESTORE_ROWS: Record<string, string> = {
   [`${CNS}::CreditNotesService.cancelStandaloneInTx`]: `"enclosing"`,
   [`${CNS}::CreditNotesService.voidWithReversalInTx`]: `"enclosing"`,
+  [`${CNS}::CreditNotesService.giveAppliedBackInTx`]: `{cause:"invoice-edit"}`,
   [`${CNS}::CreditNotesService.pullBackOrderCreditPair`]: `{cause:"order-pull-back"}`,
   [`${CNS}::CreditNotesService.releaseCreditsInTx`]: `{cause}`,
   [`${CNS}::CreditNotesService.settleOrderCreditsInTx`]: `{cause:"order-settle"}`,

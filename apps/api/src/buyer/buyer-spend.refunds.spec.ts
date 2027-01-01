@@ -19,13 +19,15 @@ const at = (iso: string) => new Date(`${iso}T15:00:00.000Z`);
 const matches = (row: Row, where: Row): boolean =>
   Object.entries(where).every(([key, cond]) => {
     if (key === "OR") return cond.some((c: Row) => matches(row, c));
+    if (key === "NOT") return !matches(row, cond);
     if (key === "invoice") return row.invoice ? matches(row.invoice, cond) : false;
     const v = row[key] === undefined && cond === null ? null : row[key];
     if (cond === null || typeof cond !== "object" || cond instanceof Date) return v === cond;
     return Object.entries(cond as Row).every(([op, arg]) => {
       if (op === "in") return (arg as any[]).includes(v);
       if (op === "notIn") return !(arg as any[]).includes(v);
-      if (op === "not") return v !== arg;
+      if (op === "not") return (v ?? null) !== arg;
+      if (op === "startsWith") return v != null && String(v).startsWith(arg as string);
       if (op === "gte") return v >= arg;
       if (op === "lte") return v <= arg;
       if (op === "lt") return v < arg;
@@ -74,6 +76,17 @@ describe("buyerSpendTotal: opening-balance invoices (IF-3c)", () => {
       ],
     });
     expect(await all(db)).toBe(100);
+  });
+
+  it("paid-back credit billed again is not spend; a returned-check fee still is (W-3415)", async () => {
+    const db = mk({
+      inv: [
+        inv({ total: 100, issueDate: day("2026-11-01") }),
+        inv({ total: 40, issueDate: day("2026-11-01"), feeForPaymentId: "paid-back:pay-1" }),
+        inv({ total: 25, issueDate: day("2026-11-01"), feeForPaymentId: "pay-1" }),
+      ],
+    });
+    expect(await all(db)).toBe(125);
   });
 });
 

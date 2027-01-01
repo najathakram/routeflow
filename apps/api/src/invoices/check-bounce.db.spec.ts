@@ -333,7 +333,7 @@ describeDb("W-1473 C3 a check bounce freezes its kept credit — real Postgres",
     expect(offered.filter((a) => n(a.balance) > 0)).toHaveLength(0);
   }, 60_000);
 
-  it("SA-1552: a bounce after its kept credit was paid out in cash still goes through (reported, never refused)", async () => {
+  it("SA-1552: a bounce after its kept credit was paid out in cash still goes through and bills the 30.00 again (W-3415)", async () => {
     const s = await seed("refunded");
     try {
       await s.asTenant(() =>
@@ -358,6 +358,10 @@ describeDb("W-1473 C3 a check bounce freezes its kept credit — real Postgres",
       // W-2034: 100.00 was kept and 30.00 paid out, so 70.00 is frozen, not 100.00
       const credit = await s.asTenant(() => loadAvailableCredit(prisma.forTenant(), s.customer.id));
       expect(credit.frozenByBouncedCheck).toBe(70);
+      const charges = await prisma.invoice.findMany({
+        where: { tenantId: s.tenantId, feeForPaymentId: `paid-back:${s.rowA.id}` },
+      });
+      expect(charges.map((c) => [c.status, n(c.total)])).toEqual([["SENT", 30]]);
     } finally {
       await prisma.$executeRaw`DELETE FROM "CustomerRefund" WHERE "tenantId" = ${s.tenantId}`;
     }

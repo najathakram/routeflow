@@ -201,7 +201,7 @@ const WRAPPER_CALLERS: Record<string, Record<string, LockRow>> = {
     },
     "invoices/invoices.service.ts#fromOrderDeps": {
       locks: [],
-      why: "B1659 C1: caller-tx, only the deps bag's ledger closure; UpdateFromOrderService runs it inside inOrderBillingTx (Order then its Invoices, SA-760 R-1) or on the order edit's own tx under its held Order row",
+      why: "B1659 C1: caller-tx, only the deps bag's ledger closure; UpdateFromOrderService runs it inside inOrderBillingTx (Order then its Invoices, SA-760 R-1) or on the order edit's own tx under its held Order row; the invoice edit passes it to moveGoodsInTx (W-3415), after loadLockedInvoiceForEdit",
     },
     "invoices/invoices.service.ts#followPartialPrices": {
       locks: ["inOrderBillingTx("],

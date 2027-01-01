@@ -9,6 +9,7 @@ const open = (status: string) =>
     <ReadOnlyGateProvider view={{ status } as never}>
       <MarkBouncedModal
         isOpen
+        invoiceId="inv-1"
         onClose={jest.fn()}
         onConfirm={jest.fn()}
         amount={40}

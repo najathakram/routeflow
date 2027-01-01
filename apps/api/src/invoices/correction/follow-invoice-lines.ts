@@ -1,6 +1,7 @@
 import { InvoiceStatus } from "@prisma/client";
 import { computeLineSubtotal, splitMatchesQty, sumSignedMoney } from "@routeflow/pricing";
 import { orderLineDiscount } from "../../orders/line-discounts";
+import { pricedAtOf } from "../../orders/priced-at";
 
 const PRICE = ["unitPrice", "originalPrice", "priceType", "overrideReason", "overriddenBy"];
 const COUNT = ["qty", "unitLabel", "promoFreeUnits"];
@@ -37,7 +38,8 @@ export async function followInvoiceLines(tx: any, orderId: string, held: readonl
     if (!sized && unreadable(row, line, sumSignedMoney([row.subtotal, row.discount]))) continue;
     // W-3647: the line's amount is less its discount, as on the invoice
     const money = { subtotal: row.subtotal, lineDiscount: orderLineDiscount(row) };
-    const price = pick(row, PRICE);
+    const moved = !same(row.unitPrice, line.unitPrice);
+    const price = { ...pick(row, PRICE), ...(moved && { pricedAt: pricedAtOf(row) }) };
     const pack = row.boxes != null || row.unitLabel ? ["unitsPerBox"] : [];
     const size = sized ? {} : pick(row, [...COUNT, ...SPLIT, ...pack, "categoryTaxAmount"]);
     await tx.orderItem.update({ where: { id: line.id }, data: { ...price, ...size, ...money } });
