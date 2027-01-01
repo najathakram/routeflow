@@ -1,6 +1,7 @@
 import * as React from "react";
 import { fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import type { Order } from "@/lib/api/orders";
+import { UNCONFIRMED_COPY } from "@/lib/credit-note-error-copy";
 import { OrderDateHeader, OrderDateRows } from "./OrderDateLine";
 
 // W-1188: what the order shows. A dated sale reads as ONE pair "Dated … · entered …"; an undated one is unchanged.
@@ -211,7 +212,7 @@ describe("OrderDateRows", () => {
     await openDialog();
     set("Order date", "2026-12-28");
     saveIt();
-    expect(await screen.findByRole("alert")).toHaveTextContent("Try again.");
+    expect(await screen.findByRole("alert")).toHaveTextContent(UNCONFIRMED_COPY);
     reread(view, MOVED);
     expect(screen.queryByText(/moves to this day too/)).toBeNull(); // it is there already
     saveIt();
@@ -242,6 +243,51 @@ describe("OrderDateRows", () => {
     expect(save).toBeDisabled();
     type("", false);
     expect(save).toBeEnabled();
+  });
+
+  it("a year typed as 27 is 2027 on both days, and the field keeps what was typed", async () => {
+    patch.mockResolvedValue({ data: { invoices: [] } });
+    show({ orderDate: "2027-01-02T00:00:00.000Z" });
+    await openDialog();
+    set("Order date", "0027-01-02");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled(); // the day it has
+    set("Order date", "0027-01-01");
+    set("Delivery date", "0027-01-09");
+    expect(day("Delivery date").value).toBe("0027-01-09");
+    saveIt();
+    await waitFor(() =>
+      expect(patch).toHaveBeenCalledWith("/orders/o1/dates", {
+        orderDate: "2027-01-01",
+        requestedDeliveryDate: "2027-01-09",
+      }),
+    );
+  });
+
+  it("a refusal goes when its own field changes, and hides the sentence about the invoice until then", async () => {
+    const data = { code: "INVOICE_SALE_DETAIL_REFUSED", message: "Ask an admin." };
+    patch.mockRejectedValueOnce({ response: { status: 403, data } });
+    patch.mockRejectedValueOnce({
+      response: { status: 400, data: { code: "DELIVERY_DATE_IN_PAST" } },
+    });
+    show(MOVED);
+    await openDialog();
+    const moves = () => screen.queryByText(/moves to this day too/);
+    set("Order date", "2026-12-20");
+    expect(moves()).not.toBeNull();
+    saveIt();
+    expect(await screen.findByText("Ask an admin.")).toBeInTheDocument();
+    expect(moves()).toBeNull();
+    set("Delivery date", "2026-12-01");
+    expect(screen.getByText("Ask an admin.")).toBeInTheDocument();
+    set("Order date", "2026-12-21");
+    expect(screen.queryByText("Ask an admin.")).toBeNull();
+    expect(moves()).not.toBeNull();
+    saveIt();
+    expect(await screen.findByText(/That day has passed/)).toBeInTheDocument();
+    fireEvent.keyUp(day("Delivery date"), { key: "Tab" }); // nothing typed
+    expect(screen.getByText(/That day has passed/)).toBeInTheDocument();
+    set("Delivery date", "2099-01-07");
+    expect(screen.queryByText(/That day has passed/)).toBeNull();
   });
 
   it.each([
@@ -275,7 +321,8 @@ describe("OrderDateRows", () => {
       "Delivery date",
       "That day has passed. Pick today or a later date.",
     ],
-    [500, {}, null, "The dates were not saved. Try again."],
+    [404, {}, null, "The dates were not saved. Try again."],
+    [500, {}, null, UNCONFIRMED_COPY],
   ])(
     "a %s %j stands beside its day and keeps what was typed",
     async (status, data, field, words) => {

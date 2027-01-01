@@ -9,6 +9,7 @@ import { API_ERROR_CODES } from "@routeflow/types";
 import { usePatchOrderDates, type Order } from "@/lib/api/orders";
 import { calendarDateFromIso } from "@/lib/calendar-date";
 import { orderDateRefusalCopy } from "@/lib/counter-order-date";
+import { outcomeUnknown, UNCONFIRMED_COPY } from "@/lib/credit-note-error-copy";
 import { longDay } from "@/lib/natural-date";
 import { ownedErrorLine } from "@/lib/read-only-refusal";
 import { useTenantToday } from "@/lib/tenant-timezone";
@@ -25,9 +26,14 @@ function refusalOf(err: unknown, sentDay: string): Refusal | null {
   // Regulated goods: the server's sentence names the months.
   const order = mirrorRefusalWords(err, false) ?? orderDateRefusalCopy(err, sentDay);
   if (order) return { at: "order", text: order };
-  const text = ownedErrorLine(err, () => "The dates were not saved. Try again.");
+  const text = ownedErrorLine(err, () =>
+    outcomeUnknown(err) ? UNCONFIRMED_COPY : "The dates were not saved. Try again.",
+  );
   return text ? { at: "form", text } : null;
 }
+
+/** 12/05/27 is the year 0027 to the browser. Read so here; the field keeps it, or typing 2027 would be cut short. */
+const inCentury = (day: string) => day.replace(/^00/, "20");
 
 export function OrderDatesModal({
   order,
@@ -48,26 +54,30 @@ export function OrderDatesModal({
   // What the fields held when the dialog opened. The page reads the order again behind it, and a day someone else changed
   // meanwhile is not a change made here.
   const [opened] = React.useState({ order: storedOrder, delivery: storedDelivery });
-  const [orderDay, setOrderDay] = React.useState(opened.order);
-  const [delivery, setDelivery] = React.useState(opened.delivery);
+  const [orderTyped, setOrderTyped] = React.useState(opened.order);
+  const [deliveryTyped, setDeliveryTyped] = React.useState(opened.delivery);
   const [halfTyped, setHalfTyped] = React.useState(false);
   const [refusal, setRefusal] = React.useState<Refusal | null>(null);
 
+  const [orderDay, delivery] = [inCentury(orderTyped), inCentury(deliveryTyped)];
   const orderMoved = !!orderDay && orderDay !== opened.order;
   const deliveryMoved = delivery !== opened.delivery;
   const following = (order.invoices ?? [])
     .filter(
       (i) =>
         orderMoved &&
+        refusal?.at !== "order" &&
         orderDay !== storedOrder &&
         !["VOID", "WRITTEN_OFF"].includes(i.status) &&
         calendarDateFromIso(i.issueDate) === storedOrder,
     )
     .map((i) => i.invoiceNumber);
 
+  const changed = (at: Refusal["at"]) => setRefusal((r) => (r?.at === at ? null : r));
   // A half typed day has the value "" and raises no change event, only key-ups; `badInput` tells it from an empty field.
   const readDelivery = ({ currentTarget: f }: React.SyntheticEvent<HTMLInputElement>) => {
-    setDelivery(f.value);
+    if (f.value !== deliveryTyped) changed("delivery"); // a Tab is a key-up too
+    setDeliveryTyped(f.value);
     setHalfTyped(f.validity.badInput);
   };
 
@@ -132,8 +142,11 @@ export function OrderDatesModal({
             label="Order date"
             className="h-11"
             {...(range || {})}
-            value={orderDay}
-            onChange={(e) => setOrderDay(e.target.value)}
+            value={orderTyped}
+            onChange={(e) => {
+              changed("order");
+              setOrderTyped(e.target.value);
+            }}
             error={errorAt("order")}
           />
           {following.length > 0 && (
@@ -150,7 +163,7 @@ export function OrderDatesModal({
             type="date"
             label="Delivery date"
             className="h-11"
-            value={delivery}
+            value={deliveryTyped}
             onChange={readDelivery}
             onKeyUp={readDelivery}
             error={errorAt("delivery")}
