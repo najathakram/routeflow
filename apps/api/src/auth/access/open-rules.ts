@@ -213,6 +213,10 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
     answer: answers.createdCustomer,
   },
   "CustomersController.getCustomerPrices": { answer: answers.customerPrice },
+  "CustomerPriceHistoryController.getPriceSummary": {
+    query: any("productIds excludeInvoiceId"),
+    answer: answers.priceSummary,
+  },
   "SettingsController.getSettings": { answer: answers.settings },
   "SettingsController.getInvoiceSettings": { answer: answers.invoiceSettings },
 };

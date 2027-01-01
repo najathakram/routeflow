@@ -2113,7 +2113,7 @@ export default function EditInvoicePage() {
                           )}
                           <FreeLineNote item={item} waiting={!!item.startOnDefaultUnit} />
                           {/* Price history and cost are per piece or box, so they would mislead on a unit price. */}
-                          {!item.unitLabel && !limited && (
+                          {!item.unitLabel && (
                             <EditPriceAids
                               aids={aids}
                               item={item}
