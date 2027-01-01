@@ -389,7 +389,7 @@ model InvoiceItem {
   productId                  String?
   qty                        Decimal                 @db.Decimal(10, 3)
   unitPrice                  Decimal                 @db.Decimal(10, 2)
-  // W-3965: when this price was chosen, as on OrderItem. Null = as old as the line (createdAt). No writer or reader yet.
+  // W-3965: when this price was chosen, as on OrderItem. Null = as old as the line (createdAt).
   pricedAt                   DateTime?
   discount                   Decimal                 @default(0) @db.Decimal(10, 2)
   // W-3647: this bill's own discount on the line, also when the goods are worth less; `discount` is what was really taken

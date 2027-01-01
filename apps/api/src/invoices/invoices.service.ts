@@ -79,6 +79,7 @@ import {
 } from "./invoice-edit-plan";
 import { assertWholeSaleDraftNotBelowDelivered } from "./whole-sale-draft-guard";
 import { assertCustomPricesAllowed } from "../orders/staff-override";
+import { pricedAtOf } from "../orders/priced-at";
 import { CONFIRMED_PAYMENT, splitConfirmed, sumConfirmed } from "./payment-predicates";
 import { reconcileDeliveredOrdersInTx as reconcileDeliveredOrdersInTxImpl } from "./delivered-reconcile";
 import { packAtSaleByProduct, priorUnitsPerBoxMap, toSaleLedgerLines } from "./pack-at-sale";
@@ -956,6 +957,7 @@ export class InvoicesService {
       // MSRP snapshot — set below by the caller's applyMsrpSnapshots (null when
       // flag.msrp is off for the tenant).
       msrp: null as number | null,
+      pricedAt: pricedAtOf(li), // W-3965: a bill is no new price
       notes: li.notes ?? null, // the per-line note, verbatim from the order line (buyer-visible)
       unitPrice,
       // `unitPrice` is ALREADY the net (post-override) price: the order stores the override as a reduced unitPrice
@@ -3501,6 +3503,7 @@ export class InvoicesService {
       productId: i.productId,
       qty: i.qty,
       unitPrice: i.unitPrice,
+      pricedAt: pricedAtOf(i),
       discount: i.discount,
       taxRate: isNsfLine(i) ? 0 : i.taxRate, // #2656: the NSF line is never taxed, even when copied
       boxes: (i as any).boxes ?? null,
