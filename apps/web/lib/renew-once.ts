@@ -64,6 +64,8 @@ function noAnswerAfter<T>(ms: number, work: Promise<T>): Promise<T> {
 type Renewal<T> = Promise<{ token: string; data: T | null }>;
 /** This tab's open renewals, by the refresh token they send. `pageSince`: asked by the page itself, at that time. */
 const running = new Map<string, { renewal: Renewal<TokenPair>; pageSince?: number }>();
+/** A renewal that came after the page had heard "no answer": its next ask, 15 s later at most, takes it. */
+const late = new Map<string, { token: string; data: TokenPair | null }>();
 
 /**
  * W-3695: renews the session stored under `keys` once, however many tabs ask, and stores it. Resolves with the access
@@ -103,6 +105,10 @@ export async function renewOnce<T extends TokenPair>(
   };
   const already = renewedElsewhere();
   if (already) return already;
+  const kept = late.get(keys.accessToken) as { token: string; data: T | null } | undefined;
+  late.delete(keys.accessToken);
+  if (!sent && kept && kept.token === stored()) return kept;
+  let asked: Renewal<TokenPair> | undefined;
   try {
     // Without browser locks (no https, old Safari) each caller asks by itself and waits as long as it takes.
     if (!navigator.locks) return await work();
@@ -119,8 +125,16 @@ export async function renewOnce<T extends TokenPair>(
       renewal.then(done, done);
       running.set(id, (open = mine));
     }
-    return await noAnswerAfter(RENEW_TIMEOUT_MS, open.renewal as Renewal<T>);
+    asked = open.renewal;
+    const renewed = await noAnswerAfter(RENEW_TIMEOUT_MS, open.renewal as Renewal<T>);
+    if (!sent) late.delete(keys.accessToken); // another ask of this page has it now
+    return renewed;
   } catch (err) {
+    const keep = (r: { token: string; data: TokenPair | null }) => {
+      late.set(keys.accessToken, r);
+      setTimeout(() => late.get(keys.accessToken) === r && late.delete(keys.accessToken), 20_000);
+    };
+    void asked?.then(keep, () => undefined);
     // Refused or no answer, but a token was stored meanwhile: that one is used.
     const meanwhile = renewedElsewhere();
     if (meanwhile) return meanwhile;

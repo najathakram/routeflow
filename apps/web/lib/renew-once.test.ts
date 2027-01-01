@@ -667,6 +667,148 @@ describe("W-3695: the page's own renewal", () => {
   });
 });
 
+describe("W-3695: the page heard no answer, and then the new token came", () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+  const wait = (seconds: number) => jest.advanceTimersByTimeAsync(seconds * 1000);
+  /** Answers every renewal after `seconds` with the next token; a used refresh token is refused. */
+  const slowServer = (seconds: number) => {
+    let n = 1;
+    post.mockImplementation(async (_url, { refreshToken }) => {
+      await new Promise((r) => setTimeout(r, seconds * 1000));
+      if (refreshToken !== `r${n}`) throw refusal(401);
+      n += 1;
+      const who = { id: "u1" };
+      return {
+        data: { accessToken: jwt("u1", `${n}`), refreshToken: `r${n}`, user: who, buyer: who },
+      };
+    });
+  };
+  const page = (c: (typeof CLIENTS)[number]) => {
+    localStorage.setItem(c.access, jwt("u1", "1", 1000));
+    localStorage.setItem(c.refresh, "r1");
+    openTab(c.module);
+    const ask: () => Promise<unknown> =
+      c.name === "buyer"
+        ? require("./buyer-auth").buyerRefreshTokens
+        : require("./auth").refreshTokens;
+    return ask;
+  };
+  const PAGES = CLIENTS.slice(0, 2);
+
+  it.each(PAGES)("$name page, every renewal takes 31 s: in after one", async (c) => {
+    slowServer(31);
+    const ask = page(c);
+    const judged = jest.fn();
+    require("./refresh-until-judged").refreshUntilJudged(ask, judged);
+    await wait(33);
+    expect(judged.mock.calls).toEqual([[expect.objectContaining({ refreshToken: "r2" })]]);
+    await wait(300);
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("the buyer's live updates, every renewal takes 31 s: connected after one", async () => {
+    slowServer(31);
+    const ask = page(CLIENTS[1]!);
+    const on: Record<string, (reason: string) => void> = {};
+    const socket = {
+      connected: false,
+      connect: jest.fn(),
+      on: (e: string, h: never) => (on[e] = h),
+    };
+    jest.doMock("socket.io-client", () => ({ io: () => socket }));
+    const { connectSocket } = require("./socket") as typeof import("./socket");
+    const onSessionExpired = jest.fn();
+    const refresh = async () => !!(await ask());
+    connectSocket(() => localStorage.getItem(CLIENTS[1]!.access), { refresh, onSessionExpired });
+    on.disconnect!("io server disconnect");
+    await wait(300);
+    expect(socket.connect).toHaveBeenCalledTimes(1);
+    expect(onSessionExpired).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(PAGES)("$name: a second ask got it: the next one renews again", async (c) => {
+    slowServer(40);
+    const ask = page(c);
+    const first = ask().catch(() => "no answer");
+    await wait(32);
+    const second = ask();
+    await wait(10);
+    expect(await first).toBe("no answer");
+    expect(await second).toMatchObject({ refreshToken: "r2" });
+    const later = ask().catch(() => "no answer");
+    await wait(41);
+    expect(post).toHaveBeenCalledTimes(2);
+    await later;
+  });
+
+  it.each(PAGES)("$name: the page that asked is gone: minutes later the ask renews", async (c) => {
+    slowServer(31);
+    const ask = page(c);
+    void ask().catch(() => undefined);
+    await wait(600);
+    void ask().catch(() => undefined);
+    await wait(1);
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(PAGES)("$name: the late answer is handed out once", async (c) => {
+    slowServer(31);
+    const ask = page(c);
+    void ask().catch(() => undefined);
+    await wait(33);
+    expect(await ask()).toMatchObject({ refreshToken: "r2" });
+    void ask().catch(() => undefined);
+    await wait(1);
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(PAGES)(
+    "$name: someone else signed in after the late answer: theirs is renewed",
+    async (c) => {
+      slowServer(31);
+      const ask = page(c);
+      void ask().catch(() => undefined);
+      await wait(33);
+      localStorage.setItem(c.access, jwt("u2", "1"));
+      localStorage.setItem(c.refresh, "theirs");
+      void ask().catch(() => undefined);
+      await wait(1);
+      expect(post).toHaveBeenLastCalledWith(expect.anything(), { refreshToken: "theirs" });
+    },
+  );
+
+  it.each(PAGES)("$name: a call waited for it too: the page still hears it", async (c) => {
+    slowServer(40);
+    const ask = page(c);
+    void ask().catch(() => undefined);
+    await wait(20);
+    const { renewOnce } = require("./renew-once") as typeof import("./renew-once");
+    const keys = { accessToken: c.access, refreshToken: c.refresh };
+    const call = renewOnce(keys, jest.fn(), localStorage.getItem(c.access)!);
+    await wait(21);
+    expect((await call).token).toBe(jwt("u1", "2"));
+    expect(await ask()).toMatchObject({ refreshToken: "r2" });
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(PAGES)("$name: a call refused with the late token renews", async (c) => {
+    slowServer(31);
+    const ask = page(c);
+    void ask().catch(() => undefined);
+    await wait(33);
+    const { renewOnce } = require("./renew-once") as typeof import("./renew-once");
+    const keys = { accessToken: c.access, refreshToken: c.refresh };
+    const renew = jest.fn(async () => ({
+      data: { accessToken: jwt("u1", "3"), refreshToken: "r3" },
+    }));
+    const got = await renewOnce(keys, renew, localStorage.getItem(c.access)!);
+    expect(got.token).toBe(jwt("u1", "3"));
+    expect(renew).toHaveBeenCalledWith("r2");
+  });
+});
+
 /**
  * Every mix of the server's answer, what is stored meanwhile, the browser's lock and who asks, the same for all clients.
  * A code is `what the caller gets > the same tab's next call, 140 s later : renewals asked until then`.
@@ -860,7 +1002,7 @@ describe("W-3695: the table of mixes", () => {
       "page",
       "yes",
       "nothing",
-      "on>on:1 on>on:7 no>no:1 no>no:1 on>on:7 on>on:7 on>on:7 on>on:3 no>no:3 on>on:3 wait>on:1 wait>no:1 on>on:3 no>no:3 on>on:3 on>on:3",
+      "on>on:1 on>on:7 no>no:1 no>no:1 on>on:7 on>on:7 on>on:7 on>on:1 no>no:3 on>on:3 wait>on:1 wait>no:1 on>on:3 no>no:3 on>on:3 on>on:3",
     ],
     ["page", "yes", "newer", "on>on:1"],
     ["page", "yes", "theirs", "them>them:1"],
@@ -985,13 +1127,13 @@ describe("W-3695: the table of mixes", () => {
       "page",
       "yes",
       "newer at 31",
-      "on>on:1 on>on:7 no>on:1 no>on:1 on>on:7 on>on:7 on>on:7 on>on:3 on>on:3 on>on:3 on>on:2 on>on:2 on>on:3 on>on:3 on>on:3 on>on:3",
+      "on>on:1 on>on:7 no>on:1 no>on:1 on>on:7 on>on:7 on>on:7 on>on:1 on>on:3 on>on:3 on>on:2 on>on:2 on>on:3 on>on:3 on>on:3 on>on:3",
     ],
     [
       "page",
       "yes",
       "theirs at 31",
-      "on>them:1 them>them:7 no>them:1 no>them:1 them>them:7 them>them:7 them>them:7 them>them:3 them>them:3 them>them:3 them>them:2 them>them:2 them>them:3 them>them:3 them>them:3 them>them:3",
+      "on>them:1 them>them:7 no>them:1 no>them:1 them>them:7 them>them:7 them>them:7 them>them:1 them>them:3 them>them:3 them>them:2 them>them:2 them>them:3 them>them:3 them>them:3 them>them:3",
     ],
     [
       "page",
