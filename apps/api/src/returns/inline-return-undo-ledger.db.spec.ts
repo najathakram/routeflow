@@ -288,6 +288,24 @@ describeDb("the tax ledger after a return is undone (real Postgres)", () => {
         });
         await inTenant(() => inline.cancel(ret.id, admin));
       },
+      /** The rows as they were written before each held its pieces: a case counted as 1. */
+      legacy: async () => {
+        for (const r of await prisma.regulatedSalesLedger.findMany({ where: { tenantId } }))
+          await prisma.regulatedSalesLedger.update({
+            where: { id: r.id },
+            data: {
+              unitBasisQty: r.qty,
+              createdAt: new Date(`2026-01-0${r.entryType === "SALE" ? 5 : 6}T12:00:00Z`),
+            },
+          });
+      },
+      /** The office says how many were in a case, for the return that waits on it. */
+      answer: async () => {
+        const waits = await prisma.regulatedLedgerParkedReversal.findFirstOrThrow({
+          where: { tenantId },
+        });
+        await inTenant(() => ledger.resolveParkedReversal(prisma, waits as any, 24));
+      },
       send: () => inTenant(() => h.invoicesService.send(inv.id)),
       /** A credit memo typed by hand: 20.00 off for 1 damaged Tea that stays with Acme. */
       allow: async () => {
@@ -367,6 +385,8 @@ describeDb("the tax ledger after a return is undone (real Postgres)", () => {
   const unallow: Step = (w) => w.unallow();
   const undoOldest: Step = (w) => w.undo("asc");
   const send: Step = (w) => w.send();
+  const legacy: Step = (w) => w.legacy();
+  const answer: Step = (w) => w.answer();
 
   const PLAIN = ["SALE sale 10 500", "REVERSAL return -2 -100", "REVERSAL return 2 100"];
 
@@ -421,6 +441,11 @@ describeDb("the tax ledger after a return is undone (real Postgres)", () => {
     ["a credit memo by hand, then 45.00", {}, [allow, back(2), adjust(45), undo], [9, 430, 0], 6],
     ["a voided credit memo by hand", {}, [allow, unallow, back(2), adjust(45), undo], [10, 450, 0], 7],
     ["returns on both sides of 45.00, all undone", { mugs: true }, [back(2), adjust(45), back(3), undoOldest, undo], [10, 450, 0], 7],
+    // part of a case on both sides of the new price: what is left counts in pieces
+    ["pieces of 3 on both sides of 590.00, the oldest undone", { price: 600, box: 3 }, [back(1), adjust(590), back(1), undoOldest], [9.67, 5703.33, 0], 6],
+    ["pieces of 3, two after 599.50, the oldest undone", { price: 600, box: 3 }, [back(1), adjust(599.5), back(1), back(1), undoOldest], [9.33, 5595.33, 0], 7],
+    ["pieces of 24, a whole case still back, the oldest undone", { price: 600, box: 24 }, [back(1), back(19), adjust(588), back(1), back(4), undoOldest], [9, 5292, 0], 8],
+    ["pieces of 24, the sale from before pieces were held", { price: 600, box: 24 }, [back(24), legacy, back(5), answer, adjust(588), undo], [9, 5292, 0], 8],
   ];
 
   it.each(UNDONE)("undone after %s", async (_name, sale, steps, net, rows) => {
