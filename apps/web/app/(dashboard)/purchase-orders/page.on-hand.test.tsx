@@ -5,6 +5,9 @@ import { realDetailItem } from "./po-detail.fixture";
 
 // P1b: the REAL purchase-orders page threads the products read (with currentStock) into the list's
 // expanded row; "30.000" pieces on a 12-pack reads "30 pcs (2 boxes + 6 pcs)", never a dash.
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("./ScanPoButton", () => ({ ScanPoButton: () => <button>Scan</button> }));
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
 jest.mock("@routeflow/ui/web", () => {

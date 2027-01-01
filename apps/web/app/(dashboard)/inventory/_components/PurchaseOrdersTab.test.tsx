@@ -22,6 +22,9 @@ import {
 } from "./purchase-orders-shared";
 
 // W-1482 D3: marks a next/link Link (a plain anchor has no marker), so a full reload is detectable.
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("next/link", () => ({
   __esModule: true,
   default: ({ href, children, ...rest }: any) => (
@@ -249,7 +252,7 @@ describe("PurchaseOrdersTab", () => {
     );
   });
 
-  it("offers Send on DRAFT, Receive on SENT/PARTIAL, and neither on CLOSED", () => {
+  it("offers Send on DRAFT, Receive on DRAFT/SENT/PARTIAL, and neither on CLOSED", () => {
     listData = {
       data: [
         po({ id: "a", poNumber: "PO-A", status: "DRAFT" }),
@@ -261,7 +264,7 @@ describe("PurchaseOrdersTab", () => {
     render(<PurchaseOrdersTab suppliers={[supplier]} products={products} />);
     const row = (n: string) => screen.getByText(n).closest("tr") as HTMLElement;
     expect(within(row("PO-A")).getByTitle("Send to supplier")).toBeInTheDocument();
-    expect(within(row("PO-A")).queryByTitle("Receive")).toBeNull();
+    expect(within(row("PO-A")).getByTitle("Receive")).toBeInTheDocument(); // W-3632
     expect(within(row("PO-B")).getByTitle("Receive")).toBeInTheDocument();
     expect(within(row("PO-C")).getByTitle("Receive")).toBeInTheDocument();
     expect(within(row("PO-D")).queryByTitle("Send to supplier")).toBeNull();

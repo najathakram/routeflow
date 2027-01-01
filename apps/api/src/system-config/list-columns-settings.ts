@@ -13,6 +13,9 @@ export const LIST_COLUMNS_LISTS = [
   "products",
   "suppliers",
   "creditNotes",
+  "purchaseOrders",
+  "returns",
+  "payments",
 ] as const;
 export type ListColumnsList = (typeof LIST_COLUMNS_LISTS)[number];
 export const LIST_COLUMNS_MAX = 40;

@@ -6,6 +6,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import {
   EDIT_REVERTS_SENT_CONFIRM,
   EDIT_REVERTS_SENT_TITLE,
+  carriesOnlyNotes,
   editRevertsSentCopy,
 } from "@/lib/edit-reverts-sent";
 
@@ -23,7 +24,8 @@ export function sentRevertNumbersOf(err: unknown): string[] | null {
  * B1372 (SA-1177 K2): holds an items save until the staff confirm that it turns an already-sent invoice back into a draft
  * (`numbers` = the order read's `editRevertsSentInvoices`). `ask(save)` returns true when it opened the confirm (the caller
  * stops; "Edit anyway" runs `save`), false when there is nothing to confirm or the staff already confirmed in this editing
- * session (a retry after an error or a restriction confirm is not asked twice). Leaving edit mode (`active` false) resets it.
+ * session (a retry after an error or a restriction confirm is not asked twice), or when `edit` carries only notes (W-3887:
+ * the invoice stays sent). Leaving edit mode (`active` false) resets it.
  *
  * N2 (SA-1177 A2 K3): the server enforces the confirm. `ack()` is spread into the save, so a confirmed save carries
  * `ackSentRevert: true`. An invoice sent after the page was read comes back as a 409 naming it: `capture(err, retry)` opens
@@ -41,8 +43,8 @@ export function useSentInvoiceEditConfirm(numbers: string[] | undefined, active:
   }, [active]);
   const description = editRevertsSentCopy(serverNumbers ?? numbers);
 
-  const ask = (save: () => void): boolean => {
-    if (!description || confirmed.current) return false;
+  const ask = (save: () => void, edit?: Parameters<typeof carriesOnlyNotes>[0]): boolean => {
+    if (!description || confirmed.current || (edit && carriesOnlyNotes(edit))) return false;
     setPending(() => save);
     return true;
   };
