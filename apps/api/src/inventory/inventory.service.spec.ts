@@ -1327,6 +1327,35 @@ describe("InventoryService", () => {
         expect([row.averageCost, row.standardCost, row.totalValue]).toEqual([null, null, null]);
       });
 
+      it.each([
+        ["AVCO", null, 4, false],
+        ["AVCO", 0, null, true],
+        ["FIFO", 6, null, true],
+        ["STANDARD", null, 0, true],
+        ["STANDARD", 6, null, true],
+        ["STANDARD", null, null, false],
+      ])(
+        "W-3902 %s, average %s, standard %s: a driver reads hasCost %s and no figure, an admin no flag",
+        async (costingMethod, average, standard, has) => {
+          prisma.product.findMany.mockResolvedValue([
+            product({
+              costingMethod,
+              averageCost: average === null ? null : D(average),
+              standardCost: standard === null ? null : D(standard),
+            }),
+          ]);
+          const [row] = await service.getStockOverview(DRIVER as any);
+          expect(row).toMatchObject({
+            hasCost: has,
+            averageCost: null,
+            standardCost: null,
+            totalValue: null,
+          });
+          const [adminRow] = await service.getStockOverview(ADMIN as any);
+          expect(adminRow).not.toHaveProperty("hasCost");
+        },
+      );
+
       it("a tenant admin and an operator holding PRICING still get the cost figures", async () => {
         costed();
         const [adminRow] = await service.getStockOverview(ADMIN as any);

@@ -345,3 +345,84 @@ describe("a product's ledger line and its stock.adjusted row", () => {
     expect(entries[0].actor).toEqual({ id: null, name: AUDIT_SUPPORT_ACTOR_NAME });
   });
 });
+
+/** W-3902: a cost line says whether its figures are per piece today, and the old cost in today's pieces. */
+describe("a cost line carries its old cost in today's pieces", () => {
+  const DAY = 86_400_000;
+  const NOW = Date.parse("2026-12-20T10:00:00.000Z");
+  const row = (id: string, entityId: string, days: number, action: string, meta: object) => ({
+    id,
+    entityId,
+    createdAt: new Date(NOW + days * DAY),
+    userId: null,
+    impersonatedBy: null,
+    action,
+    entityType: "Product",
+    meta,
+  });
+  const cost = (id: string, entityId: string, days: number, before: object, extra?: object) =>
+    row(id, entityId, days, "product.cost-changed", {
+      v: 1,
+      via: "STAFF",
+      before,
+      after: { averageCost: 24 },
+      refs: [],
+      ...(extra && { extra }),
+    });
+  const PACK = row("pk", "p1", 0, "product.pack_introduced", {
+    reading: "box",
+    to: 10,
+    marksCost: true,
+  });
+  const run = async (rows: object[], scope: object) => {
+    const findMany = jest.fn(async ({ where }: { where: { action?: unknown } }) =>
+      where.action === "product.pack_introduced" ? [PACK] : rows,
+    );
+    const many = { findMany: jest.fn(async () => []) };
+    const d = { auditLog: { findMany }, stockMovement: many, user: many, product: many };
+    const page = await readAuditHistory(d as never, {
+      tenantId: "t1",
+      tenantContext: ctx("t1"),
+      costVisible: true,
+      now: new Date(NOW + 2 * DAY),
+      ...scope,
+    });
+    return { costs: new Map(page.entries.map((e) => [e.id, e.cost])), findMany };
+  };
+  const LINES = [
+    cost("after", "p1", 1, { averageCost: 2 }),
+    cost("other", "p2", -1, { averageCost: 20 }),
+    cost("before", "p1", -1, { averageCost: 20 }),
+    cost("none", "p1", -2, { averageCost: null }),
+    cost("own", "p1", 1, { averageCost: 3 }, { packSave: true }),
+  ];
+
+  it.each([
+    ["History", { entity: { type: "Product", id: "p1" } }],
+    ["Activity", {}],
+  ])(
+    "%s: each line by its own product's packs, in one extra read for this business",
+    async (_n, scope) => {
+      const { costs, findMany } = await run(LINES, scope);
+      expect(Object.fromEntries(costs)).toEqual({
+        after: { perPiece: true, putBack: 2 },
+        other: { perPiece: true, putBack: 20 },
+        before: { perPiece: false, putBack: 2 },
+        none: { perPiece: false, putBack: null },
+        own: { perPiece: false, putBack: null },
+      });
+      expect(findMany).toHaveBeenCalledTimes(2);
+      expect(findMany.mock.calls[1][0].where).toMatchObject({
+        tenantId: "t1",
+        entityType: "Product",
+        entityId: { in: expect.arrayContaining(["p1", "p2"]) },
+      });
+    },
+  );
+
+  it("a page without a cost line reads nothing more", async () => {
+    const { costs, findMany } = await run([row("x", "p1", 0, "product.updated", {})], {});
+    expect(findMany).toHaveBeenCalledTimes(1);
+    expect(costs.get("x")).toBeUndefined();
+  });
+});
