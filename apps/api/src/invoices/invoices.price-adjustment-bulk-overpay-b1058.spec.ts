@@ -322,11 +322,11 @@ describe("bulk re-price: the overpay judgment is a PRE-FLIGHT check (B1058)", ()
       invoiceOf(3, []),
     ];
 
-    it("(k) the order re-sync of invoice 2 throws after its commit: PARTIAL, applied [1, 2], syncFailed 2, skipped [3]", async () => {
+    it("(k) the commission sync of invoice 2 throws after its commit: PARTIAL, applied [1, 2], syncFailed 2, skipped [3]", async () => {
       arrange(orderLinked());
-      jest
-        .spyOn(service, "recomputeOrderFromInvoices")
-        .mockRejectedValue(new Error("deadlock detected"));
+      commission.syncInvoiceCommissionSafe
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error("deadlock detected"));
       const warn = jest.spyOn(Logger.prototype, "warn").mockImplementation();
       const err = await caught(run(20, 3));
       expect(err).toBeInstanceOf(ConflictException);
@@ -390,9 +390,9 @@ describe("bulk re-price: the overpay judgment is a PRE-FLIGHT check (B1058)", ()
       expect(recompute).not.toHaveBeenCalled();
     });
 
-    it("(l) a ONE-invoice batch whose own order re-sync throws is still PARTIAL (applied [1], skipped [])", async () => {
+    it("(l) a ONE-invoice batch whose own commission sync throws is still PARTIAL (applied [1], skipped [])", async () => {
       arrange([invoiceOf(1, [], { orderId: "order-1" })]);
-      jest.spyOn(service, "recomputeOrderFromInvoices").mockRejectedValue(new Error("boom"));
+      commission.syncInvoiceCommissionSafe.mockRejectedValueOnce(new Error("boom"));
       jest.spyOn(Logger.prototype, "warn").mockImplementation();
       const body = (await caught(run())).getResponse();
       expect(body.code).toBe(API_ERROR_CODES.PRICE_ADJUSTMENT_PARTIAL);
@@ -404,7 +404,7 @@ describe("bulk re-price: the overpay judgment is a PRE-FLIGHT check (B1058)", ()
       );
     });
 
-    it("(l2) SA-816: a MONEY_INVARIANT refusal from the order re-sync AFTER the commit (only a race reaches it now, see (m)) is still PARTIAL with syncFailed, never the raw 400", async () => {
+    it("(l2) SA-816, W-3195: a MONEY_INVARIANT refusal of invoice 2's order (only a race reaches it, see (m)) undoes invoice 2 too: PARTIAL with refused, never the raw 400", async () => {
       arrange(orderLinked());
       jest.spyOn(service, "recomputeOrderFromInvoices").mockRejectedValue(
         new BadRequestException({
@@ -418,8 +418,12 @@ describe("bulk re-price: the overpay judgment is a PRE-FLIGHT check (B1058)", ()
       expect(err).toBeInstanceOf(ConflictException);
       const body = err.getResponse();
       expect(body.code).toBe(API_ERROR_CODES.PRICE_ADJUSTMENT_PARTIAL);
-      expect(body.applied).toEqual(["inv-1", "inv-2"]);
-      expect(body.syncFailed).toEqual({ invoiceId: "inv-2", invoiceNumber: "INV-2" });
+      expect(body.applied).toEqual(["inv-1"]);
+      expect(body.syncFailed).toBeUndefined();
+      expect(body.refused).toMatchObject({
+        invoiceId: "inv-2",
+        code: API_ERROR_CODES.MONEY_INVARIANT,
+      });
       expect(body.skipped).toEqual(["inv-3"]);
     });
   });

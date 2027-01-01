@@ -272,7 +272,7 @@ export async function lineDiscountWorlds() {
       const scope = bulk ? "ALL_CUSTOMER_SINCE" : "SINGLE";
       const dto = { scope, items: [{ itemId: row.id, newUnitPrice }] };
       const since = bulk ? { sinceDate: "2020-01-01" } : {};
-      return run(() => h.invoicesService.applyPriceAdjustment(id, { ...dto, ...since }));
+      return run(() => h.invoicesService.applyPriceAdjustment(id, { ...dto, ...since }, admin));
     };
     const voidAt = async (index: number) => {
       const all = await p.invoice.findMany({

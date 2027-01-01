@@ -234,6 +234,8 @@ describe("SA-1034: price-edit capability is checked at every override site", () 
       ),
     );
     expect(setters.map((f) => f.split("\\").join("/"))).toEqual([
+      // W-3195: Adjust prices, a label only. Who may press it is its route's rule, as before; a typed price never passes here.
+      "invoices/price-adjustment-label.ts",
       "orders/counter-sale/counter-sale.service.ts",
       // IF-1S.R decision rule 3: the recurring draft keeps the template's prices (owner 2026-12-08 "Allow the 2nd setter").
       "recurring-invoices/recurring-sale.ts",

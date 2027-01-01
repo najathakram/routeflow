@@ -316,7 +316,12 @@ describe("C-2b: a price adjustment that raises an issued plain invoice is judged
       invoiceOf(3, 100, { orderId: "o3" }),
     ]);
     counted(owed);
-    jest.spyOn(service, "recomputeOrderFromInvoices").mockRejectedValue(new Error("deadlock"));
+    // the order of invoice 2 or 3 is the first one written: the sync after that save stops the run
+    jest.spyOn(service, "recomputeOrderFromInvoices").mockResolvedValue(undefined as any);
+    const commission = (service as any).commissionEngine;
+    commission.syncInvoiceCommissionSafe.mockImplementation(async (id: string) => {
+      if (id !== "inv-1") throw new Error("deadlock");
+    });
     expect((await caught(bulk(130))).getResponse()).toMatchObject({
       code: API_ERROR_CODES.PRICE_ADJUSTMENT_PARTIAL,
       applied,

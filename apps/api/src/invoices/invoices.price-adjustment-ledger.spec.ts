@@ -13,7 +13,7 @@ import { BadRequestException, ConflictException } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { InvoiceStatus } from "@prisma/client";
 import { InvoicesService } from "./invoices.service";
-import { assertNotOverpaidByPriceChange } from "./price-adjustment-ledger";
+import { assertNotOverpaidByPriceChange, pricesNow } from "./price-adjustment-ledger";
 
 const INV = { id: "inv-1", invoiceNumber: "INV-1" };
 import { PrismaService } from "../prisma/prisma.service";
@@ -335,5 +335,27 @@ describe("assertNotOverpaidByPriceChange (B1051)", () => {
   it("compares in cents: float noise on the paid sum is not an overpayment", () => {
     expect(0.1 + 0.2 > 0.3).toBe(true); // the raw comparison WOULD refuse
     expect(() => assertNotOverpaidByPriceChange(0.1 + 0.2, 0.3, INV)).not.toThrow();
+  });
+});
+
+describe("pricesNow (W-3195)", () => {
+  const line = (id: string, more: object = {}) => ({
+    id,
+    orderItemId: "o1",
+    productId: "a",
+    unitLabel: null,
+    ...more,
+  });
+  const after = (...now: object[]) => [...pricesNow([line("old")], now, new Map([["old", 45]]))];
+
+  it("the line kept, or made anew for the same order line, takes the price", () => {
+    expect(after(line("old"))).toEqual([["old", 45]]);
+    expect(after(line("b", { orderItemId: "o2" }), line("new"))).toEqual([["new", 45]]);
+  });
+
+  it("a line taken off, or now another product or unit, takes none", () => {
+    expect(after()).toEqual([]);
+    expect(after(line("new", { productId: "x" }))).toEqual([]);
+    expect(after(line("new", { unitLabel: "box" }))).toEqual([]);
   });
 });

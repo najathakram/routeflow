@@ -212,6 +212,8 @@ export function buildPriceAdjustmentUpdates(args: {
   off?: unknown;
   /** Where the B297 "stamped a NULL snapshot" warn goes, naming the line. Left out by the pre-flight projection (it writes nothing). */
   warn?: (message: string) => void;
+  /** W-3195: the label a moved price gets (`adjustedLabel`). */
+  label?: (item: any, price: number) => object;
 }): Array<{ id: string; data: Record<string, any> }> {
   const {
     items,
@@ -274,6 +276,7 @@ export function buildPriceAdjustmentUpdates(args: {
     const newSubtotal = to[i];
     const discount = roundMoney(worth - newSubtotal);
     const data: Record<string, any> = { unitPrice: newPrice, subtotal: newSubtotal };
+    if (moved) Object.assign(data, args.label?.(item, newPrice));
     if (discount !== Number(item.discount ?? 0)) data.discount = discount;
     // recorded from the move that can't take all of it, so it comes back with the price
     if (moved && (item.lineDiscount != null || discount < full)) data.lineDiscount = full;
@@ -865,8 +868,8 @@ export function bulkChangedPrices(
 
 /**
  * SA-651 MED-1 (b): the bulk run itself, one invoice at a time after the pre-flight passed. `apply` re-prices
- * ONE invoice and calls `onCommitted` the moment its transaction has committed (before the post-commit
- * commission and order syncs), so only a refusal from the tx re-judge or the Invoice lock is treated as one.
+ * ONE invoice, its order with it (W-3195), and calls `onCommitted` the moment its transaction has committed (before the
+ * post-commit commission sync), so only a refusal from the tx re-judge or the Invoice lock is treated as one.
  *
  * Semantics: STOP at the first failure. A refusal here means the invoices changed since the pre-flight read
  * them, so the premise of the rest of the batch is gone; nothing further is written. Re-running the same bulk
@@ -881,11 +884,11 @@ export function bulkChangedPrices(
  *   - 1..N-1 committed: a 409 `PRICE_ADJUSTMENT_PARTIAL` whose body lists `applied` (invoice ids),
  *     `refused` ({invoiceId, invoiceNumber, code, message}; the code is echoed only when it is a KNOWN
  *     refusal code, else PRICE_ADJUSTMENT_REFUSED) and `skipped` (ids never attempted), with fixed copy;
- *   - B1058: invoice N COMMITTED and a post-commit sync then threw (the follow-up sync: the linked order's totals, then commissions): the same 409
+ *   - B1058: invoice N COMMITTED and a post-commit sync then threw (the follow-up sync: commissions): the same 409
  *     with `applied` INCLUDING N and `syncFailed` ({invoiceId, invoiceNumber}) in place of `refused`. Never a
  *     bare error: the invoice is priced, so the operator must be told which order to look at. The raw error
- *     goes to the log, not the body. (Chosen over swallowing the throw: the order totals have no healing
- *     cron, so a swallowed failure would leave them stale with nothing to say so; the run is idempotent.)
+ *     goes to the log, not the body. (Chosen over swallowing the throw; the run is
+ *     idempotent. The linked order's totals are in the save itself: if they fail, this invoice rolls back too.)
  * A fault that is not a refusal and not post-commit (the database failing inside the tx) propagates unchanged,
  * after a warn naming what had committed and which invoice failed (SA-683: a 500 hides that).
  */
@@ -992,8 +995,8 @@ export async function loadPriceAdjustmentReference(
  * decides on is then re-read UNDER the lock (N-1/N-2): the status guard is re-checked (a payment or
  * write-off that landed after the pre-lock read is a 409, never an adjustment of a settled invoice),
  * the payments feed the recomputed status, and the returned `items` are the lines the caller builds
- * its writes from. A line added or removed since the pre-lock read is a 409 too: the reference data
- * loaded for the pre-lock lines (categories, pack sizes) would not cover it.
+ * its writes from. A line added or removed since the pre-lock read is a 409 too, but not a line of the order: an
+ * order save makes those anew (`pricesNow`).
  */
 export async function lockInvoiceForPriceAdjustment(tx: any, inv: any): Promise<any> {
   await tx.$executeRaw`SELECT id FROM "Invoice" WHERE id = ${inv.id} FOR UPDATE`;
@@ -1014,6 +1017,7 @@ export async function lockInvoiceForPriceAdjustment(tx: any, inv: any): Promise<
   }
   const ids = (rows: any[]) =>
     rows
+      .filter((r) => !inv.orderId || !r.orderItemId)
       .map((r) => r.id)
       .sort()
       .join("|");
@@ -1027,6 +1031,17 @@ export async function lockInvoiceForPriceAdjustment(tx: any, inv: any): Promise<
   // SA-814e: the order's other invoices, counted under the same lock (the guard's allocation tolerance)
   if (merged.orderId) merged.orderInvoiceCount = await countOrderInvoices(tx, merged.orderId);
   return merged;
+}
+
+/** W-3195: a line an order save made anew takes the price typed for it; one it took off or gave another product or unit, none. */
+export function pricesNow(was: any[], now: any[], prices: Map<string, number>) {
+  const next = new Map<string, number>();
+  const key = (l: any) => [l.orderItemId, l.productId, l.unitLabel ?? ""].join("|");
+  for (const r of was) {
+    const line = now.find((l) => l.id === r.id) ?? now.find((l) => key(l) === key(r));
+    if (line && prices.has(r.id)) next.set(line.id, prices.get(r.id)!);
+  }
+  return next;
 }
 
 /**
