@@ -31,7 +31,7 @@ export class ChangeInvoiceCustomerDto extends RestrictionAckDto {
   @IsIn([...MOVE_PAID_BY_VALUES])
   paidBy?: InvoiceCustomerMovePaidBy;
 
-  /** W-1913 PR-B: the id of the move this one undoes (the last move's `customerMoveId`); only an exact reversal skips a reason. */
+  /** W-1913 PR-B: the id of the move this one undoes (the last move's `customerMoveId`); only an exact reversal is stored as an Undo. */
   @IsOptional()
   @IsUUID()
   undoOf?: string;

@@ -608,9 +608,8 @@ export const INVOICE_CUSTOMER_MOVE_ONE_STEP_NOTICE =
   "This invoice goes back to draft under the new customer. Review it, then issue it again.";
 /** For staff who are not admins, after the sent sentence (apple-ux P11). Dialog copy only. */
 export const INVOICE_CUSTOMER_MOVE_ADMIN_HINT = "An admin can move it in one step.";
-/** The reason field of the one-step move: required (apple-ux P10). */
+/** The example in the optional reason field of a move (apple-ux P10). */
 export const INVOICE_CUSTOMER_MOVE_REASON_EXAMPLE = "For example: billed to the wrong account";
-export const INVOICE_CUSTOMER_MOVE_REASON_HINT = "Add a reason to continue.";
 
 /** W-1913: Who paid (asked with no default); only NEW_CUSTOMER moves a PAID invoice. */
 export const invoiceCustomerMoveWhoPaidQuestion = (amount: string): string => `Who paid ${amount}?`;
@@ -641,15 +640,3 @@ export interface InvoiceMovedFrom {
   customerId: string;
   businessName: string;
 }
-
-/**
- * W-1913 PR-B: the ONE rule for "this move needs a typed reason" (the dialog shows "Reason (required)" and keeps Move
- * disabled while it is blank): a sent one-step move, a paid move, or a route order's move; never an exact Undo, which
- * the server records as "Undo of move <id>". The API's `moveNeedsReason` is the same rule over its facts (parity-pinned).
- */
-export const invoiceCustomerMoveNeedsReason = (i: {
-  oneStep: boolean;
-  paid: boolean;
-  routed: boolean;
-  undo: boolean;
-}): boolean => !i.undo && (i.oneStep || i.paid || i.routed);

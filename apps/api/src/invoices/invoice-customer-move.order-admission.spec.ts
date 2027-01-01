@@ -4,14 +4,12 @@ import {
   INVOICE_CUSTOMER_MOVE_ON_THE_ROAD_MESSAGE,
   INVOICE_CUSTOMER_MOVE_ORDER_DETAIL_VALUES,
   ORDER_STATUS_VALUES,
-  invoiceCustomerMoveNeedsReason,
 } from "@routeflow/types";
 import {
   MOVE_AT_STOP_MESSAGE,
   MOVE_ON_THE_ROAD_MESSAGE,
   MOVE_REFUSAL_COPY,
   refusalError,
-  moveNeedsReason,
   customerMoveRefusal,
   orderAdmits,
   orderRefusalDetail,
@@ -283,32 +281,4 @@ describe("orderRefusalDetail for route orders (W-1913 PR-B)", () => {
       "This order is still on the road. Move it after it's delivered.",
     );
   });
-
-  it.each([
-    ["a plain DRAFT", { status: "DRAFT" }, { oneStep: false, paid: false, routed: false }],
-    [
-      "a one-step SENT",
-      { status: "SENT", actorIsAdmin: true, anyPaymentRows: false, nsfFeeLine: false },
-      { oneStep: true, paid: false, routed: false },
-    ],
-    [
-      "a PAID answer",
-      { status: "PAID", actorIsAdmin: true, paidBy: "NEW_CUSTOMER", paidMoney: {} },
-      { oneStep: false, paid: true, routed: false },
-    ],
-    [
-      "a routed DRAFT",
-      { status: "DRAFT", order: { routeRunStopId: "s1" } },
-      { oneStep: false, paid: false, routed: true },
-    ],
-  ])(
-    "%s: the API and the shared predicate agree on needing a reason, an exact Undo never does",
-    (_l, facts, shared) => {
-      for (const undo of [false, true]) {
-        const api = moveNeedsReason({ ...facts, undoExempt: undo ? "move-1" : null } as never);
-        expect(api).toBe(invoiceCustomerMoveNeedsReason({ ...shared, undo }));
-        expect(api).toBe(!undo && (shared.oneStep || shared.paid || shared.routed));
-      }
-    },
-  );
 });
