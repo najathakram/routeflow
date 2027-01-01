@@ -128,7 +128,9 @@ describe("OrderDateRows", () => {
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     set("Order date", "2026-12-28");
     expect(
-      screen.getByText("INV-12 moves to this day too. Its due date follows its terms."),
+      screen.getByText(
+        "INV-12 moves to this day too. Its due date moves too, unless it was typed by hand.",
+      ),
     ).toBeInTheDocument();
     saveIt();
     expect(
@@ -161,6 +163,87 @@ describe("OrderDateRows", () => {
     );
   });
 
+  // The page reads the order again while the dialog is open: on any change in the business, and after a refused save.
+  const reread = (view: ReturnType<typeof show>, over: object) =>
+    view.rerender(
+      <dl>
+        <OrderDateRows order={order(over)} staff />
+      </dl>,
+    );
+  const MOVED = {
+    orderDate: "2026-12-28T00:00:00.000Z",
+    invoices: [
+      { id: "i1", invoiceNumber: "INV-12", status: "SENT", issueDate: "2026-12-28T00:00:00Z" },
+    ],
+  };
+
+  it("a colleague's new order day is not sent back by a delivery day saved here", async () => {
+    patch.mockResolvedValue({ data: { invoices: [] } });
+    const view = show();
+    await openDialog();
+    reread(view, MOVED);
+    set("Delivery date", "2099-01-07");
+    expect(screen.queryByText(/moves to this day too/)).toBeNull();
+    saveIt();
+    await waitFor(() =>
+      expect(patch).toHaveBeenCalledWith("/orders/o1/dates", {
+        requestedDeliveryDate: "2099-01-07",
+      }),
+    );
+  });
+
+  it("a colleague's new delivery day is not sent back by an order day saved here", async () => {
+    patch.mockResolvedValue({ data: { invoices: [] } });
+    const view = show();
+    await openDialog();
+    reread(view, { requestedDeliveryDate: "2099-01-09T00:00:00.000Z" });
+    set("Order date", "2026-12-28");
+    saveIt();
+    await waitFor(() =>
+      expect(patch).toHaveBeenCalledWith("/orders/o1/dates", { orderDate: "2026-12-28" }),
+    );
+  });
+
+  it("a save whose answer was lost can be pressed again", async () => {
+    patch.mockRejectedValueOnce(new Error("Network Error"));
+    patch.mockResolvedValue({ data: { invoices: [] } });
+    const view = show();
+    await openDialog();
+    set("Order date", "2026-12-28");
+    saveIt();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Try again.");
+    reread(view, MOVED);
+    expect(screen.queryByText(/moves to this day too/)).toBeNull(); // it is there already
+    saveIt();
+    expect(await screen.findByText("Dates saved")).toBeInTheDocument();
+    expect(patch.mock.calls.map(([, body]) => body)).toEqual([
+      { orderDate: "2026-12-28" },
+      { orderDate: "2026-12-28" },
+    ]);
+  });
+
+  it("a half typed delivery day can't be saved as no day; a whole one or an empty one can", async () => {
+    show();
+    await openDialog();
+    const save = screen.getByRole("button", { name: "Save" });
+    // A browser reports it as "", with `badInput`; jsdom has no badInput, so it is set by hand.
+    const type = (value: string, badInput: boolean) => {
+      const field = day("Delivery date");
+      Object.defineProperty(field, "validity", { configurable: true, value: { badInput } });
+      fireEvent.change(field, { target: { value } });
+      fireEvent.keyUp(field);
+    };
+    type("", true);
+    expect(save).toBeDisabled();
+    type("2099-01-07", false);
+    expect(save).toBeEnabled();
+    type("", true);
+    set("Order date", "2026-12-28");
+    expect(save).toBeDisabled();
+    type("", false);
+    expect(save).toBeEnabled();
+  });
+
   it.each([
     [
       400,
@@ -179,6 +262,12 @@ describe("OrderDateRows", () => {
       { code: "INVOICE_SALE_DETAIL_REFUSED", message: "Counted in December 2026." },
       "Order date",
       "Counted in December 2026.",
+    ],
+    [
+      403,
+      { code: "INVOICE_SALE_DETAIL_REFUSED", message: "This order is on invoice INV-12." },
+      "Order date",
+      "This order is on invoice INV-12.",
     ],
     [
       400,

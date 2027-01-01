@@ -195,7 +195,7 @@ export async function saveSaleHeaderInTx(
       mode: invoice.status === "DRAFT" ? "DRAFT" : "ISSUED", // a draft takes the columns alone (W-3627)
       actor: header.actor,
       tenantId,
-      mayEdit: true, // the translator refused anyone else before the lock
+      mayEdit: true, // both callers (the sale edit, the order's dates) refused anyone else before this write
       dto,
       due: { dueDate: header.terms?.dueDate ?? null, depositDueDate: null },
     },

@@ -45,20 +45,31 @@ export function OrderDatesModal({
   const patch = usePatchOrderDates();
   const today = useTenantToday();
   const storedDelivery = calendarDateFromIso(order.requestedDeliveryDate);
-  const [orderDay, setOrderDay] = React.useState(storedOrder);
-  const [delivery, setDelivery] = React.useState(storedDelivery);
+  // What the fields held when the dialog opened. The page reads the order again behind it, and a day someone else changed
+  // meanwhile is not a change made here.
+  const [opened] = React.useState({ order: storedOrder, delivery: storedDelivery });
+  const [orderDay, setOrderDay] = React.useState(opened.order);
+  const [delivery, setDelivery] = React.useState(opened.delivery);
+  const [halfTyped, setHalfTyped] = React.useState(false);
   const [refusal, setRefusal] = React.useState<Refusal | null>(null);
 
-  const orderMoved = !!orderDay && orderDay !== storedOrder;
-  const deliveryMoved = delivery !== storedDelivery;
+  const orderMoved = !!orderDay && orderDay !== opened.order;
+  const deliveryMoved = delivery !== opened.delivery;
   const following = (order.invoices ?? [])
     .filter(
       (i) =>
         orderMoved &&
+        orderDay !== storedOrder &&
         !["VOID", "WRITTEN_OFF"].includes(i.status) &&
         calendarDateFromIso(i.issueDate) === storedOrder,
     )
     .map((i) => i.invoiceNumber);
+
+  // A half typed day has the value "" and raises no change event, only key-ups; `badInput` tells it from an empty field.
+  const readDelivery = ({ currentTarget: f }: React.SyntheticEvent<HTMLInputElement>) => {
+    setDelivery(f.value);
+    setHalfTyped(f.validity.badInput);
+  };
 
   const range = today && orderDateRange(today, order.counterSale ? "COUNTER" : "OFFICE");
 
@@ -104,7 +115,11 @@ export function OrderDatesModal({
           <Button variant="ghost" onClick={onClose} disabled={patch.isPending}>
             Cancel
           </Button>
-          <Button onClick={save} loading={patch.isPending} disabled={!orderMoved && !deliveryMoved}>
+          <Button
+            onClick={save}
+            loading={patch.isPending}
+            disabled={halfTyped || (!orderMoved && !deliveryMoved)}
+          >
             Save
           </Button>
         </>
@@ -125,8 +140,8 @@ export function OrderDatesModal({
             <p>
               {new Intl.ListFormat("en").format(following)}{" "}
               {following.length > 1
-                ? "move to this day too. Their due dates follow their terms."
-                : "moves to this day too. Its due date follows its terms."}
+                ? "move to this day too. Their due dates move too, unless they were typed by hand."
+                : "moves to this day too. Its due date moves too, unless it was typed by hand."}
             </p>
           )}
         </div>
@@ -136,7 +151,8 @@ export function OrderDatesModal({
             label="Delivery date"
             className="h-11"
             value={delivery}
-            onChange={(e) => setDelivery(e.target.value)}
+            onChange={readDelivery}
+            onKeyUp={readDelivery}
             error={errorAt("delivery")}
           />
           {deliveryMoved && order.routeRunId && order.status !== "DELIVERED" && (

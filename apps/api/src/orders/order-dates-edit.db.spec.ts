@@ -15,6 +15,8 @@ jest.mock("../notifications/notifications.service", () => ({
 import { randomUUID } from "crypto";
 import { Test } from "@nestjs/testing";
 import { AuditService } from "../audit/audit.service";
+import { INVOICES_ONLY } from "../auth/access/invoices-only";
+import { runAs } from "../auth/access/testing/run-as";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { describeDb } from "../common/testing/db-spec";
@@ -260,6 +262,34 @@ describeDb("W-3627: a saved order's order day and delivery day, real Postgres", 
 
   const save = (s: Seeded, dto: OrderDatesDto) =>
     h.tenantCtx.run(s.tenantId, () => changeOrderDates(h.orders, s.id, dto, s.user));
+  /** The same seeded order, asked by an employee of that business. */
+  const asStaff = async (s: Seeded, row: Record<string, unknown> = {}, jwt: object = {}) => {
+    const name = `s-${randomUUID().slice(0, 8)}`;
+    const { id: sub } = await h.prisma.user.create({
+      data: {
+        email: `${name}@example.invalid`,
+        username: name,
+        role: "OPERATOR",
+        tenantId: s.tenantId,
+        ...row,
+      } as any,
+    });
+    return {
+      ...s,
+      user: { ...s.user, sub, username: name, role: "OPERATOR", ...jwt } as JwtPayload,
+    };
+  };
+  const financeMayEdit = (s: Seeded) =>
+    h.prisma.policyValue.create({
+      data: {
+        tenantId: s.tenantId,
+        key: "invoicing.issuedEditBy",
+        scopeType: "TENANT",
+        value: "admins-and-finance",
+        reason: "W-3627 spec",
+      },
+    });
+  const SENT_REFUSED = [403, "INVOICE_SALE_DETAIL_REFUSED"] as const;
   const orderOf = (s: Seeded) => h.prisma.order.findUniqueOrThrow({ where: { id: s.id } });
   const invoiceOf = (id: string) =>
     h.prisma.invoice.findUniqueOrThrow({ where: { id }, include: { payments: true } });
@@ -530,5 +560,67 @@ describeDb("W-3627: a saved order's order day and delivery day, real Postgres", 
     const t = await seed({ status: "DELIVERED", deliveredAt: real }, []);
     await save(t, { orderDate: "2026-12-28" });
     expect((await orderOf(t)).deliveredAt).toEqual(real);
+  }, 90_000);
+
+  // ── who may move a sent invoice (`invoicing.issuedEditBy`) ─────────────────────────────────────────────────────
+
+  it("24. an employee under the default setting: a sent or paid invoice holds the whole save, and the words name it", async () => {
+    for (const inv of [{}, { paid: true }]) {
+      const s = await asStaff(await seed({}, [inv])); // eslint-disable-line no-await-in-loop
+      const both = { orderDate: "2026-12-28", requestedDeliveryDate: "2027-01-07" };
+      await refused(s, both, ...SENT_REFUSED); // eslint-disable-line no-await-in-loop
+      const { invoiceNumber } = await invoiceOf(s.ids[0]); // eslint-disable-line no-await-in-loop
+      // eslint-disable-next-line no-await-in-loop
+      await expect(save(s, both)).rejects.toThrow(
+        `This order is on invoice ${invoiceNumber}, already sent. Ask an admin to change its date.`,
+      );
+    }
+  }, 90_000);
+
+  it("25. the same employee: a draft moves, a sent invoice that stays holds nothing, the delivery day alone saves", async () => {
+    const draft = await asStaff(await seed({}, [{ status: "DRAFT" }, { status: "VOID" }]));
+    await save(draft, { orderDate: "2026-12-28" });
+    expect(await days(draft)).toEqual(["2026-12-28", "2026-12-28", "2026-12-30"]);
+    const other = await asStaff(await seed({}, [{ issue: "2026-12-31" }]));
+    await save(other, { orderDate: "2026-12-28" });
+    expect(await days(other)).toEqual(["2026-12-28", "2026-12-31"]);
+    const sent = await asStaff(await seed());
+    await save(sent, { orderDate: "2026-12-30", requestedDeliveryDate: "2027-01-07" });
+    expect(day((await orderOf(sent)).requestedDeliveryDate)).toBe("2027-01-07");
+    expect(await days(sent)).toEqual(["2026-12-30", "2026-12-30"]);
+  }, 90_000);
+
+  it("26. a draft and a sent invoice on one order: the draft has not moved either", async () => {
+    const s = await asStaff(await seed({}, [{ status: "DRAFT", total: 60 }, { total: 40 }]));
+    await refused(s, { orderDate: "2026-12-28" }, ...SENT_REFUSED);
+  }, 90_000);
+
+  it("27. the setting opens it for an employee with Finance, not for one without", async () => {
+    const s = await seed();
+    await financeMayEdit(s);
+    await refused(
+      await asStaff(s, { deniedPermissionGroups: ["FINANCE"] }),
+      { orderDate: "2026-12-28" },
+      ...SENT_REFUSED,
+    );
+    await save(await asStaff(s), { orderDate: "2026-12-28" });
+    expect(await days(s)).toEqual(["2026-12-28", "2026-12-28"]);
+  }, 90_000);
+
+  it("28. a ready-made access has no order page: closed with and without 'Can change any invoice', twice over", async () => {
+    for (const grantedCapabilities of [[], ["EDIT_LINE_PRICE"]]) {
+      const row = { deniedCapabilities: [INVOICES_ONLY], grantedCapabilities };
+      const s = await asStaff(await seed(), row, { access: "INVOICES_ONLY" }); // eslint-disable-line no-await-in-loop
+      const move = { orderDate: "2026-12-28" };
+      const handler = jest.fn();
+      // eslint-disable-next-line no-await-in-loop
+      await expect(
+        runAs(h.prisma, s.user, "OrdersController.changeDates", { body: move }, handler),
+      ).rejects.toMatchObject({ status: 403, response: { code: "ACCESS_NOT_INCLUDED" } });
+      expect(handler).not.toHaveBeenCalled();
+      // behind the closed route: the rule for who may date an order
+      await expect(save(s, move)).rejects.toMatchObject({ status: 403 }); // eslint-disable-line no-await-in-loop
+      expect(await days(s)).toEqual(["2026-12-30", "2026-12-30"]); // eslint-disable-line no-await-in-loop
+    }
   }, 90_000);
 });

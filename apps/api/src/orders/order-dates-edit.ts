@@ -1,4 +1,4 @@
-import { BadRequestException, NotFoundException } from "@nestjs/common"; // discount-source: exempt (moves days; reads and writes no money)
+import { BadRequestException, ForbiddenException, NotFoundException } from "@nestjs/common"; // discount-source: exempt (moves days; reads and writes no money)
 import { InvoiceStatus, OrderStatus } from "@prisma/client";
 import { tenantDayOf } from "@routeflow/pricing";
 import { IsDateString, IsOptional } from "class-validator";
@@ -14,6 +14,7 @@ import {
   saveSaleHeaderInTx,
 } from "../invoices/correction/sale-header-edit";
 import { lockInvoiceRow } from "../invoices/invoice-send-guard";
+import { mayEditIssuedInvoice } from "../invoices/issued-edit-permission";
 import { assertDeliveryDateNotPast } from "./delivery-date-guard";
 import { assertCreateOrderDateOpen, resolveCreate } from "./order-date";
 import type { OrdersService } from "./orders.service";
@@ -31,7 +32,8 @@ const dayOf = calendarDateFromIso;
 /**
  * W-3627: a saved order's two days, in one transaction. An invoice dated on the old order day follows it (its due and
  * deposit day as on the invoice page, W-3148); one on a day of its own stays. No amount, payment or stock row moves.
- * An order on a route keeps its place there. Locks: the order, then its invoices by id.
+ * A sent invoice moves only for someone who may edit it on its own page (`invoicing.issuedEditBy`); for anyone else the
+ * whole save is refused. An order on a route keeps its place there. Locks: the order, then its invoices by id.
  */
 export async function changeOrderDates(
   self: OrdersService,
@@ -53,6 +55,7 @@ export async function changeOrderDates(
     dayOf(o.orderDate) || tenantDayOf(o.createdAt, orderZone);
   if (orderDate && dayOf(orderDate).slice(0, 7) !== saleDay(order).slice(0, 7))
     await assertCreateOrderDateOpen(prisma, orderDate, order.lineItems);
+  const mayMoveSent = !!orderDate && (await mayEditIssuedInvoice(prisma, user, tenantId));
   const sent = dto.requestedDeliveryDate;
   const delivery = sent ? calendarFieldStamp(sent, "requestedDeliveryDate") : sent;
   if (!CLOSED.includes(order.status))
@@ -91,6 +94,11 @@ export async function changeOrderDates(
           const change = { issueDate: to };
           const header = saleHeaderOf(inv, change, user);
           if (!header) continue;
+          if (inv.status !== InvoiceStatus.DRAFT && !mayMoveSent)
+            throw new ForbiddenException({
+              code: API_ERROR_CODES.INVOICE_SALE_DETAIL_REFUSED,
+              message: `This order is on invoice ${inv.invoiceNumber}, already sent. Ask an admin to change its date.`,
+            });
           const message = await regulatedMonthWords(tx, inv, header);
           if (message)
             throw new BadRequestException({
