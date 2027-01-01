@@ -22,7 +22,11 @@ import {
   settleRestatedMoneyInTx,
   type RestatedMoneyDeps,
 } from "../invoices/restated-money";
-import { projectedHeldForCut, projectedPassHolds } from "./delivered-line-projection";
+import {
+  linesUnderCredit,
+  projectedHeldForCut,
+  projectedPassHolds,
+} from "./delivered-line-projection";
 import {
   deliveredLineModes,
   evidenceOfModes,
@@ -418,6 +422,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   let restatedRows: any[] = []; // W-1763: the rebuilt rows of the attempt that restated
   let excess = newExcessMoves({}); // W-1900: the judge collects, `restateInvoices` runs or refuses (one per attempt)
   let heldBefore: DeliveredModeInput["held"] = []; // W-3747: the lines under the Order lock, before the line writes
+  let underCredit = new Set<string | null>(); // W-3803: read under the Order lock, for a save with a return
   let partsBefore: PartLines | null = null; // W-2646: read under the Order lock, before the line writes
   let restatedByEdit: string | undefined; // B1659 C1b: the combined write restated the DRAFT in the edit tx (set by the judge, per attempt)
   let fullyBilledBefore = false; // W-2667: set by the judge, per attempt
@@ -744,6 +749,11 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       assertWith(seen, lockedStatus, modes);
       hasCorrectEntry = correctEntryOf(i.dto.items, seen, modes);
       if (hasCorrectEntry) await assertCorrectionMonthOpen(tx, i);
+      const follows = ledByFacts(modes) || !shouldSkipInPlaceResync(held); // else no invoice takes the price
+      underCredit =
+        i.dto.inlineReturn != null && follows
+          ? await linesUnderCredit(tx, i.order.id)
+          : new Set<string | null>();
       return modes;
     },
     totalBefore: async (tx, orderTotal, newTotal) =>
@@ -753,9 +763,13 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       // W-3175: for a line it loaded as correctable the page sends a new price or unit with no quantity. The line's own
       // quantity goes along, whatever the line is by now (a return, another box size), or the change would be dropped
       const inPlace = !!factsOfModes(modes)?.inPlaceLineIds;
-      // W-3803: so does a new price beside a return, on any delivered line
+      // W-3803: so does a new price beside a return, on any delivered line. Not a lower one on a line an earlier credit
+      // covers: no writer may lower that line, so the return is saved and the price stays, as before
+      const lowersCredited = (e: DeliveredLockEntry, l: (typeof held)[number]) =>
+        Number(e.unitPrice ?? l.unitPrice) < Number(l.unitPrice) &&
+        (underCredit.has(l.id) || (!!l.productId && underCredit.has(l.productId)));
       const priced = (e: DeliveredLockEntry, l: (typeof held)[number]) =>
-        isDeliveredLine(l) && !renamesUnit(e, l) && entryTouchesLine(e, l);
+        isDeliveredLine(l) && !renamesUnit(e, l) && entryTouchesLine(e, l) && !lowersCredited(e, l);
       const kept =
         !inPlace && i.dto.inlineReturn == null
           ? items

@@ -699,7 +699,8 @@ export default function OrderDetailPage() {
       setEditCredits([]);
       setCreditsTouched(false);
       returnSave.onSuccess();
-      toast(orderEditSavedToast(savedTitle(order!, editItems, pendingDeletes), res, router, order)); // r4 F16 toast; B1659 N3 warns when the invoice stayed as it was
+      const title = savedTitle(order!, editItems, pendingDeletes);
+      toast(orderEditSavedToast(title, res, router, order, inlineReturn && editItems)); // r4 F16 toast; B1659 N3 warns when the invoice stayed as it was
     };
     updateItems.mutate(
       rw.attach({

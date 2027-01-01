@@ -272,3 +272,54 @@ it("W-2938: a moved draft is named beside one that was not updated", () => {
   expect(toast.title).toBe(INVOICE_NOT_UPDATED);
   expect(toast.description).toBe("INV-1 changed from $125.00 to $136.00.");
 });
+
+/** W-3803: beside a return, a lower price on a line an earlier credit covers is not taken. The toast says so. */
+describe("orderEditSavedToast (W-3803 a price that wasn't taken)", () => {
+  const push = jest.fn();
+  const line = (more: object = {}) => ({
+    id: "l1",
+    productName: "Tea",
+    unitPrice: 45,
+    originalUnitPrice: 50,
+    cancelled: false,
+    ...more,
+  });
+  const saved = (unitPrice: number | string) => ({ lineItems: [{ id: "l1", unitPrice }] });
+  const NOT_TAKEN = "Saved, but the price stays as it was for Tea.";
+
+  it("the line still has its old price: one warning names it", () => {
+    const t = orderEditSavedToast("Order updated", saved("50.00"), { push }, undefined, [line()]);
+    expect(t).toEqual({ title: NOT_TAKEN, variant: "warning" });
+  });
+
+  it("two lines: both are named", () => {
+    const lineItems = ["l1", "l2"].map((id) => ({ id, unitPrice: 50 }));
+    const typed = [line(), line({ id: "l2", productName: "Mugs" })];
+    const t = orderEditSavedToast("Order updated", { lineItems }, { push }, undefined, typed);
+    expect(t.title).toBe("Saved, but the price stays as it was for Tea, Mugs.");
+  });
+
+  it("an invoice changed too: the sentence follows the invoice's own", () => {
+    const row = {
+      invoiceId: "inv-3",
+      invoiceNumber: "INV-3",
+      totalBefore: 100,
+      totalAfter: 80,
+      emailed: false,
+    };
+    const res = { ...saved(50), invoicesRestated: [row] } as never;
+    const t = orderEditSavedToast("Order updated", res, { push }, undefined, [line()]);
+    expect(t.description).toBe(`INV-3 changed from $100.00 to $80.00. ${NOT_TAKEN}`);
+  });
+
+  it.each([
+    ["the price was taken", saved(45), [line()]],
+    ["no price was typed", saved(50), [line({ unitPrice: 50 })]],
+    ["the line was taken off", saved(50), [line({ cancelled: true })]],
+    ["the answer names no lines", {}, [line()]],
+    ["there was no return in the save", saved(50), undefined],
+  ])("%s: today's success toast", (_n, res, typed) => {
+    const t = orderEditSavedToast("Order updated", res, { push }, undefined, typed);
+    expect(t).toEqual({ title: "Order updated", variant: "success" });
+  });
+});

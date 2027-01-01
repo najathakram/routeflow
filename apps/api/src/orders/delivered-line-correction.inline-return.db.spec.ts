@@ -1097,18 +1097,17 @@ describeDb(
         expect(await codeOf(as(f, admin(), body))).toBe("LINES_REPLACE_AFTER_DELIVERY");
         expect((await figures(f)).credit).toBe(0);
       }, 120_000);
-      it("11: invoice first, Delivered, price and return in one save: refused as on master, nothing written", async () => {
+      it("11: invoice first, Delivered, price and return in one save: both are saved (W-3803)", async () => {
         const f = await delivered("r3-led");
         const ship = orders.featureConfig;
         const mode = async (_t: string, k: string) =>
           k === "invoice_edit_moves_stock" ? "on" : "ship";
         orders.featureConfig = (quoteService as any).featureConfig = { getEffectiveMode: mode };
         try {
-          const before = await figures(f);
           const items = [{ id: f.lineX, unitPrice: 45 }];
-          const refused = await codeOf(save(f, { items, inlineReturn: twoBack(f) }));
-          expect(refused).toBe("LINE_ALREADY_DELIVERED");
-          expect(await figures(f)).toEqual(before);
+          expect(await codeOf(save(f, { items, inlineReturn: twoBack(f) }))).toBe("saved");
+          const saved = { order: 500, invoiced: 500, credit: 90, shelf: 1002 };
+          expect(await figures(f)).toMatchObject(saved);
         } finally {
           orders.featureConfig = (quoteService as any).featureConfig = ship;
         }
@@ -1127,7 +1126,8 @@ describeDb(
         now?: number; // the business's rate today, when it changed
         off?: number; // X's line discount
         paid?: number;
-        before?: "refund" | "return"; // 5 refunded before the invoice; 3 returned against it at 50.00
+        before?: "refund" | "return" | "memo" | "loose memo"; // 5 refunded before the invoice; 3 at 50.00 returned against it, or on a credit memo for the line, or on one that names no line
+        stays?: true; // the price is not taken: the line and its invoice keep 50.00
         typed: number;
         back?: number;
         of?: "x" | "y" | "older"; // whose goods come back; "older": on another, earlier invoice at 20.00
@@ -1205,9 +1205,141 @@ describeDb(
           { before: "return", typed: 45, right: "ORDER_EDIT_BELOW_CREDIT" },
         ],
         [
-          "part, 3 returned on it at 50.00, down: as the price alone",
-          { bill: "part", before: "return", typed: 45, right: "ORDER_EDIT_BELOW_CREDIT" },
+          "part, 3 returned on it at 50.00, down: only the return counts",
+          { bill: "part", before: "return", typed: 45, right: [550, 500, 250, 1005], stays: true },
         ],
+        [
+          "part, 3 on a memo for it, down: only the return counts",
+          { bill: "part", before: "memo", typed: 45, right: [550, 500, 250, 1002], stays: true },
+        ],
+        [
+          "part, 3 on a memo for it, up",
+          { bill: "part", before: "memo", typed: 55, right: [600, 550, 260, 1002] },
+        ],
+        [
+          "part, a memo that names no line, down: only the return counts",
+          {
+            bill: "part",
+            before: "loose memo",
+            typed: 45,
+            right: [550, 500, 250, 1002],
+            stays: true,
+          },
+        ],
+        [
+          "part, a memo that names no line, up",
+          { bill: "part", before: "loose memo", typed: 55, right: [600, 550, 260, 1002] },
+        ],
+        [
+          "part, reopened, 3 returned on it, down: only the return counts",
+          {
+            bill: "part",
+            status: "CONFIRMED",
+            before: "return",
+            typed: 45,
+            right: [550, 500, 250, 1005],
+            stays: true,
+          },
+        ],
+        [
+          "switch off, part, 3 returned on it, down",
+          {
+            led: false,
+            bill: "part",
+            before: "return",
+            typed: 45,
+            right: [500, 500, 250, 1005],
+            billedAt: 50,
+          },
+        ],
+        [
+          "two invoices, 3 returned on it, down: as the price alone",
+          { bill: "two", before: "return", typed: 45, right: "ORDER_EDIT_BELOW_CREDIT" },
+        ],
+        [
+          "switch off, 3 returned on it, down",
+          { led: false, before: "return", typed: 45, right: "ORDER_EDIT_BELOW_CREDIT" },
+        ],
+        [
+          "switch off, 3 on a memo for it, down",
+          { led: false, before: "memo", typed: 45, right: "ORDER_EDIT_BELOW_CREDIT" },
+        ],
+        [
+          "switch off, reopened, 3 returned on it, down",
+          {
+            led: false,
+            status: "CONFIRMED",
+            before: "return",
+            typed: 45,
+            right: [550, 550, 250, 1005],
+            stays: true,
+          },
+        ],
+        [
+          "switch off, reopened, 3 on a memo for it, down",
+          {
+            led: false,
+            status: "CONFIRMED",
+            before: "memo",
+            typed: 45,
+            right: "ORDER_EDIT_BELOW_CREDIT",
+          },
+        ],
+        [
+          "switch off, partly delivered, 3 returned on it, down",
+          {
+            led: false,
+            status: "PARTIALLY_DELIVERED",
+            before: "return",
+            typed: 45,
+            right: "LINE_ALREADY_DELIVERED",
+          },
+        ],
+        [
+          "reopened, 3 returned on it, down",
+          { status: "CONFIRMED", before: "return", typed: 45, right: "ORDER_EDIT_BELOW_CREDIT" },
+        ],
+        [
+          "partly delivered, 3 returned on it, down",
+          {
+            status: "PARTIALLY_DELIVERED",
+            before: "return",
+            typed: 45,
+            right: "ORDER_EDIT_BELOW_CREDIT",
+          },
+        ],
+        [
+          "part, partly delivered, 3 returned on it, down",
+          {
+            bill: "part",
+            status: "PARTIALLY_DELIVERED",
+            before: "return",
+            typed: 45,
+            right: "ORDER_EDIT_BELOW_CREDIT",
+          },
+        ],
+        [
+          "6 of 10 billed, 3 returned on it, down: only the return counts",
+          { bill: "short", before: "return", typed: 45, right: [550, 300, 250, 1005], stays: true },
+        ],
+        [
+          "switch off, part, reopened, 3 returned on it, down: the sent invoice keeps its price",
+          {
+            led: false,
+            bill: "part",
+            status: "CONFIRMED",
+            before: "return",
+            typed: 45,
+            right: [500, 500, 250, 1005],
+            billedAt: 50,
+            aloneIsDropped: true,
+          },
+        ],
+        [
+          "3 on a memo for it, down: as the price alone",
+          { before: "memo", typed: 45, right: "ORDER_EDIT_BELOW_CREDIT" },
+        ],
+        ["3 on a memo for it, up", { before: "memo", typed: 55, right: [600, 600, 260, 1002] }],
         [
           "part, 3 returned on it at 50.00, up",
           { bill: "part", before: "return", typed: 55, right: [600, 550, 260, 1005] },
@@ -1349,6 +1481,15 @@ describeDb(
           await raw.invoice.update({ where: { id: f.invoiceId }, data: { status: paidUp } });
         }
         if (r.before === "refund") await earlier(f, tag, 250);
+        if (r.before === "memo" || r.before === "loose memo") {
+          const where = { invoiceId: f.invoiceId, orderItemId: f.lineX };
+          const billed = await raw.invoiceItem.findFirstOrThrow({ where });
+          const items = { create: [{ tenantId, invoiceItemId: billed.id, qty: 3, amount: 150 }] };
+          const own = { tenantId, customerId: f.customerId, invoiceId: f.invoiceId };
+          const memo = { creditNoteNumber: `CN-M-${run}-${++seq}`, amount: 150, status: "ISSUED" };
+          const named = r.before === "memo" ? { items } : {};
+          await raw.creditNote.create({ data: { ...own, ...memo, ...named } as any });
+        }
         if (r.before === "return") {
           const items = [{ productId: f.x, boxes: 0, pieces: 3 }];
           await save(f, { items: [], inlineReturn: { items, returnKey: `b-${f.orderId}` } });
@@ -1404,11 +1545,11 @@ describeDb(
                 expect({ said, ...after }).toMatchObject({
                   said: ["saved"],
                   money: r.right,
-                  price: r.typed,
-                  billedAt: [r.billedAt ?? r.typed],
+                  price: r.stays ? 50 : r.typed,
+                  billedAt: [r.billedAt ?? (r.stays ? 50 : r.typed)],
                   kept: r.kept ?? 0,
                 });
-                if (!r.aloneIsDropped) expect(after).toEqual((await go("two")).after);
+                if (!r.aloneIsDropped && !r.stays) expect(after).toEqual((await go("two")).after);
               }),
             );
           },
