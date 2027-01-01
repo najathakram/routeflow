@@ -132,7 +132,7 @@ export async function syncLedgerAfterReturnUndo(
   const deps = {
     ledger: {
       correctSaleForPriceChange: (p: Parameters<typeof ledger.correctSaleForPriceChange>[0]) =>
-        ledger.correctSaleForPriceChange({ ...p, besideMemos: true }),
+        ledger.correctSaleForPriceChange({ ...p, db: tx, besideMemos: true }),
     },
     resync: async () => undefined,
   };

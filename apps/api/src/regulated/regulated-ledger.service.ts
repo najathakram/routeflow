@@ -1622,6 +1622,7 @@ export class RegulatedLedgerService {
     const now = new Date();
     const bucket = periodBucketOf(now);
     const EPS = 0.005;
+    const total = (of: any[], field: string) => of.reduce((n, r) => n + Number(r[field]), 0);
     const rows: any[] = [];
     for (const line of lines) {
       const held = byItem.get(line.invoiceItemId) ?? [];
@@ -1630,7 +1631,14 @@ export class RegulatedLedgerService {
         .filter((r) => r.entryType === "SALE" && r.correctsEntryId == null && Number(r.qty) > 0)
         .sort((a, b) => +new Date(b.createdAt ?? 0) - +new Date(a.createdAt ?? 0))[0];
       if (!base) continue;
-      const heldQty = held.reduce((n, r) => n + Number(r.qty), 0);
+      // Part of a case is held to 3 decimals, its pieces exactly: the undo takes what is left from the pieces.
+      const back = new Set(held.filter((r) => r.returnId).map((r) => r.id));
+      const sold = held.filter((r) => !r.returnId && !back.has(r.correctsEntryId));
+      const pieces = total(sold, "unitBasisQty");
+      const heldQty =
+        besideMemos && pieces > 0
+          ? (total(sold, "qty") * total(held, "unitBasisQty")) / pieces
+          : total(held, "qty");
       if (!(heldQty > 0.0005)) continue; // nothing left in the ledger for this line
       const heldNet = held.reduce((n, r) => n + Number(r.netSales), 0);
       const heldTax = held.reduce((n, r) => n + Number(r.categoryTax), 0);
