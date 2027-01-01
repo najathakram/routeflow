@@ -2418,20 +2418,21 @@ describeDb(
       120_000,
     );
 
-    /** W-3487: an open order of two lines `[qty, price]`, billed, with credit given on its first line; its list price is 10.00. */
-    async function openWithMemo(o: Parameters<typeof seed>[0], lines: [number, number][]) {
+    /** W-3487: an open order of two lines `[qty, price, free units]`, billed, credit given on its first line; list price 10.00. */
+    async function openWithMemo(o: Parameters<typeof seed>[0], lines: [number, number, number?][]) {
       const s = await seed({ order: "CONFIRMED", invoice: "DRAFT", ...o });
-      for (const [i, [qty, unitPrice]] of lines.entries()) {
+      for (const [i, [qty, unitPrice, free = 0]] of lines.entries()) {
         const { id } = [s.lineA, s.lineB][i];
-        const data = { qty, unitPrice, subtotal: qty * unitPrice };
-        const agreed = unitPrice < 10 && { priceType: "DISCOUNTED" as const, originalPrice: 10 };
+        const data = { qty, unitPrice, subtotal: (qty - free) * unitPrice };
+        const priceType = unitPrice < 10 ? ("DISCOUNTED" as const) : ("MANUAL" as const);
+        const agreed = unitPrice !== 10 && { priceType, originalPrice: 10 };
         await prisma.orderItem.update({
           where: { id },
-          data: { ...data, ...agreed, invoicedQty: qty, position: i },
+          data: { ...data, ...agreed, promoFreeUnits: free || null, invoicedQty: qty, position: i },
         });
         await prisma.invoiceItem.updateMany({ where: { orderItemId: id }, data });
       }
-      const total = lines.reduce((n, [qty, price]) => n + qty * price, 0);
+      const total = lines.reduce((n, [qty, price, free = 0]) => n + (qty - free) * price, 0);
       const sums = { subtotal: total, total };
       await prisma.invoice.update({ where: { id: s.invoice.id }, data: sums });
       const data = { ...sums, status: "PENDING" as const };
@@ -2513,6 +2514,80 @@ describeDb(
             const saved = await s.merge([{ productId: s.pB.id, qty: 7 }], {}, orders, by);
             expect(saved.pricesStayed ?? []).toEqual([]);
             await s.expectKept(114, [...lines, [7, 10]]);
+          },
+          120_000,
+        );
+
+        it.each<[string, number, [number, number, number?][], number, number, object[]]>([
+          // [what, the memo, the lines, today's list price, the total, the new order]
+          [
+            "one of Plum at 10.00, the list price fell by a cent",
+            10,
+            [
+              [10, 10, 3],
+              [4, 8.5],
+            ],
+            9.99,
+            114,
+            [{ of: "B", qty: 1 }],
+          ],
+          [
+            "3.00 typed on the agreed line",
+            40,
+            [
+              [10, 8],
+              [10, 10, 3],
+            ],
+            10,
+            158,
+            [{ of: "A", qty: 1, unitPrice: 3 }],
+          ],
+          [
+            "3.00 typed on the agreed line, and a Plum",
+            40,
+            [
+              [10, 8],
+              [10, 10, 3],
+            ],
+            10,
+            168,
+            [
+              { of: "A", qty: 1, unitPrice: 3 },
+              { of: "B", qty: 1 },
+            ],
+          ],
+          [
+            "3.00 typed on a line that staff set to 12.00",
+            40,
+            [
+              [10, 12],
+              [10, 10, 3],
+            ],
+            10,
+            202,
+            [{ of: "A", qty: 1, unitPrice: 3 }],
+          ],
+          [
+            "3.00 typed on the line with free units",
+            40,
+            [
+              [10, 10, 3],
+              [10, 8],
+            ],
+            10,
+            160,
+            [{ of: "A", qty: 1, unitPrice: 3 }],
+          ],
+        ])(
+          "free units beside a price of staff's stay, %s",
+          async (_what, amount, lines, pricePerUnit, total, add) => {
+            const cn = { qty: amount / 10, amount };
+            const s = await openWithMemo({ invoice, bProduct: "A", cn }, lines);
+            await prisma.product.update({ where: { id: s.pA.id }, data: { pricePerUnit } });
+            await s.merge(
+              add.map(({ of, ...l }: any) => ({ productId: of === "A" ? s.pA.id : s.pB.id, ...l })),
+            );
+            await s.expectKept(total);
           },
           120_000,
         );

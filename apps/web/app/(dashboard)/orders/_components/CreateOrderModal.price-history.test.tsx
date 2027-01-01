@@ -253,6 +253,76 @@ describe("CreateOrderModal - the remembered price pre-fill (SA-1072)", () => {
     expect(createOrderMutate.mock.calls[0][0].items[0]).not.toHaveProperty("unitPrice");
   });
 
+  // W-3487: today's own price, typed, is a typed price: sent with the order, and it counts for the whole line on a merge.
+  const typePrice = (...values: string[]) => {
+    fireEvent.click(priceControl());
+    const sheet = screen.getByRole("dialog", { name: /^Edit / });
+    const box = within(sheet).getByLabelText("Price");
+    fireEvent.focus(box);
+    values.forEach((value) => fireEvent.change(box, { target: { value } }));
+    fireEvent.click(within(sheet).getByRole("button", { name: "Close" }));
+  };
+  const sent = async (nth = 0) => {
+    fireEvent.click(await screen.findByRole("button", { name: nth ? /^Merge/ : "Create Order" }));
+    await waitFor(() => expect(createOrderMutate).toHaveBeenCalledTimes(nth + 1));
+    return createOrderMutate.mock.calls[nth][0];
+  };
+
+  it.each([
+    [null, "no free units"],
+    [3, "free units, which stay at the list price"],
+  ])("the list price typed over an offered 7.00 is named and sent (%s: %s)", async (freeUnits) => {
+    mockPriceHistory = { "prod-1": { lastPrice: 7, stickyPrice: null, listPriceAtTime: 10 } };
+    const lines = [{ productId: "prod-1", qty: 1, unitPrice: 7, unitsPerBox: null, freeUnits }];
+    const activeOrder = { id: "o1", orderNumber: "ORD-7", status: "PENDING", total: 7, lines };
+    const data = { code: "MERGE_CHOICE_REQUIRED", message: "choose", activeOrder };
+    createOrderMutate.mockImplementationOnce((_body, { onError }) =>
+      onError({ response: { status: 409, data } }),
+    );
+    expect(await scanned(1)).toContain("$7.00");
+    typePrice("10");
+    const items = [{ productId: "prod-1", qty: 1, unitPrice: 10 }];
+    expect((await sent()).items).toEqual(items);
+    expect((await screen.findByTestId("merge-changes")).textContent).toBe(
+      "Widget: all 2 at $10.00 (was $7.00).",
+    );
+    // merge-header.db.spec.ts ("the page's own request") sends this body through the real merge
+    expect(await sent(1)).toEqual({
+      customerId: "c1",
+      items,
+      notes: "",
+      urgent: false,
+      fulfillPath: "ROUTE",
+      mergeChoice: "merge",
+      idempotencyKey: expect.any(String),
+    });
+  });
+
+  it("the customer's special price typed over another one is sent too", async () => {
+    mockPriceHistory = {};
+    expect(await scanned(2)).toContain("$8.00");
+    typePrice("9", "8");
+    expect((await sent()).items[0].unitPrice).toBe(8);
+  });
+
+  it.each<[string, () => Promise<void>]>([
+    ["cleared", async () => typePrice("10", "")],
+    [
+      "typed for another customer",
+      async () => {
+        mockCustomers = [{ ...acme, id: "c2", businessName: "Beta Foods", pricingTier: 1 }];
+        fireEvent.click(screen.getByRole("button", { name: "Change customer" }));
+        await pickCustomer("Beta Foods");
+      },
+    ],
+  ])("the list price %s is not sent", async (_, then) => {
+    mockPriceHistory = {};
+    await scanned(1);
+    typePrice("10");
+    await then();
+    expect((await sent()).items[0]).not.toHaveProperty("unitPrice");
+  });
+
   it("B13: a tier price remembered from a SPECIAL line doesn't pre-fill", async () => {
     mockPriceHistory = { "prod-1": { lastPrice: 12, stickyPrice: null, listPriceAtTime: 10 } };
     expect(await scanned(1)).toContain("$10.00");

@@ -160,7 +160,7 @@ const ROWS: Record<string, Row> = {
     add: one(1, 15),
     total: 45,
   },
-  "a limit free units fit, the list typed": { ...free, limit: 45, add: one(1, 10), total: 70 },
+  "a limit free units fit, the list typed": { ...free, limit: 45, add: one(1, 10), total: 50 },
   "a limit only the fee breaks, free units shared by two lines": {
     promo: true,
     limit: 90,
@@ -218,6 +218,8 @@ type Split = {
   open: Line[];
   at?: number;
   agreed?: number;
+  /** The one at 8.00 that staff set (MANUAL), not a discount. */
+  manual?: number;
   list?: number;
   box?: boolean;
   total: number;
@@ -240,6 +242,43 @@ const SPLITS: Record<string, Split> = {
   "the second agreed at 8.00, no price typed": { open: qtys(5, 4), agreed: 1, total: 72 },
   "the second agreed at 8.00, 9.00 typed": { open: qtys(4, 5), agreed: 1, at: 9, total: 85 },
   "9.00 typed, the list price rose": { open: qtys(4, 5), at: 9, list: 15, total: 85 },
+  "the second agreed at 8.00, the list price typed": {
+    open: qtys(4, 5),
+    agreed: 1,
+    at: 10,
+    total: 80,
+  },
+  "the second agreed at 8.00, the list price rose and is typed": {
+    open: qtys(6, 4),
+    agreed: 1,
+    at: 15,
+    list: 15,
+    total: 107,
+  },
+  "the second set to 8.00, the list price rose and is typed": {
+    open: qtys(6, 3),
+    manual: 1,
+    at: 15,
+    list: 15,
+    total: 99,
+  },
+  "the second set to 8.00, no price typed": { open: qtys(6, 3), manual: 1, total: 74 },
+  "one line, 9.00 typed": { open: qtys(6), at: 9, total: 63 },
+  "two lines, the list price rose, no price typed": {
+    open: qtys(4, 5),
+    list: 15,
+    total: 105,
+    page: 70,
+  },
+  "two lines, the list price fell, no price typed": {
+    open: qtys(4, 5),
+    list: 5,
+    total: 35,
+    page: 70,
+  },
+  "one line, the list price rose and is typed": { open: qtys(6), at: 15, list: 15, total: 75 },
+  "one line, the list price fell and is typed": { open: qtys(6), at: 5, list: 5, total: 25 },
+  "two lines, the list price rose and is typed": { open: qtys(4, 5), at: 15, list: 15, total: 80 },
   "9.00 typed, the list price fell": { open: qtys(4, 5), at: 9, list: 5, total: 65, page: 85 },
 };
 
@@ -410,9 +449,11 @@ describeDb("W-3487: staff's Merge keeps price, fee, notes and urgent, real Postg
         where: { orderId: id },
         orderBy: { position: "asc" },
       });
-      if (row.agreed != null) {
-        const { id: lineId, qty } = lines[row.agreed];
-        const own = { unitPrice: 8, priceType: "DISCOUNTED" as const, originalPrice: 10 };
+      const eight = row.agreed ?? row.manual;
+      if (eight != null) {
+        const { id: lineId, qty } = lines[eight];
+        const priceType = row.manual != null ? ("MANUAL" as const) : ("DISCOUNTED" as const);
+        const own = { unitPrice: 8, priceType, originalPrice: 10 };
         const data = { ...own, overriddenBy: staff.staff.sub, promoFreeUnits: null };
         const subtotal = 8 * Number(qty);
         await raw.orderItem.update({ where: { id: lineId }, data: { ...data, subtotal } });
@@ -441,6 +482,55 @@ describeDb("W-3487: staff's Merge keeps price, fee, notes and urgent, real Postg
       again: row.total,
     });
   });
+
+  // CreateOrderModal.price-history.test.tsx holds the page to this body; its first answer is the question.
+  const fromPage = (unitPrice?: number) => ({
+    customerId: ids.customer,
+    items: [{ productId: ids.can, qty: 1, ...(unitPrice != null && { unitPrice }) }],
+    notes: "",
+    urgent: false,
+    fulfillPath: "ROUTE",
+  });
+
+  it.each([
+    [1, 30],
+    [2, 45],
+  ])(
+    "the page's own request: %s open at 13.00, today's list of 15.00 typed: %s.00",
+    async (qty, total) => {
+      await open(one(qty, 13));
+      await raw.product.update({ where: { id: ids.can }, data: { pricePerUnit: 15 } });
+      await merge(fromPage(15));
+      const o = await kept();
+      const line = [o.lineItems[0].priceType, Number(o.lineItems[0].unitPrice)];
+      expect([line, Number(o.total)]).toEqual([["STANDARD", 15], total]);
+    },
+  );
+
+  it.each([
+    [1, "STANDARD", 10],
+    [2, "SPECIAL", 8],
+  ])(
+    "a plain new order, tier %s: the %s price typed stores what a line with no price stores",
+    async (pricingTier, priceType, price) => {
+      const stored = async (typed?: number) => {
+        await wipe();
+        await as(() => staffDoor.create(fromPage(typed), staff.staff));
+        const { lineItems, total } = await kept();
+        const { id: _id, orderId: _order, createdAt: _at, updatedAt: _up, ...line } = lineItems[0];
+        const remembered = await as(() => orders.getCustomerPriceHistory(ids.customer));
+        return JSON.parse(JSON.stringify({ line, total, remembered }));
+      };
+      await raw.customer.update({ where: { id: ids.customer }, data: { pricingTier } });
+      await raw.product.update({ where: { id: ids.can }, data: { priceTier2: 8 } });
+      const plain = await stored();
+      const typed = await stored(price);
+      await raw.customer.update({ where: { id: ids.customer }, data: { pricingTier: 1 } });
+      expect(typed).toEqual(plain);
+      expect(typed.line).toMatchObject({ priceType, overriddenBy: null });
+      expect(Number(typed.total)).toBe(price);
+    },
+  );
 
   it("a discounted line the new order doesn't touch keeps its price", async () => {
     await open(one(2, 8));
@@ -478,7 +568,7 @@ describeDb("W-3487: staff's Merge keeps price, fee, notes and urgent, real Postg
     const id = await open({ ...one(1), notes: "A" });
     await raw.order.update({ where: { id }, data: { status: "CONFIRMED" } });
     const dto = { items: [{ productId: ids.can, qty: 2 }], replaceAll: true };
-    const opts = { isCreateMerge: true, header: { notes: "A\nB" } };
+    const opts = { isCreateMerge: true, header: { notes: "B" } };
     await as(() => orders.updateOrderItems(id, dto, staff.staff, opts));
     const o = await kept();
     expect([o.status, o.notes?.startsWith("A\nB")]).toEqual(["PENDING", true]);
@@ -513,6 +603,14 @@ describeDb("W-3487: staff's Merge keeps price, fee, notes and urgent, real Postg
     expect([calls, Number((await kept()).total)]).toEqual([2, 36]);
     await saveAgain();
     expect(Number((await kept()).total)).toBe(36);
+  });
+
+  it("a status change's reason saved while the Merge runs stays beside the new order's note", async () => {
+    const id = await open({ ...one(1), notes: "A" });
+    await mergeBeside({ ...body(one(1)), notes: "B" }, "updateOrderItems", () =>
+      raw.order.update({ where: { id }, data: { notes: "A\nwhy" } }),
+    );
+    expect((await kept()).notes).toBe("A\nwhy\nB");
   });
 
   it("a colleague saves before every try: the Merge still saves, on the fourth", async () => {

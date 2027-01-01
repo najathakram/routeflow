@@ -9,6 +9,13 @@ export function joinedNotes(older?: string | null, newer?: string | null): strin
   return `\n${older}\n`.includes(`\n${add}\n`) ? older : `${older}\n${add}`;
 }
 
+/** The header a merge saves: the new note joins the notes of the save's own read (a status change may have added a line). */
+export const headerOnto = <T extends Header>(open: Header, added?: T) =>
+  added && {
+    ...added,
+    notes: added.notes ? (joinedNotes(open.notes, added.notes) ?? undefined) : undefined,
+  };
+
 /** W-3487: the prices typed on the new order that gave way to the open order's own, for the message after the save. */
 export function pricesStayed(typed: Array<Record<string, unknown>>, lines: readonly any[]) {
   return typed.flatMap(({ productId, unitPrice, agreed }, i) => {
@@ -25,7 +32,6 @@ export function joinedHeader(open: Header, added: Header) {
     shippingFee: roundMoney(
       Math.max(Number(open.shippingFee ?? 0), Number(added.shippingFee ?? 0)),
     ),
-    notes: joinedNotes(open.notes, added.notes),
     urgent: !!(open.urgent || added.urgent),
   };
 }

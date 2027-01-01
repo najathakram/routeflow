@@ -545,6 +545,7 @@ export function foldMergeItems(
         ...(acc.sourceLineId ? { sourceLineId: acc.sourceLineId } : {}),
         ...(acc.unitPrice != null && priceSurvives ? { unitPrice: acc.unitPrice } : {}),
         ...(agreed ? { agreed } : {}),
+        ...(opts.open === "asBefore" ? { asBefore: true } : {}),
         // B465: the reason travels with the price it justifies — never survives
         // when the price itself doesn't (a re-derived line has nothing to
         // document), never fabricated when the price does (only a genuine

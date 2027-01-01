@@ -128,6 +128,7 @@ import {
   ORDER_HAS_NO_LIVE_DELIVERED_LINE,
 } from "./delivered-line-lock";
 import { confirmedEditReverts, deliveredLineEdit, ofOpts } from "./delivered-line-correction";
+import { headerOnto, joinedNotes } from "./merge-header";
 import { lockEditedOrder, editGuards, assertStatusUnchanged } from "./replace-after-delivery";
 import { assertPartKeepsALine, readPartLines } from "../invoices/assert-part-keeps-a-line";
 import { unbilledDiscount } from "../invoices/order-discount-share";
@@ -3390,12 +3391,12 @@ export class OrdersService implements OnApplicationBootstrap {
             total,
             ...figures,
             hasRegulated: activeItems.some((li) => li.trackedCategoryId != null), // from the edited line set
-            ...opts?.header, // W-3578, W-3487: undefined leaves a field as it is
+            ...headerOnto(order, opts?.header), // W-3578, W-3487: undefined leaves a field as it is
             ...(shouldRevert ? { status: "PENDING" } : {}),
             ...(dto.orderNotes !== undefined
               ? { notes: (order.notes ?? "") + (revertNote ?? "") + "\n" + dto.orderNotes }
               : revertNote
-                ? { notes: (opts?.header?.notes ?? order.notes ?? "") + revertNote }
+                ? { notes: (joinedNotes(order.notes, opts?.header?.notes) ?? "") + revertNote }
                 : {}),
           },
         });

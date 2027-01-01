@@ -76,7 +76,7 @@ import {
   type SellLevel,
   mayCompleteAtCounter,
 } from "@routeflow/pricing";
-import { applyTypedPrice } from "@/lib/staff-price-override";
+import { applyTypedPrice, typedMark, typedPriceOf } from "@/lib/staff-price-override";
 import { useMarginConfig, floorForCategory } from "@/lib/api/margin";
 import { MoneyInput, DecimalInput } from "@/components/MoneyInput";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -229,6 +229,7 @@ interface LineItem extends DerivedBaseMarker {
   listPrice: number; // standard pricePerUnit from product catalog
   specialPrice?: number; // permanent customer-specific price (from CustomerPrice)
   discountedPrice?: number; // one-time ad-hoc override (below list = discount, above = upsell)
+  typedMark?: string; // W-3487: a person set this very price, see typedPriceOf
   overrideReason?: string; // W-2854: optional, beside a staff price
   unitPrice: number; // effective price used for display totals
   priceType: "STANDARD" | "SPECIAL" | "DISCOUNTED" | "MANUAL";
@@ -1520,6 +1521,7 @@ export function CreateOrderModal({
       : undefined;
   };
 
+  const typedOf = (li: LineItem) => typedPriceOf(li, selectedCustomer?.id);
   /** One line with a typed price; null clears it. */
   const withPrice = (li: LineItem, value: number | null): LineItem => {
     // #2865 (SA-632 H1): a typed price shapes the line and would settle a PENDING one as cases: refused in the
@@ -1531,6 +1533,7 @@ export function CreateOrderModal({
       return {
         ...li,
         discountedPrice: undefined,
+        typedMark: undefined,
         systemPrefill: undefined,
         prefillCustomerId: undefined,
         overrideReason: undefined,
@@ -1548,6 +1551,7 @@ export function CreateOrderModal({
     });
     const consumed = {
       ...next,
+      typedMark: typedMark(next, selectedCustomer?.id),
       startOnDefaultUnit: false,
       systemPrefill: undefined,
       prefillCustomerId: undefined,
@@ -2053,6 +2057,7 @@ export function CreateOrderModal({
     ).map((li) => {
       // Optional per-line note (trimmed) — carried onto the invoice line.
       const note = li.note?.trim() ? { notes: li.note.trim() } : {};
+      const typed = typedOf(li);
       return li.isUnlisted
         ? // Unlisted (ad-hoc) line — no productId; unitPrice required.
           { name: li.productName.trim(), qty: li.qty, unitPrice: li.unitPrice, ...note }
@@ -2061,13 +2066,11 @@ export function CreateOrderModal({
             qty: li.qty,
             ...(li.unitsPerBox ? { boxes: li.boxes ?? 0, pieces: li.pieces ?? 0 } : {}),
             ...unitLabelPayload(li),
-            // Send unitPrice for one-time overrides — discounts (below list) and
-            // upsells (MANUAL, above list). Not for permanent SPECIAL tier prices
-            // (backend handles those via CustomerPrice).
-            ...((li.priceType === "DISCOUNTED" || li.priceType === "MANUAL") &&
-            li.discountedPrice != null
+            // Send unitPrice only when a person set it (or the last sale did). Not for
+            // permanent SPECIAL tier prices (backend handles those via CustomerPrice).
+            ...(typed != null
               ? {
-                  unitPrice: li.discountedPrice,
+                  unitPrice: typed,
                   ...(li.overrideReason?.trim()
                     ? { overrideReason: li.overrideReason.trim() }
                     : {}),
@@ -3451,7 +3454,8 @@ export function CreateOrderModal({
             {mergeDayLine && !orderDate && <p className="text-sm text-navy">{mergeDayLine}</p>}
             {!orderDate && (
               <MergeChanges
-                {...{ ...pendingFormValuesRef.current, open: mergePrompt, lines: lineItems }}
+                {...{ ...pendingFormValuesRef.current, open: mergePrompt }}
+                lines={lineItems.map((li) => ({ ...li, discountedPrice: typedOf(li) }))}
                 {...{ shippingFee: shippingAmt, mayPrice: priceEditAllowed, pos: posMode }}
               />
             )}

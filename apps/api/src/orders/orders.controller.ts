@@ -437,7 +437,7 @@ export class OrdersController {
                   isCreateMerge: true,
                   header: {
                     requestedDeliveryDate: typedDay,
-                    notes: dto.notes ? header.notes : undefined,
+                    notes: dto.notes || undefined,
                     urgent: dto.urgent ? header.urgent : undefined,
                   },
                   ...(idempotencyKey

@@ -17,13 +17,13 @@ const open: ActiveOrderSummary = {
     { productId: "box", qty: 12, unitPrice: 50, unitsPerBox: 12 },
   ],
 };
-const can = { productId: "can", productName: "Peach", qty: 1, priceType: "MANUAL" };
+const can = { productId: "can", productName: "Peach", qty: 1, listPrice: 10 };
 const box = { ...can, productId: "box", productName: "Peach box", qty: 12, unitsPerBox: 12 };
 const two = { ...open, lines: [open.lines![0], { ...open.lines![0], unitPrice: 20 }] };
 type Props = Partial<React.ComponentProps<typeof MergeChanges>>;
 
 it.each<[string, Props, string[]]>([
-  ["nothing typed", { lines: [{ ...can, priceType: "STANDARD" }] }, []],
+  ["nothing typed", { lines: [can] }, []],
   ["a larger fee", { shippingFee: 25 }, ["Shipping becomes $25.00."]],
   ["a smaller fee", { shippingFee: 5 }, ["Shipping stays $10.00."]],
   ["a note", { notes: "B" }, ["Your note is added."]],
@@ -44,6 +44,17 @@ it.each<[string, Props, string[]]>([
     },
     ["Peach: all 2 at $9.00 (was $13.00). It no longer gets free units."],
   ],
+  ...[
+    ["today's list price", { ...can, discountedPrice: 10 }],
+    ["today's special price", { ...can, specialPrice: 10, listPrice: 20, discountedPrice: 10 }],
+  ].map(([what, line]): [string, Props, string[]] => [
+    `${what} typed on a line with free units: they stay`,
+    {
+      open: { ...open, lines: [{ ...open.lines![0], freeUnits: 2 }] },
+      lines: [line as typeof can],
+    },
+    ["Peach: all 2 at $10.00 (was $13.00)."],
+  ]),
   ["the same price", { lines: [{ ...can, discountedPrice: 13 }] }, []],
   [
     "a price on one of two open lines of the product: the other keeps its own",

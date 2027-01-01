@@ -1026,7 +1026,7 @@ describe("merge-items: W-3487, staff's Merge keeps what was agreed and takes wha
   it.each([
     ["typed", undefined, { unitPrice: 9 }, [9, undefined], ["b"]],
     ["nothing typed: the agreed one", undefined, {}, [8, undefined], ["b"]],
-    ["the open prices stay", "stay", { unitPrice: 9 }, [8, 10], []],
+    ["the open prices stay", "stay", { unitPrice: 9 }, [8, 10], ["b"]],
     ["priced as before", "asBefore", { unitPrice: 9 }, [undefined, undefined], []],
   ] as const)(
     "free units beside a line with its own price: %s",
