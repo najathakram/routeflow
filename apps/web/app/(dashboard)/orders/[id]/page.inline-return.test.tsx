@@ -236,6 +236,20 @@ describe("order detail edit mode — Returns section (#2406)", () => {
     expect(inlineReturn.items).toEqual(returned.items);
   });
 
+  it("W-3803: a price the save did not take is said once it is saved, the return with it", async () => {
+    await enterEditModeAndOpenReturns();
+    await waitForCurrentQuote();
+    patch.mockImplementation((_url: string, body: any) =>
+      Promise.resolve({ data: body.previewReturn ? QUOTE_REPLY : order }),
+    ); // saved, and the line keeps its 2.00
+    typePrice("1.8");
+    await waitFor(() => expect(previews()).toHaveLength(1));
+    await waitForCurrentQuote();
+    fireEvent.click(screen.getByRole("button", { name: /^save changes$/i }));
+    const title = "Saved, but the price stays as it was for Widget.";
+    await waitFor(() => expect(toast).toHaveBeenCalledWith({ title, variant: "warning" }));
+  });
+
   it("W-3747: a save the server refuses says so in the section, and Save still goes to its own dialogs", async () => {
     await enterEditModeAndOpenReturns();
     await waitForCurrentQuote();

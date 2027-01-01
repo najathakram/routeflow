@@ -4,7 +4,13 @@ import { Button } from "@routeflow/ui/web";
 import { RotateCcw } from "lucide-react";
 import { ActionTier } from "./ActionTier";
 
-/** The DELIVERED "Reopen order" tier. A paid walk-in sale stays closed (the server refuses it too). */
+/**
+ * The DELIVERED "Reopen order" tier. A paid walk-in sale stays closed (the server refuses it too).
+ * Owner reversed policy 2026-08-25: reopening a delivered order is now a legal staff-only reasoned demotion
+ * (DELIVERED → CONFIRMED), wired through the same DemoteReasonModal as every other one-step-back transition. A
+ * route-delivered order (routeRunStopId on a COMPLETED stop) 409s server-side, which the standard error toast says
+ * (app/providers.tsx).
+ */
 export function ReopenDeliveredTier({
   locked,
   onReopen,

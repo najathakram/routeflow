@@ -61,6 +61,8 @@ const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs")
 
 import { Client } from "pg";
 import { bumpInvoicedQtyCas } from "./partial-invoice-cas";
+import { keyedInvoice } from "./invoice-door-replay";
+import { IdempotencyService } from "../common/idempotency.service";
 import { ConflictException } from "@nestjs/common";
 
 const RUN_SUFFIX = randomUUID().slice(0, 8);
@@ -472,6 +474,34 @@ describeDb("partial invoices: concurrent partials never over-bill a line (#2070,
     if (!results[0].ok) throw (results[0] as { e: unknown }).e;
     const line = await prisma.orderItem.findUniqueOrThrow({ where: { id: s.orderItemId } });
     expect(Number(line.invoicedQty)).toBe(10);
+    expect(await prisma.invoice.count({ where: { orderId: s.orderId } })).toBe(1);
+  });
+
+  it("W-3715: pressed again, an untouched draft is sent and one changed since is left alone", async () => {
+    const s = await seedLine();
+    const send = jest.fn().mockResolvedValue({ sent: true });
+    const items = [{ orderItemId: s.orderItemId, qty: 4 }];
+    const press = () =>
+      tenantCtx.run(s.tenantId, () =>
+        keyedInvoice({
+          prisma,
+          idempotency: new IdempotencyService(),
+          key: `k-${s.orderId}`,
+          scope: "invoicePartial",
+          body: { items },
+          make: (keyed) =>
+            invoicesService.createPartialFromOrder(s.orderId, { items } as any, undefined, keyed),
+          send,
+        }),
+      );
+    const { id, updatedAt } = await press(); // saved; its send never ran
+    await expect(press()).resolves.toEqual({ sent: true, replayed: true });
+    expect(send).toHaveBeenCalledWith(id, { expectedUpdatedAt: updatedAt.toISOString() });
+
+    await prisma.invoice.update({ where: { id }, data: { notes: "price corrected" } });
+    const left = await press();
+    expect(left).toMatchObject({ id, status: "DRAFT", replayed: true, changedSince: true });
+    expect(send).toHaveBeenCalledTimes(1);
     expect(await prisma.invoice.count({ where: { orderId: s.orderId } })).toBe(1);
   });
 });

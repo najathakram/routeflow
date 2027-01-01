@@ -71,6 +71,7 @@ const fakeTx = (): any => ({
   invoice: {
     update: jest.fn().mockResolvedValue({ ...cur, updated: true, items: [stored] }),
     findUnique: jest.fn().mockResolvedValue({ id: "inv-1", reread: true }),
+    findFirst: jest.fn().mockResolvedValue(null), // W-3914: the epilogue row reads who it is billed to
   },
   invoiceItem: { update: jest.fn().mockResolvedValue({}) },
   auditLog: { create: jest.fn().mockResolvedValue({}) }, // SA-1508 commit 7: the epilogue row

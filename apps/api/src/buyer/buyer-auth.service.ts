@@ -356,28 +356,47 @@ export class BuyerAuthService {
       throw new UnauthorizedException("Refresh token revoked or expired");
     }
 
-    // Rotate — delete old, issue new pair
-    await this.prisma.buyerRefreshToken.deleteMany({ where: { tokenHash } });
-
     const account = await this.prisma.buyerAccount.findUnique({ where: { id: payload.sub } });
     if (!account || account.status !== "ACTIVE" || account.deletedAt) {
+      await this.prisma.buyerRefreshToken.deleteMany({ where: { tokenHash } });
       throw new UnauthorizedException("Account unavailable");
     }
 
-    // Preserve device info from old token if not provided
-    const effectiveDeviceInfo: BuyerDeviceInfo = deviceInfo ?? {
-      userAgent: stored.userAgent ?? undefined,
-      ipAddress: stored.ipAddress ?? undefined,
-      deviceName: stored.deviceName ?? undefined,
-    };
-
-    const tokens = await this.issueBuyerTokenPair(
+    const tokens = this.signBuyerTokenPair(
       account.id,
       account.email,
       account.name,
-      effectiveDeviceInfo,
       account.passwordSet,
     );
+
+    // Rotated in place in one write, as staff does (B155): whatever fails before it leaves the session usable.
+    const { count } = await this.prisma.buyerRefreshToken.updateMany({
+      where: { id: stored.id, tokenHash },
+      data: {
+        tokenHash: this.hashToken(tokens.refreshToken),
+        expiresAt: new Date(this.jwtService.decode(tokens.refreshToken).exp * 1000),
+        lastUsedAt: new Date(),
+        // undefined leaves the column as it is
+        userAgent: deviceInfo?.userAgent,
+        ipAddress: deviceInfo?.ipAddress,
+        deviceName: deviceInfo?.deviceName,
+      },
+    });
+    if (count === 0) {
+      // Two refreshes at the same moment both succeed, as before, while the session still exists.
+      const session = await this.prisma.buyerRefreshToken.findUnique({ where: { id: stored.id } });
+      if (!session) throw new UnauthorizedException("Refresh token revoked or expired");
+      await this.storeBuyerRefreshToken(
+        account.id,
+        tokens.refreshToken,
+        deviceInfo ?? {
+          userAgent: stored.userAgent ?? undefined,
+          ipAddress: stored.ipAddress ?? undefined,
+          deviceName: stored.deviceName ?? undefined,
+        },
+      );
+    }
+
     return {
       ...tokens,
       buyer: {
@@ -820,6 +839,17 @@ export class BuyerAuthService {
     deviceInfo?: BuyerDeviceInfo,
     hasPassword: boolean = true,
   ) {
+    const tokens = this.signBuyerTokenPair(buyerAccountId, email, name, hasPassword);
+    await this.storeBuyerRefreshToken(buyerAccountId, tokens.refreshToken, deviceInfo);
+    return tokens;
+  }
+
+  private signBuyerTokenPair(
+    buyerAccountId: string,
+    email: string,
+    name: string,
+    hasPassword: boolean,
+  ) {
     const jwtConfig = this.configService.get<AppConfig["jwt"]>("jwt")!;
 
     const payload: BuyerJwtPayload = {
@@ -839,15 +869,14 @@ export class BuyerAuthService {
     const refreshToken = this.jwtService.sign(
       // F5-003: tag buyer refresh tokens with a realm discriminator so a staff
       // refresh token can never be replayed on the buyer refresh path.
-      { sub: buyerAccountId, type: "buyer" },
+      // `jti` keeps two sessions of one buyer apart when both are signed in the same second (B155).
+      { sub: buyerAccountId, type: "buyer", jti: crypto.randomUUID() },
       {
         secret: jwtConfig.refreshSecret,
         expiresIn: jwtConfig.refreshExpiresIn as any,
         audience: BUYER_REFRESH_AUDIENCE,
       },
     );
-
-    await this.storeBuyerRefreshToken(buyerAccountId, refreshToken, deviceInfo);
 
     return { accessToken, refreshToken };
   }

@@ -10,11 +10,13 @@ jest.mock("../notifications/notifications.service", () => ({
   NotificationsService: jest.fn().mockImplementation(() => ({})),
 }));
 
+import { AsyncLocalStorage } from "async_hooks";
 import { randomUUID } from "crypto";
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { ConflictException, Logger } from "@nestjs/common";
+import { roundMoney } from "@routeflow/pricing";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
@@ -30,6 +32,7 @@ import { InvoicesService } from "../invoices/invoices.service";
 import { UpdateFromOrderService } from "../invoices/update-from-order";
 import { EditDryRun } from "./edit-dry-run";
 import { pricesMoved } from "./edit-return-price";
+import { askEditTotal } from "./order-edit-total";
 import { OrdersService } from "./orders.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 
@@ -351,10 +354,16 @@ describeDb(
       await raw.orderRevision?.deleteMany?.({ where: { orderId: { in: orderIds } } });
       await raw.orderItem.deleteMany({ where: { orderId: { in: orderIds } } });
       await raw.order.deleteMany({ where: { id: { in: orderIds } } });
+      await raw.advancePayment.deleteMany({ where: { customerId: { in: customerIds } } });
       await raw.customer.deleteMany({ where: { id: { in: customerIds } } });
       await raw.user.deleteMany({ where: { id: { in: userIds } } });
       await raw.product.deleteMany({ where: { id: { in: productIds } } });
       await raw.systemConfig.deleteMany({ where: { tenantId } });
+      await raw.routeRun.deleteMany({ where: { tenantId } });
+      await raw.regulatedFiling.deleteMany({ where: { tenantId } });
+      await raw.regulatedSalesLedger.deleteMany({ where: { tenantId } });
+      await raw.trackedCategory.deleteMany({ where: { tenantId } });
+      await raw.route.deleteMany({ where: { tenantId } });
       await raw.tenant.deleteMany({ where: { id: tenantId } });
       await prisma?.$disconnect();
       await raw?.$disconnect();
@@ -1096,18 +1105,17 @@ describeDb(
         expect(await codeOf(as(f, admin(), body))).toBe("LINES_REPLACE_AFTER_DELIVERY");
         expect((await figures(f)).credit).toBe(0);
       }, 120_000);
-      it("11: invoice first, Delivered, price and return in one save: refused as on master, nothing written", async () => {
+      it("11: invoice first, Delivered, price and return in one save: both are saved (W-3803)", async () => {
         const f = await delivered("r3-led");
         const ship = orders.featureConfig;
         const mode = async (_t: string, k: string) =>
           k === "invoice_edit_moves_stock" ? "on" : "ship";
         orders.featureConfig = (quoteService as any).featureConfig = { getEffectiveMode: mode };
         try {
-          const before = await figures(f);
           const items = [{ id: f.lineX, unitPrice: 45 }];
-          const refused = await codeOf(save(f, { items, inlineReturn: twoBack(f) }));
-          expect(refused).toBe("LINE_ALREADY_DELIVERED");
-          expect(await figures(f)).toEqual(before);
+          expect(await codeOf(save(f, { items, inlineReturn: twoBack(f) }))).toBe("saved");
+          const saved = { order: 500, invoiced: 500, credit: 90, shelf: 1002 };
+          expect(await figures(f)).toMatchObject(saved);
         } finally {
           orders.featureConfig = (quoteService as any).featureConfig = ship;
         }
@@ -1118,6 +1126,830 @@ describeDb(
         productIds.push(z.id);
         return { f, z: z.id, items: () => [{ productId: z.id, qty: 1, unitPrice: 60 }] };
       };
+      type Row3803 = {
+        led?: boolean; // the invoice is the sale (its switch), unless said otherwise
+        status?: "DELIVERED" | "CONFIRMED" | "PARTIALLY_DELIVERED";
+        bill?: "whole" | "part" | "short" | "two" | "each half"; // Y not billed; 6 of the 10 X; Y on its own invoice; X on both
+        rate?: number; // sales tax of the sale and of the business, in %
+        now?: number; // the business's rate today, when it changed
+        off?: number; // X's line discount
+        paid?: number;
+        before?: "refund" | "return" | "memo" | "loose memo"; // 5 refunded before the invoice; 3 at 50.00 returned against it, or on a credit memo for the line, or on one that names no line
+        stays?: true; // the price is not taken: the line and its invoice keep 50.00
+        typed: number;
+        back?: number;
+        of?: "x" | "y" | "older"; // whose goods come back; "older": on another, earlier invoice at 20.00
+        // what is right: order, invoices, credit memos, X on the shelf; or the refusal, and then nothing is written
+        right: [number, number, number, number] | string;
+        kept?: number; // paid past the new total, kept as the customer's credit
+        billedAt?: number; // the price the invoice keeps, when it doesn't follow
+        aloneIsDropped?: true; // the price saved alone is dropped here, as on master: two saves can't be compared
+        by?: "check" | "run" | "till" | "walk-in"; // how `paid` came in: a check not cleared yet, cash on the run or at the till, a walk-in customer
+        limit?: number; // the customer's credit limit, in block mode; 20.00 is owed elsewhere
+        more?: true; // a third line, 1 at 60.00, that no invoice bills
+        creditOnY?: true; // a credit memo of 20.00 for 2 of Y
+        closed?: "written off" | "filed month"; // the invoice, or the tax month the line was sold in
+        each?: number; // the credit typed for each piece that comes back
+        y?: { typed: number; stays?: true }; // Y's new price, beside X's
+      };
+      const ROWS_3803: Array<[string, Row3803]> = [
+        ["whole, down", { typed: 45, right: [500, 500, 90, 1002] }],
+        ["whole, up", { typed: 55, right: [600, 600, 110, 1002] }],
+        ["whole, same", { typed: 50, right: [550, 550, 100, 1002] }],
+        ["whole, down, all of it back", { typed: 45, back: 10, right: [500, 500, 450, 1010] }],
+        ["whole, up, all of it back", { typed: 55, back: 10, right: [600, 600, 550, 1010] }],
+        ["whole, reopened, down", { status: "CONFIRMED", typed: 45, right: [500, 500, 90, 1002] }],
+        [
+          "whole, partly delivered, up",
+          { status: "PARTIALLY_DELIVERED", typed: 55, right: [600, 600, 110, 1002] },
+        ],
+        ["part, down", { bill: "part", typed: 45, right: [500, 450, 90, 1002] }],
+        ["part, up", { bill: "part", typed: 55, right: [600, 550, 110, 1002] }],
+        ["part, same", { bill: "part", typed: 50, right: [550, 500, 100, 1002] }],
+        [
+          "part, down, all of it back",
+          { bill: "part", typed: 45, back: 10, right: [500, 450, 450, 1010] },
+        ],
+        [
+          "part, partly delivered, down",
+          { bill: "part", status: "PARTIALLY_DELIVERED", typed: 45, right: [500, 450, 90, 1002] },
+        ],
+        ["6 of 10 billed, down", { bill: "short", typed: 45, right: [500, 270, 90, 1002] }],
+        ["two invoices, down", { bill: "two", typed: 45, right: [500, 500, 90, 1002] }],
+        ["two invoices, up", { bill: "two", typed: 55, right: [600, 600, 110, 1002] }],
+        [
+          "X on two invoices, down: as the price alone",
+          { bill: "each half", typed: 45, right: "ORDER_INVOICES_NEED_REVIEW" },
+        ],
+        ["down, Y comes back", { typed: 45, of: "y", right: [500, 500, 20, 1000] }],
+        [
+          "part, down, Y comes back",
+          { bill: "part", typed: 45, of: "y", right: [500, 450, 20, 1000] },
+        ],
+        [
+          "down, goods of an older invoice",
+          { typed: 45, of: "older", right: [500, 500, 40, 1000] },
+        ],
+        ["up, goods of an older invoice", { typed: 55, of: "older", right: [600, 600, 40, 1000] }],
+        ["part paid, down", { paid: 200, typed: 45, right: [500, 500, 90, 1002] }],
+        [
+          "paid, down: the rest is kept as credit",
+          { paid: 550, typed: 45, right: [500, 500, 90, 1002], kept: 50 },
+        ],
+        ["paid, up", { paid: 550, typed: 55, right: [600, 600, 110, 1002] }],
+        [
+          "part, paid, down: the rest is kept as credit",
+          { bill: "part", paid: 500, typed: 45, right: [500, 450, 90, 1002], kept: 50 },
+        ],
+        [
+          "5 refunded before the invoice, down, the other 5",
+          {
+            aloneIsDropped: true,
+            before: "refund",
+            typed: 45,
+            back: 5,
+            right: [500, 500, 450, 1005],
+          },
+        ],
+        [
+          "3 returned on it at 50.00, up",
+          { before: "return", typed: 55, right: [600, 600, 260, 1005] },
+        ],
+        [
+          "3 returned on it at 50.00, down: as the price alone",
+          { before: "return", typed: 45, right: "ORDER_EDIT_BELOW_CREDIT" },
+        ],
+        [
+          "part, 3 returned on it at 50.00, down: only the return counts",
+          { bill: "part", before: "return", typed: 45, right: [550, 500, 250, 1005], stays: true },
+        ],
+        [
+          "part, 3 on a memo for it, down: only the return counts",
+          { bill: "part", before: "memo", typed: 45, right: [550, 500, 250, 1002], stays: true },
+        ],
+        [
+          "part, 3 on a memo for it, up",
+          { bill: "part", before: "memo", typed: 55, right: [600, 550, 260, 1002] },
+        ],
+        [
+          "part, a memo that names no line, down: only the return counts",
+          {
+            bill: "part",
+            before: "loose memo",
+            typed: 45,
+            right: [550, 500, 250, 1002],
+            stays: true,
+          },
+        ],
+        [
+          "part, a memo that names no line, up",
+          { bill: "part", before: "loose memo", typed: 55, right: [600, 550, 260, 1002] },
+        ],
+        [
+          "part, reopened, 3 returned on it, down: only the return counts",
+          {
+            bill: "part",
+            status: "CONFIRMED",
+            before: "return",
+            typed: 45,
+            right: [550, 500, 250, 1005],
+            stays: true,
+          },
+        ],
+        [
+          "switch off, part, 3 returned on it, down",
+          {
+            led: false,
+            bill: "part",
+            before: "return",
+            typed: 45,
+            right: [500, 500, 250, 1005],
+            billedAt: 50,
+          },
+        ],
+        [
+          "two invoices, 3 returned on it, down: as the price alone",
+          { bill: "two", before: "return", typed: 45, right: "ORDER_EDIT_BELOW_CREDIT" },
+        ],
+        [
+          "switch off, 3 returned on it, down",
+          { led: false, before: "return", typed: 45, right: "ORDER_EDIT_BELOW_CREDIT" },
+        ],
+        [
+          "switch off, 3 on a memo for it, down",
+          { led: false, before: "memo", typed: 45, right: "ORDER_EDIT_BELOW_CREDIT" },
+        ],
+        [
+          "switch off, reopened, 3 returned on it, down",
+          {
+            led: false,
+            status: "CONFIRMED",
+            before: "return",
+            typed: 45,
+            right: [550, 550, 250, 1005],
+            stays: true,
+          },
+        ],
+        [
+          "switch off, reopened, 3 on a memo for it, down",
+          {
+            led: false,
+            status: "CONFIRMED",
+            before: "memo",
+            typed: 45,
+            right: "ORDER_EDIT_BELOW_CREDIT",
+          },
+        ],
+        [
+          "switch off, partly delivered, 3 returned on it, down",
+          {
+            led: false,
+            status: "PARTIALLY_DELIVERED",
+            before: "return",
+            typed: 45,
+            right: "LINE_ALREADY_DELIVERED",
+          },
+        ],
+        [
+          "reopened, 3 returned on it, down",
+          { status: "CONFIRMED", before: "return", typed: 45, right: "ORDER_EDIT_BELOW_CREDIT" },
+        ],
+        [
+          "partly delivered, 3 returned on it, down",
+          {
+            status: "PARTIALLY_DELIVERED",
+            before: "return",
+            typed: 45,
+            right: "ORDER_EDIT_BELOW_CREDIT",
+          },
+        ],
+        [
+          "part, partly delivered, 3 returned on it, down",
+          {
+            bill: "part",
+            status: "PARTIALLY_DELIVERED",
+            before: "return",
+            typed: 45,
+            right: "ORDER_EDIT_BELOW_CREDIT",
+          },
+        ],
+        [
+          "6 of 10 billed, 3 returned on it, down: only the return counts",
+          { bill: "short", before: "return", typed: 45, right: [550, 300, 250, 1005], stays: true },
+        ],
+        [
+          "switch off, part, reopened, 3 returned on it, down: the sent invoice keeps its price",
+          {
+            led: false,
+            bill: "part",
+            status: "CONFIRMED",
+            before: "return",
+            typed: 45,
+            right: [500, 500, 250, 1005],
+            billedAt: 50,
+            aloneIsDropped: true,
+          },
+        ],
+        [
+          "3 on a memo for it, down: as the price alone",
+          { before: "memo", typed: 45, right: "ORDER_EDIT_BELOW_CREDIT" },
+        ],
+        ["3 on a memo for it, up", { before: "memo", typed: 55, right: [600, 600, 260, 1002] }],
+        [
+          "part, 3 returned on it at 50.00, up",
+          { bill: "part", before: "return", typed: 55, right: [600, 550, 260, 1005] },
+        ],
+        [
+          "part, reopened, down",
+          { bill: "part", status: "CONFIRMED", typed: 45, right: [500, 450, 90, 1002] },
+        ],
+        ["less 20.00, down", { off: 20, typed: 45, right: [480, 480, 86, 1002] }],
+        [
+          "part, less 20.00, up",
+          { off: 20, bill: "part", typed: 55, right: [580, 530, 106, 1002] },
+        ],
+        ["8.25% tax, down", { rate: 8.25, typed: 45, right: [541.25, 541.25, 97.43, 1002] }],
+        [
+          "part, 8.25% tax, down",
+          { bill: "part", rate: 8.25, typed: 45, right: [541.25, 487.13, 97.43, 1002] },
+        ],
+        [
+          "less 20.00 and 8.25% tax, up",
+          { off: 20, rate: 8.25, typed: 55, right: [627.85, 627.85, 114.75, 1002] },
+        ],
+        [
+          "sold at 8.25%, 7% now, up, all of it back",
+          { rate: 8.25, now: 7, typed: 55, back: 10, right: [642, 642, 588.5, 1010] },
+        ],
+        ["switch off, whole, down", { led: false, typed: 45, right: [500, 500, 90, 1002] }],
+        [
+          "switch off, reopened, down",
+          { led: false, status: "CONFIRMED", typed: 45, right: [500, 500, 90, 1002] },
+        ],
+        [
+          "switch off, partly delivered, up",
+          { led: false, status: "PARTIALLY_DELIVERED", typed: 55, right: [600, 600, 110, 1002] },
+        ],
+        [
+          "switch off, part, paid, down: the sent invoice keeps its price",
+          {
+            led: false,
+            bill: "part",
+            paid: 500,
+            typed: 45,
+            right: [500, 500, 100, 1002],
+            billedAt: 50,
+          },
+        ],
+        [
+          "switch off, part, reopened, down: the same",
+          {
+            led: false,
+            bill: "part",
+            status: "CONFIRMED",
+            typed: 45,
+            right: [500, 500, 100, 1002],
+            billedAt: 50,
+            aloneIsDropped: true,
+          },
+        ],
+        [
+          "switch off, paid, down: refused as the price alone",
+          { led: false, paid: 550, typed: 45, right: "ORDER_EDIT_WOULD_OVERPAY" },
+        ],
+        // a refusal only the new price meets: the return is saved as before this rule, and the price stays
+        ...(
+          [
+            ["a check not cleared, down", { by: "check" }],
+            ["run cash, down", { by: "run" }],
+            ["till cash, down", { by: "till" }],
+
+            ["a check not cleared, reopened, down", { by: "check", status: "CONFIRMED" }],
+            ["a check not cleared, down, all of it back", { by: "check", back: 10 }],
+            [
+              "a check not cleared, 6 of 10 billed, down",
+              { by: "check", bill: "short", paid: 300, typed: 20 },
+            ],
+            ["over the credit limit, up", { limit: 580 }],
+            ["over the credit limit, reopened, up", { limit: 580, status: "CONFIRMED" }],
+            ["over the credit limit, up, all of it back", { limit: 580, back: 10 }],
+            ["over the credit limit, 6 of 10 billed, up", { limit: 580, bill: "short" }],
+          ] as Array<[string, Partial<Row3803>]>
+        ).map(([name, r]): [string, Row3803] => {
+          const typed = r.limit ? 55 : 40;
+          const paid = r.by ? 500 : undefined;
+          const back = r.back ?? 2;
+          const billed = r.bill === "short" ? 300 : 500;
+          const right: Row3803["right"] = [550, billed, back * 50, 1000 + back];
+          return [`part, ${name}`, { bill: "part", typed, paid, stays: true, right, ...r }];
+        }),
+        [
+          "part, an earlier credit on another billed line, paid, down",
+          { more: true, creditOnY: true, paid: 550, typed: 40, stays: true, right: [610, 550, 120, 1002] }, // prettier-ignore
+        ],
+        // the lower price caps the credit typed by hand: no refusal
+        [
+          "part, all of it back at a typed 50.00, down",
+          {
+            bill: "part",
+            back: 10,
+            each: 50,
+            typed: 40,
+            aloneIsDropped: true,
+            right: [450, 400, 400, 1010],
+          },
+        ],
+        // a paid walk-in sale is refused before anything is read, on master too
+        [
+          "part, a walk-in customer's paid sale, down",
+          { bill: "part", by: "walk-in", paid: 500, typed: 40, right: "WALK_IN_SALE_PAID" },
+        ],
+        // what else a new price can meet: as on master
+        [
+          "part, written off, down",
+          { bill: "part", closed: "written off", typed: 45, right: "INVOICE_ALREADY_WRITTEN_OFF" },
+        ],
+        [
+          "part, in a filed tax month, down",
+          { bill: "part", closed: "filed month", typed: 45, right: "FILED_PERIOD_LOCKED" },
+        ],
+        // X and Y are billed, a third line isn't: only the price in the way stays
+        [
+          "two prices, paid by check: X down stays, Y up is kept",
+          { more: true, by: "check", paid: 550, typed: 40, stays: true, y: { typed: 12 }, right: [620, 560, 100, 1002] }, // prettier-ignore
+        ],
+        [
+          "two prices, paid by check, both down: the larger stays, the smaller is kept",
+          { more: true, by: "check", paid: 520, typed: 40, stays: true, y: { typed: 9 }, right: [605, 545, 100, 1002] }, // prettier-ignore
+        ],
+        [
+          "two prices, a credit limit that holds neither: both stay",
+          { more: true, limit: 630, typed: 55, stays: true, y: { typed: 11, stays: true }, right: [610, 550, 100, 1002] }, // prettier-ignore
+        ],
+        [
+          "two prices, a credit limit: X up stays, Y up is kept",
+          { more: true, limit: 640, typed: 55, stays: true, y: { typed: 11 }, right: [615, 555, 100, 1002] }, // prettier-ignore
+        ],
+        [
+          "two prices, an earlier credit memo for X, both down: X stays, Y is kept",
+          { more: true, before: "memo", typed: 45, stays: true, y: { typed: 9 }, right: [605, 545, 250, 1002] }, // prettier-ignore
+        ],
+      ];
+      /** The switch `invoice_edit_moves_stock` while `run` runs. */
+      async function invoiceLed<T>(led: boolean, run: () => Promise<T>): Promise<T> {
+        const ship = orders.featureConfig;
+        const mode = async (_t: string, k: string) =>
+          led && k === "invoice_edit_moves_stock" ? "on" : "ship";
+        const set = (config: unknown) => {
+          orders.featureConfig = (quoteService as any).featureConfig = config;
+          orders.invoicesService.featureConfig = config;
+        };
+        set({ getEffectiveMode: mode });
+        try {
+          return await run();
+        } finally {
+          set(ship);
+        }
+      }
+      async function sale3803(tag: string, r: Row3803) {
+        const rate = (r.rate ?? 0) / 100;
+        const off = r.off ? { subtotal: 500 - r.off, lineDiscount: r.off } : {};
+        const billed = r.off ? { invoiceLine: { discount: r.off } } : {};
+        const f = await sold(tag, off, { rate, ...billed });
+        const y = { orderId: f.orderId, productId: f.y };
+        const lineY = (await raw.orderItem.findFirstOrThrow({ where: y })).id;
+        const status = r.status ?? "DELIVERED";
+        await raw.order.update({ where: { id: f.orderId }, data: { status } });
+        /** The invoice bills `qty` of X alone. */
+        const xAlone = async (qty: number) => {
+          await raw.invoiceItem.deleteMany({ where: { invoiceId: f.invoiceId, productId: f.y } });
+          const subtotal = (qty / 10) * (500 - (r.off ?? 0));
+          await raw.invoiceItem.updateMany({
+            where: { invoiceId: f.invoiceId },
+            data: { qty, subtotal },
+          });
+          const taxAmount = Math.round(subtotal * rate * 100) / 100;
+          const data = { subtotal, taxAmount, total: subtotal + taxAmount };
+          await raw.invoice.update({ where: { id: f.invoiceId }, data });
+        };
+        const other = async (orderId: string, item: Row) => {
+          const own = { tenantId, customerId: f.customerId, orderId, status: "SENT" };
+          const sums = { subtotal: item.subtotal, total: item.subtotal };
+          const items = { create: [{ tenantId, description: "other", ...item }] };
+          const issueDate = new Date(Date.now() - 20 * 86_400_000);
+          const invoiceNumber = `INV-Q-${run}-${++seq}`;
+          const made = { ...own, ...sums, items, issueDate, invoiceNumber };
+          invoiceIds.push((await raw.invoice.create({ data: made as any })).id);
+        };
+        const count = async (x: number, ofY: number) => {
+          await raw.orderItem.update({ where: { id: f.lineX }, data: { invoicedQty: x } });
+          await raw.orderItem.update({ where: { id: lineY }, data: { invoicedQty: ofY } });
+        };
+        const bill = r.bill ?? "whole";
+        if (bill !== "whole") await xAlone(bill === "short" || bill === "each half" ? 6 : 10);
+        if (bill === "two")
+          await other(f.orderId, { orderItemId: lineY, productId: f.y, qty: 5, unitPrice: 10, subtotal: 50 }); // prettier-ignore
+        if (bill === "each half")
+          await other(f.orderId, { orderItemId: f.lineX, productId: f.x, qty: 4, unitPrice: 50, subtotal: 200 }); // prettier-ignore
+        await count(bill === "short" ? 6 : 10, bill === "whole" || bill === "two" ? 5 : 0);
+        if (r.more) {
+          const z = (await Z(f)).z;
+          const line = { tenantId, orderId: f.orderId, productId: z, qty: 1, unitPrice: 60 };
+          await raw.orderItem.create({ data: { ...line, subtotal: 60, deliveredQty: 1 } });
+          await raw.order.update({ where: { id: f.orderId }, data: { subtotal: 610, total: 610 } });
+        }
+        if (r.limit || r.by === "walk-in") {
+          const data = { creditLimit: r.limit, isWalkIn: r.by === "walk-in" };
+          await raw.customer.update({ where: { id: f.customerId }, data });
+        }
+        if (r.by === "till")
+          await raw.order.update({ where: { id: f.orderId }, data: { counterSale: true } });
+        if (r.by === "run") {
+          const route = await raw.route.create({ data: { name: `r ${run} ${++seq}`, tenantId } });
+          const day = { scheduledDate: new Date(), status: "COMPLETED" as const };
+          const { id } = await raw.routeRun.create({
+            data: { tenantId, routeId: route.id, ...day },
+          });
+          await raw.order.update({ where: { id: f.orderId }, data: { routeRunId: id } });
+        }
+        let product = r.of === "y" ? f.y : f.x;
+        if (r.of === "older") {
+          product = (await Z(f)).z;
+          const line = { tenantId, productId: product, qty: 4, unitPrice: 20, subtotal: 80 };
+          const own = { tenantId, customerId: f.customerId, status: "DELIVERED" as const };
+          const lineItems = { create: [{ ...line, deliveredQty: 4, invoicedQty: 4 }] };
+          const old = await raw.order.create({
+            data: { ...own, subtotal: 80, total: 80, lineItems },
+            include: { lineItems: true },
+          });
+          orderIds.push(old.id);
+          await other(old.id, { ...line, orderItemId: old.lineItems[0].id });
+        }
+        if (r.paid) {
+          const { total } = await raw.invoice.findUniqueOrThrow({ where: { id: f.invoiceId } });
+          const paid = { tenantId, invoiceId: f.invoiceId, amount: r.paid, method: "CASH" };
+          const check = { method: "CHECK", status: "PENDING", checkStatus: "RECORDED" };
+          const how = r.by === "check" ? check : { status: "PAID" };
+          await raw.invoicePayment.create({ data: { ...paid, ...how } as any });
+          const paidUp = r.paid === Number(total) ? "PAID" : "PARTIAL";
+          await raw.invoice.update({ where: { id: f.invoiceId }, data: { status: paidUp } });
+        }
+        if (r.before === "refund") await earlier(f, tag, 250);
+        /** An issued credit memo of the invoice for `qty` of one line. */
+        const memo = async (orderItemId: string, qty: number, amount: number, named = true) => {
+          const where = { invoiceId: f.invoiceId, orderItemId };
+          const billed = await raw.invoiceItem.findFirstOrThrow({ where });
+          const items = { create: [{ tenantId, invoiceItemId: billed.id, qty, amount }] };
+          const own = { tenantId, customerId: f.customerId, invoiceId: f.invoiceId };
+          const note = { creditNoteNumber: `CN-M-${run}-${++seq}`, amount, status: "ISSUED" };
+          await raw.creditNote.create({
+            data: { ...own, ...note, ...(named && { items }) } as any,
+          });
+        };
+        if (r.creditOnY) await memo(lineY, 2, 20);
+        if (r.before === "memo" || r.before === "loose memo")
+          await memo(f.lineX, 3, 150, r.before === "memo");
+        if (r.before === "return") {
+          const items = [{ productId: f.x, boxes: 0, pieces: 3 }];
+          await save(f, { items: [], inlineReturn: { items, returnKey: `b-${f.orderId}` } });
+        }
+        if (r.closed === "written off")
+          await raw.invoice.update({ where: { id: f.invoiceId }, data: { status: "WRITTEN_OFF" } });
+        if (r.closed === "filed month") {
+          const category = { tenantId, name: `Acme Tobacco ${run}` };
+          const { id } = await raw.trackedCategory.create({ data: category });
+          const own = { tenantId, trackedCategoryId: id };
+          const sold = { orderId: f.orderId, orderItemId: f.lineX, qty: "10", netSales: "500.00" };
+          const month = { soldAt: new Date(Date.UTC(2026, 0, 15)), periodBucket: "2026-01" };
+          const entry = { ...own, ...sold, ...month, entryType: "SALE" };
+          await raw.regulatedSalesLedger.create({ data: entry as any });
+          const period = {
+            ...{ reportTemplate: "GENERIC", cadence: "MONTHLY", periodKey: "2026-01", rows: [] },
+            periodStart: new Date(Date.UTC(2026, 0, 1)),
+            periodEnd: new Date(Date.UTC(2026, 1, 1)),
+          };
+          const locked = { status: "LOCKED", lockedAt: new Date(), lockReason: "test" };
+          await raw.regulatedFiling.create({ data: { ...own, ...period, ...locked } as any });
+        }
+        const typed = r.each ? { creditUnitPrice: r.each, overrideReason: "as sold" } : {};
+        return {
+          f,
+          lineY,
+          back: [{ productId: product, boxes: 0, pieces: r.back ?? 2, ...typed }],
+        };
+      }
+      /** Order, its invoices, credit memos, X on the shelf, the price on the line and what was kept as credit. */
+      const state3803 = async (f: F) => {
+        const { order, invoiced, credit, owes, shelf } = await figures(f);
+        const line = await raw.orderItem.findUniqueOrThrow({ where: { id: f.lineX } });
+        const rows = await raw.invoiceItem.findMany({ where: { orderItemId: f.lineX } });
+        const kept = await raw.advancePayment.findMany({ where: { customerId: f.customerId } });
+        return {
+          money: [order, invoiced, credit, shelf].map((n) => Math.round(n * 100) / 100),
+          owes: Math.round(owes * 100) / 100,
+          price: Number(line.unitPrice),
+          priceY: Number(
+            (
+              await raw.orderItem.findFirstOrThrow({
+                where: { orderId: f.orderId, productId: f.y },
+              })
+            ).unitPrice,
+          ),
+          billedAt: rows.map((i) => Number(i.unitPrice)),
+          kept: kept.reduce((sum, a: any) => sum + Number(a.amount), 0),
+        };
+      };
+      describe("W-3803: a new price and a return in one save both count", () => {
+        it.each(ROWS_3803)(
+          "%s",
+          async (name, r) => {
+            const go = async (steps: "one" | "two") => {
+              const { f, back, lineY } = await sale3803(`w3803-${steps}-${++seq}`, r);
+              const items = () => [
+                { id: f.lineX, unitPrice: r.typed },
+                ...(r.y ? [{ id: lineY, unitPrice: r.y.typed }] : []),
+              ];
+              const inlineReturn = { items: back, returnKey: `w3803-${f.orderId}` };
+              const before = await state3803(f);
+              const said: string[] = [];
+              const shown = steps === "one" ? await box(f, items(), back) : undefined;
+              const asked = { items: items(), replaceAll: false, previewReturn: true };
+              const total =
+                steps === "one" &&
+                (await tenantCtx.run(tenantId, () =>
+                  askEditTotal(orders, f.orderId, asked as any, admin() as any).then(
+                    (t) => t.total,
+                    (e) => e?.getResponse?.()?.code,
+                  ),
+                ));
+              if (steps === "one") expect(await state3803(f)).toEqual(before);
+              if (steps === "two") {
+                said.push(await codeOf(save(f, { items: items() })));
+                said.push(await codeOf(save(f, { items: [], inlineReturn })));
+              } else said.push(await codeOf(save(f, { items: items(), inlineReturn })));
+              const after = await state3803(f);
+              if (steps === "one" && said[0] === "saved") {
+                // the same key again: nothing moves
+                await codeOf(save(f, { items: items(), inlineReturn }));
+                expect(await state3803(f)).toEqual(after);
+                // the box showed the credit that was given
+                expect(shown.total ?? shown).toBe(roundMoney(after.money[2] - before.money[2]));
+                // and the page's total was the order's
+                expect(total).toBe(after.money[0]);
+                // and a later save with only a note moves nothing
+                expect(await codeOf(save(f, { items: [], orderNotes: "later" }))).toBe("saved");
+                expect(await state3803(f)).toEqual(after);
+              }
+              return { said, before, after, shown: shown?.total ?? shown, total };
+            };
+            if (r.limit) orders.resolveCreditMode = async () => ({ mode: "block" });
+            await atRate(r.now ?? r.rate ?? 0, () =>
+              invoiceLed(r.led ?? true, async () => {
+                const one = await go("one");
+                const { said, before, after, shown, total } = one;
+                if (process.env.W3803_OUT)
+                  require("fs").appendFileSync(process.env.W3803_OUT, `${JSON.stringify({ name, said, before, after, shown, total })}\n`); // prettier-ignore
+                if (typeof r.right === "string") {
+                  expect({ said, after }).toEqual({ said: [r.right], after: before });
+                  return;
+                }
+                expect({ said, ...after }).toMatchObject({
+                  said: ["saved"],
+                  money: r.right,
+                  price: r.stays ? 50 : r.typed,
+                  priceY: r.y && !r.y.stays ? r.y.typed : 10,
+                  billedAt: [r.billedAt ?? (r.stays ? 50 : r.typed)],
+                  kept: r.kept ?? 0,
+                });
+                if (!r.aloneIsDropped && !r.stays) expect(after).toEqual((await go("two")).after);
+              }),
+            ).finally(() => delete orders.resolveCreditMode);
+          },
+          120_000,
+        );
+        /**
+         * The save, or the page's total, of a row's prices beside its return, its transactions watched. `between` runs once
+         * the first one was refused; `conflictAt` ends in a lock conflict instead of its own answer. `keys`: two of these saves at the same moment, each with its key. Never more than 9 each.
+         */
+        const watched = async (
+          name: string,
+          ask: boolean,
+          more: {
+            between?: (f: F) => Promise<unknown>;
+            conflictAt?: number;
+            stale?: boolean;
+            keys?: string[];
+          },
+        ) => {
+          const r = new Map(ROWS_3803).get(name)!;
+          if (r.limit) orders.resolveCreditMode = async () => ({ mode: "block" });
+          const { f, back, lineY } = await sale3803(`w3803-again-${++seq}`, r);
+          const at = { where: { orderId: f.orderId }, _max: { revisionNumber: true as const } };
+          const latest = async () => (await raw.orderRevision.aggregate(at))._max.revisionNumber;
+          if (more.stale) await save(f, { items: [], orderNotes: "a first revision" });
+          const expectedRevisionNumber = more.stale ? await latest() : undefined;
+          const items = [
+            { id: f.lineX, unitPrice: r.typed },
+            ...(r.y ? [{ id: lineY, unitPrice: r.y.typed }] : []),
+          ];
+          const real = prisma.tenantTransaction.bind(prisma) as any;
+          const counter = new AsyncLocalStorage<{ ran: number }>();
+          let refused = false;
+          (prisma as any).tenantTransaction = async (fn: any, opts: any) => {
+            if (![5_000, 15_000, 20_000].includes(opts?.timeout)) return real(fn, opts);
+            const nth = ++counter.getStore()!.ran;
+            if (nth > 9) throw new Error("it never stops");
+            const conflict = Object.assign(new Error("lock timeout"), { code: "55P03" });
+            const run = async (tx: any) => {
+              const own = fn(tx);
+              if (nth !== more.conflictAt) return own;
+              await own.catch(() => undefined);
+              throw conflict;
+            };
+            return real(run, opts).catch(async (e: unknown) => {
+              if (!refused && more.between) {
+                refused = true;
+                await more.between(f);
+              }
+              throw e;
+            });
+          };
+          try {
+            const send = (key: string) => {
+              const own = { ran: 0 };
+              const body = () => ({ items: items.map((e) => ({ ...e })), expectedRevisionNumber });
+              const inlineReturn = { items: back, returnKey: `again-${key}-${f.orderId}` };
+              const total = () =>
+                tenantCtx.run(tenantId, () => {
+                  const asked = { ...body(), replaceAll: false, previewReturn: true };
+                  return askEditTotal(orders, f.orderId, asked as any, admin() as any);
+                });
+              return counter.run(own, async () => {
+                const said = await codeOf(ask ? total() : save(f, { ...body(), inlineReturn }));
+                return { said, ran: own.ran };
+              });
+            };
+            const sent = await Promise.all((more.keys ?? ["one"]).map(send));
+            return { ...sent[0], sent, r, after: await state3803(f) };
+          } finally {
+            delete (prisma as any).tenantTransaction;
+            delete orders.resolveCreditMode;
+          }
+        };
+        const CHECK = "part, a check not cleared, down";
+        it.each([
+          ["the save: a colleague saved", false, "ORDER_REVISION_STALE"],
+          ["the save: the order was reopened", false, "ORDER_CHANGED_DURING_EDIT"],
+          ["the total: a colleague saved", true, "ORDER_REVISION_STALE"],
+          ["the total: the order was reopened", true, "ORDER_CHANGED_DURING_EDIT"],
+        ])(
+          "%s between two attempts: it answers, nothing written",
+          async (_n, ask, code) => {
+            const stale = code === "ORDER_REVISION_STALE";
+            const between = async (f: F) => {
+              const where = { orderId: f.orderId };
+              if (!stale)
+                return raw.order.update({
+                  where: { id: f.orderId },
+                  data: { status: "CONFIRMED" },
+                });
+              const { id: _id, ...last } = await raw.orderRevision.findFirstOrThrow({
+                where,
+                orderBy: { revisionNumber: "desc" },
+              });
+              const revisionNumber = last.revisionNumber + 1;
+              return raw.orderRevision.create({ data: { ...last, revisionNumber } as any });
+            };
+            await invoiceLed(true, async () => {
+              const { said, ran, after } = await watched(CHECK, ask, { between, stale });
+              expect({ said, ran }).toEqual({ said: code, ran: 2 });
+              expect(after.money).toEqual([550, 500, 0, 1000]);
+            });
+          },
+          120_000,
+        );
+        it.each([
+          [CHECK, 1, 3],
+          [CHECK, 2, 3],
+          ["part, over the credit limit, up", 1, 3],
+          ["part, over the credit limit, up", 2, 3],
+          ["two prices, a credit limit that holds neither: both stay", 1, 4],
+          ["two prices, a credit limit that holds neither: both stay", 2, 4],
+        ])(
+          "%s: a lock conflict in transaction %i: the return is saved",
+          async (name, conflictAt, runs) => {
+            await invoiceLed(true, async () => {
+              const { said, ran, r, after } = await watched(name, false, { conflictAt });
+              expect({ said, ran, money: after.money }).toEqual({
+                said: "saved",
+                ran: runs,
+                money: r.right,
+              });
+              expect([after.price, after.priceY]).toEqual([50, 10]);
+            });
+          },
+          120_000,
+        );
+        it("a full list that raises a line sold at an older excise rate, after a lock conflict: all of it is saved", async () => {
+          const list = async (conflict: boolean) => {
+            const { f, lineY } = await sale3803(`w3803-split-${++seq}`, { typed: 50, right: "" });
+            await raw.invoiceItem.deleteMany({ where: { invoiceId: f.invoiceId } });
+            await raw.invoice.delete({ where: { id: f.invoiceId } });
+            const kind = { taxType: "EXCISE_PER_UNIT" as const, rate: 0.08 };
+            const category = { tenantId, name: `Acme Excise ${run} ${++seq}`, ...kind };
+            const { id } = await raw.trackedCategory.create({ data: category });
+            await raw.product.update({ where: { id: f.x }, data: { trackedCategoryId: id } });
+            const older = {
+              ...{ trackedCategoryId: id, categoryTaxType: kind.taxType },
+              ...{ categoryTaxRate: 0.05, categoryPriceIncludesTax: false },
+            };
+            // nothing is delivered or billed yet: a full list is refused after that
+            const open = { deliveredQty: 0, invoicedQty: 0 };
+            await raw.orderItem.update({ where: { id: f.lineX }, data: { ...open, ...older } });
+            await raw.orderItem.update({ where: { id: lineY }, data: open });
+            await raw.order.update({ where: { id: f.orderId }, data: { status: "CONFIRMED" } });
+            const real = prisma.tenantTransaction.bind(prisma) as any;
+            let hit = !conflict;
+            (prisma as any).tenantTransaction = (fn: any, opts: any) =>
+              real(async (tx: any) => {
+                const done = await fn(tx);
+                if (hit || ![15_000, 20_000].includes(opts?.timeout)) return done;
+                hit = true;
+                throw Object.assign(new Error("lock timeout"), { code: "55P03" });
+              }, opts);
+            const items = [
+              { id: f.lineX, productId: f.x, qty: 15, unitPrice: 50 },
+              { id: lineY, productId: f.y, qty: 5, unitPrice: 10 },
+            ];
+            try {
+              const said = await save(f, { items, replaceAll: true }).then(
+                () => "saved",
+                (e: Error) => e.message,
+              );
+              expect([conflict, said]).toEqual([conflict, "saved"]);
+            } finally {
+              delete (prisma as any).tenantTransaction;
+            }
+            expect(hit).toBe(true);
+            const where = { orderId: f.orderId, productId: f.x };
+            const lines = await raw.orderItem.findMany({ where, orderBy: { qty: "desc" } });
+            const { total } = await raw.order.findUniqueOrThrow({ where: { id: f.orderId } });
+            return { qty: lines.map((l) => Number(l.qty)), total: Number(total) };
+          };
+          const plain = await list(false);
+          expect(plain.qty).toEqual([10, 5]);
+          expect(await list(true)).toEqual(plain);
+        }, 120_000);
+        it.each([
+          ["with one key", ["one", "one"]],
+          ["from two tabs", ["one", "two"]],
+        ])(
+          "the same save twice at the same moment, %s: one saves, the other answers",
+          async (_n, keys) => {
+            await invoiceLed(true, async () => {
+              const { sent, r, after } = await watched(CHECK, false, { stale: true, keys });
+              const told = ["ORDER_REVISION_STALE", "saved"];
+              expect(sent.map((one) => one.said).sort()).toEqual(told);
+              expect(Math.max(...sent.map((one) => one.ran))).toBeLessThanOrEqual(3);
+              expect(after.money).toEqual(r.right);
+              expect(after.price).toBe(50);
+            });
+          },
+          120_000,
+        );
+        it("two people save at once: one save counts, whole, and the other is told", async () => {
+          await invoiceLed(true, async () => {
+            const { f, back } = await sale3803("w3803-race", { typed: 45, right: "" });
+            await save(f, { items: [], orderNotes: "a first revision" });
+            const { revisionNumber } = await raw.orderRevision.findFirstOrThrow({
+              where: { orderId: f.orderId },
+              orderBy: { revisionNumber: "desc" },
+            });
+            const by = (unitPrice: number) =>
+              codeOf(
+                save(f, {
+                  items: [{ id: f.lineX, unitPrice }],
+                  inlineReturn: { items: back, returnKey: `race-${unitPrice}-${f.orderId}` },
+                  expectedRevisionNumber: revisionNumber,
+                }),
+              );
+            const said = await Promise.all([by(45), by(55)]);
+            expect(said.filter((s) => s === "saved")).toHaveLength(1);
+            const right = said[0] === "saved" ? [500, 500, 90, 1002] : [600, 600, 110, 1002];
+            expect((await state3803(f)).money).toEqual(right);
+          });
+        }, 120_000);
+        it("a new count beside a return is still refused, nothing written", async () => {
+          await invoiceLed(true, async () => {
+            const { f, back } = await sale3803("w3803-count", { typed: 45, right: "" });
+            const before = await state3803(f);
+            const items = [{ id: f.lineX, unitPrice: 45, qty: 8, correctDelivered: true }];
+            const inlineReturn = { items: back, returnKey: `count-${f.orderId}` };
+            expect(await codeOf(save(f, { items, inlineReturn }))).toBe("LINE_ALREADY_DELIVERED");
+            expect(await state3803(f)).toEqual(before);
+          });
+        }, 120_000);
+      });
       const allBack = (f: F) => ({
         items: [{ productId: f.x, boxes: 0, pieces: 10 }],
         returnKey: `all-${f.orderId}`,

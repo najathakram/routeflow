@@ -32,6 +32,10 @@ describeDb("nextOrderNumberFor (db)", () => {
       await tx.$executeRawUnsafe(
         `CREATE TEMP TABLE "Order" ("orderNumber" text, "tenantId" text) ON COMMIT DROP`,
       );
+      // W-2959: the counter is a temporary table too, so a second run starts from nothing; no expected figure changed
+      await tx.$executeRawUnsafe(
+        `CREATE TEMP TABLE "NumberingSequence" (LIKE public."NumberingSequence" INCLUDING ALL) ON COMMIT DROP`,
+      );
       for (const [tenantId, orderNumber] of rows) {
         await tx.$executeRawUnsafe(`INSERT INTO "Order" VALUES ($1, $2)`, orderNumber, tenantId);
       }

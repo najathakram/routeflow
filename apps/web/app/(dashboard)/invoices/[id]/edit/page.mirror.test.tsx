@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { act, renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { act, fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import { isIssuedEditLocalRefusal } from "@/lib/issued-edit-local-refusal";
 import EditInvoicePage from "./page";
 
@@ -146,18 +146,31 @@ describe("pending mirror: lines editable", () => {
     renderWithProviders(<EditInvoicePage />);
     expect(replace).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Qty")).toHaveValue("3.000");
-    expect(screen.queryByText(/can't be changed here before delivery/i)).toBeNull();
+    expect(screen.queryByText(/items on this invoice follow its order/i)).toBeNull();
   });
 
-  it("locks the issue date, discount and shipping, each with its reason", () => {
+  it("locks the issue date with its reason; the discount and the shipping are open (W-3150)", () => {
     renderWithProviders(<EditInvoicePage />);
-    for (const name of [/issue date/i, /invoice discount/i, /shipping fee/i, "Disc. $", "Tax %"])
+    for (const name of [/invoice discount/i, /shipping fee/i])
+      expect(screen.getByLabelText(name)).toBeEnabled();
+    for (const name of [/issue date/i, "Disc. $", "Tax %"])
       expect(screen.getByLabelText(name)).toBeDisabled();
     expect(
       screen.getByText(/issue date can't be changed until the order is delivered/i),
     ).toBeVisible();
-    expect(screen.getByText(/discount can't be changed until/i)).toBeVisible();
-    expect(screen.getByText(/shipping can't be changed until/i)).toBeVisible();
+    expect(screen.queryByText(/(discount|shipping) can't be changed until/i)).toBeNull();
+  });
+
+  it("W-3150: a discount alone goes to the review with the order's revision", async () => {
+    previewMutate.mockImplementation((_d, o) => o.onSuccess(preview()));
+    renderWithProviders(<EditInvoicePage />);
+    fireEvent.change(screen.getByLabelText(/invoice discount/i), { target: { value: "10" } });
+    await press("Save changes");
+    expect(updateMutate).not.toHaveBeenCalled();
+    const body = previewMutate.mock.calls[0][0];
+    expect(body).toMatchObject({ discount: 10, shippingFee: 0 });
+    expect(body.expectedOrderRevisionNumber).toBe(invoice().orderRevisionNumber);
+    expect(screen.getByText("Order #1042 changes too.")).toBeVisible();
   });
 
   it("qty 3 to 4: review says the order changes too, Save both saves with the opened revision", async () => {
@@ -580,7 +593,7 @@ describe("pending mirror: lines not editable here", () => {
     mockInvoice = invoice(extra);
     renderWithProviders(<EditInvoicePage />);
     expect(
-      screen.getByText(/items can't be changed here before delivery\. change them on the order\./i),
+      screen.getByText(/^The items on this invoice follow its order\. Change them on the order\./),
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open order #1042" })).toHaveAttribute(
       "href",
@@ -682,12 +695,11 @@ describe("saved draft (W-2672): the hidden order is a draft too", () => {
     expect(updateMutate).not.toHaveBeenCalled();
   });
 
-  it("the locked date, discount and shipping say draft, not delivery", () => {
+  it("the locked date says draft, not delivery; the discount and the shipping are open", () => {
     renderWithProviders(<EditInvoicePage />);
-    for (const what of ["issue date", "discount", "shipping"])
-      expect(
-        screen.getByText(new RegExp(`${what} can't be changed on a draft`, "i")),
-      ).toBeVisible();
+    expect(screen.getByText(/issue date can't be changed on a draft/i)).toBeVisible();
+    for (const name of [/invoice discount/i, /shipping fee/i])
+      expect(screen.getByLabelText(name)).toBeEnabled();
     expect(screen.queryByText(/until the order is/i)).toBeNull();
   });
 });

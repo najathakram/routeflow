@@ -11,8 +11,15 @@
  * revived) appear. Pure and generic over the page's own `buildEditItemFromLine` (passed in: this module must
  * not import the page).
  */
-type Line = { id: string; status?: string | null; lineEditMode?: string };
-type Edit = { id: string; isNew?: boolean };
+type Line = {
+  id: string;
+  status?: string | null;
+  lineEditMode?: string;
+  lockedReason?: string | null;
+  /** Its order is PARTIALLY_DELIVERED (set by `rebaseOnReload`). */
+  inPart?: boolean;
+};
+type Edit = { id: string; isNew?: boolean; productName?: string };
 
 export interface RebaseDeps<E extends Edit, L extends Line> {
   /** The page's seed of an edit row from a stored line. */
@@ -23,6 +30,16 @@ const isLive = (l: Line) => l.status !== "CANCELLED";
 /** W-3175: delivered since the editor opened. Taking it off now moves stock and money, so an earlier removal is asked again. */
 const nowDelivered = (base: Line | undefined, fresh: Line) =>
   !!base && fresh.lineEditMode === "CORRECT" && base.lineEditMode !== "CORRECT";
+/** W-3624: locked since the editor opened, for another reason than then, or on an order part delivered since. */
+const nowLocked = (base: Line | undefined, fresh: Line) =>
+  !!base &&
+  fresh.lineEditMode === "LOCKED" &&
+  (base.lineEditMode !== "LOCKED" ||
+    base.lockedReason !== fresh.lockedReason ||
+    (!base.inPart && !!fresh.inPart));
+/** An earlier removal doesn't stand: it is asked again, or the server refuses it and no reopen changes that. */
+const removalVoid = (base: Line | undefined, fresh: Line) =>
+  nowDelivered(base, fresh) || (nowLocked(base, fresh) && fresh.lockedReason !== "REOPEN_FIRST");
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** The keys that give `qty` / `unitPrice` their meaning: never merged field by field across two writers. */
@@ -38,7 +55,9 @@ const DENOMINATION_KEYS = [
 const UI_ONLY_KEYS = new Set(["priceEdited", "startOnDefaultUnit", "reasonBaselinePrice"]);
 /** Display facts read from the live PRODUCT, not the order line: a catalog change is nobody editing the line. */
 const PRODUCT_ONLY_KEYS = new Set(["unitCost", "category", "unit", "originalUnitsPerBox"]);
-const IGNORED_KEYS = new Set([...UI_ONLY_KEYS, ...PRODUCT_ONLY_KEYS]);
+/** What the server says about a delivered line: always the fresh answer, never evidence of an edit (W-3624). */
+const LOCK_KEYS = ["correctable", "deliveredNote", "lockedHint"];
+const IGNORED_KEYS = new Set([...UI_ONLY_KEYS, ...PRODUCT_ONLY_KEYS, ...LOCK_KEYS]);
 
 const field = (o: object, k: string) => (o as Record<string, unknown>)[k];
 const isDenomination = (k: string) => (DENOMINATION_KEYS as readonly string[]).includes(k);
@@ -51,7 +70,7 @@ const differs = (a: object, b: object, k: string) =>
 /**
  * Three-way merge of ONE edit row (edit, the edit-open `base`, the `fresh` server row). Never a SILENT revert:
  *   1. the user changed nothing on it -> the fresh row;
- *   2. nobody else changed it -> the user's row whole (nothing of anyone else's to lose);
+ *   2. nobody else changed it -> the user's row whole, with the server's word on a delivered line;
  *   3. both changed it, and either side touched the denomination (product, unit, pack size, box split) -> the
  *      fresh row whole, COUNTED (`conflict`) so the page tells the user to re-check it: a qty is never carried
  *      across a unit/pack/product change, and no stale field of the user's row is ever re-sent over theirs;
@@ -66,7 +85,10 @@ function mergeRow<E extends Edit>(edit: E, base: E, fresh: E): { row: E; conflic
   const freshChanged = keysOf(fresh, base).filter(
     (k) => !IGNORED_KEYS.has(k) && differs(fresh, base, k),
   );
-  if (freshChanged.length === 0) return { row: edit, conflict: false };
+  if (freshChanged.length === 0) {
+    const lock = Object.fromEntries(LOCK_KEYS.map((k) => [k, field(fresh, k)]));
+    return { row: { ...edit, ...lock }, conflict: false };
+  }
   if (userChanged.some(isDenomination) || freshChanged.some(isDenomination)) {
     // a "Not available" strike sends no qty, so it is the one user change that is safe to keep
     return { row: { ...fresh, cancelled: field(edit, "cancelled") } as E, conflict: true };
@@ -87,13 +109,20 @@ export function rebaseEditItems<E extends Edit, L extends Line>(
   base: L[],
   fresh: L[],
   deps: RebaseDeps<E, L>,
-): { items: E[]; dropped: number; conflicts: number } {
+): { items: E[]; dropped: number; conflicts: number; back: string[] } {
   const live = new Map(fresh.filter(isLive).map((l) => [l.id, l]));
   const baseById = new Map(base.map((l) => [l.id, l]));
   const out: E[] = [];
   const seen = new Set<string>();
   let dropped = 0;
   let conflicts = 0;
+  const back: string[] = []; // names of delivered lines put back as they were
+  const putBack = (line: L) => {
+    const row = deps.seed(line);
+    out.push(row);
+    back.push(row.productName ?? "item");
+    conflicts += 1;
+  };
   for (const e of items) {
     if (e.isNew) {
       out.push(e); // a line the user added: not on the server yet
@@ -110,12 +139,20 @@ export function rebaseEditItems<E extends Edit, L extends Line>(
       out.push(deps.seed(freshLine));
       continue;
     }
-    if (field(e, "cancelled") && nowDelivered(baseLine, freshLine)) {
-      out.push(deps.seed(freshLine));
-      conflicts += 1;
+    const was = deps.seed(baseLine);
+    // delivered since: it can't be struck off or swapped unasked, and a locked one offers no way to undo what was typed
+    const undone: string[] = removalVoid(baseLine, freshLine) ? ["cancelled"] : [];
+    if (nowDelivered(baseLine, freshLine)) undone.push("substituteProductId", "unitLabel");
+    if (nowLocked(baseLine, freshLine)) {
+      const typed = keysOf(e, was).filter((k) => k !== "notes" && !IGNORED_KEYS.has(k));
+      // a part delivered order refuses every count and price there (`deliveredLockApplies`, apps/api)
+      undone.push(...(freshLine.inPart ? typed : DENOMINATION_KEYS));
+    }
+    if (undone.some((k) => differs(e, was, k))) {
+      putBack(freshLine);
       continue;
     }
-    const merged = mergeRow(e, deps.seed(baseLine), deps.seed(freshLine));
+    const merged = mergeRow(e, was, deps.seed(freshLine));
     if (merged.conflict) conflicts += 1;
     out.push(merged.row);
   }
@@ -124,12 +161,9 @@ export function rebaseEditItems<E extends Edit, L extends Line>(
     const b = baseById.get(id);
     if (seen.has(id)) continue;
     if (!b || !isLive(b)) out.push(deps.seed(line));
-    else if (nowDelivered(b, line)) {
-      out.push(deps.seed(line)); // the user's queued removal, dropped by `rebasePendingDeletes`
-      conflicts += 1;
-    }
+    else if (removalVoid(b, line)) putBack(line); // the queued removal, dropped by `rebasePendingDeletes`
   }
-  return { items: out, dropped, conflicts };
+  return { items: out, dropped, conflicts, back };
 }
 
 /** A queued DELETE for a line that no longer exists would 409 on every save: drop it. So is one for a line delivered since. */
@@ -140,13 +174,14 @@ export function rebasePendingDeletes<L extends Line>(
 ): string[] {
   const was = new Map(base.map((l) => [l.id, l]));
   const live = new Set(
-    fresh.filter((l) => isLive(l) && !nowDelivered(was.get(l.id), l)).map((l) => l.id),
+    fresh.filter((l) => isLive(l) && !removalVoid(was.get(l.id), l)).map((l) => l.id),
   );
   return ids.filter((id) => live.has(id));
 }
 
 type Credit = { creditNoteId: string; amount?: number };
 export interface ReloadSnapshot<L> {
+  status?: string | null;
   lines?: L[];
   fee?: number;
   credits?: Credit[];
@@ -157,8 +192,8 @@ export interface ReloadSnapshot<L> {
  * queued deletes of vanished lines dropped; the shipping fee and the applied credit notes follow the SAME rule as a
  * line field: untouched -> the server's value; changed by the user alone -> theirs; changed by BOTH to different
  * values -> the server's, and counted. Credits matter most: `appliedCreditNotes` is the FULL desired set, so a stale
- * selection would silently pull back a credit another operator just applied. Returns how many things the user must
- * re-check (the page's toast).
+ * selection would silently pull back a credit another operator just applied. Returns the page's toast: what the user
+ * must re-check, and the delivered lines put back by name; null = nothing.
  */
 export function rebaseOnReload<E extends Edit, L extends Line>(
   s: {
@@ -175,8 +210,10 @@ export function rebaseOnReload<E extends Edit, L extends Line>(
   },
   fresh: ReloadSnapshot<L>,
   base: ReloadSnapshot<L>,
-): number {
-  const [bl, fl] = [base.lines ?? [], fresh.lines ?? []];
+): string | null {
+  const [bl, fl] = [base, fresh].map((o) =>
+    (o.lines ?? []).map((l) => ({ ...l, inPart: o.status === "PARTIALLY_DELIVERED" })),
+  );
   const lines = rebaseEditItems(s.editItems, bl, fl, s.deps);
   s.setEditItems((prev) => rebaseEditItems(prev, bl, fl, s.deps).items);
   s.setPendingDeletes((ids) => rebasePendingDeletes(ids, fl, bl));
@@ -193,5 +230,9 @@ export function rebaseOnReload<E extends Edit, L extends Line>(
     s.setCreditsTouched(false);
     if (s.creditsTouched && !same(s.editCredits, fresh.credits)) credits = 1;
   }
-  return lines.dropped + lines.conflicts + (feeClash ? 1 : 0) + credits;
+  const { back } = lines;
+  const others = lines.dropped + lines.conflicts - back.length + (feeClash ? 1 : 0) + credits;
+  const said = others > 0 ? ["Someone else changed this order — re-check it"] : [];
+  if (back.length > 0) said.push(`Put back as it was, already delivered: ${back.join(", ")}`);
+  return said.join(". ") || null;
 }

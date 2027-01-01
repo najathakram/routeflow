@@ -3,6 +3,8 @@ import type { RestrictionAck } from "@routeflow/types";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { LeaderCron } from "../common/cron-lock";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { IdempotencyService } from "../common/idempotency.service";
+import { keyedCreate, unkeyed } from "../common/keyed-create";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
@@ -98,6 +100,12 @@ const periodChanged = (nextRunAt: Date) =>
     nextRunAt: nextRunAt.toISOString(),
   });
 
+/** The answer of POST /recurring-invoices. */
+const CREATED_INCLUDE = {
+  customer: { select: { id: true, businessName: true } },
+  items: true,
+} as const;
+
 @Injectable()
 export class RecurringInvoicesService {
   private readonly logger = new Logger(RecurringInvoicesService.name);
@@ -113,6 +121,7 @@ export class RecurringInvoicesService {
     @Optional() private readonly featureConfig?: FeatureConfigService,
     // IF-1S.R PR 3: the order engine of the recurring sale; absent only in a spec's module (recurring-sale.ts throws for an invoice-led tenant)
     @Optional() private readonly orders?: OrdersService,
+    @Optional() private readonly idempotency?: IdempotencyService,
   ) {}
 
   // ─── Next run calculation ──────────────────────────────────────────────────
@@ -134,7 +143,25 @@ export class RecurringInvoicesService {
 
   // ─── CRUD ─────────────────────────────────────────────────────────────────
 
-  async create(dto: CreateRecurringInvoiceDto, actor: JwtPayload) {
+  /** `key` (W-3715): a repeat of the same create answers the first template. */
+  createOnce(dto: CreateRecurringInvoiceDto, actor: JwtPayload, key?: string) {
+    return keyedCreate({
+      prisma: this.prisma,
+      idempotency: this.idempotency,
+      key,
+      scope: "recurringInvoiceCreate",
+      body: dto,
+      what: "repeating invoice",
+      idField: "savedRecurringInvoiceId",
+      load: (id) =>
+        this.prisma
+          .forTenant()
+          .recurringInvoice.findUnique({ where: { id }, include: CREATED_INCLUDE }),
+      make: (keyed) => this.create(dto, actor, keyed),
+    });
+  }
+
+  async create(dto: CreateRecurringInvoiceDto, actor: JwtPayload, keyed = unkeyed) {
     assertNsfLinesUntaxed(dto.items ?? []); // #2656: a template's NSF-described line is never taxed
     // 681 (R5-5): the template stores its customer and each item's productId; prove both in this tenant first.
     await assertRefsInTenant(this.prisma, {
@@ -160,7 +187,7 @@ export class RecurringInvoicesService {
     );
 
     // one transaction: an answer "for one piece" waits until the schedule it has to change is there
-    return this.prisma.tenantTransaction(async (tx) => {
+    const write = keyed(async (tx) => {
       const items = await linesSinceRead(tx, tenantId, sent);
       return tx.recurringInvoice.create({
         data: {
@@ -187,9 +214,10 @@ export class RecurringInvoicesService {
             })),
           },
         },
-        include: { customer: { select: { id: true, businessName: true } }, items: true },
+        include: CREATED_INCLUDE,
       });
     });
+    return this.prisma.tenantTransaction(write);
   }
 
   /**

@@ -569,7 +569,8 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
         codes.push(await code(t.edit(id, { items: await kept(), ...change }, who))); // eslint-disable-line no-await-in-loop
       return { id, codes };
     });
-    expect([got.codes[0], got.codes[1], got.codes[2], got.codes[4], got.invoice[1]]).toEqual(["saved", "saved", "saved", "saved", 109]);
+    // W-3150: the discount of a sent sale saves too, so 100.00 - 5.00 + 9.00
+    expect([got.codes, got.invoice[1]]).toEqual([["saved", "saved", "saved", "saved", "saved"], 104]);
   }, 180_000); // prettier-ignore
 
   it("R5 switch off, void, written off, another business, an old copy: refused, nothing written", async () => {

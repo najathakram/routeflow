@@ -165,6 +165,7 @@ describe("SA-763r P-3: restating an issued invoice is audited and never shows an
           pieces: null,
         }),
         after: values(60, 141, 11.63, 152.63, { description: "Widget", boxes: 5, pieces: 0 }),
+        billedTo: { name: null, billTo: null, shipTo: null }, // W-3914: this fake holds no customer
       });
       expect(overpaid.meta).toEqual({
         invoiceId: "inv-1",
