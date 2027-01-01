@@ -312,6 +312,14 @@ describe("orderEditSavedToast (W-3803 a price that wasn't taken)", () => {
     expect(t.description).toBe(`INV-3 changed from $100.00 to $80.00. ${NOT_TAKEN}`);
   });
 
+  it("the invoice was not updated: the sentence stands under that title", () => {
+    const invoiceOutOfStep = { invoiceId: "inv-9", reason: "RESYNC_BAILED" as const };
+    const res = { ...saved(50), invoiceOutOfStep };
+    const t = orderEditSavedToast("Order updated", res, { push }, undefined, [line()]);
+    expect(t.title).toBe("Saved. The invoice was not updated. Open the invoice.");
+    expect(t.description).toBe(NOT_TAKEN);
+  });
+
   it.each([
     ["the price was taken", saved(45), [line()]],
     ["no price was typed", saved(50), [line({ unitPrice: 50 })]],

@@ -85,7 +85,7 @@ export function orderEditSavedToast(
     title:
       out.reason === "OTHER_INVOICE_KEPT" ? OTHER_INVOICE_KEPT_TITLE : INVOICE_NOT_UPDATED_TITLE,
     // W-2938: one draft can move while another stays; the moved ones are still named
-    description: restated?.length ? restated.map(line).join(" ") : undefined,
+    description: [...(restated ?? []).map(line), ...(stays ? [stays] : [])].join(" ") || undefined,
     variant: "warning" as const,
     duration: 15000, // it asks for a next step, so it stays longer than a success
     action: { label: "Open invoice", onClick: () => router.push(href) },
