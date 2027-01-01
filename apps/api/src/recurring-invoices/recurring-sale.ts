@@ -380,10 +380,13 @@ export async function runRecurringSale(
   ri: any,
   claimedAt: Date,
   run?: { actor: JwtPayload; ack?: RestrictionAck },
+  /** The packs `ri.items` were read with (W-3898); absent: read here. */
+  packs?: ReadonlyMap<string, number>,
 ): Promise<{ invoice: any } | null> {
   const tenantId = d.prisma.getTenantId();
   if (!tenantId || !(await readInvoiceLedStrict(d.prisma, tenantId))) return null;
-  const ctx = (await loadRecurringSaleContexts(d.prisma, [ri]))(ri.customerId);
+  const ctx = { ...(await loadRecurringSaleContexts(d.prisma, [ri]))(ri.customerId) };
+  if (packs) ctx.packs = packs;
   if (!recurringSaleShape(ri, ctx)?.takesStock) return null;
   // never bill a stock-taking template without the order engine: a throw here, before any write, gives the cycle back
   if (!d.orders)

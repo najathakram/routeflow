@@ -38,6 +38,8 @@ export interface CorrectionInput {
 /** W-3683: the transaction's one attempt gives up after `timeout` ms and ends at `stop`. */
 export interface EditAsk {
   timeout: number;
+  /** W-3803: the page has a return typed too; the new prices count as they will in that save. */
+  besideReturn?: true;
   /** In the edit's transaction, where it would commit. Always throws. */
   stop(tx: any, routing: Parameters<typeof syncInvoicesAfterEdit>[2]): Promise<never>;
 }
