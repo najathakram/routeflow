@@ -1,7 +1,8 @@
 /**
- * W-1188 pin (a): the sale's business date has ONE writer and ONE gate.
- *  - `Order.orderDate` is written in exactly one place, `OrdersService.create` (the shorthand `orderDate,` in its
- *    order.create data), and no update path writes it. Every `orderDate:` key in source is on a reviewed list.
+ * W-1188 pin (a): the sale's business date has TWO reviewed writers and ONE gate.
+ *  - `Order.orderDate` is written by `OrdersService.create` (the shorthand `orderDate,` in its order.create data) and by
+ *    PATCH /orders/:id/dates (order-dates-edit.ts, W-3627), both through `resolveCreate`; no other path writes it. Every
+ *    `orderDate:` key in source is on a reviewed list.
  *  - every `resolveOrderDate(` call in the API passes a `policy` (the compiler already requires it; this keeps a
  *    cast from hiding one) and the callers are exactly the two reviewed files.
  *  - the old UTC-leaking `parseOrderDate` stays deleted.
@@ -22,15 +23,15 @@ walk(SRC);
 const rel = (p: string) => relative(SRC, p).replace(/\\/g, "/");
 const read = (p: string) => readFileSync(p, "utf8");
 
-describe("W-1188: one order-date writer, one gate", () => {
-  it("`orderDate,` (the write into order.create data) appears in exactly one file, once", () => {
+describe("W-1188: two order-date writers, one gate", () => {
+  it("`orderDate,` (the write into the order data) appears in create() and in the saved order's dates, once each", () => {
     const hits = files.flatMap((f) => {
       const n = read(f)
         .split("\n")
         .filter((l) => /^\s+orderDate,\s*$/.test(l)).length;
       return n > 0 ? [`${rel(f)}:${n}`] : [];
     });
-    expect(hits).toEqual(["orders/orders.service.ts:1"]);
+    expect(hits.sort()).toEqual(["orders/order-dates-edit.ts:1", "orders/orders.service.ts:1"]);
   });
 
   it("every `orderDate:` key in source is a reviewed read, a pass-through or the stamp; a new one needs a review", () => {
@@ -50,6 +51,8 @@ describe("W-1188: one order-date writer, one gate", () => {
     // answer its date (orderDate ?? createdAt). A read; it never writes Order.orderDate.
     // stock-file-time.ts (W-3418, reviewed 2026-12-28): the stock file's check SELECTS the day of the order behind a stock
     // row, to name a paper entered after the file. A read; it never writes Order.orderDate.
+    // order-dates-edit.ts (W-3627, reviewed 2027-01-01): the days change of a saved order. Its key is the type of the row
+    // it reads; its one write is the shorthand counted above, through the same gate.
     // order-date.ts holds the gate (resolve/drift/audit meta). A hit outside this list, or one more in a listed file,
     // fails here so a second writer (or an update path) cannot slip in beside the one reviewed writer.
     const reviewed: Record<string, number> = {
@@ -68,6 +71,7 @@ describe("W-1188: one order-date writer, one gate", () => {
       "orders/counter-sale/counter-sale.service.ts": 1,
       "orders/open-order-lines.ts": 4,
       "orders/order-date.ts": 4,
+      "orders/order-dates-edit.ts": 1,
       "orders/orders.service.ts": 1,
       "products/product-open-orders.service.ts": 1,
       "sales-agents/commission-engine.service.ts": 2,
