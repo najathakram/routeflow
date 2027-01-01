@@ -230,7 +230,6 @@ describeDb("W-2207 set cost racing a pack-size change: real Postgres", () => {
       ["a piece, pack changed", 12, 3.92, "base", 1, { pack: 24 }, 3.92],
       ["a piece, pack removed", 12, 3.92, "base", 1, { pack: null }, 3.92],
       ["a piece, pack added", null, 3, "base", 1, { pack: 12 }, 3],
-      ["the one size of a product with no pack, pack added", null, 3, "pack", 1, { pack: 12 }, 3],
       ["the one size of a product with no pack", null, 3, "pack", 1, {}, 3],
       ["an inner, pack changed", 12, 23.5, "inner", 6, { pack: 24 }, 3.9167],
       ["an inner, pack changed to the inner's size", 12, 23.5, "inner", 6, { pack: 6 }, 3.9167],
@@ -288,6 +287,53 @@ describeDb("W-2207 set cost racing a pack-size change: real Postgres", () => {
       expect(list).toMatchObject({ updated: 3, rows: [], sizeChanged: moved ? [listed.id] : [] });
       for (const p of [before, after]) expect(await avg(p.id)).toBe(2.4);
       for (const p of [one, listed]) expect(await avg(p.id)).toBe(want);
+    });
+
+    // W-3902: the page saw no pack, so what it called a piece may be today's pack. Both doors ask before they store.
+    it("the one size of a product with no pack, pack added: asked first, then stored as answered", async () => {
+      const [one, listed] = [
+        await open("one asked", null, { pack: 12 }),
+        await open("listed asked", null, { pack: 12 }),
+      ];
+      const [before, after] = [await seed("before asked"), await seed("after asked")];
+      const typed = { unitCost: 3, per: "pack", expectedFactor: 1 };
+      const box = { unitCost: 12, per: "pack", expectedFactor: 5 };
+      const question = { code: "COST_UNIT_CHECK", asTyped: 36, alt: 3, factor: 12 };
+
+      await expect(setCost(one.id, typed)).rejects.toMatchObject({ response: question });
+      const list = await tenantCtx.run(tenantId, () =>
+        inventory.bulkSetCostBasis(
+          {
+            items: [
+              { productId: before.id, ...box },
+              { productId: listed.id, ...typed },
+              { productId: after.id, ...box },
+            ],
+          } as never,
+          userId,
+        ),
+      );
+      expect(list).toMatchObject({
+        updated: 2,
+        rows: [{ productId: listed.id, ...question }],
+        sizeChanged: [],
+      });
+      for (const p of [before, after]) expect(await avg(p.id)).toBe(2.4);
+      for (const p of [one, listed]) {
+        expect(await avg(p.id)).toBe(2);
+        expect(await prisma.stockMovement.count({ where: { productId: p.id } })).toBe(0);
+      }
+
+      const confirmed = { ...typed, unitConfirmed: true };
+      await setCost(one.id, confirmed);
+      const answered = await tenantCtx.run(tenantId, () =>
+        inventory.bulkSetCostBasis(
+          { items: [{ productId: listed.id, ...confirmed }] } as never,
+          userId,
+        ),
+      );
+      expect(answered).toMatchObject({ updated: 1, rows: [] });
+      for (const p of [one, listed]) expect(await avg(p.id)).toBe(3);
     });
   });
 });

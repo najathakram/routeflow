@@ -82,6 +82,7 @@ describe("buildExistingLineMaps keeps each existing line's own category", () => 
           id: "li-1",
           productId: "p1",
           status: "PENDING",
+          invoiceItems: [],
           unitPrice: 1,
           priceType: "STANDARD" as any,
           originalPrice: null,

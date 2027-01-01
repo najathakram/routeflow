@@ -143,7 +143,7 @@ export const AUDIT_EVENT_REGISTRY = {
   ]),
   // W-1913 PR-B: a delivered route order moved to another customer marks its stop (the guard reads this row).
   ...area("INVOICES", "route-stop", FINANCE, [
-    ["route-stop.customer-moved", "required", "Delivery stop moved to another customer"],
+    ["route-stop.customer-moved", "optional", "Delivery stop moved to another customer"],
   ]),
   // Credit notes: the adopted rows keep SA-442's stored words.
   ...area("CREDIT", "CreditNote", FINANCE, [
@@ -370,6 +370,8 @@ export type AuditHistoryEntry = {
   legacy: boolean;
   /** W-1949: only on an `invoice.customer-changed` row. Names come from the customers' rows; null when one cannot be read. */
   customerMove?: AuditCustomerMove;
+  /** W-3902: cost lines only. Are its figures per piece as packed today, and the old cost in today's pieces (null: none). */
+  cost?: { perPiece: boolean; putBack: number | null };
   /** W-3020: Activity only, what the line is about, names read live. `id` is "" for a gone record (no page to open). */
   subjects?: { type: string; id: string; name: string }[];
   /** W-3020: per type, how many more records the line stores than `subjects` names (at most 3 of a type). */

@@ -111,7 +111,8 @@ const openRecordModal = async () => {
   fireEvent.click(screen.getByRole("button", { name: "Save as paid" }));
 };
 const openVoidConfirm = async () => {
-  fireEvent.click(screen.getByRole("button", { name: "Void" }));
+  fireEvent.keyDown(screen.getByRole("button", { name: /^More actions for/ }), { key: "Enter" });
+  fireEvent.click(screen.getByRole("menuitem", { name: "Void" }));
   fireEvent.click(await screen.findByRole("button", { name: "Void payment" }));
 };
 

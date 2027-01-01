@@ -49,6 +49,7 @@ const VENDOR_BILL_DUP_SELECT = {
   billNumber: true,
   status: true,
   totalOwed: true,
+  taxAmount: true,
   billDate: true,
   receivedDate: true,
   supplierId: true,
@@ -183,6 +184,8 @@ export class DuplicateMatchService {
     supplierId?: string | null;
     number?: string | null;
     total?: number | null;
+    /** W-3478, a batch row: a bill of its number also matches on the total before tax, which one reading can miss. */
+    linesTotal?: number;
     issueDate?: Date | null;
     /** An edit names its own bill so it never matches itself (W-2214). */
     excludeId?: ExcludedBills;
@@ -207,7 +210,7 @@ export class DuplicateMatchService {
         orderBy: { createdAt: "desc" },
         take: 20,
       });
-      const hit = this.pickNumberMatch(byNumber, supplierId, total);
+      const hit = this.pickNumberMatch(byNumber, supplierId, total, params.linesTotal);
       if (hit) return this.toVendorBillMatch(hit, "number", total);
 
       if (total != null && issueDate) {
@@ -347,12 +350,20 @@ export class DuplicateMatchService {
    * identity — "INV-1001" recurs across vendors — so the total has to agree
    * before it counts.
    */
-  private pickNumberMatch<T extends { supplierId: string | null; totalOwed: unknown }>(
+  private pickNumberMatch<
+    T extends { supplierId: string | null; totalOwed: unknown; taxAmount: unknown },
+  >(
     rows: T[],
     supplierId: string | null,
     total: number | null,
+    linesTotal: number | null = null,
   ): T | undefined {
-    if (!supplierId) return rows.find((r) => this.totalAgrees(r.totalOwed, total));
+    if (!supplierId)
+      return rows.find(
+        (r) =>
+          this.totalAgrees(r.totalOwed, total) ||
+          this.totalAgrees(Number(r.totalOwed) - Number(r.taxAmount), linesTotal),
+      );
     return rows.find((r) => r.supplierId === supplierId) ?? rows.find((r) => r.supplierId === null);
   }
 

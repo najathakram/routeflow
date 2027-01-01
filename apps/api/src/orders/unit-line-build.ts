@@ -29,6 +29,7 @@ import {
   roundMoney,
 } from "@routeflow/pricing";
 import { assertUnitLineSplit } from "./unit-line-split";
+import { lessDiscount } from "./line-discounts";
 import {
   asLadderProduct,
   lineUnitsPerBoxSnapshot,
@@ -339,6 +340,7 @@ export interface UnitLineData {
   overriddenBy?: string;
   promoFreeUnits: null;
   subtotal: number;
+  lineDiscount: number;
   notes: string | null | undefined;
   trackedCategoryId: string | null;
   trackedSubcategoryId: string | null;
@@ -398,6 +400,8 @@ export function buildUnitLine(input: {
   existing?: UnitSnapshotLine | null;
   /** W-2801: the stored quantity this rewrite keeps ({@link keptLooseSplit}); null counts `item.qty` whole units. */
   keptSplit?: LineSplit | null;
+  /** W-3647: the discount the stored line holds; it stays, off the new amount. */
+  lineDiscount?: number;
 }): UnitLineData {
   const { product, units, resolved, item, tier, taxFor } = input;
   const ladderProduct = toLadderProduct(product);
@@ -582,13 +586,14 @@ export function buildUnitLine(input: {
 
   // The real subtotal, now that tier pricing has resolved the actual unitPrice — the split
   // above is already buildLine-validated, so computeLineSubtotalStrict never throws here.
-  const subtotal = computeLineSubtotalStrict({
+  const full = computeLineSubtotalStrict({
     unitPrice,
     qty: split.qty,
     boxes: split.boxes,
     pieces: split.pieces,
     unitsPerBox: factor,
   });
+  const { subtotal, lineDiscount } = lessDiscount(full, input.lineDiscount);
   if (subtotal > MAX_LINE_SUBTOTAL) {
     throw new BadRequestException(
       `This line's total is over the ${MAX_LINE_SUBTOTAL} one line can hold.`,
@@ -611,6 +616,7 @@ export function buildUnitLine(input: {
       ...(stamp ?? {}),
       promoFreeUnits: null,
       subtotal,
+      lineDiscount,
       notes: item.itemNote || item.notes, // null empties it, as on a plain line
       trackedCategoryId: product.trackedCategoryId ?? null,
       trackedSubcategoryId: product.trackedSubcategoryId ?? null,

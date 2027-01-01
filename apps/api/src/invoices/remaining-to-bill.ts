@@ -1,3 +1,4 @@
+import { attachToShare } from "../orders/line-discounts";
 import { BadRequestException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { isInvoiceLed, type InvoiceLedConfig } from "./invoice-led";
@@ -69,7 +70,12 @@ export async function attachToBill(
 ): Promise<void> {
   if (role === "CUSTOMER") return;
   const billed = orders.filter((o) => o.lineItems?.some((li: any) => Number(li.invoicedQty) > 0));
-  if (!billed.length || !(await isInvoiceLed(featureConfig, billed[0].tenantId))) return;
+  if (!billed.length) return;
+  await attachToShare(
+    db,
+    billed.flatMap((o) => o.lineItems),
+  ); // W-3647
+  if (!(await isInvoiceLed(featureConfig, billed[0].tenantId))) return;
   const basis = await deliveredBasisByLine(db, { in: billed.map((o) => o.id) });
   for (const o of billed)
     for (const li of o.lineItems) li.toBill = remainingToBill(li, basis, "evidence");

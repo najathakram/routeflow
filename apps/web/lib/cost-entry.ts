@@ -85,20 +85,23 @@ export const isStored = (e: CostEntry, sizes: readonly CostSize[]): boolean =>
 /** The largest figure the cost doors accept (Decimal(10,4)). */
 const MAX_SENT = 999999.9999;
 
-/** The request fields. An untouched field, a product with one size and a box figure over the doors' limit send a piece cost. */
+/**
+ * The request fields. An untouched field and a box figure over the doors' limit send a piece cost. With no pack on the page
+ * the piece goes as a "pack" of 1: if the product has a pack by now, the API asks which one was meant (W-3902).
+ */
 export function costFields(
   entry: CostEntry,
   sizes: readonly CostSize[],
 ): { unitCost: number } & CostUnitFields {
   const size = sizeOf(entry, sizes);
   const factor = entry.factor ?? size.factor;
-  const onePieceOnly = sizes.length < 2 && factor === 1;
-  if (entry.stored !== undefined || onePieceOnly || Number(entry.figure) > MAX_SENT) {
+  const noPack = factor === 1 && !sizes.some((s) => s.ref === "pack");
+  if (!noPack && (entry.stored !== undefined || Number(entry.figure) > MAX_SENT)) {
     return { unitCost: pieceCostOf(entry, sizes) };
   }
   return {
-    unitCost: Number(entry.figure),
-    per: entry.factor === undefined ? size.ref : entry.per,
+    unitCost: entry.stored ?? Number(entry.figure),
+    per: noPack ? "pack" : entry.factor === undefined ? size.ref : entry.per,
     expectedFactor: factor,
     ...(entry.confirmed ? { unitConfirmed: true } : {}),
   };
@@ -109,6 +112,10 @@ export function costAskOf(err: unknown): CostUnitCheckBody | null {
   const body = (err as { response?: { data?: CostUnitCheckBody } } | null)?.response?.data;
   return body?.code === API_ERROR_CODES.COST_UNIT_CHECK ? body : null;
 }
+
+/** W-3902: the old cost as it is today, when a Put back asked about another figure; else null. Nothing was saved. */
+export const putBackNowOf = (err: unknown): number | null =>
+  (err as { response?: { data?: { putBack?: number } } } | null)?.response?.data?.putBack ?? null;
 
 /** The two answers to a questioned figure, each ready to send: as it was typed, then the other unit. */
 export function costReadings(

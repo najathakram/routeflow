@@ -9,6 +9,7 @@ import { usePriceGrid } from "@/lib/api/usePriceGrid";
 import { formatMoney } from "@/lib/format";
 import { productTierLabel } from "@/lib/tier-one-label";
 import type { UnitsCardProduct } from "./ProductUnitsCard";
+import { UnitCost, useShowsUnitCost } from "./UnitCost";
 import { UNITS_V2_TESTIDS as T } from "./units-v2-testids";
 import type { GridEditApi } from "./units-v2/edit/edit-types";
 import { canonicalPriceText } from "./units-v2/edit/price-text";
@@ -495,6 +496,7 @@ export function ProductPricesGrid({
   const containsCol = useContainsColumn();
   const labels = useTierLabels().data;
   const hasMsrp = useHasAddon(MSRP_ADDON);
+  const showCost = useShowsUnitCost(product);
   const showMsrp = product.msrp != null && product.msrp !== "" && hasMsrp;
 
   if (grid.isLoading) {
@@ -578,6 +580,11 @@ export function ProductPricesGrid({
                     Contains
                   </th>
                 )}
+                {showCost && !compact && (
+                  <th scope="col" className="hidden px-2 py-2 font-medium 2xl:table-cell">
+                    Avg cost
+                  </th>
+                )}
                 {names.map((n, i) => (
                   <th key={i} scope="col" data-tier-head={i + 1} className="px-2 py-2 font-medium">
                     {n}
@@ -622,21 +629,33 @@ export function ProductPricesGrid({
                         {containsLines(row, ascending).join(" · ")}
                       </div>
                     )}
+                    {/* W-3923: a cost column fits beside all five tiers only from 2xl; below it, and in the price window, it is a line here */}
+                    {showCost && (
+                      <div
+                        className={`mt-0.5 text-xs font-normal tabular-nums text-navy/70 ${compact ? "" : "2xl:hidden"}`}
+                      >
+                        Avg cost <UnitCost product={product} factor={row.factor} />
+                      </div>
+                    )}
                     <NotEditable row={row} />
                   </th>
                   {rowAction && <td className="px-2 py-3">{rowAction(row, "table")}</td>}
                   {showContains && (
                     <td className="min-w-[7rem] px-2 py-3 text-navy/80">
+                      {/* W-3923: beside the cost column (2xl) a long unit name wraps, so Tier 5 stays in view */}
                       {containsLines(row, ascending).map((l, n) => (
                         <div
                           key={l}
-                          className={
-                            n === 0 ? "whitespace-nowrap" : "whitespace-nowrap text-xs text-navy/60"
-                          }
+                          className={`whitespace-nowrap 2xl:whitespace-normal ${n === 0 ? "" : "text-xs text-navy/60"}`}
                         >
                           {l}
                         </div>
                       ))}
+                    </td>
+                  )}
+                  {showCost && !compact && (
+                    <td className="hidden px-2 py-3 tabular-nums text-navy/80 2xl:table-cell">
+                      <UnitCost product={product} factor={row.factor} />
                     </td>
                   )}
                   {TIERS.map((t, i) => (
@@ -682,6 +701,14 @@ export function ProductPricesGrid({
                 </div>
               ) : null}
               <dl className="grid grid-cols-2 gap-2">
+                {showCost && (
+                  <div>
+                    <dt className="text-[11px] uppercase tracking-wide text-navy/60">Avg cost</dt>
+                    <dd className="text-sm leading-tight tabular-nums text-navy/80">
+                      <UnitCost product={product} factor={row.factor} />
+                    </dd>
+                  </div>
+                )}
                 {TIERS.map((t, i) => {
                   const view = cellView(
                     row,

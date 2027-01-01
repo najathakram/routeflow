@@ -393,12 +393,7 @@ describeDb("W-3620: the customer was wrong, and the person can still finish the 
         await t.force(s, "REFUSED");
       },
     ],
-    [
-      "part-delivered",
-      { pr: 4, detail: "ORDER_STATUS" },
-      {},
-      (t, s) => t.force(s, "PARTIALLY_DELIVERED"),
-    ],
+    ["part-delivered", "yes", {}, (t, s) => t.force(s, "PARTIALLY_DELIVERED")],
     [
       "on a run",
       "yes",
@@ -515,10 +510,7 @@ describeDb("W-3620: the customer was wrong, and the person can still finish the 
         expect(sent).toMatchObject({ customers: [t.a], invoice: "SENT", live: 1, total: 100 });
         expect(sent.order).not.toBe("DELIVERED");
 
-        await expect(t.move(s, t.b, { reason: undefined })).rejects.toMatchObject({
-          response: { code: "AUDIT_REASON_REQUIRED" },
-        });
-        await t.move(s, t.b);
+        await t.move(s, t.b, { reason: undefined }); // W-3911: no reason needed
         expect(await t.book(s)).toEqual({ ...sent, customers: [t.b], invoice: "DRAFT" });
 
         const final = { stage: "FINAL", to: "acme-b" };
@@ -905,10 +897,434 @@ describeDb("W-3620: the customer was wrong, and the person can still finish the 
       await expect(t.move(s, t.b)).rejects.toMatchObject(noLicence(cat));
       expect((await t.book(s)).customers).toEqual([t.a]);
     }, 60_000);
+
+    describe("W-3910: every invoice of the sale goes with it", () => {
+      type Press = { siblings?: object[]; [more: string]: unknown };
+      const CHANGED = { response: { code: "INVOICE_CHANGED_CONCURRENTLY" } };
+      const PAID_BY_B = { paidBy: "NEW_CUSTOMER" };
+      const invoicesOf = (orderId: string) =>
+        h.prisma.invoice.findMany({ where: { orderId }, orderBy: { createdAt: "asc" } });
+      const itemOf = async (orderId: string, productId: string) =>
+        (await h.prisma.orderItem.findFirstOrThrow({ where: { orderId, productId } })).id;
+      const bill = async (t: Biz, orderId: string, qty: number, productId = t.product) => {
+        const items = [{ orderItemId: await itemOf(orderId, productId), qty }];
+        await t.run(() => h.invoicesService.createPartialFromOrder(orderId, { items } as never));
+        return { orderId, invoiceId: (await invoicesOf(orderId)).at(-1)!.id };
+      };
+      const order = async (t: Biz, qty = 5, more = {}) => {
+        const dto = { customerId: t.a, items: [{ productId: t.product, qty }], ...more };
+        const { id } = (await t.run(() => h.orders.create(dto as never, t.user))) as any;
+        await t.status({ orderId: id, invoiceId: "" }, "CONFIRMED");
+        return id as string;
+      };
+      /** One order to a, one draft invoice per count of pieces. */
+      const parts = async (t: Biz, pieces = [3, 2]) => {
+        const orderId = await order(
+          t,
+          pieces.reduce((x, y) => x + y),
+        );
+        const made: Sale[] = [];
+        for (const qty of pieces) made.push(await bill(t, orderId, qty));
+        return made;
+      };
+      /** What the window sends: the other live invoices of the sale, as it read them. */
+      const seen = async (s: Sale) =>
+        (await invoicesOf(s.orderId))
+          .filter((i) => i.id !== s.invoiceId && i.status !== "VOID")
+          .map((i) => ({ invoiceId: i.id, expectedUpdatedAt: i.updatedAt.toISOString() }));
+      const press = async (t: Biz, s: Sale, to: string, more: Press = {}) =>
+        t.move(s, to, { siblings: await seen(s), ...more });
+      const name = (t: Biz, id: string) => (id === t.a ? "a" : id === t.b ? "b" : "c");
+      /** The order's customer, then each invoice as [customer, status, total]. */
+      const sale = async (t: Biz, orderId: string) => {
+        const o = await h.prisma.order.findUniqueOrThrow({ where: { id: orderId } });
+        const rows = await invoicesOf(orderId);
+        return [name(t, o.customerId), ...rows.map((i) => [name(t, i.customerId), i.status, Number(i.total)])];
+      }; // prettier-ignore
+      const issue = async (t: Biz, orderId: string) => {
+        for (const i of await invoicesOf(orderId))
+          if (i.status === "DRAFT") await t.run(() => h.invoicesService.send(i.id));
+      };
+      const pay = (t: Biz, invoiceId: string, amount: number) =>
+        t.run(() =>
+          h.invoicesService.recordPayment(invoiceId, { amount, method: "CASH" } as never, {
+            by: recorderOf(t.user, "STAFF"),
+          }),
+        );
+      const owed = async (t: Biz) => [await t.owed(t.a), await t.owed(t.b)];
+      /** Deliver what is left, issue, and pay: b ends with the whole 100.00 billed and nothing owed. */
+      const finish = async (t: Biz, orderId: string, owes: number) => {
+        await t.status({ orderId, invoiceId: "" }, "DELIVERED");
+        await issue(t, orderId);
+        expect(await owed(t)).toEqual([0, owes]);
+        for (const i of await h.prisma.invoice.findMany({ where: { orderId, status: "SENT" } }))
+          await pay(t, i.id, Number(i.total));
+        expect(await owed(t)).toEqual([0, 0]);
+        expect(await t.onShelf()).toBe(95);
+      };
+      const lastMove = async (s: Sale) =>
+        (
+          await h.prisma.auditLog.findFirstOrThrow({
+            where: { entityId: s.invoiceId, action: "invoice.customer-changed" },
+            orderBy: { createdAt: "desc" },
+          })
+        ).id;
+      const regulated = async (t: Biz, s: Sale, periodBucket: string) => {
+        const { tenantId } = t;
+        const cat = { tenantId, name: `tobacco ${periodBucket}` };
+        const { id: trackedCategoryId } =
+          (await h.prisma.trackedCategory.findFirst({ where: cat })) ??
+          (await h.prisma.trackedCategory.create({ data: cat }));
+        const { items } = await t.invoice(s);
+        await h.prisma.regulatedSalesLedger.create({
+          data: {
+            tenantId, trackedCategoryId, entryType: "SALE", invoiceId: s.invoiceId, invoiceItemId: items[0].id,
+            qty: 2, netSales: 40, soldAt: new Date(`${periodBucket}-10T12:00:00Z`), periodBucket,
+          }, // prettier-ignore
+        });
+        return trackedCategoryId;
+      };
+
+      afterEach(async () => {
+        const rows = await h.prisma.invoice.findMany({
+          where: { tenantId: tenants.at(-1), status: { not: "VOID" }, orderId: { not: null } },
+          include: { order: true },
+        });
+        expect(rows.filter((i) => i.customerId !== i.order!.customerId)).toEqual([]);
+      });
+
+      it("T1, T8 two drafts of 60.00 and 40.00: both move, Undo from the other one brings both back, then b again", async () => {
+        const t = await business(kind);
+        const [one, two] = await parts(t);
+        const at = (line1: string) => ({ billTo: { line1 }, shipTo: { line1 } });
+        for (const [s, line1] of [[one, "1 First St"], [two, "2 Second St"]] as const)
+          await h.prisma.invoice.update({ where: { id: s.invoiceId }, data: at(line1) }); // prettier-ignore
+        await press(t, one, t.b);
+        expect(await sale(t, one.orderId)).toEqual(["b", ["b", "DRAFT", 60], ["b", "DRAFT", 40]]);
+        expect([await t.moves(one), await t.moves(two)]).toEqual([1, 1]);
+        expect((await t.invoice(two)).billTo).toBeNull();
+
+        await t.move(two, t.a, { undoOf: await lastMove(two) });
+        expect(await sale(t, one.orderId)).toEqual(["a", ["a", "DRAFT", 60], ["a", "DRAFT", 40]]);
+        expect(await t.invoice(one)).toMatchObject(at("1 First St"));
+        expect(await t.invoice(two)).toMatchObject(at("2 Second St"));
+
+        await press(t, two, t.b);
+        await finish(t, one.orderId, 100);
+      }, 60_000);
+
+      it.each([0, 1])("T2 60.00 paid in cash and 40.00 draft, pressed on number %i: who paid is asked, b owes 40.00", async (n) => {
+        const t = await business(kind);
+        const both = await parts(t);
+        await t.status(both[0], "DELIVERED");
+        await t.run(() => h.invoicesService.send(both[0].invoiceId));
+        await pay(t, both[0].invoiceId, 60);
+        const money = () => h.prisma.invoicePayment.findMany({ where: { tenantId: t.tenantId } });
+        const before = await money();
+        const was = await sale(t, both[0].orderId);
+
+        const asked: any = await press(t, both[n], t.b).catch((e: unknown) => e);
+        expect(asked).toMatchObject({ response: { reason: "NOT_DRAFT" } }); // no answer given: the screen asks it
+        expect(asked.getResponse().otherInvoice?.id).toBe(n ? both[0].invoiceId : undefined);
+        expect(await sale(t, both[0].orderId)).toEqual(was);
+
+        const { customerMoveId } = await press(t, both[n], t.b, PAID_BY_B);
+        expect(await sale(t, both[0].orderId)).toEqual(["b", ["b", "PAID", 60], ["b", "DRAFT", 40]]);
+        expect(await money()).toEqual(before);
+        await t.move(both[n], t.a, { undoOf: customerMoveId });
+        expect(await sale(t, both[0].orderId)).toEqual(was);
+        await press(t, both[n], t.b, PAID_BY_B);
+        await t.run(() => h.invoicesService.send(both[1].invoiceId));
+        expect(await owed(t)).toEqual([0, 40]);
+      }, 60_000); // prettier-ignore
+
+      it("T3 3 of 5 delivered and 60.00 cash at the door, stop finished: the run still expects 60.00, and the rest bills 40.00 to b", async () => {
+        const t = await business(kind);
+        const s = await t.sell(t.a);
+        await t.status(s, "CONFIRMED");
+        const routeId = await t.plan([t.a]);
+        const scheduledDate = new Date().toISOString();
+        const run: any = await t.run(() => routes.createRun({ routeId, scheduledDate } as never));
+        const going = { status: "IN_PROGRESS", startedAt: new Date() } as const;
+        await h.prisma.routeRun.update({ where: { id: run.id }, data: going });
+        const place = async () => {
+          const o = await h.prisma.order.findUniqueOrThrow({
+            where: { id: s.orderId },
+            include: { routeRunStop: true },
+          });
+          const { collectedPayments }: any = await t.run(() => routes.findOneRun(run.id, t.user));
+          return [o.routeRunId, o.routeRunStopId, o.routeRunStop?.status, collectedPayments];
+        };
+        const stopId = (await place())[1];
+        const orderItemId = await itemOf(s.orderId, t.product);
+        const deliveries = [{ orderItemId, type: "PARTIAL", quantityDelivered: 3 }];
+        const payment = { amount: 60, method: "CASH" };
+        await t.run(() =>
+          routes.completeWithPayment(run.id, stopId, { deliveries, payment } as never, t.user),
+        );
+        await t.force(s, "PARTIALLY_DELIVERED"); // old rows only: today a finished stop makes the order DELIVERED
+        const door = await place();
+        expect(door).toEqual([run.id, stopId, "COMPLETED", expect.objectContaining({ cashTotal: 60 })]);
+
+        await press(t, s, t.b, PAID_BY_B);
+        expect(await place()).toEqual(door);
+        await t.status(s, "OUT_FOR_DELIVERY");
+        const rest = { deliveries: [{ orderItemId, quantityDelivered: 2 }], reason: "the rest" };
+        await t.run(() =>
+          h.orders.changeStatus(s.orderId, { status: "PARTIALLY_DELIVERED", ...rest } as never, t.user),
+        );
+        await t.status(s, "DELIVERED");
+        expect(await sale(t, s.orderId)).toEqual(["b", ["b", "PAID", 60], ["b", "DRAFT", 40]]);
+
+        await press(t, s, t.a, PAID_BY_B); // delivered on a finished stop, two invoices: back to a, then b for good
+        await press(t, s, t.b, PAID_BY_B);
+        expect(await place()).toEqual(door);
+        await issue(t, s.orderId);
+        expect(await owed(t)).toEqual([0, 40]);
+      }, 90_000); // prettier-ignore
+
+      it.each(["no stop", "the rest on a's waiting stop, b has one too"])(
+        "T4 3 of 5 delivered by the office, %s: it moves and the rest is billed to b",
+        async (where) => {
+          const t = await business(kind);
+          const orderId = await order(t);
+          const s = { orderId, invoiceId: "" };
+          await t.status(s, "OUT_FOR_DELIVERY");
+          const deliveries = [{ orderItemId: await itemOf(orderId, t.product), quantityDelivered: 3 }];
+          await t.run(() =>
+            h.orders.changeStatus(orderId, { status: "PARTIALLY_DELIVERED", deliveries } as never, t.user),
+          );
+          await t.run(() => h.invoicesService.createInvoiceFromOrder(orderId));
+          s.invoiceId = (await invoicesOf(orderId))[0].id;
+          const stops = new Map<string, string>();
+          if (where !== "no stop") {
+            const routeId = await t.plan([t.a, t.b]);
+            const data = { routeId, scheduledDate: new Date(), tenantId: t.tenantId };
+            const run = await h.prisma.routeRun.create({ data });
+            for (const r of await h.prisma.routeStop.findMany({ where: { routeId } })) {
+              const { stopNumber, customerId, tenantId } = r;
+              const stop = { routeStopId: r.id, routeRunId: run.id, stopNumber, customerId, tenantId };
+              stops.set(customerId!, (await h.prisma.routeRunStop.create({ data: stop })).id);
+            }
+            const on = { routeRunId: run.id, routeRunStopId: stops.get(t.a) };
+            await h.prisma.order.update({ where: { id: orderId }, data: on });
+          }
+          const stopOf = async () =>
+            (await h.prisma.order.findUniqueOrThrow({ where: { id: orderId } })).routeRunStopId;
+          const { customerMoveId } = await press(t, s, t.b);
+          expect(await sale(t, orderId)).toEqual(["b", ["b", "DRAFT", 60]]);
+          expect(await stopOf()).toBe(stops.get(t.b) ?? null);
+          await t.move(s, t.a, { undoOf: customerMoveId });
+          expect([await sale(t, orderId), await stopOf()]).toEqual([["a", ["a", "DRAFT", 60]], stops.get(t.a) ?? null]);
+          await press(t, s, t.b);
+          if (stops.size) return;
+          await finish(t, orderId, 100);
+        },
+        60_000,
+      ); // prettier-ignore
+
+      it("T5 three invoices of 10.00 at 8.25%, their cents shared out: all move, still 32.48; 3 cents off still refuses", async () => {
+        const t = await business(kind);
+        await h.prisma.product.update({ where: { id: t.product }, data: { pricePerUnit: 10 } });
+        const all = await parts(t, [1, 1, 1]);
+        const tax = async (s: Sale, taxAmount: number) => {
+          await h.prisma.invoiceItem.updateMany({ where: { invoiceId: s.invoiceId }, data: { taxRate: 0.0825 } });
+          await h.prisma.invoice.update({ where: { id: s.invoiceId }, data: { taxAmount, total: 10 + taxAmount } });
+        };
+        for (const [i, cents] of [0.83, 0.83, 0.86].entries()) await tax(all[i], cents);
+        const { invoiceNumber } = await t.invoice(all[2]);
+        await expect(press(t, all[0], t.b)).rejects.toMatchObject({
+          response: { reason: "TOTALS_WOULD_CHANGE", otherInvoice: { invoiceNumber } },
+        });
+        await tax(all[2], 0.82);
+        await press(t, all[0], t.b);
+        const after = await invoicesOf(all[0].orderId);
+        expect(after.map((i) => [name(t, i.customerId), Number(i.total)])).toEqual([["b", 10.83], ["b", 10.83], ["b", 10.82]]);
+      }, 60_000); // prettier-ignore
+
+      it.each([false, true])("T6 one check of 100.00 over both (it pays another sale too: %p)", async (third) => {
+        const t = await business(kind);
+        const both = await parts(t);
+        const paid: Array<[Sale, number]> = [[both[0], 60], [both[1], 40]];
+        if (third) paid.push([(await parts(t, [1]))[0], 20]);
+        for (const { orderId } of new Map(paid.map(([s]) => [s.orderId, s])).values()) {
+          await t.status({ orderId, invoiceId: "" }, "DELIVERED");
+          await issue(t, orderId);
+        }
+        const allocations = paid.map(([s, amount]) => ({ invoiceId: s.invoiceId, amount }));
+        const check = { customerId: t.a, totalAmount: third ? 120 : 100, method: "CHECK", referenceNumber: "1001", allocations };
+        await t.run(() =>
+          h.invoicesService.recordStandalonePayment(check as never, { by: recorderOf(t.user, "STAFF") } as never),
+        );
+        const money = () => h.prisma.invoicePayment.findMany({ where: { tenantId: t.tenantId } });
+        const before = await money();
+        const was = await sale(t, both[0].orderId);
+        const moved: any = await press(t, both[0], t.b, PAID_BY_B).catch((e: unknown) => e);
+        if (third) expect(moved).toMatchObject({ response: { reason: "PAYMENT_GROUP" } });
+        expect(await sale(t, both[0].orderId)).toEqual(third ? was : ["b", ["b", "PAID", 60], ["b", "PAID", 40]]);
+        expect(await money()).toEqual(before);
+      }, 60_000); // prettier-ignore
+
+      it("T7 a regulated split, two invoices in one group: both move, the ledger is not touched", async () => {
+        const t = await business(kind);
+        const both = await parts(t);
+        await h.prisma.invoice.updateMany({
+          where: { orderId: both[0].orderId },
+          data: { invoiceGroupId: randomUUID() },
+        });
+        await regulated(t, both[1], "2031-02");
+        const ledger = () =>
+          h.prisma.regulatedSalesLedger.findMany({ where: { tenantId: t.tenantId } });
+        const before = await ledger();
+        await press(t, both[0], t.b);
+        expect(await sale(t, both[0].orderId)).toEqual(["b", ["b", "DRAFT", 60], ["b", "DRAFT", 40]]);
+        expect(await ledger()).toEqual(before);
+      }, 60_000); // prettier-ignore
+
+      it.each([false, true])("T8 billed again after the move (paid: %p): Undo takes the new invoice back too, or names it", async (paid) => {
+        const t = await business(kind);
+        const orderId = await order(t);
+        const one = await bill(t, orderId, 3);
+        const { customerMoveId } = await press(t, one, t.b);
+        const two = await bill(t, orderId, 2);
+        if (paid) {
+          await t.status(one, "DELIVERED");
+          await t.run(() => h.invoicesService.send(two.invoiceId));
+          await pay(t, two.invoiceId, 40);
+        }
+        const undo = t.move(one, t.a, { undoOf: customerMoveId });
+        if (paid) {
+          const otherInvoice = { id: two.invoiceId };
+          await expect(undo).rejects.toMatchObject({ response: { reason: "NOT_DRAFT", otherInvoice } });
+        } else await undo;
+        const who = paid ? "b" : "a";
+        expect(await sale(t, orderId)).toEqual([who, [who, "DRAFT", 60], [who, paid ? "PAID" : "DRAFT", 40]]);
+      }, 60_000); // prettier-ignore
+
+      it("T9 the 40.00 is paid, or the rest is billed, between opening and pressing: 409, a still has the sale", async () => {
+        const t = await business(kind);
+        const [one, two] = await parts(t, [2, 2, 1]);
+        await t.status(one, "DELIVERED");
+        const siblings = await seen(one);
+        await t.run(() => h.invoicesService.send(two.invoiceId));
+        await pay(t, two.invoiceId, 40);
+        const was = await sale(t, one.orderId);
+        for (const old of [siblings, siblings.slice(1), []])
+          await expect(press(t, one, t.b, { siblings: old, ...PAID_BY_B })).rejects.toMatchObject(CHANGED);
+        expect([await sale(t, one.orderId), await t.moves(one)]).toEqual([was, 0]);
+      }, 60_000); // prettier-ignore
+
+      it("T9 another invoice changes after the first check: 409 under the lock, nothing moved", async () => {
+        const t = await business(kind);
+        const [one, two] = await parts(t);
+        const data = {
+          invoices: { update: { where: { id: two.invoiceId }, data: { notes: "x" } } },
+        };
+        expect(await raced(t, one, data, { siblings: await seen(one) })).toMatchObject(CHANGED);
+        expect(await sale(t, one.orderId)).toEqual(["a", ["a", "DRAFT", 60], ["a", "DRAFT", 40]]);
+      }, 60_000);
+
+      it.each(["the rest", "everything left"])("T10 %s is billed while the sale moves: never an invoice for a on b's order", async (what) => {
+        const t = await business(kind);
+        const orderId = await order(t);
+        const one = await bill(t, orderId, 3);
+        const moving = {
+          customerId: t.b,
+          invoices: { update: { where: { id: one.invoiceId }, data: { customerId: t.b } } },
+        };
+        const billing = () =>
+          what === "the rest"
+            ? bill(t, orderId, 2)
+            : t.run(() => h.invoicesService.createInvoiceFromOrder(orderId));
+        expect(await raced(t, one, moving, {}, billing)).toMatchObject({
+          response: { code: "ORDER_CHANGED_DURING_EDIT" },
+        });
+        await billing();
+        expect(await sale(t, orderId)).toEqual(["b", ["b", "DRAFT", 60], ["b", "DRAFT", 40]]);
+      }, 60_000); // prettier-ignore
+
+      it("T11 one of two is in a filed month: refused by its number, nothing moved", async () => {
+        const t = await business(kind);
+        const [one, two] = await parts(t);
+        const trackedCategoryId = await regulated(t, two, "2031-02");
+        await h.prisma.regulatedFiling.create({
+          data: {
+            tenantId: t.tenantId,
+            trackedCategoryId,
+            reportTemplate: "GENERIC",
+            periodKey: "2031-02",
+            periodStart: new Date("2031-02-01T00:00:00Z"),
+            periodEnd: new Date("2031-03-01T00:00:00Z"),
+            status: "GENERATED",
+            rows: [],
+          },
+        });
+        const { invoiceNumber } = await t.invoice(two);
+        const refused: any = await press(t, one, t.b).catch((e: unknown) => e);
+        expect(refused.getResponse()).toMatchObject({
+          reason: "FILED_PERIOD",
+          nextStep: "OPEN_INVOICE",
+          otherInvoice: { id: two.invoiceId, invoiceNumber },
+          message: expect.stringContaining(`${invoiceNumber} can't move yet, so nothing moved.`),
+        });
+        expect(await sale(t, one.orderId)).toEqual(["a", ["a", "DRAFT", 60], ["a", "DRAFT", 40]]);
+        expect([await t.moves(one), await t.moves(two)]).toEqual([0, 0]);
+      }, 60_000);
+
+      it("T12 a live one and a void one: the live one moves, the void stays; the void then follows alone, and its Undo leaves the order", async () => {
+        const t = await business(kind);
+        const [gone, live] = await parts(t);
+        await t.run(() => h.invoicesService.voidInvoice(gone.invoiceId, t.user as never));
+        await press(t, live, t.b);
+        expect(await sale(t, live.orderId)).toEqual(["b", ["a", "VOID", 60], ["b", "DRAFT", 40]]);
+        const { customerMoveId } = await press(t, gone, t.b);
+        expect(await sale(t, live.orderId)).toEqual(["b", ["b", "VOID", 60], ["b", "DRAFT", 40]]);
+        await t.move(gone, t.a, { undoOf: customerMoveId });
+        expect(await sale(t, live.orderId)).toEqual(["b", ["a", "VOID", 60], ["b", "DRAFT", 40]]);
+      }, 60_000);
+
+      it("T13 the banned product is only in what is still to go: the usual warning names it, and the answer is kept", async () => {
+        const t = await business(kind);
+        await banInCa(t, "pickup_ship");
+        const { tenantId } = t;
+        const fine = { name: "Fine widget", unit: "ea", pricePerUnit: 20, currentStock: 100, tenantId };
+        const { id: productId } = await h.prisma.product.create({ data: fine });
+        const items = [{ productId, qty: 3 }, { productId: t.product, qty: 2 }];
+        const orderId = await order(t, 5, { items, fulfillPath: "SHIP" });
+        const s = await bill(t, orderId, 3, productId);
+        const asked: any = await press(t, s, t.b).catch((e: unknown) => e);
+        expect(asked).toMatchObject(RESTRICTED);
+        const { warningHash, lines } = asked.getResponse();
+        expect(lines.map((l: any) => l.productId)).toEqual([t.product]);
+        expect(await sale(t, orderId)).toEqual(["a", ["a", "DRAFT", 60]]);
+        const reason = "b holds a permit";
+        const restrictionOverrides = lines.map((l: any) => ({ lineKey: l.lineKey, reason }));
+        await press(t, s, t.b, { warningHash, restrictionOverrides });
+        const line = await itemOf(orderId, t.product);
+        const kept = await h.prisma.orderItem.findUniqueOrThrow({ where: { id: line } });
+        expect(kept.restrictionOverrideReason).toBe(reason);
+        expect(await sale(t, orderId)).toEqual(["b", ["b", "DRAFT", 60]]);
+      }, 60_000); // prettier-ignore
+
+      it("T14 an old tab sends no list: refused as before, naming the other invoice", async () => {
+        const t = await business(kind);
+        const [one, two] = await parts(t);
+        await expect(t.move(one, t.b)).rejects.toMatchObject({
+          response: { reason: "ORDER_LINKED", detail: "OTHER_INVOICE", otherInvoice: { id: two.invoiceId } },
+        });
+        expect(await sale(t, one.orderId)).toEqual(["a", ["a", "DRAFT", 60], ["a", "DRAFT", 40]]);
+      }, 60_000); // prettier-ignore
+    });
   });
 
   /** Someone else changes the order after the move's first check and before its lock: what the move answers. */
-  async function raced(t: Biz, s: Sale, data: object): Promise<unknown> {
+  async function raced(
+    t: Biz,
+    s: Sale,
+    data: object,
+    more = {},
+    job: () => Promise<unknown> = () => t.move(s, t.b, more),
+  ): Promise<unknown> {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     let locked!: () => void;
@@ -919,7 +1335,7 @@ describeDb("W-3620: the customer was wrong, and the person can still finish the 
       await gate;
     });
     await held;
-    const racing = t.move(s, t.b).catch((e: unknown) => e);
+    const racing = job().catch((e: unknown) => e);
     await waitForBlockedSession(h.prisma as never);
     release();
     await holder;

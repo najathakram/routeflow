@@ -1250,6 +1250,7 @@ export default function ProductDetailPage() {
             packLabel: product.packLabel,
             baseUnitLabel: product.baseUnitLabel,
             averageCost: product.averageCost != null ? Number(product.averageCost) : null,
+            hasCost: product.hasCost,
           }}
           onClose={() => setShowCostModal(false)}
         />
@@ -2479,7 +2480,12 @@ export default function ProductDetailPage() {
 
                 {/* W-1504 PR-8b: this product's History, last card and 5 rows first (the reader merges stock movements). 403 renders nothing. */}
                 {isStaff && (
-                  <AuditHistoryPanel entityType="Product" entityId={product.id} pageSize={5} />
+                  <AuditHistoryPanel
+                    entityType="Product"
+                    entityId={product.id}
+                    pageSize={5}
+                    product={product}
+                  />
                 )}
               </>
             }

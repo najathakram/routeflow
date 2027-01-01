@@ -72,7 +72,7 @@ describe("cancelImpact with a WRITTEN_OFF invoice (W-1797)", () => {
       writtenOff: {
         invoiceNumber: "INV-1001",
         message:
-          "Invoice INV-1001 was written off, so this order can't be cancelled. Add anything missed on a new order.",
+          "Invoice INV-1001 was written off, so this order can't be cancelled. Add anything missed on a new order. To change that, take the write-off back on the invoice first.",
       },
     });
   });

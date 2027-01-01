@@ -120,7 +120,13 @@ describe("a refusal never names a step the server refuses", () => {
   });
 
   it("ORDER_STATUS carries the order's own status, so a client can tell an open order from a cancelled one", () => {
-    const order = { status: "PARTIALLY_DELIVERED", otherLiveInvoices: 0 };
+    const stop = { status: "IN_PROGRESS" }; // W-3910: part delivered alone no longer refuses; the driver there does
+    const order = {
+      status: "PARTIALLY_DELIVERED",
+      otherLiveInvoices: 0,
+      routeRunStopId: "s",
+      stop,
+    };
     const b = body("ORDER_LINKED" as never, "VOID", facts({ order: order as never }));
     expect(b).toMatchObject({ detail: "ORDER_STATUS", orderStatus: "PARTIALLY_DELIVERED" });
   });

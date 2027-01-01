@@ -29,6 +29,8 @@ export interface InventoryCardItem {
   currentStock: number;
   reorderPoint?: number | null;
   averageCost: number | null;
+  /** Sent only when the cost is withheld (W-3902): is one saved? Absent from an older API. */
+  hasCost?: boolean;
   totalValue: number | null;
   unitsPerBox?: number | null;
   /** The product's own words for its box and its piece (W-3298). */
