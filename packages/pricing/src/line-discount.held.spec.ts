@@ -9,6 +9,7 @@ it.each([
   ["a cent is rounding", { qty: 3, unitPrice: 3.33, subtotal: 9.98 }, 0],
   ["a cent that is recorded", { qty: 1, unitPrice: 50, subtotal: 49.99 }, 0.01, 0.01],
   ["a cent recorded, none missing", { qty: 1, unitPrice: 49.99, subtotal: 49.99 }, 0, 0.01],
+  ["now worth a cent, 49.99 recorded", { qty: 1, unitPrice: 0.01, subtotal: 0 }, 0.01, 49.99],
   ["more than its own figures", { qty: 10, unitPrice: 20, subtotal: 210 }, 0],
   ["no amount", { qty: 10, unitPrice: 20 }, 0],
   [

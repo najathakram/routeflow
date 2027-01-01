@@ -231,21 +231,24 @@ export async function refit(
   if (!(off > 0 || had > 0 || typed?.size)) return lines;
   const before = held.filter((h) => h.status !== "CANCELLED");
   const again = roundMoney(before.reduce((n, l) => n + Number(l.subtotal), 0)) <= had;
+  const asIs = ![...(typed?.values() ?? [])].some((t) => t.now !== t.before);
   const all = lines.map((l) => {
-    const own = l.lineDiscount == null ? (held.find((h) => h.id === l.id) ?? l) : l;
-    const full = recordedDiscount(l) ?? orderLineDiscount(own);
+    const h = held.find((x) => x.id === l.id) ?? l;
+    const full = recordedDiscount(l) ?? orderLineDiscount(l.lineDiscount == null ? h : l);
     const was = Number(l.subtotal);
     const { now, before = 0 } = typed?.get(l.id) ?? {};
     if (now === undefined) return { l, full, was, own: roundMoney(was + takenDiscount(l, full)) };
     // the goods are worth what the line's count, packs, price and free units give now, whatever its amount was
     const worth = roundMoney(was + heldLineDiscount(l, Math.max(full, before)));
-    // what is in the box comes off that; one nobody changed, on a line that records none, may go (below)
-    const gone = l.lineDiscount == null && now === before && worth <= now;
+    // the box comes off that; where nobody typed one, a discount every save dropped before W-3164 may go (below)
+    const gone = asIs && (h.onlyBilled || !keepsDiscount(h));
     return { l, full: now, was: lessDiscount(worth, now).subtotal, own: worth, typed: true, gone };
   });
   // it goes only where that invoice would be left at 0.00, which can't be saved, as before W-3164
   const on = (l: any, it = true) =>
-    l.invoiceItems.some((r: any) => (r.invoiceId === sale?.typed?.invoiceId) === it);
+    l.invoiceItems?.some(
+      (r: any) => r.invoice?.status !== "VOID" && (r.invoiceId === sale?.typed?.invoiceId) === it,
+    );
   const its = lines.some((l) => on(l, false)) ? all.filter((x) => on(x.l)) : all;
   if (roundMoney(its.reduce((n, x) => n + lessDiscount(x.own, x.full).subtotal, -off)) <= 0)
     for (const x of all) if (x.gone) Object.assign(x, { full: 0, was: x.own });

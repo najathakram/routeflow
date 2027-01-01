@@ -346,7 +346,8 @@ describeDb("W-3164: a line's discount on a sale's invoice, real Postgres", () =>
   const memo = (amount: number) => async (w: World) => {
     const { id, customerId, items } = await w.inv();
     const own = { tenantId: w.tenantId, customerId, invoiceId: id, amount };
-    const line = { tenantId: w.tenantId, invoiceItemId: items[0].id, amount, qty: 2 };
+    const { id: invoiceItemId } = items.find((i: any) => w.nameOf(i) === "A")!;
+    const line = { tenantId: w.tenantId, invoiceItemId, amount, qty: 2 };
     const note = { ...own, creditNoteNumber: `CM-${w.tenantId.slice(0, 8)}` };
     await w.p.creditNote.create({ data: { ...note, items: { create: line } } as any });
   };
@@ -420,11 +421,12 @@ describeDb("W-3164: a line's discount on a sale's invoice, real Postgres", () =>
     ["free units", () => freeBoxes([GOODS]), 350, 0, { unitPrice: 28 }, "50", "386"],
     ["free units, paid", () => freeBoxes([GOODS]), 350, 50, { unitPrice: 28 }, "50", "386"],
     ["a void bill", () => at("SENT", { lines: TWO }), 50, 0, { unitPrice: 4 }, "50", "90"],
+    ["a void bill, paid", () => at("SENT", { lines: TWO }), 50, 50, { unitPrice: 4 }, "50", "90"],
   ])(
     "row 16: a line given away beside another, %s: a lower price leaves it at 0.00",
     async (what, start, all, paid, change, kept0, cleared) => {
       const w = await start();
-      if (what === "a void bill") await voidBehind(w);
+      if (what.startsWith("a void bill")) await voidBehind(w);
       await w.save(less(all));
       expect((await seen(w)).invoices).toEqual([`50: 0 less ${all}, 50 less 0`]);
       if (paid) await w.pay(paid);
@@ -579,6 +581,204 @@ describeDb("W-3164: a line's discount on a sale's invoice, real Postgres", () =>
       const now = await saves(w, { A: { unitPrice: 49.99 } });
       expect(now.invoices).toEqual(["49.98: 49.98 less 0.01"]);
       expect(await saves(w, less(0))).toMatchObject(both("49.99: 49.99 less 0"));
+    },
+    T,
+  );
+
+  /** A sent sale whose discounts are as master stores them: no typing on a sent sale there. */
+  const stored = async (o: Opt, state: State = "UNDELIVERED") => {
+    const w = await at(state, o);
+    if (state === "NO_BILL") await w.part(5);
+    const where = { tenantId: w.tenantId };
+    await w.p.invoice.updateMany({ where, data: { status: "SENT" } });
+    await w.p.order.updateMany({ where, data: { status: "DELIVERED" } });
+    return w;
+  };
+  const FREE_LESS = (less: number): Line => ({
+    ...BOXES(12, 35, { promoFreeUnits: 2 }).lines![0],
+    less,
+  });
+  /** The same save on master gives the same total. */
+  it.each<[string, () => Promise<World>, object, string, string, number]>([
+    [
+      "tax of 8.25 %",
+      () => stored({ lines: [FREE_LESS(10)], taxRate: "8.25" }),
+      { unitPrice: 0.7 },
+      "9.09: 8.4 less 0",
+      "9.09",
+      0,
+    ],
+    [
+      "paid in full",
+      () => stored({ lines: [FREE_LESS(10)], paid: [340] }),
+      { unitPrice: 0.7 },
+      "8.4: 8.4 less 0",
+      "8.4",
+      331.6,
+    ],
+    [
+      "a draft",
+      () => at("UNDELIVERED", { lines: [FREE_LESS(10)] }),
+      { unitPrice: 0.7 },
+      "8.4: 8.4 less 0",
+      "8.4",
+      0,
+    ],
+    [
+      "sold by the Case, a void bill",
+      async () => {
+        const [line] = BOXES(12, 35, { unitLabel: "Case" }).lines!;
+        const w = await stored({ lines: [{ ...line, less: 10 }] });
+        const own = { tenantId: w.tenantId, productId: w.products[0].id };
+        await w.p.productUnit.create({
+          data: { ...own, label: "Case", factorToBase: 10, price: "35.00" },
+        });
+        await voidBehind(w);
+        return w;
+      },
+      { unitPrice: 0.7 },
+      "8.4: 8.4 less 0",
+      "8.4",
+      0,
+    ],
+    [
+      "45.00 off on the invoice only",
+      async () => {
+        const w = await stored({ lines: [{ ...GOODS, less: 45 }] });
+        const where = { tenantId: w.tenantId };
+        await w.p.orderItem.updateMany({ where, data: { subtotal: 50 } });
+        await w.p.order.updateMany({ where, data: { subtotal: 50, total: 50 } });
+        return w;
+      },
+      { unitPrice: 4 },
+      "40: 40 less 0",
+      "40",
+      0,
+    ],
+    [
+      "the order's own 10.00 and a void bill",
+      async () => {
+        const w = await stored({ lines: [{ qty: 7, price: 3.33, less: 5 }], off: 10 });
+        await voidBehind(w);
+        return w;
+      },
+      { qty: 4 },
+      "3.32: 13.32 less 0",
+      "3.32",
+      0,
+    ],
+  ])(
+    "row 18, as on master: %s, its discount left alone",
+    async (_what, start, change, invoice, order, credit) => {
+      const w = await start();
+      const now = await saves(w, { A: change }, "qty" in change ? await kept(w) : {});
+      expect([now.invoices, now.order.split(":")[0], now.credit]).toEqual([
+        [invoice],
+        order,
+        credit,
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "row 18, as on master: 5 of 10 billed: refused, nothing written",
+    async () => {
+      const w = await stored({ lines: [{ ...GOODS, less: 5 }] }, "NO_BILL");
+      const was = await seen(w);
+      expect(await refusal(w.save({ A: { unitPrice: 4 } }))).toBe("409 INVOICE_EDIT_REFUSED");
+      expect(await seen(w)).toEqual(was);
+    },
+    T,
+  );
+
+  it(
+    "row 18: a credit memo on free units with 10.00 left, beside 50.00: price 28.00 saves, as on master (at 386.00)",
+    async () => {
+      const w = await stored({ lines: [FREE_LESS(340), GOODS] });
+      await memo(10)(w);
+      expect(await checked(w, { A: { unitPrice: 28 } })).toBeNull();
+      const now = await saves(w, { A: { unitPrice: 28 } });
+      expect([now.invoices, now.credit]).toEqual([["50: 0 less 340, 50 less 0"], 0]);
+    },
+    T,
+  );
+
+  it.each([
+    ["an ordinary line", false],
+    ["a void bill", true],
+  ])(
+    "row 19: %s, 49.99 off, then 1 x 0.01 less 5.00, then cleared: 50.01",
+    async (_what, voided) => {
+      const w = await at("SENT", { lines: TWO });
+      if (voided) await voidBehind(w);
+      await w.save(less(49.99));
+      const cut = { qty: 1, unitPrice: 0.01 };
+      const now = await saves(w, less(5, cut), await kept(w));
+      expect(now.invoices).toEqual(["50: 0 less 5, 50 less 0"]);
+      expect(await saves(w, less(0))).toMatchObject(both("50.01: 0.01 less 0, 50 less 0"));
+    },
+    T,
+  );
+
+  it(
+    "row 19: a void bill, 410.00 off, then price 28.00 and a new line of 60.00 in one save: 60.00",
+    async () => {
+      const w = await at("SENT", { lines: [FREE] });
+      await voidBehind(w);
+      await w.save(less(410));
+      expect(await withNew(w, 0, 28)).toBe("saved");
+      const now = await seen(w);
+      expect(now.invoices[0].split(":")[0]).toBe("60");
+      await w.save();
+      expect(await seen(w)).toEqual(now);
+    },
+    T,
+  );
+
+  it.each<[string, () => Promise<World>, number]>([
+    ["an ordinary line", () => at("SENT", { lines: [FREE, GOODS] }), 420],
+    ["free units", () => freeBoxes([GOODS]), 350],
+  ])(
+    "row 19: %s given away, its price lowered and all of the other line typed off: 0.00, no credit, and back to 50.00",
+    async (_what, start, all) => {
+      const w = await start();
+      await w.save(less(all));
+      const at50 = [[`50: 0 less ${all}, 50 less 0`], "50", 0];
+      const figures = (r: Awaited<ReturnType<typeof seen>>) => [
+        r.invoices,
+        r.order.split(":")[0],
+        r.credit,
+      ];
+      expect(figures(await seen(w))).toEqual(at50);
+      const change = { A: { unitPrice: 28 }, B: { discount: 50 } };
+      expect(await w.preview(change)).toEqual({ after: 0, refuse: null });
+      const now = await saves(w, change);
+      expect(figures(now)).toEqual([[`0: 0 less ${all}, 0 less 50`], "0", 0]);
+      expect((await w.inv()).payments).toEqual([]);
+      expect(figures(await saves(w, { B: { discount: 0 } }))).toEqual(at50);
+    },
+    T,
+  );
+
+  /** Row 19 above on master: it refuses the typed discount itself, so its zero check was measured through the price. */
+  it(
+    "row 18, as on master: an ordinary line given away, its price lowered and the other's last 5.00 gone with a price: 0.00",
+    async () => {
+      const w = await stored({
+        lines: [
+          { ...FREE, less: 420 },
+          { ...GOODS, less: 45 },
+        ],
+      });
+      const change = { A: { unitPrice: 28 }, B: { unitPrice: 4.5 } };
+      expect(await w.preview(change)).toEqual({ after: 0, refuse: null });
+      const now = await saves(w, change);
+      expect([now.invoices, now.credit]).toEqual([["0: 0 less 420, 0 less 45"], 0]);
+      expect((await w.inv()).payments).toEqual([]);
+      expect((await saves(w, { B: { unitPrice: 5 } })).invoices).toEqual([
+        "5: 0 less 420, 5 less 45",
+      ]);
     },
     T,
   );

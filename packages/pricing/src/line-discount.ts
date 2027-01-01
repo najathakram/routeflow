@@ -109,7 +109,7 @@ export function heldLineDiscount(line: HeldLineMoney, recorded = 0): number {
     .map((own) => roundMoney(own - Number(line.subtotal)))
     .filter((gap) => gap >= 0);
   const [gap = 0] = gaps.sort((a, b) => Math.abs(a - recorded) - Math.abs(b - recorded) || a - b);
-  return gap > 0.01 || gap === recorded ? gap : 0; // a cent is rounding, unless it is recorded
+  return recorded || gap > 0.01 ? gap : 0; // a cent is rounding, unless a discount is recorded
 }
 
 /** A line with the discount it gives, and what its tax and levy are worked out from. */

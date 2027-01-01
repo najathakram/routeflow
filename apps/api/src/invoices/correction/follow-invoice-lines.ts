@@ -47,6 +47,6 @@ export async function followInvoiceLines(tx: any, orderId: string, held: readonl
     const pack = row.boxes != null || row.unitLabel ? ["unitsPerBox"] : [];
     const size = sized ? {} : pick(row, [...COUNT, ...SPLIT, ...pack, "categoryTaxAmount"]);
     await tx.orderItem.update({ where: { id: line.id }, data: { ...price, ...size, ...money } });
-    Object.assign(line, price, money, sized ? {} : { billed: size });
+    Object.assign(line, price, money, sized ? { onlyBilled: less } : { billed: size });
   }
 }
