@@ -39,7 +39,8 @@ export interface LineItemState extends NewLineUnitFields {
   /** W-2583: set on a sent sale's unit line; `qty` then counts this unit, never pieces. */
   unitLabel?: string;
   /** W-2801: that line as stored: its loose pieces count while the count stays (`storedUnitSplit`). Never sent. */
-  storedLine?: HeldSplitLine & { unitPrice?: unknown; subtotal?: unknown; discount?: unknown };
+  storedLine?: HeldSplitLine &
+    Partial<Record<"unitPrice" | "subtotal" | "discount" | "lineDiscount", unknown>>;
   /** SA-184/189: a stored box line whose pack cannot be recovered (no snapshot,
    *  split not derivable). Shown read-only until the operator sets the pack. */
   locked?: boolean;
@@ -60,6 +61,9 @@ export interface LineItemState extends NewLineUnitFields {
   unitPrice: number;
   taxRate: number;
   discount: number;
+  keepsDiscount?: boolean; // W-3647: that discount is its order line's: shown, never sent
+  fullDiscount?: number; // its order line's discount as the box first shows it
+  savedBelow?: number; // the discount of a row saved below 0.00, as an older invoice can hold
   /** Set when the product has box packaging (unitsPerBox > 1). `qty` stays in
    *  total pieces; boxes/pieces are derived from it so boxed lines prorate. */
   unitsPerBox?: number;
@@ -241,7 +245,7 @@ export function editBody({
             ? Number(it.taxRate)
             : undefined,
         discount:
-          it.discount != null && Number(it.discount) !== 0 ? Number(it.discount) : undefined,
+          !it.keepsDiscount && Number(it.discount ?? 0) !== 0 ? Number(it.discount) : undefined,
         ...(it.locked
           ? { boxes: it.storedBoxes ?? 0, pieces: it.storedPieces ?? 0 }
           : // Row 688: any boxed line posts its split, product or not; a bare qty re-bills qty × box price.

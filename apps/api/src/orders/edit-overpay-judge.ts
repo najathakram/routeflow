@@ -35,6 +35,7 @@ import {
   shouldSkipInPlaceResync,
   type HeldCounts,
 } from "./merge-idempotency";
+import { gross, LINE_DISCOUNT_INCLUDE, takenDiscount, type HeldOrderLine } from "./line-discounts";
 import { EditDryRun } from "./edit-dry-run";
 import { countStanding } from "../invoices/resync-plan";
 import { setInvoicedQty } from "../invoices/invoiced-qty-derive";
@@ -102,9 +103,9 @@ const OVERPAY_MESSAGE =
   "record a return instead of cutting the order.";
 
 /** B1595: `lines` = the rows the re-sync would write; absent for a DRAFT partial. */
-/** `given`: how far the total falls only by more of the order's discount (W-3086). */
+/** `given`: how far the total falls only by more of the order's discount (W-3086); `kept`: its line discounts (W-3647). */
 type Plan = { invoiceId: string; projectedTotal: number };
-type Projected = Plan & { lines?: OrderLine[]; given?: number };
+export type Projected = Plan & { lines?: OrderLine[]; given?: number; kept?: number };
 
 export async function assertEditCannotOverpay(
   deps: {
@@ -157,6 +158,9 @@ export async function assertEditCannotOverpay(
         projectedTotal,
         excess: roundMoney(paid - projectedTotal),
       };
+      // W-3647: only a kept line discount brings it below what is paid; the money waits where no move takes it
+      const waits = paid <= projectedTotal + (p.kept ?? 0) + OVERPAID_EPSILON;
+      if (waits && scope.excessToCredit?.draft) continue;
       const plan =
         scope.excessToCredit &&
         (await planExcessMoveInTx(tx, { invoiceId: p.invoiceId, paid, projectedTotal }));
@@ -170,6 +174,7 @@ export async function assertEditCannotOverpay(
         });
         continue;
       }
+      if (waits) continue;
       throw new ConflictException(plan ? heldBody(body, plan.heldBy) : body);
     }
   }
@@ -251,13 +256,22 @@ async function assertOrderTotalCoversUnprojected(
   });
   const paid = roundMoney(payments.reduce((sum, p) => sum + Number(p.amount), 0));
   if (paid === 0) return;
-  const order = await tx.order.findUnique({ where: { id: orderId }, select: { total: true } });
+  const order = await tx.order.findUnique({
+    where: { id: orderId },
+    select: { total: true, tax: true },
+  });
   const projectedTotal = roundMoney(Number(order?.total ?? 0));
   // Only a CUT is judged. An unreadable prior total (not finite) is treated as a cut: fail closed.
   const prior = priorOrderTotal;
   const isCut =
     prior == null || !Number.isFinite(prior) || projectedTotal < prior - OVERPAID_EPSILON;
   if (isCut && paid > projectedTotal + OVERPAID_EPSILON) {
+    const lines = await tx.orderItem.findMany({
+      where: { orderId, status: { not: "CANCELLED" } },
+      include: LINE_DISCOUNT_INCLUDE,
+    });
+    const before = gross(projectedTotal, Number(order?.tax ?? 0), lines) + OVERPAID_EPSILON;
+    if (paid <= before || (prior != null && prior <= before)) return;
     const uncovered = live.find(
       (i) => !covered.has(i.id) && payments.some((p) => p.invoiceId === i.id),
     );
@@ -731,6 +745,10 @@ const figure = (lines: ReadonlyArray<OrderLine>) => ({
   productId: lines[0]?.productId ?? null,
 });
 
+/** W-3647: the discount these lines keep. A credited line is judged on its figures before it, as it always was. */
+const discountOf = (lines: ReadonlyArray<HeldOrderLine>) =>
+  roundMoney(lines.reduce((n, l) => n + takenDiscount(l), 0));
+
 const REBUILD = { resync: true, partials: false };
 
 /**
@@ -813,7 +831,7 @@ async function judgeCreditFloor(
       },
       orderBy: { id: "asc" },
     })) ?? [];
-  let after: ReadonlyArray<OrderLine> | undefined;
+  let after: ReadonlyArray<OrderLine & HeldOrderLine> | undefined;
   let planned: Promise<Projected[]> | undefined; // W-2635: asked once per edit, figures only
   // W-2601: the fee is the one figure typed on this door that isn't a line; the edit has already written it on the order
   const order = invoices.length
@@ -851,25 +869,31 @@ async function judgeCreditFloor(
         };
         changes[s.id] = {
           ...heirs,
+          subtotal: roundMoney(
+            heirs.subtotal + discountOf(planned.map((l) => ({ ...l, invoiceItems: [] }))),
+          ),
           productChanged: heirs.productId !== (s.productId ?? null),
           // B1595 M2 (R-1781): another axis under a cited line is refused, never converted (`by: "unit"`)
           unitChanged: !!planned[0] && !sameAxis(s, planned[0]),
         };
         continue;
       }
-      const rows: ReadonlyArray<OrderLine> = (after ??=
+      const rows: ReadonlyArray<OrderLine & HeldOrderLine> = (after ??=
         (await tx.orderItem.findMany(heldLinesOf(orderId))) ?? []);
       const [wasRows, nowRows] = [at.held.filter(mine), rows.filter(mine)];
       const [was, now] = [figure(wasRows), figure(nowRows)];
+      const bare = (l: OrderLine) => ({ ...l, product: null }); // W-3647: the unit is judged by the line's own pack
       freed[s.id] = {
         units: freeUnitsOf(nowRows) - freeUnitsOf(wasRows),
         price: Number(nowRows[0]?.unitPrice ?? 0),
       };
       changes[s.id] = {
         qty: roundQty(Math.max(0, Number(s.qty) - Math.max(0, was.qty - now.qty))),
-        subtotal: roundMoney(Number(s.subtotal) - Math.max(0, was.subtotal - now.subtotal)),
+        subtotal: roundMoney(
+          Number(s.subtotal) - Math.max(0, was.subtotal - now.subtotal - discountOf(nowRows)),
+        ),
         productChanged: !!s.orderItemId && now.productId !== was.productId,
-        unitChanged: !!wasRows[0] && !!nowRows[0] && !sameAxis(wasRows[0], nowRows[0]),
+        unitChanged: !!wasRows[0] && !!nowRows[0] && !sameAxis(bare(wasRows[0]), bare(nowRows[0])),
       };
     }
     const cuts = cutsOf(items, changes);
@@ -886,7 +910,9 @@ async function judgeCreditFloor(
         (p) => p.invoiceId === inv.id,
       ) ?? projection;
     // W-3086: the order's discount coming to a draft is no cut into its credit memo
-    const newTotal = figured && roundMoney(figured.projectedTotal + (figured.given ?? 0));
+    // W-3647: nor is the discount a line keeps; what the memo holds past the new total goes back to the customer
+    const newTotal =
+      figured && roundMoney(figured.projectedTotal + (figured.given ?? 0) + (figured.kept ?? 0));
     const totalFalls = newTotal !== undefined && newTotal < stored - OVERPAID_EPSILON;
     // a fee this save already took off, or an order fee below what the invoices bill. W-2601: a planned fall from
     // tax drift or a cent alone is not a lower total beside an untied memo. No figure: nothing rebuilds it.

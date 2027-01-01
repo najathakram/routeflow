@@ -18,6 +18,7 @@ const order = (id: string, discountAmount: number | string | null, updatedAt = "
 });
 const db = (rows: any[]) => ({
   order: { findMany: jest.fn().mockResolvedValue(rows) },
+  orderRevision: { findFirst: jest.fn().mockResolvedValue(null) },
   invoice: { findMany: jest.fn().mockResolvedValue([]) }, // force reads the losers' draft invoices
 });
 

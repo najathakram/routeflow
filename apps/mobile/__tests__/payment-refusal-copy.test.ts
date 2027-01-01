@@ -22,7 +22,10 @@ describe("paymentRefusalCopy (mobile reads the ruled words)", () => {
   it.each([
     ["DRAFT", "This invoice is still a draft. Issue it first, then record the payment."],
     ["VOID", "This invoice is void, so it can't take a payment."],
-    ["WRITTEN_OFF", "This invoice was written off, so it can't take a payment."],
+    [
+      "WRITTEN_OFF",
+      "This invoice was written off, so it can't take a payment. To change that, take the write-off back on the invoice first.",
+    ],
   ])("INVOICE_NOT_PAYABLE (%s) -> its own sentence, never the raw text", (reason, sentence) => {
     const copy = paymentRefusalCopy(err({ code: "INVOICE_NOT_PAYABLE", reason }));
     expect(copy).toBe(sentence);

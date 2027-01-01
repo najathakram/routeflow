@@ -95,6 +95,13 @@ const W3345_STOCK_GAP: Record<string, GapRef> = { packAtSale: "unfiled", outPiec
 const W3345_STOCK_RESET = " backPieces saidBackPieces keptPieces";
 
 /**
+ * W-3647: `lineDiscount`, a line's discount in full. A new sale starts without one (its first save after a discount fills
+ * it); a merge carries it, or adds the two lines' together. On an invoice line it is that bill's part; an invoice without an
+ * order has none.
+ */
+const W3647_NEW_SALE = " lineDiscount";
+
+/**
  * Row 510: the staff restriction-override stamp on OrderItem / InvoiceItem (the four columns below). Lead + owner ruling
  * 2026-10-13 (#2093 stands): order->invoice (C1, which also builds the SPLIT-out lines: split is a copy that keeps the
  * stamp), invoice->order back-sync (C17) and merge (C9a/C9b: carry and warn) CARRY it; duplicate (C2), estimate convert
@@ -117,7 +124,7 @@ const MERGE = {
   target: "OrderItem" as const,
   anchor: { via: "delegate", model: "orderItem" } as Anchor,
   carried:
-    "productId qty unitPrice subtotal priceType originalPrice promoFreeUnits boxes pieces unitsPerBox notes overrideReason overriddenBy status trackedCategoryId " +
+    "productId qty unitPrice subtotal lineDiscount priceType originalPrice promoFreeUnits boxes pieces unitsPerBox notes overrideReason overriddenBy status trackedCategoryId " +
     // B297: the loser line's trio, via `...copyCategoryTaxSnapshot(meta)` (SPREAD_HELPER_KEYS).
     "categoryTaxType categoryTaxRate categoryPriceIncludesTax " +
     // SA-716 MUST 2: the backorder marker is a fact of the sale; the fold CARRIES it (winner += losers').
@@ -154,7 +161,7 @@ export const COPIERS: Copier[] = [
     target: "InvoiceItem",
     anchor: { via: "return" },
     carried:
-      "productId qty unitPrice subtotal boxes pieces unitsPerBox unitLabel promoFreeUnits originalPrice priceType notes categoryTaxAmount orderItemId trackedCategoryId trackedSubcategoryId " +
+      "productId qty unitPrice boxes pieces unitsPerBox unitLabel promoFreeUnits originalPrice priceType notes categoryTaxAmount orderItemId trackedCategoryId trackedSubcategoryId " +
       "categoryTaxType categoryTaxRate categoryPriceIncludesTax " + // B297: the order line's own trio, verbatim
       "overrideReason overriddenBy " + // H3b: the staff override reason + author, verbatim (staff-only reads)
       R510_STAMP, // row 510: order -> invoice carries the staff override (no re-warn), split included
@@ -163,9 +170,9 @@ export const COPIERS: Copier[] = [
     // W-1485: productCategoryLabel is the heading the line was created under, read from the order line's product at THIS build
     // (productCategoryLabelOf); the restatement rebuilds carry the stored label by orderItemId (invoice-line-grouping.ts).
     rederived:
-      "description msrp taxRate compositionMode recipeId recipeVersion position productCategoryLabel", // position: stampFromOrder after the literal
+      "description msrp taxRate subtotal discount lineDiscount compositionMode recipeId recipeVersion position productCategoryLabel", // position: stampFromOrder after the literal; subtotal, discount, lineDiscount: this bill's part of the order line's (W-3647)
     components: "carried",
-    reset: "discount " + INVOICE_UNIT_RESET,
+    reset: INVOICE_UNIT_RESET,
     // #2169 (SA-395): built from a request line, never a copy of a system-stamped source line.
     na: "systemKind",
     gaps: { ...P0A_LABELS_LINECODE },
@@ -184,7 +191,7 @@ export const COPIERS: Copier[] = [
       "overrideReason overriddenBy " + // H3b: travel with the override price they explain
       "productCategoryLabel", // W-1485: a copy keeps the heading its source line was created under (the copy's lineGrouping is re-seeded)
     // unit lines are refused (409); order-linked invoices are refused (RF-011), and composed lines exist only on those
-    na: "unitLabel orderItemId compositionMode recipeId recipeVersion",
+    na: "unitLabel orderItemId compositionMode recipeId recipeVersion" + W3647_NEW_SALE,
     // row 510: a duplicate is a new sale, re-judged; the source line's override is never copied.
     // SA-827: the display-unit snapshot is re-frozen at the copy's own first issue.
     reset: R510_STAMP + " " + INVOICE_UNIT_RESET,
@@ -224,7 +231,7 @@ export const COPIERS: Copier[] = [
       "taxRate msrp trackedCategoryId trackedSubcategoryId categoryTaxAmount categoryTaxType categoryTaxRate categoryPriceIncludesTax position productCategoryLabel", // position: stampInvoicePositions after the literal; productCategoryLabel: W-1485, the live product/category at convert time
     // row 510: the estimate line has no stamp; a convert is re-judged (a fresh override is a new stamp, not a copy).
     // SA-827: the display-unit snapshot is frozen at the new invoice's own first issue.
-    reset: "discount " + R510_STAMP + " " + INVOICE_UNIT_RESET,
+    reset: "discount " + R510_STAMP + " " + INVOICE_UNIT_RESET + W3647_NEW_SALE,
     // The estimate line has no such column / no order link; unit-aware lines are refused (409 UNIT_AWARE_LINE).
     // #2169 (SA-395): an estimate line, never a copy of a system-stamped source line.
     // H3b: EstimateItem has no overrideReason / overriddenBy columns.
@@ -250,7 +257,7 @@ export const COPIERS: Copier[] = [
     na: "originalPrice priceType promoFreeUnits notes orderItemId systemKind compositionMode recipeId recipeVersion overrideReason overriddenBy", // RecurringInvoiceItem has none of these columns
     // row 510 (#2093): a breached line is skipped, never stamped; an override is never carried forward.
     // SA-827: the display-unit snapshot is frozen at the generated invoice's own first issue.
-    reset: R510_STAMP + " " + INVOICE_UNIT_RESET,
+    reset: R510_STAMP + " " + INVOICE_UNIT_RESET + W3647_NEW_SALE,
     components: "na",
     gaps: {
       ...P0A_LABELS_LINECODE,
@@ -278,7 +285,7 @@ export const COPIERS: Copier[] = [
       // SA ruling (#3418): the run's judged channel, stamped by `withAuthor` at the nested create.
       "authorChannel",
     components: "rederived", // #2717 M3: syncOrderLineCompositions plans a RECIPE line from the ACTIVE recipe, mode-gated
-    na: ORDER_FRESH,
+    na: ORDER_FRESH + W3647_NEW_SALE,
     reset: R510_STAMP + W3345_STOCK_RESET, // row 510 (#2093): template items have no stamp; a banned line is skipped, never stamped
     gaps: {
       ...P0A_LABELS,
@@ -312,7 +319,7 @@ export const COPIERS: Copier[] = [
       // SA ruling (#3418): create() stamps the creating principal's marker (the buyer pseudo-user: BUYER).
       "authorChannel",
     components: "rederived", // #2717 M3: written by OrdersService.create, which syncs compositions in its tx
-    na: "deliveredQty invoicedQty status", // overrideReason/overriddenBy ride viaOptions (D-20)
+    na: "deliveredQty invoicedQty status" + W3647_NEW_SALE, // overrideReason/overriddenBy ride viaOptions (D-20)
     reset: R510_STAMP + W3345_STOCK_RESET, // row 510: the rollover is a new sale through create(), re-judged; the source stamp is not passed
     gaps: {
       ...P0A_LABELS,
@@ -338,7 +345,7 @@ export const COPIERS: Copier[] = [
       // boxes pieces: recurringLineSplit's split rides a spread (`...recurringLineSplit(...)`), which this checker cannot see
       "boxes pieces subtotal promoFreeUnits trackedCategoryId trackedSubcategoryId categoryTaxAmount categoryTaxType categoryTaxRate categoryPriceIncludesTax compositionMode recipeId recipeVersion position backorderedPieces authorChannel",
     components: "rederived", // written by OrdersService.create, which syncs compositions in its tx
-    na: "deliveredQty invoicedQty status notes",
+    na: "deliveredQty invoicedQty status notes" + W3647_NEW_SALE,
     reset: R510_STAMP + W3345_STOCK_RESET, // a banned line never reaches here: the template is judged first, and the principal acknowledges nothing
     gaps: { ...P0A_LABELS, ...SA772_ORDER_TAX_GAP, ...W3345_STOCK_GAP, unitLabel: "unfiled" },
   },
@@ -353,7 +360,7 @@ export const COPIERS: Copier[] = [
     target: "OrderItem",
     anchor: { via: "delegate", model: "orderItem" },
     carried:
-      "name qty unitPrice priceType originalPrice notes overrideReason overriddenBy authorChannel position",
+      "name qty unitPrice lineDiscount priceType originalPrice notes overrideReason overriddenBy authorChannel position",
     rederived: "subtotal categoryTaxAmount compositionMode recipeId recipeVersion", // computeLineSubtotal; the tax pass after the merge
     reset: "productId status", // an unlisted line has no product; it lands PENDING on the winner
     components: "na", // an unlisted line is never composed
@@ -423,7 +430,7 @@ export const COPIERS: Copier[] = [
     target: "InvoiceItem",
     anchor: { via: "push", name: "itemsData" },
     carried: "description productId qty unitPrice subtotal discount",
-    reset: "taxRate " + INVOICE_UNIT_RESET, // taxRate forced 0
+    reset: "taxRate " + INVOICE_UNIT_RESET + W3647_NEW_SALE, // taxRate forced 0
     rederived: R510_STAMP + " position", // position: stampInvoicePositions in the file's row order; row 510: the import marker (see R510_STAMP), written after the loop, not in this literal
     // #2169 (SA-395): an imported CSV line, never a copy of a system-stamped source line.
     na: "productCategoryLabel originalPrice msrp priceType boxes pieces unitsPerBox promoFreeUnits notes orderItemId trackedCategoryId trackedSubcategoryId categoryTaxAmount unitLabel categoryTaxType categoryTaxRate categoryPriceIncludesTax systemKind compositionMode recipeId recipeVersion overrideReason overriddenBy",
@@ -448,7 +455,7 @@ export const COPIERS: Copier[] = [
     target: "OrderItem",
     anchor: { via: "delegate", model: "orderItem" },
     carried:
-      "productId qty unitPrice subtotal boxes pieces unitsPerBox unitLabel categoryTaxAmount promoFreeUnits " +
+      "productId qty unitPrice subtotal lineDiscount boxes pieces unitsPerBox unitLabel categoryTaxAmount promoFreeUnits " +
       "trackedCategoryId trackedSubcategoryId categoryTaxType categoryTaxRate categoryPriceIncludesTax " + // row 373
       "position " + // W-1187: a line the invoice edit adds goes last (linePositionAllocator)
       R510_STAMP, // row 510: a line rebuilt from an invoice line keeps its staff-override stamp

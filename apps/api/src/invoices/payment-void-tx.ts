@@ -1,6 +1,11 @@
 import { BadRequestException, NotFoundException } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
-import { creditAdvanceBalanceInTx } from "../customers/advance-balance-write";
+import {
+  creditAdvanceBalanceInTx,
+  isFrozenByBouncedCheck,
+  LIVE_ADVANCE_USE_WHERE,
+  REVERSED_SUFFIX,
+} from "../customers/advance-balance-write";
 import type { AfterCommit } from "../common/after-commit";
 import { statusFromPayments } from "./invoice-status";
 import { CONFIRMED_PAYMENT, sumConfirmed } from "./payment-predicates";
@@ -23,6 +28,69 @@ export interface PaymentVoidTxDeps {
   gateway: { emitInvoiceUpdated(tenantId: string | null | undefined, payload: unknown): unknown };
   commissionEngine: { syncInvoiceCommissionSafe(invoiceId: string, db?: any): Promise<unknown> };
   tenantId: string | null | undefined;
+}
+
+/** The VOID write of ONE payment row, by its own id, and its `payment.voided` audit row. The caller holds the invoice lock and settles the rest. */
+async function stampPaymentVoidInTx(
+  tx: any,
+  tenantId: string | null | undefined,
+  paymentId: string,
+  payment: any,
+  why: PaymentVoidWhy,
+) {
+  const voidedAt = new Date();
+  await tx.invoicePayment.update({
+    where: { id: paymentId },
+    data: {
+      status: "VOID" as any,
+      voidedAt,
+      voidedById: why.actor.userId, // W-1503 K2a: who voided it and why live on the row too (L-125: new rows only)
+      voidReason: why.reason,
+    },
+  });
+  await auditPaymentEvent(tx, {
+    tenantId,
+    kind: "voided",
+    paymentId,
+    invoiceId: payment.invoiceId,
+    groupId: payment.paymentGroupId ?? null,
+    actor: why.actor,
+    reason: why.reason,
+    requestedReason: why.requestedReason,
+    before: payment,
+    after: { ...payment, status: "VOID", voidedAt },
+  });
+}
+
+/** Credit spent on an invoice that `undoKeptCreditInTx` left in place (A6: it was written off) when its own payment bounced or was voided. */
+export function goneCreditUses(db: any, invoiceId: string): Promise<any[]> {
+  return db.invoicePayment.findMany({
+    where: {
+      invoiceId,
+      ...LIVE_ADVANCE_USE_WHERE,
+      advancePayment: { balance: 0, reference: { endsWith: REVERSED_SUFFIX } },
+    },
+    include: { advancePayment: true },
+  });
+}
+
+/**
+ * W-3625: the write-off is taken back, so what A6 left in place is undone now: money that never arrived pays nothing.
+ * The advance is reversed already and takes nothing back. Returns the voided ids; the caller sets the invoice's status.
+ */
+export async function voidGoneCreditUsesInTx(
+  tx: any,
+  tenantId: string | null,
+  invoiceId: string,
+  actor: PaymentVoidWhy["actor"],
+): Promise<string[]> {
+  const uses = await goneCreditUses(tx, invoiceId);
+  for (const { advancePayment, ...use } of uses) {
+    const bounced = await isFrozenByBouncedCheck(tx, advancePayment);
+    const reason = bounced ? "SOURCE_BOUNCED" : "SOURCE_VOIDED";
+    await stampPaymentVoidInTx(tx, tenantId, use.id, use, { reason, actor });
+  }
+  return uses.map((u) => u.id);
 }
 
 /**
@@ -100,28 +168,7 @@ export async function voidPaymentInTx(
     );
   }
 
-  const voidedAt = new Date();
-  await tx.invoicePayment.update({
-    where: { id: paymentId },
-    data: {
-      status: "VOID" as any,
-      voidedAt,
-      voidedById: why.actor.userId, // W-1503 K2a: who voided it and why live on the row too (L-125: new rows only)
-      voidReason: why.reason,
-    },
-  });
-  await auditPaymentEvent(tx, {
-    tenantId: deps.tenantId,
-    kind: "voided",
-    paymentId,
-    invoiceId,
-    groupId: payment.paymentGroupId ?? null,
-    actor: why.actor,
-    reason: why.reason,
-    requestedReason: why.requestedReason,
-    before: payment,
-    after: { ...payment, status: "VOID", voidedAt },
-  });
+  await stampPaymentVoidInTx(tx, deps.tenantId, paymentId, payment, why);
 
   // Recompute invoice status treating this payment as $0. F03/R1: CONFIRMED
   // (PAID) rows only — an unconfirmed DRAFT payment left on the invoice must
