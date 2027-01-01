@@ -248,7 +248,9 @@ describe("W-3665 bills list: drafts older than a week", () => {
     open();
     await settle();
     const row = screen.getByRole("group", { name: "Old drafts" });
-    expect(row).toHaveClass("min-h-[44px]", "md:min-h-7");
+    // `space-y-5` on the parent puts 20 px above the row and above the list; these two take both away.
+    expect(row.parentElement).toHaveClass("space-y-5");
+    expect(row).toHaveClass("min-h-[44px]", "md:min-h-7", "!mt-0", "!-mb-5");
     expect(row).not.toHaveClass("flex-wrap");
     expect(row.textContent).toBe(want);
     const first = screen.getAllByText(/^BILL-/)[0];

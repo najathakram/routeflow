@@ -74,7 +74,7 @@ export function OldBillDraftsLine(props: { dateTo: string; shown: boolean; onSho
       role="group"
       aria-label="Old drafts"
       tabIndex={-1}
-      className="flex min-h-[44px] items-center gap-x-3 md:min-h-7"
+      className="!-mb-5 !mt-0 flex min-h-[44px] items-center gap-x-3 md:min-h-7"
     >
       {enabled && <OldDraftsCount read={read} onShow={show} />}
     </div>
