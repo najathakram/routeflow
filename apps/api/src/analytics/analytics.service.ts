@@ -16,6 +16,7 @@ import {
 } from "../common/calendar-date";
 import { landedCostTrueUp } from "../common/landed-cost-true-up";
 import { returnedCost } from "../common/returned-cost";
+import { SOLD_UNITS_SELECT } from "../common/sale-line-pieces";
 import { resolveZone, tenantTimeZone } from "../common/tenant-time-zone";
 import {
   ACCRUAL_REVENUE_STATUSES,
@@ -40,6 +41,7 @@ import type {
 } from "../sales-facts/legacy-product-shapes";
 import type { DemandRange } from "./demand-range";
 import { pairedReceiptIds } from "../inventory/bill-revert";
+import { packIntrosByProduct } from "../products/pack-intro-undo";
 
 const TOBACCO_ADDON_KEY = "tobacco_dealer";
 export const TOBACCO_EXCLUDE_KEY = "tobacco.excludeFromMainAnalytics";
@@ -738,7 +740,7 @@ export class AnalyticsService {
   /**
    * Gross margin for the window. Revenue = invoice totals (real statuses,
    * issueDate window) — unchanged. COGS is estimated from the SAME invoices'
-   * lines, each costed at qty × the product's point-in-time average cost at
+   * lines, each costed at its pieces × the product's point-in-time average cost at
    * the invoice's issueDate (see common/invoiced-sales.ts — invoice lines
    * carry no cost of their own, and SALE stock movements are dead). Basis
    * alignment between revenue and COGS is true by construction: one fetch
@@ -759,10 +761,9 @@ export class AnalyticsService {
         items: {
           select: {
             productId: true,
-            qty: true,
-            subtotal: true,
             taxRate: true,
-            product: { select: { isTobacco: true } },
+            ...SOLD_UNITS_SELECT,
+            product: { select: { isTobacco: true, unitsPerBox: true } },
           },
         },
       },
@@ -781,17 +782,18 @@ export class AnalyticsService {
       )
     ).net;
     const cogsLines = invoices.flatMap((inv) =>
-      (inv.items ?? []).map((item: any) => ({
-        productId: (item.productId ?? null) as string | null,
-        qty: Number(item.qty),
+      (inv.items ?? []).map((item) => ({
+        productId: item.productId ?? null,
+        sold: item,
         issueDate: inv.issueDate,
         isTobacco: item.product?.isTobacco ?? false,
       })),
     );
     const productIds = soldProductIds(cogsLines);
-    const [costIndex, costFacts] = await Promise.all([
+    const [costIndex, costFacts, intros] = await Promise.all([
       fetchCostIndex(this.prisma.forTenant(), productIds, toDate),
       fetchProductCostFacts(this.prisma.forTenant(), productIds),
+      packIntrosByProduct(this.prisma.forTenant(), productIds),
     ]);
     const trueUp = await landedCostTrueUp(this.prisma.forTenant(), {
       from: fromDate,
@@ -805,7 +807,7 @@ export class AnalyticsService {
       excludeTobacco,
     });
     const cogs = sumSignedMoney([
-      roundMoney(estimateCogs(cogsLines, costIndex, costFacts, { excludeTobacco })),
+      roundMoney(estimateCogs(cogsLines, costIndex, costFacts, intros, { excludeTobacco })),
       trueUp,
       -returned,
     ]);

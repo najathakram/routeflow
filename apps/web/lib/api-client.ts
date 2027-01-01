@@ -17,6 +17,17 @@ import { parsePlanGate, type PlanGateBody } from "./plan-gate";
 import { getImpersonation, expireImpersonation, isImpersonationExpiring } from "./impersonation";
 import { MARKETING_PAGE_PATHS } from "./marketing-routes";
 import { serverDidNotJudge } from "./refresh-no-answer";
+import { waitingCalls } from "./renew-and-resend";
+import {
+  forgetSession,
+  renewOnce,
+  sameUser,
+  sentToken,
+  tokenClaims,
+  type TokenPair,
+} from "./renew-once";
+
+export { tokenClaims };
 
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000/api/v1";
 
@@ -29,18 +40,6 @@ export const apiClient = axios.create({
   // Mirrors `buyerApiClient` in apps/mobile/lib/buyer-auth.ts.
   paramsSerializer: { indexes: null },
 });
-
-/** An operator token's payload, even if expired; null if unreadable. */
-export function tokenClaims(
-  token: string | null,
-): { sub?: string; username?: string; tenantId?: string | null; tenantSlug?: string } | null {
-  try {
-    const part = token!.split(".")[1]!;
-    return JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/")));
-  } catch {
-    return null;
-  }
-}
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -148,18 +147,7 @@ declare module "axios" {
 // ─── Response interceptor: refresh on 401 ────────────────────────────────────
 
 let isRefreshing = false;
-let failedQueue: Array<{
-  resolve: (token: string) => void;
-  reject: (err: unknown) => void;
-}> = [];
-
-function processQueue(error: unknown, token: string | null = null) {
-  failedQueue.forEach((p) => {
-    if (error) p.reject(error);
-    else p.resolve(token!);
-  });
-  failedQueue = [];
-}
+const waiting = waitingCalls(apiClient);
 
 apiClient.interceptors.response.use(
   (response) => response,
@@ -195,79 +183,57 @@ apiClient.interceptors.response.use(
       return Promise.reject(error);
     }
 
-    if (isRefreshing) {
-      return new Promise((resolve, reject) => {
-        failedQueue.push({
-          resolve: (token) => {
-            original.headers.Authorization = `Bearer ${token}`;
-            resolve(apiClient(original));
-          },
-          reject,
-        });
-      });
-    }
+    if (isRefreshing) return waiting.add(error);
+    const sent = sentToken(original);
 
     original._retry = true;
     isRefreshing = true;
 
-    const sent = String(original.headers.Authorization ?? "").replace(/^Bearer\s+/, "");
     // A paused request is only ever sent again for the person who made it.
     const resend = (token: string) => {
-      const [was, now] = [tokenClaims(sent)?.sub, tokenClaims(token)?.sub];
-      if (was && now && was !== now) {
-        processQueue(error, null);
+      if (!sameUser(sent, token)) {
+        waiting.settle(error, null);
         window.location.href = "/dashboard";
         return Promise.reject(error);
       }
       original.headers.Authorization = `Bearer ${token}`;
-      processQueue(null, token);
+      waiting.settle(null, token);
       return apiClient(original);
     };
 
     try {
-      const refreshToken =
-        typeof window !== "undefined" ? localStorage.getItem(OP_KEYS.refreshToken) : null;
-      if (!refreshToken) throw new Error("No refresh token");
-
-      const { data } = await axios.post(`${BASE_URL}/auth/refresh`, {
-        refreshToken,
-      });
-      localStorage.setItem(OP_KEYS.accessToken, data.accessToken);
-      localStorage.setItem(OP_KEYS.refreshToken, data.refreshToken);
-      // Sliding presence window — the middleware's landing-page redirect keys
-      // on this cookie, so it must track the live session (presence-cookies.ts).
-      setOpPresenceCookie();
-      // W-2916: the refresh re-reads the Workspace ID; send and show the current one.
-      if (data.user?.tenantSlug) {
-        setTenantCookie(data.user.tenantSlug);
-        rememberLastWorkspace(data.user.tenantSlug); // /login fills it in after sign-out
+      const { token, data } = await renewOnce<TokenPair & { user?: { tenantSlug?: string } }>(
+        OP_KEYS,
+        (refreshToken) => axios.post(`${BASE_URL}/auth/refresh`, { refreshToken }),
+        sent,
+      );
+      if (data) {
+        // Sliding presence window — the middleware's landing-page redirect keys
+        // on this cookie, so it must track the live session (presence-cookies.ts).
+        setOpPresenceCookie();
+        // W-2916: the refresh re-reads the Workspace ID; send and show the current one.
+        if (data.user?.tenantSlug) {
+          setTenantCookie(data.user.tenantSlug);
+          rememberLastWorkspace(data.user.tenantSlug); // /login fills it in after sign-out
+        }
       }
-      announceSessionRefresh();
-
-      return resend(data.accessToken);
+      announceSessionRefresh(); // also when another tab renewed: this page reads what it brought
+      return resend(token);
     } catch (refreshError) {
-      // Concurrent-refresh race: another request/tab may have already rotated
-      // the pair. If a fresh access token exists that differs from the one
-      // this request sent, retry with it instead of declaring the session
-      // dead. isRefreshing resets in the finally block below, same as every
-      // other exit path through this catch.
-      const raced =
-        typeof window !== "undefined" ? localStorage.getItem(OP_KEYS.accessToken) : null;
-      if (raced && raced !== sent) return resend(raced);
-
       if (serverDidNotJudge(refreshError)) {
-        processQueue(refreshError, null);
+        waiting.settle(refreshError, null);
         return Promise.reject(refreshError);
       }
 
       // A background read never ends the session by itself: the next real call decides.
-      if (original.quietAuth && !failedQueue.length) return Promise.reject(refreshError);
+      if (original.quietAuth && !waiting.any()) return Promise.reject(refreshError);
 
       // Refresh failed. Before bouncing to /login (which discards drafts),
       // offer an in-place re-auth sheet when one is mounted (operator surfaces).
       // The failed request stays queued until the user unlocks or declines.
       const username = tokenClaims(localStorage.getItem(OP_KEYS.accessToken))?.username;
-      if (isOperatorSurface() && username && hasReauthHandler()) {
+      const asks = isOperatorSurface() && !!username && hasReauthHandler();
+      if (asks) {
         try {
           const unlocked = await requestReauth({ username });
           if (unlocked) {
@@ -279,11 +245,10 @@ apiClient.interceptors.response.use(
         }
       }
       // Gave up (declined / no sheet mounted): clear tokens and redirect.
-      processQueue(refreshError, null);
+      waiting.settle(refreshError, null);
       const buyerToken = localStorage.getItem(BUYER_KEYS.accessToken);
       const opToken = localStorage.getItem(OP_KEYS.accessToken);
-      localStorage.removeItem(OP_KEYS.accessToken);
-      localStorage.removeItem(OP_KEYS.refreshToken);
+      forgetSession(OP_KEYS, !asks); // leaving from the sheet is the person's own choice
       // Dead session → drop the presence signal so the landing page stops
       // auto-redirecting (the stale-cookie bounce that killed the old
       // client-side redirect).

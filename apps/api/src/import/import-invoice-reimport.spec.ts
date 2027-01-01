@@ -21,6 +21,15 @@ import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { NumberingService } from "./numbering.service";
 import { ExternalRefService } from "./external-ref.service";
 
+/** The lock needs a real database: import-questions.w3478.db.spec.ts proves it. */
+jest.mock("../common/db-locks", () => ({
+  ...jest.requireActual("../common/db-locks"),
+  withAdvisoryLock: async (_o: unknown, fn: () => Promise<unknown>) => ({
+    acquired: true,
+    value: await fn(),
+  }),
+}));
+
 type Write = {
   op: "payment" | "invoiceUpdate" | "invoiceCreate";
   tx: number | null;
@@ -117,7 +126,7 @@ describe("#2468 invoice re-import never resurrects a VOID / WRITTEN_OFF invoice 
       writes.push({ op: "invoiceCreate", tx: currentTx, invoiceId: "inv-new" });
       return { id: "inv-new" };
     });
-    prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
+    prisma.customer.findMany.mockResolvedValue([{ id: "cust-1", businessName: "Acme Corp" }]);
   });
 
   const numberless = (status = "Paid", balance = "0") =>
@@ -132,6 +141,7 @@ describe("#2468 invoice re-import never resurrects a VOID / WRITTEN_OFF invoice 
     customerId: "cust-1",
     total: 100,
     status,
+    issueDate: new Date("2026-09-15"),
     dueDate: null,
     paidAt: null,
   });

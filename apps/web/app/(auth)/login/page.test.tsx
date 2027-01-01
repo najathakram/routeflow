@@ -393,4 +393,34 @@ describe("LoginPage — Workspace ID (W2 B3)", () => {
     await screen.findByText("Invalid username or password.");
     expect(window.localStorage.getItem("rf-last-workspace")).toBeNull();
   });
+
+  // W-3695
+  const NO_ANSWER = "We couldn't reach the server. Check your connection and try again.";
+  it.each([
+    ["no network", Object.assign(new Error("Network Error"), { request: {} }), NO_ANSWER],
+    ["502", { response: { status: 502, data: "<html>Bad gateway</html>" } }, NO_ANSWER],
+    ["401", { response: { status: 401 } }, "Invalid username or password."],
+    ["403", { response: { status: 403, data: { message: "Verify first." } } }, "Verify first."],
+  ])("a sign-in that ends in %s says so", async (_n, err, shown) => {
+    (apiClient.post as jest.Mock).mockRejectedValueOnce(err);
+    const user = userEvent.setup();
+    renderWithProviders(<LoginPage />);
+    await user.type(screen.getByLabelText("Workspace ID"), "acme");
+    await user.type(screen.getByLabelText("Username or email"), "operator1");
+    await user.type(screen.getByLabelText("Password"), "pw");
+    await user.click(screen.getByRole("button", { name: /sign in/i }));
+    expect(await screen.findByText(shown)).toBeInTheDocument();
+  });
+
+  it("a 200 without a token (a proxy's page) is no answer: nothing is stored", async () => {
+    (apiClient.post as jest.Mock).mockResolvedValueOnce({ data: "<html>Bad gateway</html>" });
+    const user = userEvent.setup();
+    renderWithProviders(<LoginPage />);
+    await user.type(screen.getByLabelText("Workspace ID"), "acme");
+    await user.type(screen.getByLabelText("Username or email"), "operator1");
+    await user.type(screen.getByLabelText("Password"), "pw");
+    await user.click(screen.getByRole("button", { name: /sign in/i }));
+    expect(await screen.findByText(NO_ANSWER)).toBeInTheDocument();
+    expect(window.localStorage.getItem("rf:op:accessToken")).toBeNull();
+  });
 });

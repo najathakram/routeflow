@@ -19,6 +19,7 @@ import { safeOperatorRedirect, landingForRole } from "@/lib/portal-routing";
 import { usePortalPresence } from "@/lib/hooks/usePortalPresence";
 import { AuthShell } from "@/components/auth";
 import { isInShell } from "@/lib/in-shell";
+import { SIGN_IN_NO_ANSWER_COPY, signInUnanswered } from "@/lib/sign-in-error-copy";
 import { postSignInDestination, readAlsoBuyer } from "@/lib/role-choice";
 
 // ─── Schema ───────────────────────────────────────────────────────────────────
@@ -150,7 +151,8 @@ export default function LoginPage() {
         }
       }
       const msg = errObj?.response?.data?.message ?? "Invalid username or password.";
-      setApiError(typeof msg === "string" ? msg : "Sign-in failed.");
+      const shown = typeof msg === "string" ? msg : "Sign-in failed.";
+      setApiError(signInUnanswered(err) ? SIGN_IN_NO_ANSWER_COPY : shown);
       setIsLoading(false);
     }
   };

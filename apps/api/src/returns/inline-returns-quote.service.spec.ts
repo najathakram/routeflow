@@ -396,15 +396,23 @@ describe("InlineReturnsQuoteService — Opus fix-round BLOCKER: the matching/all
   // B786 (SA plan-w1475 ruling 12-02): the null snapshot's pack comes from the ORDER line it was sold on, never the product's live
   // pack. Same figures as before; the pack now travels on the invoice item's order line.
   it.each([
-    ["the order line's pack (B786: never the live product pack)", { unitsPerBox: 6 }, 8],
+    ["the order line's pack (B786: never the live product pack)", { unitsPerBox: 6 }, 8, []],
     [
       "no pack anywhere while the product is packed 6 today: 409 INLINE_RETURN_PACK_UNKNOWN",
       null,
       null,
+      [],
+    ],
+    [
+      "W-1999: the same, its pack set later on the variants table, where nobody is asked: still 409",
+      null,
+      null,
+      [{ entityId: "prod-1", createdAt: new Date("2026-03-10"), meta: { reading: "kept", to: 6 } }],
     ],
   ])(
     "re-review fix: a null-unitsPerBox DRAFT invoice-line snapshot caps/prices via %s (2 of 12 pieces -> $8.00)",
-    async (_label, orderItem, expected) => {
+    async (_label, orderItem, expected, answers) => {
+      (db.auditLog.findMany as jest.Mock).mockResolvedValue(answers);
       (db.customer.findFirst as jest.Mock).mockResolvedValue({
         id: "cust-1",
         pricingTier: 1,
@@ -433,6 +441,7 @@ describe("InlineReturnsQuoteService — Opus fix-round BLOCKER: the matching/all
               id: "invitem-1",
               orderItemId: "oi-1",
               productId: "prod-1",
+              createdAt: new Date("2026-03-05"),
               // A selling-unit line (boxes/pieces both null) ALWAYS snapshots unitsPerBox:
               // null on a DRAFT invoice's `update()` (invoices.service.ts:3500 only stores it
               // for a box-split line) — 2 selling units (boxes) at $24/box = $48, box size 6

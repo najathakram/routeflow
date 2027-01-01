@@ -17,6 +17,15 @@ import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { NumberingService } from "./numbering.service";
 import { ExternalRefService } from "./external-ref.service";
 
+/** The lock needs a real database: import-questions.w3478.db.spec.ts proves it. */
+jest.mock("../common/db-locks", () => ({
+  ...jest.requireActual("../common/db-locks"),
+  withAdvisoryLock: async (_o: unknown, fn: () => Promise<unknown>) => ({
+    acquired: true,
+    value: await fn(),
+  }),
+}));
+
 const HEAD = [
   "Invoice Number",
   "Customer Name",
@@ -133,7 +142,7 @@ describe("#2190 invoice importer: a bad money cell refuses the file, never impor
       return { id: "inv-new", invoiceNumber: a.data.invoiceNumber };
     });
     prisma.invoicePayment.create.mockResolvedValue({ id: "pay-1" });
-    prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
+    prisma.customer.findMany.mockResolvedValue([{ id: "cust-1", businessName: "Acme Corp" }]);
   });
 
   const run = (text: string) => service.importInvoices(Buffer.from(text), "user-1", TEST_RECORDER);

@@ -22,28 +22,20 @@
  * `reconcileOrderDraftInvoice`'s own detection in invoices.service.ts
  * exactly): true when an invoice is the order's SOLE non-void invoice, has
  * no `deliveryBatchId`, carries a deposit (`depositPercent != null`), and is
- * in a status a deposit mirror can realistically be in (SENT/VIEWED/
- * PARTIAL/OVERDUE). Mobile needs this to know a payable invoice IS the
+ * in a status a deposit mirror can realistically be in
+ * (DEPOSIT_MIRROR_STATUSES). Mobile needs this to know a payable invoice IS the
  * order's own bill (so a short-pick may legitimately restate it) versus a
  * plain, already-finalized invoice (which a later short-pick must never
  * re-derive — see run-money.ts#reconciledDoorDue for the full three-way rule
  * this field feeds).
  */
 import { InvoiceStatus } from "@prisma/client";
-import { PAYABLE } from "../invoices/invoice-status-sets";
+import { DEPOSIT_MIRROR_STATUSES, PAYABLE } from "../invoices/invoice-status-sets";
 import { CONFIRMED_PAYMENT } from "../invoices/payment-predicates";
 import { confirmedBalance } from "../invoices/invoice-balance-classify";
 import { roundMoney } from "@routeflow/pricing";
 
 const PAYABLE_SET = new Set<string>(PAYABLE);
-
-/** Mirrors invoices.service.ts's own DEPOSIT_MIRROR_STATUSES exactly (reconcileOrderDraftInvoice). */
-const DEPOSIT_MIRROR_STATUSES = new Set<string>([
-  InvoiceStatus.SENT,
-  InvoiceStatus.VIEWED,
-  InvoiceStatus.PARTIAL,
-  InvoiceStatus.OVERDUE,
-]);
 
 /**
  * Args for the batched per-run invoice read. Fetches every NON-VOID invoice
@@ -124,7 +116,7 @@ export function groupPayableInvoicesByOrder(
       sole != null &&
       sole.deliveryBatchId == null &&
       sole.depositPercent != null &&
-      DEPOSIT_MIRROR_STATUSES.has(sole.status);
+      DEPOSIT_MIRROR_STATUSES.includes(sole.status as InvoiceStatus);
     result[orderId] = nonVoid
       .filter((inv) => PAYABLE_SET.has(inv.status))
       .map((inv) => ({
