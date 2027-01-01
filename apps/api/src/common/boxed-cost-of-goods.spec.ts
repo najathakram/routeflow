@@ -96,7 +96,7 @@ const TABLE: Record<string, Row> = {
     cost: 48,
   },
   "stock Pieces, cost A box: 24 pieces at an old 12.00 a box": {
-    line: { qty: 24 },
+    line: { qty: 24, subtotal: 36 },
     costs: [OLD(12), PIN(1)],
     answers: [answer("piece", "box")],
     pieces: 24,
@@ -352,13 +352,42 @@ const TABLE: Record<string, Row> = {
     pieces: 120,
     cost: 240,
   },
-  "the same box cost on a sale just under half of it: read as a piece cost": {
-    line: { qty: 10, unitsPerBox: 12, subtotal: 120 },
+  "10 boxes of 3 at 37.00, a cost row that holds the box price 24.00": {
+    line: { qty: 10, unitsPerBox: 3, subtotal: 370 },
+    pack: 3,
+    costs: [OLD(24)],
+    pieces: 30,
+    cost: 240,
+  },
+  "10 boxes of 2 at 30.00, cost 12.00 a piece": {
+    line: { qty: 10, unitsPerBox: 2 },
+    pack: 2,
+    costs: [OLD(12)],
+    pieces: 20,
+    cost: 240,
+  },
+  "1 box of 5 sold at 50.00, no pack stored, cost for a box, Pieces later": {
+    line: { qty: 1, subtotal: 50 },
+    pack: 5,
+    costs: [OLD(45)],
+    answers: [answer("piece", "box", 5)],
+    pieces: 1,
+    cost: 45,
+  },
+  "1 box of 5 at 52.50, an average mixed from box and piece prices 19.80": {
+    line: { qty: 1, unitsPerBox: 5, subtotal: 52.5 },
+    pack: 5,
+    costs: [OLD(19.8)],
+    pieces: 5,
+    cost: 19.8,
+  },
+  "10 boxes of 12 at 2.00 a piece sold for 163.00: still a piece cost": {
+    line: { qty: 10, unitsPerBox: 12, subtotal: 163 },
     pieces: 120,
     cost: 240,
   },
-  "and a little lower: as stored": {
-    line: { qty: 10, unitsPerBox: 12, subtotal: 119 },
+  "and for 162.00: as stored": {
+    line: { qty: 10, unitsPerBox: 12, subtotal: 162 },
     pieces: 120,
     cost: 20,
   },

@@ -919,6 +919,9 @@ export function resolveUnitCost(
   return effectiveUnitCost(facts) ?? 0;
 }
 
+/** What goods usually cost of what they sell for: 80 %, the middle of a margin from 0 to 40 %. */
+const USUAL_COST_SHARE = 0.8;
+
 /**
  * W-1999: what one sold line cost, at the cost in force on its sale day (`soldLineCost`); with no cost from that day, at
  * today's. Both profit reports and `returnedCost` price a line here. A bare line of a product nobody answered for may be
@@ -940,15 +943,14 @@ export function lineCost(
   };
   const cost = costSince(sold.createdAt);
   const sale = Number(sold.subtotal);
-  const dear = cost > 2 * sale;
-  // Nothing on a bare line says what its qty or its cost counts. Over twice what it sold for, or over it while the stored cost
-  // leaves a normal markup (a pack of 2 or 3): as stored.
   if (sold.boxes == null && sold.pieces == null && !sold.unitLabel?.trim()) {
+    // Nothing on a bare line says what its stored cost counts: of the two readings, the one nearer to a usual cost.
     const asStored = Number(sold.qty) * unit;
-    return dear || (cost > sale && 2 * asStored > sale) ? Math.min(cost, asStored) : cost;
+    const off = (c: number) => Math.abs(c - USUAL_COST_SHARE * sale);
+    return off(cost) < off(asStored) ? cost : asStored;
   }
   // Any other line at over twice what it sold for got its pack in a later edit: the answers up to that edit count too.
-  return dear && sale > 0 ? Math.min(cost, costSince(sold.updatedAt)) : cost;
+  return sale > 0 && cost > 2 * sale ? Math.min(cost, costSince(sold.updatedAt)) : cost;
 }
 
 /**
