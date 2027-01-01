@@ -252,10 +252,10 @@ export async function swapReturnCreditsInTx(
     const memo = await mintReturnCreditInTx(tx, deps, ret, amount, tenantId, { old, link });
     const { id: creditNoteId, creditNoteNumber, customerId } = memo;
     done.minted.push({ creditNoteId, creditNoteNumber, customerId, amount });
-    // Where it sat, then this invoice, which may have room again. A memo that staff took off stays as they left it.
+    // Where it sat, then this invoice, which may have room again, unless staff took the memo off it.
     const on: string[] = (ret.memo?.invoicePayments ?? []).map((p: any) => p.invoiceId);
-    const takenOff =
-      old && (await tx.creditNoteApplyBlock.count({ where: { creditNoteId: old.id } })) > 0;
+    const block = { creditNoteId: old?.id, invoiceId: inv.id };
+    const takenOff = old && (await tx.creditNoteApplyBlock.count({ where: block })) > 0;
     const sat = takenOff ? on : [...new Set([...on, inv.id])];
     if (!old)
       await tx.orderCreditNote.create({ data: { orderId: ret.orderId, creditNoteId, amount } });

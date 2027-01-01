@@ -1000,6 +1000,14 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     (tea: number): Step =>
     (w) =>
       w.adjust(tea, 10, [w.invoices[0]]);
+  const second =
+    (tea: number): Step =>
+    (w) =>
+      w.adjust(tea, 10, [w.invoices[1]]);
+  const offSecond: Step = async (w) => {
+    const memo = await w.memo();
+    await w.inTenant(() => creditNotes.unapplyFromInvoice(memo.id, w.invoices[1], w.admin.sub));
+  };
   const toSecond: Step = async (w) => {
     await takeOff(w);
     const memo = await w.memo();
@@ -1014,6 +1022,9 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     ["the first at 35.00, then 45.00: the second keeps its part", 170, [back(6), first(35), first(45)], [250, 0, 20], [30, 200]],
     ["the first paid in full, then 55.00", 230, [back(6), first(55)], [270, 0, 40], [30, 200]],
     ["staff took the memo off the first, then 35.00 and 50.00", 170, [back(6), takeOff, first(35), first(50)], [260, 60, 60], [0, 200]],
+    ["staff took the memo off the second, then the first at 35.00 and 50.00", 160, [back(6), offSecond, first(35), first(50)], [260, 200, 190], [70, 0]],
+    ["staff took the memo off both, then the first at 35.00 and 50.00", 160, [back(6), takeOff, offSecond, first(35), first(50)], [260, 270, 260], [0, 0]],
+    ["staff took the memo off the first, then the second at 35.00 and 50.00", 160, [back(3), takeOff, second(35), second(50)], [150, 120, 0], [0, 150]],
     ["staff put the memo on the second only, then 45.00 and 50.00", 0, [back(6), toSecond, first(45), first(50)], [260, 230, 60], [0, 200]],
     ["every invoice since, 35.00 and then 50.00", 100, [back(2), all(35), all(50)], [100, 230, 0], [40, 60]],
     // At 35.00 the memo pays the second in full, so the next change leaves it as it is.
