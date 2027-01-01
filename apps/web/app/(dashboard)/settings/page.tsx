@@ -29,10 +29,6 @@ import {
   Send,
   UserCircle,
   Link as LinkIcon,
-  Monitor,
-  Smartphone,
-  Laptop,
-  Globe,
   Clock,
   AlertTriangle,
   AlertCircle,
@@ -60,6 +56,11 @@ import {
 import { useToast } from "@routeflow/ui/web";
 import { UserRowActions } from "./_components/UserRowActions";
 import { RoleBadge } from "./_components/RoleBadge";
+import {
+  DeviceIconInline,
+  formatRelativeTime,
+  parseBrowserFromUA,
+} from "./_components/session-labels";
 import { StaffAccessBadge, StaffAccessChoice } from "./_components/StaffAccessChoice";
 import { usePageTitle } from "@/lib/page-title-context";
 import {
@@ -359,7 +360,12 @@ function BusinessProfileTab() {
   const onInvalid = useInvalidFocus();
 
   return (
-    <form onSubmit={handleSubmit(onSubmit, onInvalid)} noValidate className="space-y-6">
+    <form
+      method="post"
+      onSubmit={handleSubmit(onSubmit, onInvalid)}
+      noValidate
+      className="space-y-6"
+    >
       <Card title="Business information">
         <div className="grid grid-cols-2 gap-4">
           <BusinessIdentityFields
@@ -719,7 +725,13 @@ function AddUserModal({
           </div>
         </div>
       ) : (
-        <form id="add-user-form" onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4">
+        <form
+          method="post"
+          id="add-user-form"
+          onSubmit={handleSubmit(onSubmit)}
+          noValidate
+          className="space-y-4"
+        >
           {createOperator.error && (
             <p className="text-sm text-danger">{describeSaveError(createOperator.error)}</p>
           )}
@@ -883,7 +895,13 @@ function EditUserModal({
         </>
       }
     >
-      <form id="edit-user-form" onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4">
+      <form
+        method="post"
+        id="edit-user-form"
+        onSubmit={handleSubmit(onSubmit)}
+        noValidate
+        className="space-y-4"
+      >
         {updateUser.error && (
           <p className="text-sm text-danger">{describeSaveError(updateUser.error)}</p>
         )}
@@ -1879,36 +1897,6 @@ interface SessionItem {
   deviceName: string;
 }
 
-function DeviceIconInline({ ua }: { ua: string | null }) {
-  if (!ua) return <Monitor className="h-5 w-5" />;
-  if (/iPhone|iPad|iOS/i.test(ua)) return <Smartphone className="h-5 w-5" />;
-  if (/Android/i.test(ua)) return <Smartphone className="h-5 w-5" />;
-  if (/Macintosh|Mac OS/i.test(ua)) return <Laptop className="h-5 w-5" />;
-  if (/Windows/i.test(ua)) return <Monitor className="h-5 w-5" />;
-  return <Globe className="h-5 w-5" />;
-}
-
-function formatRelativeTime(iso: string | null | undefined): string {
-  if (!iso) return "Never";
-  const diff = Date.now() - new Date(iso).getTime();
-  const minutes = Math.floor(diff / 60_000);
-  if (minutes < 1) return "Just now";
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.floor(hours / 24)}d ago`;
-}
-
-function parseBrowserFromUA(ua: string | null): string {
-  if (!ua) return "Unknown browser";
-  if (/Edg\//i.test(ua)) return "Edge";
-  if (/Chrome/i.test(ua) && !/Chromium/i.test(ua)) return "Chrome";
-  if (/Firefox/i.test(ua)) return "Firefox";
-  if (/Safari/i.test(ua) && !/Chrome/i.test(ua)) return "Safari";
-  if (/Opera|OPR/i.test(ua)) return "Opera";
-  return "Browser";
-}
-
 function SessionsCard() {
   const { toast } = useToast();
   const [sessions, setSessions] = React.useState<SessionItem[]>([]);
@@ -2170,6 +2158,7 @@ function PasswordCard() {
 
         {open && (
           <form
+            method="post"
             onSubmit={handleSubmit(onSubmit)}
             className="flex max-w-sm flex-col gap-4"
             noValidate

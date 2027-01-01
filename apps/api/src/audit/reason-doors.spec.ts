@@ -107,12 +107,12 @@ describe("exactly these doors call assertReasonGiven (door pin)", () => {
   const src = (p: string) => readFileSync(join(__dirname, "..", p), "utf8");
   const calls = (p: string) => src(p).match(/assertReasonGiven\(/g)?.length ?? 0;
 
-  it("invoice void + unvoid, void-sale, credit memo (two routes), supplier-bill void, customer move", () => {
+  it("invoice void + unvoid, void-sale, credit memo (two routes), supplier-bill void", () => {
     expect(calls("invoices/invoices.controller.ts")).toBe(2);
     expect(calls("invoices/correction/void-sale.controller.ts")).toBe(1);
     expect(calls("credit-notes/credit-notes.controller.ts")).toBe(2);
     expect(calls("vendor-bills/vendor-bills.controller.ts")).toBe(1);
-    expect(calls("invoices/invoice-customer-move.ts")).toBeGreaterThan(0);
+    expect(calls("invoices/invoice-customer-move.ts")).toBe(0); // W-3911: a move's reason is optional
   });
 
   it("no service, in-tx body or system writer calls it", () => {

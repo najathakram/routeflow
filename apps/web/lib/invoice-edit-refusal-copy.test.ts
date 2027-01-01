@@ -90,8 +90,8 @@ describe("W-3624: a refusal says the true reason and a step that exists", () => 
   });
 
   it.each([
-    ["no order", undefined, "This invoice is void. Unvoid it first, then edit it."],
-    ["a live order", "CONFIRMED", "This invoice is void. Unvoid it first, then edit it."],
+    ["no order", undefined, "This invoice is void. Restore it first, then edit it."],
+    ["a live order", "CONFIRMED", "This invoice is void. Restore it first, then edit it."],
     [
       "a cancelled order",
       "CANCELLED",

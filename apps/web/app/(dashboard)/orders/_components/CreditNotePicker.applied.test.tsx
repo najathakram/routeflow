@@ -5,11 +5,13 @@
  * read-only "already on this order's invoices" list, pointing at Remove in Applied credits.
  */
 import * as React from "react";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+
+const mockMutate = jest.fn();
 
 jest.mock("@/lib/api/credit-notes", () => ({
   useCreditNotes: () => ({ data: { data: [] } }),
-  useCreateCreditNote: () => ({ mutate: jest.fn(), isPending: false }),
+  useCreateCreditNote: () => ({ mutate: mockMutate, isPending: false }),
   openCreditBalance: () => 0,
 }));
 
@@ -78,5 +80,19 @@ describe("CreditNotePicker — credits already on the order (#2404)", () => {
       />,
     );
     expect(screen.queryByTestId("picker-applied-on-order")).toBeNull();
+  });
+});
+
+describe("CreditNotePicker: new credit memo (W-3911)", () => {
+  it("creates one with the reason box left empty, and the box says it is optional", () => {
+    render(<CreditNotePicker customerId="cust-1" value={[]} onChange={jest.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /New credit memo/ }));
+    fireEvent.change(screen.getByPlaceholderText("0.00"), { target: { value: "5" } });
+    expect(screen.getByLabelText("Reason (optional)")).toHaveValue("");
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(screen.queryByText("Enter a reason.")).toBeNull();
+    expect(mockMutate).toHaveBeenCalledTimes(1);
+    expect(mockMutate.mock.calls[0][0]).toMatchObject({ customerId: "cust-1", amount: 5 });
+    expect(mockMutate.mock.calls[0][0].reason).toBeUndefined();
   });
 });

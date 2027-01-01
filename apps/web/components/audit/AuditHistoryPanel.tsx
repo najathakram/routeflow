@@ -146,6 +146,48 @@ function billDetailLines({ before, after }: AuditHistoryEntry): string[] {
     );
 }
 
+/** W-3629: a supplier payment that was corrected (what changed) or removed (what it was), and the bills that owe again. */
+function paymentLines(
+  { action, before, after, refs }: AuditHistoryEntry,
+  hideMoney: boolean,
+): string[] {
+  const text = (key: string, v: unknown) =>
+    !v
+      ? "empty"
+      : key === "amount"
+        ? formatMoney(v as number)
+        : key === "method"
+          ? paymentMethodLabel(String(v))
+          : key === "paidAt"
+            ? fmtCalendarDate(String(v))
+            : String(v);
+  const changed = action === "supplier-bill.payment-edited" ? (after ?? {}) : null;
+  return (
+    Object.entries({
+      amount: "Amount",
+      method: "Method",
+      paidAt: "Payment date",
+      reference: "Reference",
+      notes: "Note",
+    })
+      .filter(([key]) => !(hideMoney && key === "amount"))
+      .flatMap(([key, label]) => {
+        if (changed)
+          return key in changed
+            ? `${label} changed from ${text(key, before?.[key])} to ${text(key, changed[key])}`
+            : [];
+        return before?.[key] ? `${label}: ${text(key, before[key])}` : [];
+      })
+      // the first ref is the bill itself
+      .concat(
+        refs
+          .slice(1)
+          .filter((r) => r.type === "VendorBill")
+          .map((r) => `Bill ${r.label} owes again`),
+      )
+  );
+}
+
 function valueLines(entry: AuditHistoryEntry, hideMoney = false): string[] {
   const facts = factLines(entry);
   if (facts) return facts;
@@ -153,6 +195,8 @@ function valueLines(entry: AuditHistoryEntry, hideMoney = false): string[] {
   if (isPriceLine(entry.action)) return priceLines(entry);
   if (entry.action === "invoice.revised") return dateLines(entry);
   if (entry.action === "supplier-bill.details-edited") return billDetailLines(entry);
+  if (/^supplier-bill\.payment-(edited|removed)$/.test(entry.action))
+    return paymentLines(entry, hideMoney);
   if (entry.legacy) return [];
   const before: AuditSnapshot = entry.before ?? {};
   const after: AuditSnapshot = entry.after ?? {};

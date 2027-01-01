@@ -189,7 +189,8 @@ describe("invoices/[id]: a WRITTEN_OFF invoice (W-1797)", () => {
     await waitFor(() =>
       expect(mockToast).toHaveBeenCalledWith(
         expect.objectContaining({
-          description: "Invoice INV-1042 was written off, so a bank fee can't be added to it.",
+          description:
+            "Invoice INV-1042 was written off, so a bank fee can't be added to it. To change that, take the write-off back on the invoice first.",
           variant: "error",
         }),
       ),
@@ -200,7 +201,7 @@ describe("invoices/[id]: a WRITTEN_OFF invoice (W-1797)", () => {
     renderWithProviders(<InvoiceDetailPage />);
     const banner = await screen.findByTestId("written-off-banner");
     expect(banner.textContent).toBe(
-      "Written off on 9 Dec 2026. Its payments and credits are locked. Reason: Customer closed",
+      'Written off on 9 Dec 2026. Its payments and credits are locked until you choose "Take write-off back" under More actions (···). Reason: Customer closed',
     );
   });
 
@@ -209,7 +210,7 @@ describe("invoices/[id]: a WRITTEN_OFF invoice (W-1797)", () => {
     renderWithProviders(<InvoiceDetailPage />);
     const banner = await screen.findByTestId("written-off-banner");
     expect(banner.textContent).toBe(
-      "Written off on 9 Dec 2026. Its payments and credits are locked.",
+      'Written off on 9 Dec 2026. Its payments and credits are locked until you choose "Take write-off back" under More actions (···).',
     );
   });
 
@@ -217,7 +218,9 @@ describe("invoices/[id]: a WRITTEN_OFF invoice (W-1797)", () => {
     mockInvoiceOverride = { writeOffReason: undefined, writtenOffAt: undefined };
     renderWithProviders(<InvoiceDetailPage />);
     const banner = await screen.findByTestId("written-off-banner");
-    expect(banner.textContent).toBe("Written off. Its payments and credits are locked.");
+    expect(banner.textContent).toBe(
+      'Written off. Its payments and credits are locked until you choose "Take write-off back" under More actions (···).',
+    );
   });
 
   it("an open invoice has no banner", async () => {
@@ -233,7 +236,7 @@ describe("invoices/[id]: a WRITTEN_OFF invoice (W-1797)", () => {
     const dialog = await openBounceDialog();
     expect(within(dialog).getByRole("spinbutton")).toBeDisabled();
     expect(dialog.textContent).toContain(
-      "Invoice INV-1042 was written off, so a bank fee can't be added to it.",
+      "Invoice INV-1042 was written off, so a bank fee can't be added to it. To change that, take the write-off back on the invoice first.",
     );
     expect(dialog.textContent).not.toContain("Adds a non-taxable fee line");
   });
@@ -310,7 +313,7 @@ describe("invoices/[id]: a WRITTEN_OFF invoice (W-1797)", () => {
       expect(mockToast).toHaveBeenCalledWith(
         expect.objectContaining({
           description:
-            "Invoice INV-1042 was written off, so this check can't be marked bounced here. It stays recorded as received.",
+            "Invoice INV-1042 was written off, so this check can't be marked bounced here. It stays recorded as received. To change that, take the write-off back on the invoice first.",
         }),
       );
       expect(confirmSpy).not.toHaveBeenCalled();

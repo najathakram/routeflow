@@ -7,6 +7,7 @@ import { DuplicateMatchService } from "../import/duplicate-match.service";
 import { StorageService } from "../storage/storage.service";
 import { InventoryService } from "../inventory/inventory.service";
 import { ProductAliasService } from "../import/product-alias.service";
+import { pinWallClock } from "../testing/pin-clock";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { wireStockHelper } from "../inventory/testing/stock-helper-mock";
 
@@ -51,7 +52,10 @@ describe("B844 vendor bill number is minted inside the creating transaction", ()
     createDraftPurchaseOrderInTx: jest.Mock;
   };
 
+  // The number carries the year of the day it is minted, and the last bill read below is of 2026 (W-3906).
+  afterEach(() => jest.useRealTimers());
   beforeEach(async () => {
+    pinWallClock();
     prisma = createMockPrisma();
     wireStockHelper(prisma);
     // R5-5: refs resolve inside the tenant unless a test says otherwise.

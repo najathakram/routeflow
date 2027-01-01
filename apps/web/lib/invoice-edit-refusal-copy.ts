@@ -8,6 +8,10 @@ import { creditLimitSentence } from "./credit-limit-copy";
 import { creditedTotalCopy, ORDER_BELOW_CREDIT_UNCITED_COPY } from "./order-overpay";
 import { CODED_COPY, codedToastCopy } from "./generic-toast-copy";
 import { PRICE_RIGHTS_COPY } from "./price-rights-copy";
+import {
+  TAKE_BACK_WRITE_OFF_FIRST,
+  WRITTEN_OFF_LOCKED_DEFAULT_COPY,
+} from "@routeflow/types/payment-refusal-copy";
 
 /** W-2579: a credited line only goes up; taking more back starts from the invoice. */
 const UP_ONLY = "so it can go up, not down. To take more back, give a credit memo.";
@@ -27,8 +31,8 @@ export const INVOICE_EDIT_REFUSAL_COPY: Record<InvoiceEditBlockReason, string> =
   PENDING_PAYMENT: "A payment is waiting to be confirmed. Confirm or remove it first, then edit.",
   PAID: "This invoice has a payment, so it can't be changed yet. Add a credit memo instead.",
   CREDIT: `A credit memo or return covers part of this invoice, ${UP_ONLY}`,
-  VOID: "This invoice is void. Unvoid it first, then edit it.",
-  WRITTEN_OFF: "This invoice was written off, so it can't be changed.",
+  VOID: "This invoice is void. Restore it first, then edit it.",
+  WRITTEN_OFF: WRITTEN_OFF_LOCKED_DEFAULT_COPY,
   FILED: "This invoice is in a tax month that was already filed.",
   ISSUE_DATE: "The invoice date can't change on an issued invoice.",
   DEPOSIT:
@@ -81,7 +85,8 @@ export function voidDisabledReason(status: string): string | null {
   if (status === "PAID")
     return "A paid invoice can't be voided. Give credit, or remove the payment first.";
   if (status === "VOID") return "This invoice is already void.";
-  if (status === "WRITTEN_OFF") return "This invoice was written off, so it can't be voided.";
+  if (status === "WRITTEN_OFF")
+    return `This invoice was written off, so it can't be voided. ${TAKE_BACK_WRITE_OFF_FIRST}`;
   return null;
 }
 

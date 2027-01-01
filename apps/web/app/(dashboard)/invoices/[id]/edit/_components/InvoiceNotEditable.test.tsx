@@ -7,7 +7,7 @@ describe("InvoiceNotEditable: a void invoice", () => {
   it.each([undefined, "CONFIRMED"])("order %s: Unvoid first, no New invoice button", (status) => {
     renderWithProviders(<InvoiceNotEditable invoiceId="i1" reason="VOID" orderStatus={status} />);
     expect(
-      screen.getByText("This invoice is void. Unvoid it first, then edit it."),
+      screen.getByText("This invoice is void. Restore it first, then edit it."),
     ).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "New invoice" })).toBeNull();
   });
