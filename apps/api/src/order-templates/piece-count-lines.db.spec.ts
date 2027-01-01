@@ -31,6 +31,10 @@ import { NotificationsService } from "../notifications/notifications.service";
 import { OrdersService } from "../orders/orders.service";
 import { PolicyService } from "../policy/policy.service";
 import { PrismaService } from "../prisma/prisma.service";
+import { ProductPriceGridService } from "../products/product-price-grid.service";
+import { ProductPriceWriteService } from "../products/product-price-write.service";
+import { ProductUnitsService } from "../products/product-units.service";
+import * as priceReading from "../products/price-reading";
 import { ProductsService } from "../products/products.service";
 import { RecurringInvoicesService } from "../recurring-invoices/recurring-invoices.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
@@ -50,6 +54,8 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
   let templates: OrderTemplatesService;
   let recurring: RecurringInvoicesService;
   let products: ProductsService;
+  let grid: ProductPriceGridService;
+  let gridWrites: ProductPriceWriteService;
   const tenantIds: string[] = [];
 
   beforeAll(async () => {
@@ -77,6 +83,9 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
       providers: [
         RecurringInvoicesService,
         ProductsService,
+        ProductPriceGridService,
+        ProductPriceWriteService,
+        ProductUnitsService,
         { provide: PrismaService, useValue: h.prisma },
         { provide: TenantContextService, useValue: h.tenantCtx },
         { provide: InvoicesService, useValue: h.invoicesService },
@@ -98,6 +107,8 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
       .compile();
     recurring = moduleRef.get(RecurringInvoicesService);
     products = moduleRef.get(ProductsService);
+    grid = moduleRef.get(ProductPriceGridService);
+    gridWrites = moduleRef.get(ProductPriceWriteService);
   }, 120_000);
 
   afterAll(async () => {
@@ -834,6 +845,63 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
         expect(await s.lists()).toEqual({ standing: [[10, MARK]], recurring: [[10, MARK, 12]] });
       });
 
+      it.each([
+        ["12 to 24", 12, 24, 9.6],
+        ["24 to 12", 24, 12, 4.8],
+      ])(
+        "the recurring edit page, %s: the same amount as the line nobody saved",
+        async (_name, size, next, amount) => {
+          const s = await shop({ size, price: 12 });
+          const marked = { qty: 10, price: 11.52, unitLabel: MARK };
+          const [saved, untouched] = [await s.schedule([marked]), await s.schedule([marked])];
+          const page = (await s.as(() => recurring.findOneWithShape(saved.id))) as any;
+          const sent = page.items.map((i: any) => ({
+            qty: Number(i.qty),
+            unitPrice: Number(i.unitPrice),
+            unitLabel: i.unitLabel,
+            productUpdatedAt: i.product?.updatedAt.toISOString(),
+            productUnitsPerBox: i.product?.unitsPerBox,
+          }));
+          await s.piece(next);
+          await saveRecurring(s, saved.id, sent);
+          const bills = [(await s.bill(saved.id)).total, (await s.bill(untouched.id)).total];
+          expect(bills).toEqual([amount, amount]);
+        },
+      );
+
+      it.each(["standing", "recurring"])(
+        "a new %s list saved just before the answer: 11 pieces",
+        async (kind) => {
+          const s = await shop();
+          const item = { productId: s.product.id, qty: 11, ...(await opened(s.product.id)) };
+          const real = priceReading.linesSinceRead;
+          let answer: Promise<unknown> | undefined;
+          // the create's own read, in its transaction; a schedule's prices are checked with a read before it
+          let reads = kind === "standing" ? 1 : 2;
+          const spy = jest
+            .spyOn(priceReading, "linesSinceRead")
+            .mockImplementation(async (...a) => {
+              const lines = await real(...a);
+              if (--reads === 0) [answer] = await startedWhile(() => s.piece(24));
+              return lines as never;
+            });
+          const list = { customerId: s.customer.id, name: "New", daysOfWeek: [1] };
+          const plan = { customerId: s.customer.id, frequency: "MONTHLY", dayOfMonth: 1 };
+          const priced = { ...item, description: "Acme Soda", unitPrice: 0.5 };
+          await s.as<unknown>(() =>
+            kind === "standing"
+              ? templates.createForUser({ ...list, items: [item] } as never, s.staff)
+              : recurring.create(
+                  { ...plan, nextRunAt: "2027-02-01T00:00:00Z", items: [priced] } as never,
+                  s.admin,
+                ),
+          );
+          await answer;
+          spy.mockRestore();
+          expect((await s.lists())[kind as "standing"][0].slice(0, 2)).toEqual([11, MARK]);
+        },
+      );
+
       it("another size without the answer after it: still 10 pieces", async () => {
         const s = await shop();
         const t = await s.standing([{ qty: 10 }]);
@@ -1120,6 +1188,40 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
       expect((await ask()).list).toEqual({ ...list, kind: "standing order", qty: 10 });
     });
 
+    it("the price grid's Undo of 12.00 to 13.00 doesn't put 12.00 on the box of 12: 6.50 stays", async () => {
+      const s = await shop({ size: 24, price: 12 });
+      const was = await s.as(() => grid.get(s.product.id));
+      const state = { expectedRevision: was.revision, expectedPriceState: was.priceState };
+      const patches = [{ ref: "pack", tier: 1, to: 13 }];
+      const last = (await s.as(() =>
+        gridWrites.save(s.product.id, { ...state, patches } as never, s.admin.sub),
+      )) as any;
+      await s.piece(12);
+      const now = await s.as(() => grid.get(s.product.id));
+      // what the page does on Undo: written at once when the revision is the save's own, else shown first
+      if (now.revision === last.revision) {
+        const body = { expectedRevision: now.revision, expectedPriceState: now.priceState };
+        await s.as(() =>
+          gridWrites.undo(s.product.id, { ...body, auditId: last.auditId } as never, s.admin.sub),
+        );
+      }
+      expect((await s.prices())[0]).toBe(6.5);
+    });
+
+    /** Starts `act` and waits until it is done, or until it waits for a lock held here. Returned in an array: not awaited. */
+    async function startedWhile(act: () => Promise<unknown>) {
+      let settled = false;
+      const done = act().finally(() => (settled = true));
+      done.catch(() => undefined);
+      for (let waits = 0; !waits && !settled;) {
+        const [row] = await h.prisma.$queryRaw<Array<{ n: number }>>`
+          SELECT count(*)::int AS n FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+        waits = row.n;
+      }
+      return [done] as const;
+    }
+
     /** Runs `act` inside the next transaction, right after its first `model.method`. */
     function rightAfter(model: string, method: string, act: () => Promise<unknown>) {
       const real = h.prisma.tenantTransaction.bind(h.prisma) as (...a: unknown[]) => unknown;
@@ -1265,15 +1367,7 @@ describeDb("W-3898: a line that counts pieces, after the product got a box size"
         const ri = await s.schedule([{ qty: 10, price: 12 }]);
         let answer: Promise<unknown> | undefined;
         const spy = rightAfter(model, "deleteMany", async () => {
-          let settled = false;
-          answer = s.piece(12).finally(() => (settled = true));
-          answer.catch(() => undefined);
-          for (let waits = 0; !waits && !settled;) {
-            const [row] = await h.prisma.$queryRaw<Array<{ n: number }>>`
-              SELECT count(*)::int AS n FROM pg_stat_activity
-              WHERE datname = current_database() AND wait_event_type = 'Lock'`;
-            waits = row.n;
-          }
+          [answer] = await startedWhile(() => s.piece(12));
         });
         const save = s.as<unknown>(() =>
           model === "orderTemplateItem"

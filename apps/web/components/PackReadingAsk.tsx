@@ -431,11 +431,14 @@ export function usePackReadingSave(mutation: Mutation, tierLabels?: Record<strin
       },
     });
 
-  /** Resolves with the answer given (null when none was needed), or null in place of a result when it was closed. */
+  /**
+   * Resolves with the stock answer given (null when none was needed), or null in place of a result when it was closed.
+   * `moved` (W-3898): the save moved the product's prices to the new size, so no older price fits it.
+   */
   const sendAsync = async (
     vars: Vars,
     held: PackHeld,
-  ): Promise<{ answered: PackReading | null; reading?: PackReading } | null> => {
+  ): Promise<{ answered: PackReading | null; reading?: PackReading; moved?: boolean } | null> => {
     let refusal: unknown;
     try {
       return { answered: null, reading: readingOf(await mutation.mutateAsync(vars)) };
@@ -559,9 +562,8 @@ export function usePackReadingSave(mutation: Mutation, tierLabels?: Record<strin
     if (!saved) return null;
     const { answered, reading } = saved;
     if ("after" in p) p.after?.(reading);
-    // converted prices can't be taken back by Undo either
     const moved = p.vars.priceAnswer === "piece" && reading !== "box";
-    return { answered: answered ?? (moved ? "piece" : null) };
+    return { answered, moved: moved || undefined };
   };
 
   const closeCount = () => {

@@ -410,34 +410,36 @@ export class OrderTemplatesService {
     }
     assertSellableLines(products); // WS8: a standing order never lists a FAMILY
 
-    const db = this.prisma.forTenant();
-    const items = await linesSinceRead(db, this.prisma.getTenantId(), dto.items);
-    return db.orderTemplate.create({
-      data: {
-        customerId: dto.customerId,
-        name: dto.name,
-        daysOfWeek: dto.daysOfWeek,
-        notes: dto.notes,
-        // F-05 (SA-210): provenance snapshot; the unattended run's sell channel derives from it, NULL = buyer.
-        createdByRole: (creator?.role as UserRole | undefined) ?? null,
-        createdByUserId: creator?.userId ?? null,
-        itemsEditedByRole: (creator?.role as UserRole | undefined) ?? null,
-        items: {
-          create: items.map((item) => ({
-            productId: item.productId,
-            qty: item.qty,
-            notes: item.notes,
-            ...pieceMark(item), // W-3898
-            tenantId: this.prisma.getTenantId(), // nested creates bypass forTenant() extension
-          })),
+    // one transaction: an answer "for one piece" waits until the list it has to change is there
+    return this.prisma.tenantTransaction(async (tx) => {
+      const items = await linesSinceRead(tx, this.prisma.getTenantId(), dto.items);
+      return tx.orderTemplate.create({
+        data: {
+          customerId: dto.customerId,
+          name: dto.name,
+          daysOfWeek: dto.daysOfWeek,
+          notes: dto.notes,
+          // F-05 (SA-210): provenance snapshot; the unattended run's sell channel derives from it, NULL = buyer.
+          createdByRole: (creator?.role as UserRole | undefined) ?? null,
+          createdByUserId: creator?.userId ?? null,
+          itemsEditedByRole: (creator?.role as UserRole | undefined) ?? null,
+          items: {
+            create: items.map((item) => ({
+              productId: item.productId,
+              qty: item.qty,
+              notes: item.notes,
+              ...pieceMark(item), // W-3898
+              tenantId: this.prisma.getTenantId(), // nested creates bypass forTenant() extension
+            })),
+          },
         },
-      },
-      include: {
-        items: {
-          include: { product: { select: { id: true, name: true, unit: true } } },
+        include: {
+          items: {
+            include: { product: { select: { id: true, name: true, unit: true } } },
+          },
+          customer: { select: { id: true, businessName: true } },
         },
-        customer: { select: { id: true, businessName: true } },
-      },
+      });
     });
   }
 

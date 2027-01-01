@@ -80,6 +80,8 @@ const BASELINE: Record<string, number> = {
   "invoices/price-adjustment-ledger.ts": 1,
   "estimates/estimates.service.ts": 1,
   "order-templates/order-templates.service.ts": 1,
+  // W-3898: the schedule's read hands the edit page the box size it saw, to send back. No line factor, amount or write.
+  "recurring-invoices/recurring-invoices.service.ts": 1,
   "returns/inline-returns-quote.service.ts": 3,
   "buyer/buyer.controller.ts": 1,
   "buyer/replenishment.service.ts": 1,

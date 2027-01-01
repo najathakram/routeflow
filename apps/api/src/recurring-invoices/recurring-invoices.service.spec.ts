@@ -408,17 +408,20 @@ describe("RecurringInvoicesService (archived SKU in generation, B142)", () => {
       productId,
       product,
     });
+    const archived = { id: "p1", name: "Archived Widget", isActive: false };
+    const readAt = new Date("2026-07-01T00:00:00Z");
     prisma.recurringInvoice.findUnique.mockResolvedValue({
       ...template(),
       items: [
-        line("p1", { id: "p1", name: "Archived Widget", isActive: false }),
-        line("p1", { id: "p1", name: "Archived Widget", isActive: false }),
+        line("p1", { ...archived, updatedAt: readAt, unitsPerBox: 24 }),
+        line("p1", archived),
         line("p2", { id: "p2", name: "Live Gadget", isActive: true }),
       ],
     });
     const detail = await service.findOneWithShape("ri-1");
     expect(detail.archivedProducts).toEqual([{ id: "p1", name: "Archived Widget" }]);
-    expect(detail.items.every((i: any) => !("product" in i))).toBe(true);
+    // W-3898: of the product a line keeps only what this read saw of it, which the edit page sends back
+    expect(detail.items[0].product).toEqual({ updatedAt: readAt, unitsPerBox: 24 });
     prisma.recurringInvoice.findUnique.mockResolvedValue({
       ...template(),
       items: [line("p1", { id: "p1", name: "Archived Widget", isActive: true })],

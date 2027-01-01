@@ -717,7 +717,7 @@ describe("W-3898: a new box size asks what the prices were for", () => {
     await user.dblClick(screen.getByRole("button", { name: "One piece" }));
     await waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
     expect(answerIn(sent)).toBe("piece");
-    if (useAsync) expect(onResult).toHaveBeenCalledWith({ answered: "piece" }); // no Undo
+    if (useAsync) expect(onResult).toHaveBeenCalledWith({ answered: null, moved: true }); // no Undo
   });
 
   it("A box sends box, and the list keeps its Undo", async () => {

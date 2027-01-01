@@ -63,6 +63,7 @@ export async function applyPiecePrices(
   // answer's own time is always later, also after a write by a server whose clock is ahead.
   const readAt = product.readAt ?? stored.updatedAt;
   data.updatedAt = new Date(Math.max(Date.now(), stored.updatedAt.getTime() + 1));
+  data.priceRevision = { increment: 1 }; // the price grid's Undo from before the answer asks first
   for (const column of FAMILY_PRICE_COLUMNS) {
     const sent = data[column];
     // a form sends its prices back unchanged: only another number was typed
@@ -167,10 +168,13 @@ export async function linesSinceRead<
   const products = await lockProductsForList(tx, tenantId as string, ids);
   const now = new Map(products.map((p) => [p.id, p.updatedAt.getTime()]));
   const action = AUDIT_ACTIONS.PRODUCT_PRICES_PER_PIECE;
-  const answers: any[] = await tx.auditLog.findMany({
-    where: { tenantId, entityType: "Product", entityId: { in: ids }, action },
-    orderBy: { createdAt: "asc" },
-  });
+  type Answer = { productId: string; at: Date; from: number; to: number; readAt: string };
+  const answers: Answer[] = await tx.$queryRaw`
+    SELECT "entityId" AS "productId", "createdAt" AS "at", ("meta"->>'from')::int AS "from",
+           ("meta"->>'to')::int AS "to", "meta"->>'readAt' AS "readAt"
+    FROM "AuditLog"
+    WHERE "tenantId" = ${tenantId} AND "entityType" = 'Product' AND "entityId" = ANY(${ids}::text[]) AND "action" = ${action}
+    ORDER BY "createdAt"`;
   return lines.map((sent) => {
     if (!sent.productId || !sent.productUpdatedAt) return sent;
     const read = Date.parse(sent.productUpdatedAt);
@@ -178,13 +182,12 @@ export async function linesSinceRead<
     const size = sent.productUnitsPerBox; // null: no box; undefined: not sent, so it can't tell
     let line = sent;
     let older = false; // than this answer, and so than every later one
-    for (const { entityId, meta, createdAt } of answers) {
-      if (entityId !== sent.productId) continue;
-      const { from, to, readAt } = meta;
+    for (const { productId, at, from, to, readAt } of answers) {
+      if (productId !== sent.productId) continue;
       const replaced = Date.parse(readAt);
       older ||=
         read === replaced ||
-        (size !== undefined && read < (sizeOf(size) === to ? replaced : createdAt.getTime()));
+        (size !== undefined && read < (sizeOf(size) === to ? replaced : at.getTime()));
       if (!older) continue;
       if (!countsPieces(line)) line = { ...line, qty: line.qty * from, unitLabel: PIECE_LABEL };
       if (line.unitPrice != null)

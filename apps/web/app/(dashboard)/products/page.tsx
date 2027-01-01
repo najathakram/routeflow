@@ -75,7 +75,7 @@ import { RegulatedScopeTabs } from "@/components/RegulatedScopeTabs";
 import { SetCostModal } from "@/components/SetCostModal";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { QuickEditCell, type CellEdit, type EditRecord } from "./_components/QuickEditCell";
-import { quickPackEdit } from "@/lib/quick-edit-pack";
+import { isPriceField, pricesForBoxNow, quickPackEdit } from "@/lib/quick-edit-pack";
 import { packHeld, usePackReadingSave } from "@/components/PackReadingAsk";
 import { CostPerBox } from "@/components/CostPerBox";
 import { Cost, CostEye } from "@/components/cost/CostDisplay";
@@ -949,9 +949,7 @@ export default function ProductsPage() {
       product: Pick<ApiProduct, "id" | "kind">,
       updates: Record<string, unknown>,
     ): Promise<FamilyMoveAnswer> => {
-      const prices = Object.fromEntries(
-        Object.entries(updates).filter(([k]) => k === "pricePerUnit" || k.startsWith("priceTier")),
-      );
+      const prices = Object.fromEntries(Object.entries(updates).filter(([k]) => isPriceField(k)));
       return product.kind === "FAMILY" && Object.keys(prices).length > 0
         ? askFamilyMove(product.id, prices)
         : Promise.resolve({});
@@ -976,7 +974,15 @@ export default function ProductsPage() {
         );
         if (!saved) return false;
         toast({ title: `${field} updated`, variant: "success" });
-        if (saved.answered) return;
+        if (saved.moved) {
+          // W-3898: a price from before "same per piece" is for the old box: no Undo, Redo or open price box keeps it.
+          const fits = (r: EditRecord) =>
+            r.productId !== product.id || !(r.field === "unitsPerBox" || isPriceField(r.field));
+          setUndoStack((prev) => prev.filter(fits));
+          setRedoStack((prev) => prev.filter(fits));
+          setEditingPriceId((id) => (id === product.id ? null : id));
+        }
+        if (saved.answered || saved.moved) return;
         setUndoStack((prev) => [
           ...prev.slice(-19),
           { ...record, kind: product.kind, oldValue: pack.undo, newValue: pack.redo },
@@ -1043,7 +1049,7 @@ export default function ProductsPage() {
       }
       setUndoStack((prev) => [
         ...prev.slice(-19),
-        { ...record, kind: product.kind, oldValue, newValue },
+        { ...record, kind: product.kind, oldValue, newValue, size: product.unitsPerBox },
       ]);
       setRedoStack([]);
     },
@@ -1118,8 +1124,13 @@ export default function ProductsPage() {
       : { [field]: value };
 
   /** SA-1082 A-5: Undo and Redo save a family's price like any other save, so they ask first. Null: nothing was saved. */
-  const replayEdit = async (record: EditRecord, value: EditRecord["oldValue"]) => {
-    const patch = asPatch(record.field, value);
+  const replayEdit = async (
+    record: EditRecord,
+    value: EditRecord["oldValue"],
+    left: EditRecord["oldValue"],
+  ) => {
+    const { field } = record;
+    const patch = await pricesForBoxNow(record, asPatch(field, value), asPatch(field, left));
     const answer = await askFamily({ id: record.productId, kind: record.kind }, patch);
     if (!answer) return null;
     const saved = await updateProduct.mutateAsync({ id: record.productId, ...patch, ...answer });
@@ -1129,7 +1140,7 @@ export default function ProductsPage() {
   const handleUndo = async () => {
     const record = undoStack[undoStack.length - 1];
     if (!record) return;
-    const note = await replayEdit(record, record.oldValue);
+    const note = await replayEdit(record, record.oldValue, record.newValue);
     if (!note) return;
     toast({
       title: `Undone: ${record.productName} · ${record.field}`,
@@ -1143,7 +1154,7 @@ export default function ProductsPage() {
   const handleRedo = async () => {
     const record = redoStack[redoStack.length - 1];
     if (!record) return;
-    const note = await replayEdit(record, record.newValue);
+    const note = await replayEdit(record, record.newValue, record.oldValue);
     if (!note) return;
     toast({
       title: `Redone: ${record.productName} · ${record.field}`,

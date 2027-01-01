@@ -81,7 +81,11 @@ function withArchivedProducts<R extends { items: any[] }>(row: R) {
   }
   return {
     ...row,
-    items: (row.items ?? []).map(({ product: _p, ...rest }: any) => rest),
+    // W-3898: when and with what box size this read saw the product; the form sends both back (`linesSinceRead`).
+    items: (row.items ?? []).map(({ product: p, ...rest }: any) => ({
+      ...rest,
+      product: p && { updatedAt: p.updatedAt, unitsPerBox: p.unitsPerBox },
+    })),
     archivedProducts,
   };
 }
@@ -145,42 +149,46 @@ export class RecurringInvoicesService {
       .customer.findUnique({ where: { id: dto.customerId, deletedAt: null } });
     if (!customer) throw new NotFoundException("Customer not found");
     await this.assertNoFamilyLines(dto.items ?? []);
-    const db = this.prisma.forTenant();
-    const items = await linesSinceRead(db, this.prisma.getTenantId(), dto.items ?? []);
+    const tenantId = this.prisma.getTenantId();
+    const sent = dto.items ?? [];
     await this.assertAuthoredPricesAllowed(
       dto.customerId,
-      items,
+      await linesSinceRead(this.prisma.forTenant(), tenantId, sent),
       [],
       actor,
       "RecurringInvoicesService.create",
     );
 
-    return db.recurringInvoice.create({
-      data: {
-        customerId: dto.customerId,
-        frequency: dto.frequency,
-        dayOfWeek: dto.dayOfWeek,
-        dayOfMonth: dto.dayOfMonth,
-        autoSend: dto.autoSend ?? false,
-        notes: dto.notes,
-        terms: dto.terms,
-        discount: dto.discount ?? 0,
-        shippingFee: dto.shippingFee ?? 0,
-        nextRunAt: new Date(dto.nextRunAt),
-        items: {
-          create: items.map((i) => ({
-            description: i.description,
-            productId: i.productId,
-            qty: i.qty,
-            unitPrice: i.unitPrice,
-            discount: i.discount ?? 0,
-            taxRate: i.taxRate ?? 0,
-            ...pieceMark(i), // W-3898
-            tenantId: this.prisma.getTenantId(), // nested creates bypass forTenant() extension
-          })),
+    // one transaction: an answer "for one piece" waits until the schedule it has to change is there
+    return this.prisma.tenantTransaction(async (tx) => {
+      const items = await linesSinceRead(tx, tenantId, sent);
+      return tx.recurringInvoice.create({
+        data: {
+          customerId: dto.customerId,
+          frequency: dto.frequency,
+          dayOfWeek: dto.dayOfWeek,
+          dayOfMonth: dto.dayOfMonth,
+          autoSend: dto.autoSend ?? false,
+          notes: dto.notes,
+          terms: dto.terms,
+          discount: dto.discount ?? 0,
+          shippingFee: dto.shippingFee ?? 0,
+          nextRunAt: new Date(dto.nextRunAt),
+          items: {
+            create: items.map((i) => ({
+              description: i.description,
+              productId: i.productId,
+              qty: i.qty,
+              unitPrice: i.unitPrice,
+              discount: i.discount ?? 0,
+              taxRate: i.taxRate ?? 0,
+              ...pieceMark(i), // W-3898
+              tenantId: this.prisma.getTenantId(), // nested creates bypass forTenant() extension
+            })),
+          },
         },
-      },
-      include: { customer: { select: { id: true, businessName: true } }, items: true },
+        include: { customer: { select: { id: true, businessName: true } }, items: true },
+      });
     });
   }
 

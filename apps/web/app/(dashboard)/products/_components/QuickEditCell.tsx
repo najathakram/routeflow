@@ -14,6 +14,8 @@ export interface EditRecord {
   // ({ trackedCategoryId, trackedSubcategoryId }) saved/undone in one shot.
   oldValue: string | number | null | Record<string, unknown>;
   newValue: string | number | null | Record<string, unknown>;
+  /** W-3898: the box size the step's prices are for. */
+  size?: number | null;
 }
 
 /** What a cell knows about its edit; the page adds the product's kind when it stacks the record. */
