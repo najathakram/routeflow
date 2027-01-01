@@ -139,6 +139,7 @@ import {
   matchPayment,
   paymentRefKey,
   paymentText,
+  type Paid,
 } from "./import-questions";
 import { fmtPdfMoney } from "../common/pdf-money";
 import { withImportPackReading } from "./import-pack-reading";
@@ -1870,6 +1871,12 @@ export class ImportService {
       rows.map((r) => `${r["Invoice Number"]}|${paymentRefKey(r["Reference Number"])}`),
     );
 
+    // rows like this one that have no payment yet: two of them and two payments by hand are two pairs, and no question
+    const unpaired = new Set<any>(rows);
+    const likeness = (r: any) =>
+      `${r["Invoice Number"]}|${r["Amount Applied to Invoice"] || r["Amount"]}|${r["Mode"]}|${paymentRefKey(r["Reference Number"])}`;
+    const isSame = (i: number) => run.chosen(`payment:${i + 1}`) === "same";
+    const here = (p: Paid) => paymentText(p, zone);
     // rows that name another customer wait: an equal row that names none of them pairs with a payment first
     const late = new Set<number>();
     // `left`: an earlier run settled this row, so "Finish import" only pairs it with its payment again
@@ -1934,23 +1941,29 @@ export class ImportService {
               { amount, method, createdAt, ref: reference, id: zohoPaymentId },
               seen,
               (ref) => inFile.has(`${invoiceNumber}|${ref}`),
+              zone,
+              () =>
+                [...unpaired]
+                  .filter((r) => likeness(r) === likeness(row))
+                  .map((r) => new Date(r["Date"] || Date.now())),
             );
         const text = `${rowName}: ${fmtPdfMoney(amount)} of ${dayText(createdAt)}${reference ? ` (${reference})` : ""} on ${invoiceNumber}`;
-        const alreadyHere = (p: Parameters<typeof paymentText>[0] & { id: string }) => {
+        const alreadyHere = (p: Paid) => {
           seen.add(p.id);
+          unpaired.delete(row);
           if (left) return;
           // a row with the source's own payment ID counts as skipped, as it always did
           if (zohoPaymentId && p.reference === zohoPaymentId) skipped++;
           else duplicates++;
-          run.note(`${text} is already here: ${paymentText(p)}. Nothing was written.`, invoice.id);
+          run.note(`${text} is already here: ${here(p)}. Nothing was written.`, invoice.id);
         };
-        const same = found.is === "same" || run.chosen(`payment:${rowIdx + 1}`) === "same";
+        const same = found.is === "same" || isSame(rowIdx);
         if (found.payments.length && same) return alreadyHere(found.payments[0]);
         if (left) return;
         if (same) {
           duplicates++;
           return run.note(
-            `${text}: Another row of the file is the payment that is already here. Nothing was written.`,
+            `${text} was not written: you chose The same payment, and no other payment here matches it. If it is a payment of its own, import the file again.`,
             invoice.id,
           );
         }
@@ -1967,7 +1980,7 @@ export class ImportService {
             ? "another"
             : run.ask(
                 `payment:${rowIdx + 1}`,
-                `${text} looks like a payment that is already here: ${found.payments.map(paymentText).join(" or ")}. Is it the same one? Nothing was written yet.`,
+                `${text} looks like a payment that is already here: ${found.payments.map(here).join(" or ")}. Is it the same one? Nothing was written yet.`,
                 { same: "The same payment", another: "Another payment" },
               );
         if (onInvoice === "skip") run.note(`${text} was left out.`, invoice.id);
@@ -2018,6 +2031,7 @@ export class ImportService {
             by,
           );
           seen.add(written?.id);
+          unpaired.delete(row);
           const locked = await tx.invoice.findFirst({
             where: { id: invoice.id },
             include: { payments: true },
@@ -2040,8 +2054,10 @@ export class ImportService {
     };
     const isLeft = (i: number) => run.leavesOut(`payer:${i + 1}`, `payment:${i + 1}`);
     // the settled rows take their own payments before an asked row looks for one
-    for (const left of [true, false]) {
-      const turns = [...rows.keys()].filter((i) => isLeft(i) === left);
+    // and "The same payment" comes last: it takes no payment another row still has a question about
+    const order = [true, false].flatMap((left) => [false, true].map((same) => [left, same]));
+    for (const [left, same] of order) {
+      const turns = [...rows.keys()].filter((i) => isLeft(i) === left && isSame(i) === same);
       const turn = async (i: number) => {
         if (left) await importRow(i, rows[i], true);
         else if (!(await run.row(`Row ${i + 1}`, () => importRow(i, rows[i], false)))) skipped++;

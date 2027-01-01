@@ -95,6 +95,21 @@ const gone = (name: string): Step => ({
 const send = (csv: string): Step => ({ send: "invoices", csv });
 const sendPays = (...rows: string[]): Step => ({ send: "payments", csv: pays(...rows) });
 
+const onDay = (day: string, ref = "", mode = "Check") => `INV-1,,50,${mode},${day},${ref},`;
+const TODAY = new Date().toISOString().slice(0, 10);
+/** The same file, sent twice. */
+const twice = (...rows: string[]): Step[] => [sendPays(...rows), sendPays(...rows)];
+const zoneOf = (timezone: string): Step => ({
+  by: (w) => w.prisma.tenantConfig.create({ data: { tenantId: w.tenantId, timezone } as never }),
+});
+/** What an import writes: the file's date is in createdAt, the moment of the import in paidAt. */
+const importedOn = (paidAt: string, over = {}): object => ({
+  recordedVia: "IMPORT",
+  createdAt: new Date(DAY),
+  paidAt: new Date(paidAt),
+  ...over,
+});
+
 /** Three equal rows; the first two name another customer. */
 const equal3 = [check("", 50, "", "Acme Deli"), check("", 50, "", "Acme Deli"), check("")];
 
@@ -434,7 +449,7 @@ const TABLE: [string, Step[], Right][] = [
       { press: { "payment:1": "same" } },
       { press: { "payer:2": "invoice" } },
     ],
-    { asked: [3, 1, 0], books: ["Acme LLC 200 PARTIAL 100"], counts: [1, 0, 0, 0] },
+    { asked: [3, 2, 0], books: ["Acme LLC 200 PARTIAL 100"], counts: [1, 0, 0, 0] },
   ],
   ...(
     [
@@ -753,7 +768,7 @@ const TABLE: [string, Step[], Right][] = [
     {
       asked: [2, 0, 0],
       books: ["Acme LLC 200 PARTIAL 50"],
-      says: "Another row of the file is the payment that is already here.",
+      says: "was not written: you chose The same payment, and no other payment here matches it. If it is a payment of its own, import the file again.",
       counts: [0, 0, 0, 2],
     },
   ],
@@ -820,6 +835,230 @@ const TABLE: [string, Step[], Right][] = [
       paidOn: "2026-09-20",
     },
   ],
+  // round 5: a payment made on a screen is of the day that was typed (paidAt), whenever it was typed
+  [
+    "a check by hand, typed later: the same number in the file is already here",
+    [inv1({ reference: "1042" }), ...twice(check("1042"))],
+    {
+      asked: [0, 0],
+      books: ["Acme LLC 200 PARTIAL 50"],
+      says: "is already here: $50.00 of Sep 15, 2026 (1042)",
+      counts: [0, 0, 0, 1],
+    },
+  ],
+  [
+    "a check by hand, typed later: no number in the file",
+    [inv1({ reference: "1042" }), ...twice(check(""))],
+    { asked: [0, 0], books: ["Acme LLC 200 PARTIAL 50"], counts: [0, 0, 0, 1] },
+  ],
+  [
+    "a check by hand, typed later: another number in the file is asked, and the question names the day of the check",
+    [inv1({ reference: "1042" }), ...twice(check("77"))],
+    {
+      asked: [1, 1],
+      books: ["Acme LLC 200 PARTIAL 50"],
+      says: "already here: $50.00 of Sep 15, 2026 (1042). Is it the same one?",
+    },
+  ],
+  [
+    "a check of the whole amount by hand, typed later: never overpaid",
+    [
+      { by: (w) => w.invoice("INV-1", "Acme LLC", 200) },
+      { by: (w) => w.pay("INV-1", 200, { reference: "2001" }) },
+      ...twice(check("2001", 200)),
+    ],
+    { asked: [0, 0], books: ["Acme LLC 200 PAID 200"] },
+  ],
+  [
+    "a check by hand, typed two weeks after its day",
+    [inv1({ reference: "1042", createdAt: new Date("2026-09-29") }), ...twice(check("1042"))],
+    { asked: [0, 0], books: ["Acme LLC 200 PARTIAL 50"] },
+  ],
+  [
+    "a check by hand and a row of another customer: two questions; the customer is answered first",
+    [
+      inv1({ reference: "1042" }),
+      have("Acme Deli"),
+      ...twice(check("77", 50, "", "Acme Deli")),
+      { press: { "payer:1": "invoice" }, times: 2 },
+    ],
+    { asked: [2, 2, 1, 1], books: ["Acme LLC 200 PARTIAL 50"] },
+  ],
+  [
+    "the same, and then it is another payment: written once",
+    [
+      inv1({ reference: "1042" }),
+      have("Acme Deli"),
+      sendPays(check("77", 50, "", "Acme Deli")),
+      { press: { "payer:1": "invoice" } },
+      { press: { "payment:1": "another" }, times: 2 },
+    ],
+    { asked: [2, 1, 0, 0], books: ["Acme LLC 200 PARTIAL 100"] },
+  ],
+  [
+    "an imported payment is of the file's day: a new row of the day of that import is another payment",
+    [inv1(importedOn("2026-10-16")), ...twice(onDay("2026-10-16"))],
+    { asked: [0, 0], books: ["Acme LLC 200 PARTIAL 100"] },
+  ],
+  [
+    "one check typed today and one typed on its day, no numbers, one row in the file: both are in the question",
+    [inv1({}, { createdAt: new Date(DAY) }), ...twice(check("")), { finish: "same", times: 2 }],
+    { asked: [1, 1, 0, 0], books: ["Acme LLC 200 PARTIAL 100"], counts: [0, 0, 0, 1] },
+  ],
+  [
+    "the same two checks: the question names both",
+    [inv1({}, { createdAt: new Date(DAY) }), sendPays(check(""))],
+    {
+      asked: [1],
+      books: ["Acme LLC 200 PARTIAL 100"],
+      says: "already here: $50.00 of Sep 15, 2026 or $50.00 of Sep 15, 2026. Is it",
+    },
+  ],
+  [
+    "the same two checks, and the row is another payment: written once, and the file again asks nothing",
+    [
+      inv1({}, { createdAt: new Date(DAY) }),
+      sendPays(check("")),
+      { finish: "another", times: 2 },
+      sendPays(check("")),
+    ],
+    { asked: [1, 0, 0, 0], books: ["Acme LLC 200 PARTIAL 150"] },
+  ],
+  [
+    "two checks by hand and two equal rows: each row has one, nothing is asked",
+    [inv1({}, { createdAt: new Date(DAY) }), ...twice(check(""), check(""))],
+    { asked: [0, 0], books: ["Acme LLC 200 PARTIAL 100"], counts: [0, 0, 0, 2] },
+  ],
+  ...(
+    [
+      ["same", "another"],
+      ["another", "same"],
+    ] as const
+  ).map(([one, two]): [string, Step[], Right] => [
+    `three checks by hand and two equal rows, the first "${one}" and the second "${two}": one is written`,
+    [
+      inv1({}, {}, {}),
+      sendPays(check("", 50), check("", 50)),
+      { press: { "payment:1": one, "payment:2": two }, times: 2 },
+    ],
+    { asked: [2, 0, 0], books: ["Acme LLC 200 PAID 200"] },
+  ]),
+  [
+    "a payment of no known origin, typed after its day: already here",
+    [inv1({ recordedVia: null }), ...twice(check(""))],
+    { asked: [0, 0], books: ["Acme LLC 200 PARTIAL 50"], counts: [0, 0, 0, 1] },
+  ],
+  [
+    "a payment of no known origin that an import may have written on the day of the row: asked, never dropped",
+    [inv1(importedOn("2026-10-16", { recordedVia: null })), ...twice(onDay("2026-10-16"))],
+    {
+      asked: [1, 1],
+      books: ["Acme LLC 200 PARTIAL 50"],
+      says: "already here: $50.00 of Sep 15, 2026. Is it the same one?",
+    },
+  ],
+  [
+    "a business in New York, a check typed at 9 in the evening: already here",
+    [
+      zoneOf("America/New_York"),
+      inv1({
+        reference: "1042",
+        paidAt: new Date("2026-09-17T01:00:00Z"),
+        createdAt: new Date("2026-09-17T01:00:00Z"),
+      }),
+      ...twice(onDay("2026-09-16", "1042")),
+    ],
+    {
+      asked: [0, 0],
+      books: ["Acme LLC 200 PARTIAL 50"],
+      says: "already here: $50.00 of Sep 16, 2026 (1042)",
+      counts: [0, 0, 0, 1],
+    },
+  ],
+  ...(
+    [
+      ["CREDIT_CARD", "Credit Card"],
+      ["ACH", "Bank Transfer"],
+    ] as const
+  ).flatMap(([method, mode]): [string, Step[], Right][] => [
+    [
+      `${method} by hand and "${mode}" in the file: always asked, also with the same number`,
+      [inv1({ method, reference: "1042" }), ...twice(onDay(DAY, "1042", mode))],
+      {
+        asked: [1, 1],
+        books: ["Acme LLC 200 PARTIAL 50"],
+        says: "already here: $50.00 of Sep 15, 2026 (1042). Is it the same one?",
+      },
+    ],
+    [
+      `${method} by hand and "${mode}" in the file, no numbers: another payment is written once`,
+      [
+        inv1({ method }),
+        ...twice(onDay(DAY, "", mode)),
+        { finish: "another", times: 2 },
+        ...twice(onDay(DAY, "", mode)),
+      ],
+      { asked: [1, 1, 0, 0, 0, 0], books: ["Acme LLC 200 PARTIAL 100"] },
+    ],
+  ]),
+  [
+    "a credit memo or an advance is no payment of a file",
+    [
+      inv1({ method: "CREDIT_NOTE" }, { method: "ADVANCE" }),
+      ...twice(onDay(DAY, "", "Credit Card")),
+    ],
+    { asked: [0, 0], books: ["Acme LLC 200 PARTIAL 150"] },
+  ],
+  [
+    "check 77 was imported today with an earlier date: a new check 88 of today is written",
+    [inv1(importedOn(TODAY, { notes: "77", reference: "77" })), ...twice(onDay(TODAY, "88"))],
+    { asked: [0, 0], books: ["Acme LLC 200 PARTIAL 100"] },
+  ],
+  [
+    "a check typed today for an earlier day: a check of today is another payment",
+    [inv1({}), ...twice(onDay(TODAY))],
+    { asked: [0, 0], books: ["Acme LLC 200 PARTIAL 100"] },
+  ],
+  [
+    "one payment here, the first row is the same and the second stays open: its question stays",
+    [
+      inv1({ reference: "1042" }),
+      ...twice(check("77"), check("88")),
+      { press: { "payment:1": "same" }, times: 2 },
+    ],
+    { asked: [2, 2, 1, 1], books: ["Acme LLC 200 PARTIAL 50"] },
+  ],
+  [
+    "the first row is the same, and an equal row names another customer: sent twice, nothing is written twice",
+    [
+      { by: (w) => w.invoice("INV-1", "Acme LLC", 100) },
+      { by: (w) => w.pay("INV-1", 50, { reference: "1042" }) },
+      have("Acme Deli"),
+      ...twice(check("77"), check("", 50, "", "Acme Deli"), check("88")),
+      { press: { "payment:1": "same" }, times: 2 },
+    ],
+    { asked: [2, 2, 0, 0], books: ["Acme LLC 100 PAID 100"] },
+  ],
+  [
+    "the payment here is voided before the answer: nothing is written, and the row says what to do",
+    [
+      inv1({ reference: "1042" }),
+      ...twice(check("77")),
+      {
+        by: (w) =>
+          w.prisma.invoicePayment.updateMany({
+            where: { tenantId: w.tenantId },
+            data: { status: "VOID" },
+          }),
+      },
+      { finish: "same", times: 2 },
+    ],
+    {
+      asked: [1, 1, 0, 0],
+      books: ["Acme LLC 200 PARTIAL 50"],
+      says: "(77) on INV-1 was not written: you chose The same payment, and no other payment here matches it. If it is a payment of its own, import the file again.",
+    },
+  ],
 ];
 
 describeDb("W-3478 imports of invoices and payments: questions, and nothing twice", () => {
@@ -864,6 +1103,7 @@ describeDb("W-3478 imports of invoices and payments: questions, and nothing twic
     await prisma.numberingSequence.deleteMany({ where });
     await prisma.customer.deleteMany({ where });
     await prisma.user.deleteMany({ where });
+    await prisma.tenantConfig.deleteMany({ where });
     await prisma.tenant.deleteMany({ where: { id: { in: tenantIds } } });
     await prisma.$disconnect();
   });
@@ -916,7 +1156,8 @@ describeDb("W-3478 imports of invoices and payments: questions, and nothing twic
             invoiceId: id,
             amount,
             method: "CHECK",
-            createdAt: new Date(DAY),
+            // as the screen records it: paidAt is the payment's day, createdAt the moment of typing
+            paidAt: new Date(DAY),
             recordedVia: "STAFF",
             ...over,
           } as never,
