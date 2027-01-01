@@ -240,6 +240,34 @@ describeDb("SA-1101 A-5 (B1272): a live return blocks the office demotion — re
     120_000,
   );
 
+  it("W-3624: delivered by the office, with a return: the refused edit names the return, not the Reopen it blocks", async () => {
+    const s = await deliveredOrder("w3624-return", { recorded: true });
+    const admin = { ...w.jwt, role: "TENANT_ADMIN" };
+    const edit = () =>
+      w.inTenant(() =>
+        w.orders.updateOrderItems(
+          s.orderId,
+          { replaceAll: false, items: [{ id: s.lineId, qty: 3 }] },
+          admin as never,
+        ),
+      );
+    const says = (reason: "RETURN" | "REOPEN_FIRST") => ({
+      response: {
+        code: "LINE_ALREADY_DELIVERED",
+        message: expect.stringContaining(LOCKED_COPY[reason]),
+      },
+    });
+    const ret: any = await staffReturn(s, 4);
+    await expect(edit()).rejects.toMatchObject(says("RETURN"));
+    await expect(reopen(s.orderId)).rejects.toMatchObject(refusedWith409);
+    expect(await w.stockOf(s.productId)).toBe(START - SOLD); // nothing was saved
+
+    await w.inTenant(() => returns.cancel(ret.id, w.jwt as never));
+    await expect(edit()).rejects.toMatchObject(says("REOPEN_FIRST")); // a cancelled return blocks nothing
+    await reopen(s.orderId);
+    expect((await row(s.orderId)).status).toBe("CONFIRMED");
+  }, 120_000);
+
   it("RO-24: a legacy DELIVERED order with a received return (+4) cannot be reopened: 409 ORDER_HAS_RETURN, status, deliveredAt and stock 94 unchanged", async () => {
     const s = await deliveredOrder("ro24");
     await receivedReturn(s, 4);

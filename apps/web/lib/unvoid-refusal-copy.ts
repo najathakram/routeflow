@@ -3,6 +3,7 @@ import {
   ORDER_BILLING_CHANGED_REASONS,
   UNVOID_BILLING_COPY,
 } from "@routeflow/types";
+import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { writtenOffLockedCopy } from "@/lib/written-off-locked";
 
@@ -40,7 +41,13 @@ export function unvoidToastFields(
     isUnvoidOrderMoved(err) && orderId
       ? { label: "Open the order", onClick: () => open(`/orders/${orderId}`) }
       : undefined;
-  return { description: unvoidFailureCopy(err), ...(action ? { action } : {}) };
+  return {
+    title: outcomeUnknown(err)
+      ? "We couldn't confirm that the invoice was unvoided"
+      : "Failed to unvoid the invoice",
+    description: unvoidFailureCopy(err),
+    ...(action ? { action } : {}),
+  };
 }
 
 /**

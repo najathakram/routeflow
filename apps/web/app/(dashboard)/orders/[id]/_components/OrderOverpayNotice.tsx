@@ -16,6 +16,20 @@ import { RecordInlineReturnDialog } from "../../../returns/_components/RecordInl
 import { useOrderInvoiceSyncGuard } from "./OrderInvoiceSyncNotice";
 
 /**
+ * Row 313: the notice sits by the line items, far above Save on a long order, so a refusal looked like nothing
+ * happened. Each new refusal brings it into view and takes focus (role="alert" alone does not move the eye).
+ */
+export function useNoticeInView(refusal: object | null) {
+  const noticeRef = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    if (!refusal) return;
+    noticeRef.current?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    noticeRef.current?.focus({ preventScroll: true });
+  }, [refusal]);
+  return noticeRef;
+}
+
+/**
  * P-4: a refused edit (`409 ORDER_EDIT_WOULD_OVERPAY`) shows FIXED copy and a "Record a return" button that opens the
  * order's existing inline-return dialog (web has no separate new-return route). Extracted so orders/[id]/page.tsx (pinned by
  * size-ratchet.spec.ts) adds only a hook call, a capture line and a render.
@@ -39,15 +53,7 @@ export function useOrderOverpayGuard(
   const [credit, setCredit] = React.useState<ReturnType<typeof parseOrderEditBelowCredit>>(null);
   const [returnOpen, setReturnOpen] = React.useState(false);
   const hasInlineReturns = useHasAddon(ORDERS_INLINE_RETURNS_ADDON);
-  const noticeRef = React.useRef<HTMLDivElement>(null);
-
-  // Row 313: the notice sits by the line items, far above Save on a long order, so a refusal looked like nothing
-  // happened. Each new refusal brings it into view and takes focus (role="alert" alone does not move the eye).
-  React.useEffect(() => {
-    if (!info && !credit) return;
-    noticeRef.current?.scrollIntoView?.({ block: "center", behavior: "smooth" });
-    noticeRef.current?.focus({ preventScroll: true });
-  }, [info, credit]);
+  const noticeRef = useNoticeInView(info ?? credit);
 
   // The notice belongs to edit mode: leaving it (Cancel, a successful save, a status change) must not leave a
   // stale "this edit would overpay" notice, or its open return dialog, on the read-only page.

@@ -11,6 +11,7 @@ import OrderDetailPage from "./page";
  */
 const get = jest.fn();
 let addons: string[] = [];
+let returns: unknown[] = [];
 const patch = jest.fn();
 const mockToast = jest.fn();
 jest.mock("next/navigation", () => ({
@@ -81,6 +82,7 @@ const lowerAndSave = async (
           : order,
       });
     if (url === "/tenants/me/addons") return Promise.resolve({ data: { addons } });
+    if (url === "/returns") return Promise.resolve({ data: { data: returns } });
     return Promise.resolve({ data: [] });
   });
   render(
@@ -98,6 +100,7 @@ const lowerAndSave = async (
 
 beforeEach(() => {
   addons = [];
+  returns = [];
   jest.clearAllMocks();
   seedSession("OPERATOR");
 });
@@ -189,6 +192,47 @@ describe("W-1762: a refused edit of a delivered line", () => {
       expect(mockToast).not.toHaveBeenCalled();
     },
   );
+
+  it("W-3624: an order with a return names it and links to the live one; no Reopen order, no extra request", async () => {
+    const ret = { refundAmount: null, creditNoteId: null, items: [] };
+    returns = [
+      { ...ret, id: "r1", returnNumber: "RET-1", status: "CANCELLED" },
+      { ...ret, id: "r2", returnNumber: "RET-2", status: "RECEIVED" },
+    ];
+    patch.mockRejectedValueOnce(refusal());
+    await lowerAndSave("RETURN");
+    const note = await screen.findByTestId("delivered-line-refusal");
+    expect(note).toHaveTextContent(/This order has a return, so this line can't be changed yet\./);
+    expect(within(note).getByRole("link", { name: "Open the return" })).toHaveAttribute(
+      "href",
+      "/returns/r2",
+    );
+    expect(within(note).queryByRole("button", { name: "Reopen order" })).toBeNull();
+    expect(get.mock.calls.filter(([url]) => url === "/returns")).toHaveLength(1); // the page's own list
+  });
+
+  // Save sits in the sticky bar, far below the note on a long order: with no toast, the note has to come to the person.
+  it("W-3624: every refusal, the same one twice too, brings the note into view and focuses it", async () => {
+    const scroll = jest.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      patch.mockRejectedValueOnce(refusal()).mockRejectedValueOnce(refusal());
+      await lowerAndSave("ROUTE");
+      const note = await screen.findByTestId("delivered-line-refusal");
+      await waitFor(() => expect(note).toHaveFocus());
+      const atNote = () => scroll.mock.contexts.filter((el) => el === note).length;
+      expect(atNote()).toBe(1);
+      const save = screen.getByRole("button", { name: /^save changes$/i });
+      save.focus();
+      fireEvent.click(save);
+      await waitFor(() => expect(atNote()).toBe(2));
+      expect(note).toHaveFocus();
+      expect(mockToast).not.toHaveBeenCalled();
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
 
   it("W-3624: any other refusal of the save still has its toast", async () => {
     patch.mockRejectedValueOnce({ response: { status: 500, data: {} } });
