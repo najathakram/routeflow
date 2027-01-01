@@ -19,12 +19,14 @@ import { calcNextRunAt, lastTickAtOrBefore } from "./recurring-schedule";
 import { NotificationsService } from "../notifications/notifications.service";
 import { CreateRecurringInvoiceDto } from "./dto/create-recurring-invoice.dto";
 import { UpdateRecurringInvoiceDto } from "./dto/update-recurring-invoice.dto";
-import { RecurringFrequency } from "@prisma/client";
-import { isPartialBoxLine, recurringLineSplit } from "./recurring-line-split";
+import { Prisma, RecurringFrequency } from "@prisma/client";
+import { isPartialBoxLine, recurringLineSplit, runUnitPrice } from "./recurring-line-split";
 import { runRecurringSale, withSaleShape, withSaleShapes } from "./recurring-sale";
+import { loadLiveUnitsPerBoxByProduct } from "../orders/live-pack-map";
 import { OrdersService } from "../orders/orders.service";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { assertNsfLinesUntaxed, nsfSafeTaxRate } from "../invoices/nsf-line-tax-guard";
+import { linesAsStored, lockProductsForList } from "../products/price-reading";
 import { assertSellableLines } from "../products/sellable-lines";
 import { pieceMark, roundMoney } from "@routeflow/pricing";
 import { priceEditAllowedFor } from "../auth/permissions/price-edit";
@@ -356,6 +358,11 @@ export class RecurringInvoicesService {
       "RecurringInvoicesService.update",
     );
     return this.prisma.tenantTransaction(async (tx) => {
+      await lockProductsForList(
+        tx,
+        tenantId as string,
+        items.map((i) => i.productId),
+      );
       await tx.recurringInvoiceItem.deleteMany({ where: { recurringInvoiceId: id } });
       return tx.recurringInvoice.update({
         where: { id },
@@ -646,21 +653,23 @@ export class RecurringInvoicesService {
 
     let invoice: any;
     try {
-      // IF-1S.R PR 3: an invoice-led template that takes stock runs as a sale (null: today's path below, unchanged)
-      const sale = await runRecurringSale(this.saleDeps(), ri, claimedAt, run);
-      if (sale) return sale.invoice;
       // B646: the LIVE pack at generation time (generation is the sale), to store a boxed line's boxes.
       // Read INSIDE the try, after the claim: a failed read records FAILED and gives the cycle back.
-      const packRows: any[] =
-        templateProductIds.length > 0
-          ? await this.prisma.forTenant().product.findMany({
-              where: { id: { in: templateProductIds } },
-              select: { id: true, unitsPerBox: true },
-            })
-          : [];
-      const packByProduct = new Map<string, number | null>(
-        (packRows ?? []).map((p: any) => [p.id, p.unitsPerBox ?? null]),
+      // W-3898: the lines again, in ONE snapshot with the packs: a box size answered since the list was loaded has changed
+      // the line, its own price and the pack together.
+      const packByProduct = await this.prisma.tenantTransaction(
+        async (tx) => {
+          const stored = await tx.recurringInvoiceItem.findMany({
+            where: { recurringInvoiceId: ri.id },
+          });
+          ri = { ...ri, items: linesAsStored(ri.items, stored) };
+          return loadLiveUnitsPerBoxByProduct(tx, templateProductIds);
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
       );
+      // IF-1S.R PR 3: an invoice-led template that takes stock runs as a sale (null: today's path below, unchanged)
+      const sale = await runRecurringSale(this.saleDeps(), ri, claimedAt, run, packByProduct);
+      if (sale) return sale.invoice;
       invoice = await this.invoicesService.create(
         {
           customerId: ri.customerId,
@@ -676,7 +685,7 @@ export class RecurringInvoicesService {
             description: item.description,
             productId: item.productId,
             qty: Number(item.qty),
-            unitPrice: Number(item.unitPrice),
+            unitPrice: runUnitPrice(item, packByProduct.get(item.productId)),
             discount: Number(item.discount),
             taxRate: unattended ? this.runLineTaxRate(ri, item) : Number(item.taxRate),
             // B646: a boxed pack count carries its split, so qty is stored in PIECES (boxes x pack), and

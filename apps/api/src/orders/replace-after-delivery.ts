@@ -73,24 +73,25 @@ export async function editGuards(
  * the Order row alone lets a payment commit between the recheck and this edit's commit (review-a read 1): its invoices
  * are held too (the billing lock, SA-760 R-1), the payment waits, and the recheck sees every payment committed ahead of
  * it. A named customer's order never reads a payment here (`walkInSaleLocked`), so it keeps row 586's NOWAIT at
- * the revert. Returns the order's total BEFORE this edit writes (NaN when the row cannot be read: the overpay fallback
- * then fails closed).
+ * the revert. Returns what the order stores BEFORE this edit writes: its total (NaN when the row cannot be read: the
+ * overpay fallback then fails closed), and its discount and shipping, which an invoice save may have changed since the read.
  */
 export async function lockEditedOrder(
   tx: any,
   orderId: string,
   tenantId: string | null = null,
-): Promise<number> {
+): Promise<{ total: number; discountAmount?: unknown; shippingFee?: unknown }> {
   await lockOrderRow(tx, tenantId, orderId); // every edit: the Order row
   const row = await tx.order.findUnique({
     where: { id: orderId },
-    select: { total: true, ...WALK_IN_FLAG },
+    select: { total: true, discountAmount: true, shippingFee: true, ...WALK_IN_FLAG },
   });
   // Only the walk-in recheck needs the payment writers held; a named customer keeps row 586's NOWAIT at the revert.
   if (row?.customer?.isWalkIn === true) await withOrderBillingLock(tx, tenantId, orderId);
   await assertWalkInSaleEditable(tx, { id: orderId, customer: row?.customer });
   const n = Number(row?.total);
-  return Number.isFinite(n) ? roundMoney(n) : Number.NaN;
+  const { customer: _flag, ...stored } = row ?? {};
+  return { ...stored, total: Number.isFinite(n) ? roundMoney(n) : Number.NaN };
 }
 
 /**

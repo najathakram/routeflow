@@ -85,6 +85,24 @@ describe("deliveredLineEditMode", () => {
     });
   });
 
+  it("4 (W-3624): DELIVERED on a completed stop is LOCKED ROUTE, where Reopen itself is refused; any other delivery keeps REOPEN_FIRST", () => {
+    const reasonOf = (over: Partial<DeliveredLineFacts>) =>
+      deliveredLineEditMode(line, facts({ orderStatus: "DELIVERED", ...over }));
+    const inPlaceLineIds = new Set(["L1"]);
+    expect(reasonOf({ stopCompleted: true })).toMatchObject({ mode: "LOCKED", reason: "ROUTE" });
+    expect(reasonOf({ stopCompleted: true, inPlaceLineIds })).toMatchObject({ reason: "ROUTE" });
+    for (const over of [{}, { onRun: true }, { routeRunLinked: true }])
+      expect(reasonOf(over)).toMatchObject({ reason: "REOPEN_FIRST" });
+  });
+
+  it("4 (W-3624): DELIVERED with a live return is LOCKED RETURN, since the return refuses Reopen; a completed stop still says ROUTE", () => {
+    const reasonOf = (over: Partial<DeliveredLineFacts>) =>
+      deliveredLineEditMode(line, facts({ orderStatus: "DELIVERED", liveReturn: true, ...over }));
+    expect(reasonOf({})).toMatchObject({ mode: "LOCKED", reason: "RETURN" });
+    expect(reasonOf({ inPlaceLineIds: new Set(["L1"]) })).toMatchObject({ reason: "RETURN" });
+    expect(reasonOf({ stopCompleted: true })).toMatchObject({ reason: "ROUTE" });
+  });
+
   it("4: every other status outside CONFIRMED / PARTIALLY_DELIVERED is LOCKED STATUS, carrying the status", () => {
     for (const orderStatus of ["DRAFT", "PENDING", "OUT_FOR_DELIVERY", "REFUSED", "CANCELLED"])
       expect(deliveredLineEditMode(line, facts({ orderStatus }))).toEqual({
@@ -185,11 +203,11 @@ describe("deliveredLineEditMode", () => {
       });
   });
 
-  it("first hit wins: reopen-first outranks every later reason", () => {
+  it("first hit wins: reopen-first outranks the reasons that do not refuse the reopen", () => {
     expect(
       deliveredLineEditMode(
         line,
-        facts({ orderStatus: "DELIVERED", liveReturn: true, partlyInvoiced: true }),
+        facts({ orderStatus: "DELIVERED", partlyInvoiced: true, writtenOffInvoiceNumber: "INV-7" }),
       ),
     ).toMatchObject({ reason: "REOPEN_FIRST" });
   });

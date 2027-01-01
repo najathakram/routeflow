@@ -61,6 +61,7 @@ describe("price lines in History and Activity", () => {
       "customer.price-tier-changed",
       "product.customer-price-changed",
       "product.price-changed",
+      "product.prices-per-piece",
       "product.prices-saved",
       "product.prices-undone",
       "products.prices-changed",

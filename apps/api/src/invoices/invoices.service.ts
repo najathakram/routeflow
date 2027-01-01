@@ -201,6 +201,7 @@ import * as drafts from "./split-draft-reconcile";
 import { finishedCounts, planOrderDraft, soleDraftTarget } from "./order-draft-plan";
 import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
 import type { SaleEditPort, SaleRevision, UnissuedSaleVoider } from "./correction/sale-revision";
+import { placeShipping, type TypedFigures } from "./correction/typed-figures";
 import * as invAudit from "./invoice-audit";
 import { auditRestatement, countLinesChanged, REVISION_SELECT } from "./invoice-audit";
 import { rebuildKeptItems } from "./kept-invoice-lines";
@@ -1387,12 +1388,13 @@ export class InvoicesService {
   async projectEditedInvoiceTotals(
     tx: any,
     orderId: string,
-    scope: OverpayJudgeScope,
+    scope: OverpayJudgeScope & { typed?: TypedFigures },
   ): Promise<Projected[]> {
+    const { typed } = scope;
     if (scope.draft)
       return planOrderDraft(
         {
-          ...this.splitDeps(),
+          ...this.splitDeps(typed),
           findOpenOrderDraft: (id, db) => this.findOpenOrderDraft(id, db),
         },
         orderId,
@@ -1400,7 +1402,7 @@ export class InvoicesService {
         scope.held,
       );
     if (scope.resync) {
-      const opts = { preserveStatus: true, planOnly: true, held: scope.held };
+      const opts = { preserveStatus: true, planOnly: true, held: scope.held, typed };
       const planned = await planResync(tx, orderId, scope.written, ({ order, pairs }) =>
         this.rebuildSiblingDrafts(order, pairs, "order", tx, opts),
       );
@@ -1418,10 +1420,11 @@ export class InvoicesService {
     );
   }
 
-  private splitDeps(): drafts.SplitReconcileDeps {
+  private splitDeps(typed?: TypedFigures): drafts.SplitReconcileDeps {
     return {
       groupOrderLinesForInvoicing: (items, db) => this.groupOrderLinesForInvoicing(items, db),
-      rebuildSiblingDrafts: (...args) => this.rebuildSiblingDrafts(...args),
+      rebuildSiblingDrafts: (order, pairs, basis, db, opts) =>
+        this.rebuildSiblingDrafts(order, pairs, basis, db, { typed, ...opts }),
     };
   }
 
@@ -1505,7 +1508,7 @@ export class InvoicesService {
     const qty = new Map<string, number>(billable.map((b: any) => [b.li.id, b.billQty]));
     const own = { lines: [...itemsData, ...nsf.keptRows], tax: categoryTax + nsf.keptTax };
     const part = { id: draft.id, draft, goods: subtotal, kept: nsf.keptSubtotal, qty, own };
-    const share = await orderDiscountShare(db, order, [part], undefined, opts.unbilled); // W-3086
+    const share = await orderDiscountShare(db, order, [part], undefined, opts.unbilled, opts.typed); // W-3086
     const discount = share.discounts[0];
     const taxAmount =
       restatedTaxOf(itemsData, nsf, { discount, isTaxExempt, discountBase }) ??
@@ -1851,6 +1854,7 @@ export class InvoicesService {
       unbilled?: number;
       sale?: SaleRevision;
       held?: HeldCounts;
+      typed?: TypedFigures; // W-3150
     },
   ): Promise<any[]> {
     const tenantId = this.prisma.getTenantId();
@@ -1907,29 +1911,8 @@ export class InvoicesService {
       await this.applyMsrpSnapshots(db, order.customerId, pd.itemsData);
     }
 
-    // Sibling fee placement. If the current sibling fees already sum to the order
-    // fee, keep each sibling's own placement (an operator may have moved the fee
-    // to a specific sibling via an invoice edit — that edit back-synced the order,
-    // so the sums agree). On mismatch (the fee changed on the order side) re-seed
-    // the whole fee onto the largest-subtotal sibling and zero the rest — mirrors
-    // createSplitInvoices.
     const ids = perDraft.map((pd) => pd.draft.id);
-    const orderFee = await shippingLeft(db, order, ids); // a sent invoice keeps the shipping it carries
-    const currentFeeSum = roundMoney(
-      perDraft.reduce((s, pd) => s + Number(pd.draft.shippingFee ?? 0), 0),
-    );
-    if (currentFeeSum === orderFee) {
-      perDraft.forEach((pd) => {
-        pd.shippingFee = roundMoney(Number(pd.draft.shippingFee ?? 0));
-      });
-    } else {
-      let maxIdx = 0;
-      for (let i = 1; i < perDraft.length; i++)
-        if (perDraft[i].subtotal > perDraft[maxIdx].subtotal) maxIdx = i;
-      perDraft.forEach((pd, i) => {
-        pd.shippingFee = i === maxIdx ? orderFee : 0;
-      });
-    }
+    placeShipping(perDraft, await shippingLeft(db, order, ids), opts?.typed); // a sent invoice keeps the shipping it carries
     for (const pd of perDraft)
       pd.nsf = await keptLines(db, pd.draft.id, pd.feeIds, isTaxExempt, discountBase); // #2242: kept after proration
     const parts = perDraft.map((pd) => ({
@@ -1943,7 +1926,8 @@ export class InvoicesService {
         tax: pd.categoryTax + pd.nsf.keptTax, // RF-4, B1659 PR-K
       },
     }));
-    const share = await orderDiscountShare(db, order, parts, undefined, opts?.unbilled); // W-3086
+    const { unbilled, typed } = opts ?? {};
+    const share = await orderDiscountShare(db, order, parts, undefined, unbilled, typed); // W-3086
     const taxes = rebuiltTaxes(order, parts, share, isTaxExempt);
     for (const [i, pd] of perDraft.entries()) {
       pd.discount = share.discounts[i];
@@ -1955,7 +1939,8 @@ export class InvoicesService {
         }) ?? taxes[i];
       pd.subtotal = roundMoney(pd.subtotal + pd.nsf.keptSubtotal);
       pd.total = roundMoney(pd.subtotal - pd.discount + pd.shippingFee + pd.taxAmount);
-      pd.given = moreGiven(pd.draft, pd.discount, pd.taxAmount);
+      if (typed?.discount === undefined || typed.invoiceId !== pd.draft.id)
+        pd.given = moreGiven(pd.draft, pd.discount, pd.taxAmount); // a typed one is a cut, held to its credit memos
       pd.kept = keptDiscounts(pd.itemsData, { isTaxExempt });
     }
 
@@ -2098,6 +2083,7 @@ export class InvoicesService {
         sale,
         held,
         unbilled,
+        typed: sale?.typed,
       });
 
       // Clear invoicedQty on any order line NO LONGER billed (removed / soft-cancelled

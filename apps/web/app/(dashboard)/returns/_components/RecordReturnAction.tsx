@@ -20,6 +20,7 @@ export interface RecordReturnActionProps {
    *  dialog's own order picker (customer-detail entry). */
   orderId?: string;
   size?: "sm" | "md" | "lg";
+  label?: string;
   /** POS-4b: offer refund-vs-store-credit in the dialog (order detail only; customer detail omits it). */
   allowRefund?: boolean;
   /** Controlled by a menu item elsewhere (the order page's phone "More actions"): the dialog opens from `open`
@@ -40,6 +41,7 @@ export function RecordReturnAction({
   customerName,
   orderId,
   size = "sm",
+  label = "Record return",
   allowRefund = false,
   open: controlledOpen,
   onOpenChange,
@@ -70,7 +72,7 @@ export function RecordReturnAction({
           leftIcon={<RotateCcw className="h-3.5 w-3.5" />}
           onClick={() => setOpen(true)}
         >
-          Record return
+          {label}
         </Button>
       )}
       <RecordInlineReturnDialog

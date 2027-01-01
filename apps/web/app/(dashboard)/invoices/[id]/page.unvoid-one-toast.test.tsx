@@ -168,7 +168,25 @@ describe("invoices/[id]: a refused unvoid raises exactly one toast (SA-814)", ()
     await waitFor(() => expect(screen.queryByText("Unvoid invoice?")).toBeNull());
   });
 
-  it("a refusal with no reason keeps the server's message on the page's one toast", async () => {
+  it("W-3624: an unvoid whose answer was lost is never titled as failed", async () => {
+    mockPost.mockRejectedValue(Object.assign(new Error("Network Error"), { request: {} }));
+    renderWithProviders(<InvoiceDetailPage />, {
+      queryClient: queryClientWithGlobalErrorToast(mockGlobalToast),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Unvoid" }));
+    fireEvent.change(screen.getByLabelText("Why are you unvoiding this invoice?"), {
+      target: { value: "Voided by mistake" },
+    });
+    const buttons = screen.getAllByRole("button", { name: "Unvoid" });
+    fireEvent.click(buttons[buttons.length - 1]);
+    await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
+    expect(mockToast.mock.calls[0][0]).toMatchObject({
+      title: "We couldn't confirm that the invoice was unvoided",
+      description: expect.stringMatching(/refresh/i),
+    });
+  });
+
+  it("W-3624: a refusal with no reason gets the page's sentence, never the server's message", async () => {
     mockPost.mockRejectedValue(
       refusal(409, { code: API_ERROR_CODES.ORDER_BILLING_CHANGED, message: "SERVER_MSG" }),
     );
@@ -183,7 +201,7 @@ describe("invoices/[id]: a refused unvoid raises exactly one toast (SA-814)", ()
     fireEvent.click(buttons[buttons.length - 1]);
     await expectOnlyThePageToasted(mockToast, mockGlobalToast, {
       title: "Failed to unvoid the invoice",
-      description: "SERVER_MSG",
+      description: "This invoice changed while you were working. Reload it, then unvoid it again.",
     });
   });
 });
