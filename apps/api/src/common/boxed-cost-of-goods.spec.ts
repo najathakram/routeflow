@@ -153,13 +153,21 @@ const TABLE: Record<string, Row> = {
     pieces: 24,
     cost: 24,
   },
-  "a stored pack of 1 counts as none": {
-    line: { qty: 10, unitsPerBox: 1 },
+  "24 loose, pack 1 on the estimate, pack 4 with Pieces, then converted": {
+    line: { qty: 24, unitsPerBox: 1, subtotal: 48 },
     made: LATER,
-    pack: 5,
-    answers: [answer("piece", undefined, 5)],
-    pieces: 50,
-    cost: 100,
+    pack: 4,
+    costs: [OLD(1)],
+    answers: [answer("piece", undefined, 4)],
+    pieces: 24,
+    cost: 24,
+  },
+  "2 boxes ordered and billed at pack 12, pack emptied, 12 again, Pieces": {
+    line: { qty: 2, unitsPerBox: 12, ...ORDERED },
+    costs: [OLD(1)],
+    answers: [answer("piece")],
+    pieces: 24,
+    cost: 24,
   },
   "10 boxes of 12 at 2.00 a piece": {
     line: { qty: 10, unitsPerBox: 12 },
@@ -302,8 +310,23 @@ const TABLE: Record<string, Row> = {
     pieces: 120,
     cost: 240,
   },
-  "line from before the answer, edited after it to a split": {
+  "R-5892 split line at pack 12, pack emptied, 12 again, Boxes, then the price on the invoice corrected":
+    {
+      line: { ...SPLIT, updatedAt: LATER },
+      costs: [OLD(1)],
+      answers: [answer("box")],
+      pieces: 24,
+      cost: 24,
+    },
+  "R-5892 the same, stock Pieces, cost A box": {
     line: { ...SPLIT, updatedAt: LATER },
+    costs: [OLD(1)],
+    answers: [answer("piece", "box")],
+    pieces: 24,
+    cost: 24,
+  },
+  "line from before the answer, edited after it to a split": {
+    line: { ...SPLIT, updatedAt: LATER, subtotal: 30 },
     costs: [OLD(12), OWN(1)],
     answers: [answer("box")],
     pieces: 24,
@@ -415,5 +438,11 @@ describe.each(Object.entries(REPORTS))("W-1999: cost of goods, %s", (_name, run)
   it("half of 10 boxes returned: 120.00 back, 120.00 left", async () => {
     const back = await run(world(TABLE["10 boxes of 12 at 2.00 a piece"], 60));
     expect([back.returnedCost, back.cogs]).toEqual([120, 120]);
+  });
+
+  it("1 of 2 boxes returned after the pack was emptied and set again: 12.00 back, 12.00 left", async () => {
+    const row = TABLE["2 boxes ordered and billed at pack 12, pack emptied, 12 again, Pieces"];
+    const back = await run(world(row, 12));
+    expect([back.returnedCost, back.cogs]).toEqual([12, 12]);
   });
 });

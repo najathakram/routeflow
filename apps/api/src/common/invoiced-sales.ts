@@ -931,16 +931,20 @@ export function lineCost(
   intros: Map<string, PackIntroRow[]>,
 ): number {
   const { productId, issueDate, sold } = line;
-  const answers = answersForCost(sold, intros.get(productId) ?? []);
-  const pieces = salePieces(sold, answers, answers.length > 0 ? undefined : null);
   const row = costRowAt(index, productId, issueDate);
   const unit = resolveUnitCost(index, productId, issueDate, facts.get(productId));
-  const cost = row ? soldLineCost(pieces, row, costAnswersIn(answers)) : pieces * unit;
-  // Nothing on a bare line says what its qty or its cost counts. At over twice what it sold for, the cost was for a box or the
-  // qty was loose pieces: as stored.
-  const bare = sold.boxes == null && sold.pieces == null && !sold.unitLabel?.trim();
+  const costSince = (since: Date) => {
+    const answers = answersForCost(sold, intros.get(productId) ?? [], since);
+    const pieces = salePieces(sold, answers, answers.length > 0 ? undefined : null);
+    return row ? soldLineCost(pieces, row, costAnswersIn(answers)) : pieces * unit;
+  };
+  const cost = costSince(sold.createdAt);
   const sale = Number(sold.subtotal);
-  return bare && sale > 0 && cost > 2 * sale ? Math.min(cost, Number(sold.qty) * unit) : cost;
+  if (!(sale > 0 && cost > 2 * sale)) return cost;
+  // Over twice what it sold for. Nothing on a bare line says what its qty or its cost counts: as stored. Any other line got its
+  // pack in a later edit, so the answers up to that edit count too.
+  const bare = sold.boxes == null && sold.pieces == null && !sold.unitLabel?.trim();
+  return Math.min(cost, bare ? Number(sold.qty) * unit : costSince(sold.updatedAt));
 }
 
 /**

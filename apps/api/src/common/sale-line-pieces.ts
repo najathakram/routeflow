@@ -37,18 +37,14 @@ export interface SoldUnits {
 
 /**
  * W-1999: the answers a line still crosses. Its own pack says it was written at a pack, so an answer given after that pack was
- * stored changes neither its pieces nor its cost. An older answer that set the same pack dates it to the line's making, else
- * the line's last save does: an old line can get its pack in a later edit.
+ * stored (`since`) changes neither its pieces nor its cost.
  */
 export function answersForCost(
   line: SoldUnits,
   answers: readonly PackIntroRow[],
+  since: Date,
 ): readonly PackIntroRow[] {
-  const own = Number(line.unitsPerBox) || 1;
-  if (own <= 1) return answers;
-  const sold = answers.some((a) => a.at <= line.createdAt && a.to === own);
-  const since = sold ? line.createdAt : line.updatedAt;
-  return answers.filter((a) => a.at <= since);
+  return Number(line.unitsPerBox) > 1 ? answers.filter((a) => a.at <= since) : answers;
 }
 
 /**
@@ -56,7 +52,7 @@ export function answersForCost(
  * `barePack`, unless a pack answer came after the line, then its qty as written (never a guess, B786). A Boxes answer after
  * the line changed what a piece is. Once a product was answered, a stored pack of 1 says no more than none.
  * Billing copies today's pack onto a loose order or template line, so such a line counts as its source did. An estimate or an
- * invoice leaves no source on its copy: once a Pieces answer is on record, a copy with no pack stays at its qty.
+ * invoice leaves no source on its copy: once a Pieces answer is on record, a copy with no pack (or 1) stays at its qty.
  */
 export function salePieces(
   line: SoldUnits,
@@ -71,7 +67,8 @@ export function salePieces(
     source && !(Number(line.orderItem?.unitsPerBox) > 1) && inPieces.some((a) => a.at > createdAt);
   const unitsPerBox = lent || (answers.length > 0 && stored === 1) ? null : stored;
   const asWritten =
-    answers.some((a) => a.at > createdAt) || (!source && !stored && inPieces.length > 0);
+    answers.some((a) => a.at > createdAt) ||
+    (!source && !(Number(stored) > 1) && inPieces.length > 0);
   const boxes = introsAfterLine(
     boxIntrosIn(answers),
     { createdAt, unitsPerBox },

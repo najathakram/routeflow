@@ -21,7 +21,7 @@ import {
   fetchProductCostFacts,
   lineCost,
 } from "./invoiced-sales";
-import { SOLD_UNITS_SELECT, salePieces } from "./sale-line-pieces";
+import { SOLD_UNITS_SELECT, answersForCost, salePieces } from "./sale-line-pieces";
 
 /**
  * W-2565, W-2718: the cost of goods that came back on a credit memo, or with the money paid back, and went back on the
@@ -246,7 +246,10 @@ export async function returnedCost(
           b.id.localeCompare(a.id),
       )
       .map((l) => {
-        const pieces = salePieces(l, intros.get(claim.productId));
+        const pieces = salePieces(
+          l,
+          answersForCost(l, intros.get(claim.productId) ?? [], l.createdAt),
+        );
         return { line: l, pieces, left: pieces - (used.get(l.id) ?? 0) };
       });
     const left = own.reduce((s, l) => s + l.left, 0);
