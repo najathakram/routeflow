@@ -32,10 +32,35 @@ describe("unvoidedNote: W-2938, the unvoid toast's text", () => {
     ],
     [
       { ...back, order: "as-was", creditMade: 20, creditLeft: 0, otherCredit: 30 },
-      "The sale is back as before. $20.00 paid stays as customer credit, $0.00 of it unused. $30.00 of credit used before isn't on this invoice. Apply it again if needed.",
+      "The sale is back as before. $20.00 paid stays as customer credit, $0.00 of it unused. The invoice had used $30.00 of credit. Apply it again if needed.",
     ],
   ] as const)("W-3626: a sale that came back, %j", (saleRestored, shown) => {
     expect(unvoidedNote({ saleRestored }, money)).toBe(shown);
+  });
+});
+
+describe("unvoidedNote: W-3626, the credit memos of the invoice", () => {
+  const money = (n: number) => `$${n.toFixed(2)}`;
+  const sale = {
+    order: "as-was",
+    delivered: true,
+    creditMade: 0,
+    creditLeft: 0,
+    otherCredit: 100,
+  } as const;
+  it.each([
+    [{ credit: { back: 100, notBack: 0 } }, "$100.00 credit is back."],
+    [
+      { credit: { back: 0, notBack: 60 } },
+      "$60.00 of credit memos didn't come back. Give the credit again if needed.",
+    ],
+    [{ credit: { back: 0, notBack: 0 } }, ""],
+    [
+      { credit: { back: 100, notBack: 0 }, saleRestored: sale },
+      "The sale is back, delivered as before. $100.00 credit is back. The invoice had used $100.00 of credit. Apply it again if needed.",
+    ],
+  ])("%j", (res, shown) => {
+    expect(unvoidedNote(res, money)).toBe(shown);
   });
 });
 

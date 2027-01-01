@@ -2,9 +2,10 @@ import { ConflictException } from "@nestjs/common";
 import { CreditNoteStatus, InvoiceStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import type { CreditNotesService } from "../credit-notes/credit-notes.service";
+import { creditNoteRemaining } from "../customers/available-credit";
 import { creditAdvanceBalanceInTx } from "../customers/advance-balance-write";
 import { snapshotCreditNoteInTx, writeCreditNoteEventInTx } from "../credit-notes/credit-audit";
-import { lockSourcedCreditNotes } from "../credit-notes/credit-note-locks";
+import { lockCreditNotes, lockSourcedCreditNotes } from "../credit-notes/credit-note-locks";
 import type { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import type { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { writeAuditEvent } from "../audit/audit-event";
@@ -154,6 +155,57 @@ export async function voidInvoiceAndAuditInTx(
       extra: { discounts: Object.fromEntries(others.map((i) => [i.id, Number(i.discount)])) },
     });
   return invoice;
+}
+
+/**
+ * W-3626: the core's memo loop undone, by the unvoid, once the sale is on the regulated ledger again. Each memo the
+ * invoice's last void voided or capped is open again at the amount that void's row holds: `back`. Left as they are, with
+ * what the void took from them in `notBack`: changed by hand since, another customer's, no row.
+ */
+export async function reopenSourcedNotesInTx(
+  tx: any,
+  ledger: Pick<RegulatedLedgerService, "reverseCreditNoteEntries">,
+  inv: { id: string; customerId: string; tenantId: string | null },
+) {
+  const lastVoid = await tx.auditLog.findFirst({
+    where: { entityType: "invoice", entityId: inv.id, action: "invoice.voided" },
+    orderBy: { createdAt: "desc" },
+  });
+  const cut: string[] | undefined = lastVoid?.meta?.refs
+    ?.filter((r: any) => r.type === "CreditNote" && r.label)
+    .map((r: any) => r.id);
+  await lockCreditNotes(tx, inv.tenantId, cut ?? []);
+  const where = cut ? { id: { in: cut } } : { invoiceId: inv.id, status: CreditNoteStatus.VOID };
+  const notes: any[] = await tx.creditNote.findMany({ where });
+  const entityId = { in: notes.map((cn) => cn.id) };
+  const endings = { in: ["VOIDED", "credit-note.capped", "credit-note.cancelled"] };
+  const ended: any[] = await tx.auditLog.findMany({
+    where: { entityType: "CreditNote", entityId, action: endings },
+    orderBy: { createdAt: "desc" },
+  });
+  const credit = { back: 0, notBack: 0 };
+  for (const cn of notes) {
+    const rows = ended.filter((r) => r.entityId === cn.id);
+    const was = rows.find((r) => r.meta?.extra?.cause === "invoice-void")?.meta; // the last void's
+    const isVoid = cn.status === CreditNoteStatus.VOID;
+    const asLeft =
+      cn.customerId === inv.customerId &&
+      isVoid === (was?.after.status === CreditNoteStatus.VOID) &&
+      Number(cn.amount) === was?.after.amount;
+    // no row of this void's: named, unless a row says a person voided it before the invoice
+    const taken = was ? was.before.remaining : isVoid && !rows.length ? Number(cn.amount) : 0;
+    if (!asLeft) credit.notBack += taken;
+    if (!asLeft || !(taken > 0)) continue;
+    const before = await snapshotCreditNoteInTx(tx, cn.id);
+    const data = { status: CreditNoteStatus.ISSUED, amount: was.before.amount };
+    credit.back += creditNoteRemaining({ ...cn, ...data }, new Date());
+    await tx.creditNote.update({ where: { id: cn.id }, data });
+    if (isVoid) await ledger.reverseCreditNoteEntries({ creditNoteId: cn.id, db: tx });
+    const refs = [{ type: "Invoice", id: inv.id }];
+    const action = "credit-note.reopened" as const;
+    await writeCreditNoteEventInTx(tx, { action, noteId: cn.id, before, refs });
+  }
+  return { back: roundMoney(credit.back), notBack: roundMoney(credit.notBack) };
 }
 
 /** F09/B66: the credit notes SOURCED from this invoice that are still live. The guard and the core read the same set. */

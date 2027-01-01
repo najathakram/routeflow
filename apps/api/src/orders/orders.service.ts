@@ -1904,13 +1904,14 @@ export class OrdersService implements OnApplicationBootstrap {
     // the whole order (a cancelled DRAFT never marks its lines). Staff-only path; no delta: every catalog line is checked, before any write.
     const tenant = rGate.tenantId(this.prisma, user, order.tenantId);
     const target = await reopenTarget(this.prisma.forTenant(), id); // SA-1134 R-1: DRAFT while a gate flag is open
+    const back = await sale?.(); // W-3626: the questions of the invoice first; a credit limit never stops a restore
+    const lines = order.lineItems.filter((li) => back?.lines?.includes(li.id) ?? true);
     const restriction = await judgeUnlessDraft(target, () =>
       this.sellingRestrictions.assertLinesSellable({
-        ...rGate.whole({ tenant, order, user, lines: order.lineItems, dto: ack, allLive: true }),
+        ...rGate.whole({ tenant, order, user, lines, dto: ack, allLive: true }),
         channel: "STAFF", // a staff-only route; the principal below decides who may override
       }),
     );
-    const back = await sale?.(); // W-3626: the questions of the invoice; a credit limit never stops a restore
     const creditHold = back ? null : await reopenCreditHold(this, order, target, user); // W-1963 C4: a take site
     return this.stockTx(
       "orders.reopen",
@@ -1919,8 +1920,8 @@ export class OrdersService implements OnApplicationBootstrap {
         await creditHold?.inTx(tx); // C4: customer-credit lock first, then the judge (Block + a limit only)
         await claimReopenInTx(tx, id, target, user, order.customerId); // B695: Order lock + CANCELLED -> target CAS; the loser gets the 409
         // Row 510: under that lock, the override re-judged against the locked lines (every line goes live).
-        const judged = new Set(order.lineItems.map((li) => li.productId as string));
-        const stamped = await rGate.recheck(tx, restriction, id, judged, { allLive: true });
+        const judged = new Set(lines.map((li) => li.productId as string));
+        const stamped = await rGate.recheck(tx, restriction, id, judged, { allLive: true, only });
         // B64: the item-CANCELLED lines, read BEFORE they flip: what an F07 cancel credited back (a pre-F07 one: none).
         const live = target !== OrderStatus.DRAFT; // SA-1136: a DRAFT held no stock; no flip, no re-take
         const cancelledLines = live

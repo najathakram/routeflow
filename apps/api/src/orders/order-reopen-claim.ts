@@ -7,11 +7,12 @@ import { reopenTarget } from "./offline/reopen-target";
 import { assertCreditKeyCurrent } from "./credit-sites";
 
 /**
- * W-3626: what the restore of a voided sale adds to `reopenOrder`. Called after the order's own questions and before the
- * transaction, to ask its own; `before` runs first in that transaction (its locks, and the lines to bring back when the
- * void recorded them), `after` last. All of it commits or none.
+ * W-3626: what the restore of a voided sale adds to `reopenOrder`. Called before the order's own questions, to ask its
+ * own, with the `lines` to judge when the void recorded which come back; `before` runs first in the transaction (its
+ * locks, and those lines again), `after` last. All of it commits or none.
  */
 export type AskRestore = () => Promise<{
+  lines?: string[];
   before(tx: any): Promise<{ id: { in: string[] } } | undefined>;
   after(tx: any): Promise<void>;
 }>;

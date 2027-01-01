@@ -34,6 +34,9 @@ import { InlineReturnsService } from "../../returns/inline-returns.service";
 import { InlineReturnsQuoteService } from "../../returns/inline-returns-quote.service";
 import { SystemConfigService } from "../../system-config/system-config.service";
 import { EncryptionService } from "../../common/encryption.service";
+import { ProductLabelsService } from "../../product-labels/product-labels.service";
+import { SellingRestrictionsService } from "../../selling-restrictions/selling-restrictions.service";
+import { InvoiceCustomerMove } from "../invoice-customer-move";
 import { RegulatedLedgerService } from "../../regulated/regulated-ledger.service";
 import { CommissionEngineService } from "../../sales-agents/commission-engine.service";
 import { AuditService } from "../../audit/audit.service";
@@ -67,6 +70,8 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
   async function cleanupTenant(tenantId: string): Promise<void> {
     const w = { where: { tenantId } };
     await h.prisma.regulatedSalesLedger.deleteMany(w);
+    await h.prisma.sellingRestriction.deleteMany(w);
+    await h.prisma.customerAddress.deleteMany(w);
     await h.prisma.auditLog.deleteMany(w);
     await h.prisma.creditNoteItem.deleteMany(w);
     await h.prisma.creditNote.deleteMany(w);
@@ -2302,6 +2307,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
         description: i.description,
         qty: Number(i.qty),
         unitPrice: Number(i.unitPrice),
+        taxRate: Number(i.taxRate),
       }));
       await as(s, () =>
         h.invoicesService.update(s.invoice.id, { items: lines, ...tokens } as any, s.principal),
@@ -2321,9 +2327,19 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
         expect([round, await picture(s)]).toEqual([round, { ...before, invoice: "DRAFT" }]);
         // eslint-disable-next-line no-await-in-loop
         await saveMovesNothing(s);
-        // eslint-disable-next-line no-await-in-loop -- sent again, so the same void can run a second time
-        await h.prisma.invoice.update({ where: { id: s.invoice.id }, data: { status: "SENT" } });
+        // eslint-disable-next-line no-await-in-loop
+        await sentAndSaved(s);
       }
+    };
+    /** The real Send, then a plain Save of the sent invoice's sale: still as it was. */
+    const sentAndSaved = async (s: Seeded) => {
+      const before = await picture(s);
+      // a sale not delivered yet is not sent, here as on master: its seeded invoice was
+      if (before.order !== "DELIVERED")
+        return h.prisma.invoice.update({ where: { id: s.invoice.id }, data: { status: "SENT" } });
+      await as(s, () => h.invoicesService.send(s.invoice.id, { principal: s.principal }));
+      expect(await picture(s)).toEqual({ ...before, invoice: "SENT" });
+      await saveMovesNothing(s);
     };
 
     it("a delivered sale of 10 x 50.00, goods back: Delivered again, shelf 90, a draft of 500.00", async () => {
@@ -2686,8 +2702,12 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
 
     it("a failure at any write of the transaction writes nothing", async () => {
       const s = await seed({ withB: true, paid: 70 });
+      await memo(s, 0);
       await run(s, { ...(await takeBack(s, null)), ...both(s, "CAME_BACK", "KEPT") });
       const everything = async () => ({
+        memos: (await h.prisma.creditNote.findMany({ where: { tenantId: s.tenantId } })).map(
+          (m) => m.status,
+        ),
         ...(await picture(s)),
         rows: await h.prisma.stockMovement.count({ where: { tenantId: s.tenantId } }),
         audit: await h.prisma.auditLog.count({ where: { tenantId: s.tenantId } }),
@@ -2745,6 +2765,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
               "orderItem.updateMany",
               "orderRevision.create",
               "invoice.update",
+              "creditNote.update",
               "deliveryMutation.updateMany",
               "orderItem.update",
               "order.update",
@@ -2857,6 +2878,533 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       expect(rows.reduce((n, r) => n + Number(r.qty), 0)).toBe(10);
       await h.prisma.regulatedFiling.deleteMany({ where: { tenantId: s.tenantId } });
     }, 90_000);
+
+    describe("credit given on the invoice comes back with it", () => {
+      const give = async (s: Seeded, used = 0, amount = 100) =>
+        h.prisma.creditNote.create({
+          data: {
+            tenantId: s.tenantId,
+            customerId: s.customerId,
+            invoiceId: s.invoice.id,
+            creditNoteNumber: `CM-W3626-${randomUUID().slice(0, 8)}`,
+            amount,
+            amountUsed: used,
+            status: "ISSUED",
+            reason: "OTHER",
+          } as any,
+        });
+      const memoNow = async (id: string) => {
+        const m = await h.prisma.creditNote.findUniqueOrThrow({ where: { id } });
+        return [m.status, Number(m.amount), Number(m.amountUsed)];
+      };
+      const spend = (s: Seeded, creditNoteId: string, invoiceId: string, amount: number) =>
+        h.prisma.invoicePayment.create({
+          data: {
+            tenantId: s.tenantId,
+            invoiceId,
+            amount,
+            method: "CREDIT_NOTE",
+            status: "PAID",
+            creditNoteId,
+          } as any,
+        });
+      /** The credit services as in the app: the harness has stand-ins. */
+      let fake: unknown;
+      beforeAll(async () => {
+        fake = (h.invoicesService as any).creditNotes;
+        (h.invoicesService as any).creditNotes = (
+          (await returnsServices()).inline as any
+        ).creditNotes;
+      });
+      afterAll(() => {
+        (h.invoicesService as any).creditNotes = fake;
+      });
+      const NONE = { back: 0, notBack: 0 };
+
+      it("unused: 100.00 is back and open, twice, each time sent and saved", async () => {
+        const s = await seed({ priceA: 50 });
+        const cn = await give(s);
+        for (const round of [1, 2]) {
+          // eslint-disable-next-line no-await-in-loop -- the second void starts where the first restore ended
+          await run(s, answer(s, "CAME_BACK"));
+          // eslint-disable-next-line no-await-in-loop
+          expect([round, await memoNow(cn.id)]).toEqual([round, ["VOID", 100, 0]]);
+          // eslint-disable-next-line no-await-in-loop
+          const out = await restore(s); // at 06e84ec305: the memo stays VOID and nothing says so
+          expect([round, out.credit]).toEqual([round, { back: 100, notBack: 0 }]);
+          // eslint-disable-next-line no-await-in-loop
+          expect([round, await memoNow(cn.id)]).toEqual([round, ["ISSUED", 100, 0]]);
+          // eslint-disable-next-line no-await-in-loop
+          await saveMovesNothing(s);
+          // eslint-disable-next-line no-await-in-loop
+          await sentAndSaved(s);
+        }
+      }, 180_000);
+
+      it("used on this invoice (400.00 owed): 100.00 is back, and applying it again works", async () => {
+        const s = await seed({ priceA: 50 });
+        const cn = await give(s, 100);
+        await spend(s, cn.id, s.invoice.id, 100);
+        await run(s, answer(s, "CAME_BACK"));
+        const out = await restore(s);
+        expect(out.credit).toEqual({ back: 100, notBack: 0 });
+        expect(out.saleRestored).toMatchObject({ creditMade: 0, otherCredit: 100 });
+        expect(await memoNow(cn.id)).toEqual(["ISSUED", 100, 0]);
+        await saveMovesNothing(s);
+        await sentAndSaved(s);
+        const { creditNotes } = h.invoicesService as any;
+        const by = recorderOf(s.principal, "STAFF");
+        await as(s, () => creditNotes.applyToInvoice(cn.id, s.invoice.id, by)); // at 06e84ec305: refused, the memo is void
+        expect(await memoNow(cn.id)).toEqual(["APPLIED", 100, 100]);
+        expect((await payRows(s)).filter((p) => p.status === "PAID")).toMatchObject([
+          { amount: 100, method: "CREDIT_NOTE" }, // 400.00 owed, as before the void
+        ]);
+      }, 120_000);
+
+      it("40.00 used on another invoice: the other 60.00 is back; cut again after more use, the last void's figures count", async () => {
+        const s = await seed({ priceA: 50 });
+        const cn = await give(s, 40);
+        const other = await h.prisma.invoice.create({
+          data: {
+            tenantId: s.tenantId,
+            customerId: s.customerId,
+            invoiceNumber: `INV-O-${RUN}-${s.tenantId.slice(0, 6)}`,
+            status: "PARTIAL",
+            subtotal: 200,
+            total: 200,
+          },
+        });
+        await spend(s, cn.id, other.id, 40);
+        await run(s, answer(s, "KEPT"));
+        expect(await memoNow(cn.id)).toEqual(["APPLIED", 40, 40]);
+        expect((await restore(s)).credit).toEqual({ back: 60, notBack: 0 });
+        expect(await memoNow(cn.id)).toEqual(["ISSUED", 100, 40]);
+        // the memo grows by hand and 30.00 more is used, then the same again
+        await h.prisma.creditNote.update({
+          where: { id: cn.id },
+          data: { amount: 120, amountUsed: 70 },
+        });
+        await spend(s, cn.id, other.id, 30);
+        await saveMovesNothing(s);
+        await sentAndSaved(s);
+        await run(s, answer(s, "KEPT"));
+        expect(await memoNow(cn.id)).toEqual(["APPLIED", 70, 70]);
+        expect((await restore(s)).credit).toEqual({ back: 50, notBack: 0 });
+        expect(await memoNow(cn.id)).toEqual(["ISSUED", 120, 70]);
+        await saveMovesNothing(s);
+      }, 120_000);
+
+      it("the memo of a return undone before the void stays as the undo left it, and is not named", async () => {
+        const s = await seed({ priceA: 50 });
+        const { undo } = await returnsServices();
+        const id = await realReturn(s, true);
+        await as(s, () => undo.undo(id, s.principal));
+        await run(s, answer(s, "CAME_BACK"));
+        expect((await restore(s)).credit).toEqual(NONE);
+        const memos = await h.prisma.creditNote.findMany({ where: { tenantId: s.tenantId } });
+        expect(memos.map((m) => m.status)).toEqual(["VOID"]);
+        await sentAndSaved(s);
+      }, 120_000);
+
+      it("regulated goods: the memo's 2 leave the ledger with the void and come off it again, twice", async () => {
+        const s = await seed({ priceA: 50 });
+        const ledger: any = (h.invoicesService as any).ledger;
+        const cat = await h.prisma.trackedCategory.create({
+          data: { tenantId: s.tenantId, name: "Acme regulated" } as any,
+        });
+        await h.prisma.product.update({
+          where: { id: s.pA.id },
+          data: { trackedCategoryId: cat.id } as any,
+        });
+        await h.prisma.invoiceItem.updateMany({
+          where: { invoiceId: s.invoice.id },
+          data: { trackedCategoryId: cat.id },
+        });
+        await h.prisma.orderItem.updateMany({
+          where: { orderId: s.order.id },
+          data: { trackedCategoryId: cat.id },
+        });
+        const item = await h.prisma.invoiceItem.findFirstOrThrow({
+          where: { invoiceId: s.invoice.id },
+        });
+        await h.prisma.regulatedSalesLedger.create({
+          data: {
+            tenantId: s.tenantId,
+            trackedCategoryId: cat.id,
+            entryType: "SALE",
+            qty: 10,
+            netSales: 500,
+            soldAt: new Date(),
+            periodBucket: new Date().toISOString().slice(0, 7),
+            invoiceId: s.invoice.id,
+            invoiceItemId: item.id,
+            orderId: s.order.id,
+            orderItemId: s.lineA.id,
+          } as any,
+        });
+        const cn = await give(s);
+        await h.prisma.creditNoteItem.create({
+          data: {
+            tenantId: s.tenantId,
+            creditNoteId: cn.id,
+            invoiceItemId: item.id,
+            trackedCategoryId: cat.id,
+            qty: 2,
+            amount: 100,
+          } as any,
+        });
+        await as(s, () =>
+          h.prisma.$transaction((tx) =>
+            ledger.reverseCreditNoteEntries({ creditNoteId: cn.id, db: tx }),
+          ),
+        );
+        const net = async () => {
+          const rows = await h.prisma.regulatedSalesLedger.findMany({
+            where: { tenantId: s.tenantId },
+          });
+          return [
+            rows.reduce((n, r) => n + Number(r.qty), 0),
+            rows.reduce((n, r) => n + Number(r.netSales), 0),
+          ];
+        };
+        expect(await net()).toEqual([8, 400]);
+        for (const round of [1, 2]) {
+          // eslint-disable-next-line no-await-in-loop -- the second void starts where the first restore ended
+          await run(s, answer(s, "CAME_BACK"));
+          // eslint-disable-next-line no-await-in-loop
+          expect([round, await net()]).toEqual([round, [0, 0]]);
+          // eslint-disable-next-line no-await-in-loop
+          expect((await restore(s)).credit).toEqual({ back: 100, notBack: 0 });
+          // eslint-disable-next-line no-await-in-loop
+          expect([round, await net()]).toEqual([round, [8, 400]]);
+          // eslint-disable-next-line no-await-in-loop
+          await saveMovesNothing(s);
+          // eslint-disable-next-line no-await-in-loop
+          await sentAndSaved(s);
+        }
+        expect(await net()).toEqual([8, 400]);
+      }, 180_000);
+
+      it.each<[string, number, (s: Seeded, id: string) => Promise<unknown>, object, unknown[]]>([
+        [
+          "raised by hand since",
+          40,
+          (_s, id) =>
+            h.prisma.creditNote.update({ where: { id }, data: { amount: 55, status: "ISSUED" } }),
+          { back: 0, notBack: 60 },
+          ["ISSUED", 55, 40],
+        ],
+        [
+          "no record of the void",
+          0,
+          async (s) => {
+            await h.prisma.auditLog.deleteMany({
+              where: { tenantId: s.tenantId, entityType: "CreditNote" },
+            });
+            await h.prisma.auditLog.updateMany({
+              where: { entityId: s.invoice.id, action: "invoice.voided" },
+              data: { meta: {} },
+            });
+          },
+          { back: 0, notBack: 100 },
+          ["VOID", 100, 0],
+        ],
+        [
+          "the part used elsewhere taken back since",
+          40,
+          (_s, id) =>
+            h.prisma.creditNote.update({
+              where: { id },
+              data: { amountUsed: 0, status: "ISSUED" },
+            }),
+          { back: 100, notBack: 0 },
+          ["ISSUED", 100, 0],
+        ],
+      ])(
+        "%s: never guessed, its amount named",
+        async (_n, used, since, credit, memo) => {
+          const s = await seed({ priceA: 50 });
+          const cn = await give(s, used);
+          await run(s, answer(s, "CAME_BACK"));
+          await since(s, cn.id);
+          expect((await restore(s)).credit).toEqual(credit);
+          expect(await memoNow(cn.id)).toEqual(memo);
+          await saveMovesNothing(s);
+        },
+        120_000,
+      );
+
+      it("the customer changed while void: both come back with the new one; the memo stays with the old one, named", async () => {
+        const s = await seed({ priceA: 50 });
+        const cn = await give(s);
+        const before = await picture(s);
+        await run(s, answer(s, "CAME_BACK"));
+        const user = await h.prisma.user.create({
+          data: {
+            email: `n-${s.tenantId}@example.invalid`,
+            username: `n-${s.tenantId}`,
+            role: "CUSTOMER",
+            tenantId: s.tenantId,
+          },
+        });
+        const next = await h.prisma.customer.create({
+          data: {
+            userId: user.id,
+            businessName: "Acme New",
+            contactName: "Tester",
+            tenantId: s.tenantId,
+          },
+        });
+        const mover = new InvoiceCustomerMove(
+          h.prisma,
+          { syncInvoiceCommissionSafe: async () => undefined } as never,
+          (h.invoicesService as any).sellingRestrictions,
+          { can: async () => false } as never,
+          { assertAuthorizedOrThrow: async () => undefined } as never,
+        );
+        const row = await h.prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice.id } });
+        await as(s, () =>
+          mover.move(
+            s.invoice.id,
+            { customerId: next.id, expectedUpdatedAt: row.updatedAt.toISOString() } as never,
+            s.principal,
+          ),
+        );
+        expect((await restore(s)).credit).toEqual({ back: 0, notBack: 100 });
+        expect(await picture(s)).toEqual({ ...before, invoice: "DRAFT" });
+        const where = { id: s.order.id };
+        const { customerId } = await h.prisma.order.findUniqueOrThrow({ where });
+        expect(customerId).toBe(next.id);
+        expect(await memoNow(cn.id)).toEqual(["VOID", 100, 0]);
+        await saveMovesNothing(s);
+      }, 120_000);
+    });
+
+    it("a taxed sale: every figure back to the cent, twice", async () => {
+      const seeded = await seed();
+      const rate = jest.spyOn(h.orders as any, "getTaxRate").mockResolvedValue(0.0825);
+      try {
+        const made: any = await as(seeded, () =>
+          h.orders.create(
+            {
+              customerId: seeded.customerId,
+              items: [{ productId: seeded.pB.id, qty: 7 }],
+            } as any,
+            seeded.principal,
+          ),
+        );
+        for (const status of ["CONFIRMED", "DELIVERED"])
+          // eslint-disable-next-line no-await-in-loop -- one step after the other
+          await as(seeded, () =>
+            h.orders.changeStatus(made.id, { status } as any, seeded.principal),
+          );
+        const order = await h.prisma.order.findUniqueOrThrow({
+          where: { id: made.id },
+          include: { lineItems: true },
+        });
+        const invoice = await h.prisma.invoice.findFirstOrThrow({ where: { orderId: order.id } });
+        const s = { ...seeded, order, invoice, lineA: order.lineItems[0] } as unknown as Seeded;
+        if (invoice.status === "DRAFT")
+          await as(s, () => h.invoicesService.send(invoice.id, { principal: s.principal }));
+        expect(Number(invoice.taxAmount)).toBe(2.31);
+        await roundTrip(s, () => answer(s, "CAME_BACK"));
+      } finally {
+        rate.mockRestore();
+      }
+    }, 180_000);
+
+    it("a colleague's Reopen between the questions and the write: the invoice comes back, nothing is misnamed", async () => {
+      const s = await seed();
+      await run(s, answer(s, "CAME_BACK"));
+      const real = h.orders.reopenOrder.bind(h.orders);
+      const spy = jest
+        .spyOn(h.orders, "reopenOrder")
+        .mockImplementationOnce(async (...a: any[]) => {
+          await real(s.order.id, s.principal);
+          return real(...a);
+        });
+      try {
+        expect((await restore(s)).status).toBe("DRAFT"); // at 06e84ec305: "Another invoice now bills these items."
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await stateOf(s)).toEqual({ invoice: "DRAFT", order: "PENDING" });
+      expect(await onHand(s.pA.id)).toBe(90);
+      await saveMovesNothing(s);
+    }, 90_000);
+
+    it("two void invoices, the older one pressed first: it returns on an open order, and says it isn't marked delivered", async () => {
+      const s = await seed();
+      await run(s, answer(s, "CAME_BACK"));
+      const older = await h.prisma.invoice.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          orderId: s.order.id,
+          invoiceNumber: `INV-OLD-${RUN}-${s.tenantId.slice(0, 6)}`,
+          status: "VOID",
+          subtotal: 50,
+          total: 50,
+          items: {
+            create: [
+              {
+                tenantId: s.tenantId,
+                orderItemId: s.lineA.id,
+                productId: s.pA.id,
+                description: "A",
+                qty: 10,
+                unitPrice: 5,
+                subtotal: 50,
+              },
+            ],
+          } as any,
+        },
+      });
+      const out = await restore(s, {}, older.id);
+      expect(out.saleRestored).toMatchObject({ order: "no-record", delivered: false });
+      expect(await refusal(restore(s))).toEqual({ status: 409, code: "ORDER_BILLING_CHANGED" });
+      expect(await stateOf(s)).toEqual({ invoice: "VOID", order: "PENDING" });
+      expect(await onHand(s.pA.id)).toBe(90);
+    }, 90_000);
+
+    describe("with the real selling restriction check", () => {
+      let stand: [unknown, unknown];
+      beforeAll(async () => {
+        const mod = await Test.createTestingModule({
+          providers: [
+            SellingRestrictionsService,
+            ProductLabelsService,
+            { provide: PrismaService, useValue: h.prisma },
+          ],
+        }).compile();
+        const real = mod.get(SellingRestrictionsService);
+        const [o, i] = [h.orders as any, h.invoicesService as any];
+        stand = [o.sellingRestrictions, i.sellingRestrictions];
+        o.sellingRestrictions = real;
+        i.sellingRestrictions = real;
+      });
+      afterAll(() => {
+        [(h.orders as any).sellingRestrictions, (h.invoicesService as any).sellingRestrictions] =
+          stand;
+      });
+      const inTexas = async (s: Seeded) => {
+        await h.prisma.systemConfig.create({
+          data: { tenantId: s.tenantId, key: "selling_restrictions.enabled", value: "true" },
+        });
+        await h.prisma.customerAddress.create({
+          data: {
+            tenantId: s.tenantId,
+            customerId: s.customerId,
+            line1: "1 Test St",
+            city: "Testville",
+            state: "TX",
+            stateCode: "TX",
+            zip: "00000",
+            isDefault: true,
+            addressType: "BILLING",
+          } as any,
+        });
+      };
+      const ban = (s: Seeded, productId: string) =>
+        h.prisma.sellingRestriction.create({
+          data: {
+            tenantId: s.tenantId,
+            productId,
+            jurisdiction: "STATE",
+            states: ["TX"],
+            reason: "Acme state ban",
+            effectiveFrom: new Date("2026-01-01T00:00:00Z"),
+          } as any,
+        });
+      /** Unvoid, each question answered as the dialog does: the lines just shown, one reason each. */
+      const answered = async (s: Seeded) => {
+        const shown: string[][] = [];
+        let dto: object = {};
+        for (;;) {
+          // eslint-disable-next-line no-await-in-loop -- one question after the other
+          const e = await restore(s, dto).then(
+            () => null,
+            (err) => err.getResponse(),
+          );
+          if (!e) return shown;
+          if (e.code !== "RESTRICTION_WARNING" || shown.length > 4)
+            throw new Error(JSON.stringify(e));
+          shown.push(e.lines.map((l: any) => (l.productId === s.pA.id ? "A" : "B")).sort());
+          dto = {
+            warningHash: e.warningHash,
+            restrictionOverrides: e.lines.map((l: any) => ({
+              lineKey: l.lineKey,
+              reason: "Licensed buyer, paperwork on file",
+            })),
+          };
+        }
+      };
+
+      it("A allowed on the order only, B banned later: at most two questions, the sale is back", async () => {
+        const s = await seed({ withB: true, shipped: false });
+        await inTexas(s);
+        const rule = await ban(s, s.pA.id);
+        await h.prisma.orderItem.update({
+          where: { id: s.lineA.id },
+          data: {
+            restrictionOverrideReason: "Licensed since",
+            restrictionOverrideBy: s.principal.sub,
+            restrictionOverrideAt: new Date(),
+            restrictionOverrideRuleIds: [`${rule.id}:TX`],
+          },
+        });
+        await ban(s, s.pB.id);
+        await run(s);
+        const before = await picture(s);
+        await restore(s).catch(() => undefined);
+        expect(await picture(s)).toEqual(before); // asked before any write
+        const shown = await answered(s); // at 06e84ec305: B, A+B, B, A+B, for ever
+        expect(shown.length).toBeLessThanOrEqual(2);
+        expect(await stateOf(s)).toEqual({ invoice: "DRAFT", order: "CONFIRMED" });
+        expect([await onHand(s.pA.id), await onHand(s.pB.id)]).toEqual([90, 95]);
+      }, 120_000);
+
+      it("a banned line not on the invoice and another on it: one question for both", async () => {
+        const s = await seed({ withB: true, shipped: false });
+        await inTexas(s);
+        await h.prisma.invoiceItem.deleteMany({ where: { orderItemId: s.lineB.id } });
+        await h.prisma.invoice.update({
+          where: { id: s.invoice.id },
+          data: { subtotal: 50, total: 50 },
+        });
+        await h.prisma.orderItem.update({ where: { id: s.lineB.id }, data: { invoicedQty: 0 } });
+        const rule = await ban(s, s.pA.id);
+        await ban(s, s.pB.id);
+        await h.prisma.orderItem.update({
+          where: { id: s.lineA.id },
+          data: {
+            restrictionOverrideReason: "Licensed since",
+            restrictionOverrideBy: s.principal.sub,
+            restrictionOverrideAt: new Date(),
+            restrictionOverrideRuleIds: [`${rule.id}:TX`],
+          },
+        });
+        await run(s);
+        expect(await answered(s)).toEqual([["A", "B"]]);
+        expect(await stateOf(s)).toEqual({ invoice: "DRAFT", order: "CONFIRMED" });
+      }, 120_000);
+
+      it("a banned line struck off before the void is not asked about: it stays struck off", async () => {
+        const s = await seed({ withB: true });
+        await inTexas(s);
+        await h.prisma.invoiceItem.deleteMany({ where: { orderItemId: s.lineB.id } });
+        await h.prisma.orderItem.update({
+          where: { id: s.lineB.id },
+          data: { status: "CANCELLED", qty: 0, deliveredQty: 0, invoicedQty: 0, subtotal: 0 },
+        });
+        await h.prisma.deliveryMutation.deleteMany({ where: { orderItemId: s.lineB.id } });
+        await ban(s, s.pB.id);
+        const before = await picture(s);
+        await run(s, answer(s, "CAME_BACK"));
+        expect(await answered(s)).toEqual([]); // at 06e84ec305: asked for B
+        expect(await picture(s)).toEqual({ ...before, invoice: "DRAFT" });
+      }, 120_000);
+    });
 
     it("a restricted item: asked once, before any write; one answer covers the order and the invoice", async () => {
       const s = await seed();

@@ -2565,6 +2565,7 @@ export default function InvoiceDetailPage() {
         invoiceNumber={invoice.invoiceNumber}
         isPending={unvoid.isPending}
         saleWord={withOrder ? (invoiceFirst ? "sale" : "order") : null}
+        paid={payments.some((p) => p.status === "PAID" && Number(p.amount) === 0)} // what a void made credit
         onConfirm={(reason) => {
           const run = () =>
             unvoid.mutate(rw.attach({ id: invoice.id, withOrder, ...(reason ? { reason } : {}) }), {

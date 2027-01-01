@@ -15,6 +15,7 @@ const mockGlobalToast = jest.fn();
 const mockPost = jest.fn();
 let mockInvoiceStatus = "PARTIALLY_PAID";
 let mockOrderStatus = "DELIVERED";
+let mockPayments: object[] = [];
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
   useToast: () => ({ toast: mockToast }),
@@ -67,7 +68,7 @@ jest.mock("@/lib/api/invoices", () => {
         issueDate: "2026-09-01T00:00:00.000Z",
         customer: { id: "c1", businessName: "Acme Foods" },
         items: [],
-        payments: [],
+        payments: mockPayments,
         orderId: "o1",
         order: { id: "o1", orderNumber: "1042", status: mockOrderStatus },
       },
@@ -173,6 +174,7 @@ describe("invoices/[id]: Unvoid asks why (W-1504 PR-8a)", () => {
   beforeEach(() => {
     mockInvoiceStatus = "VOID";
     mockOrderStatus = "DELIVERED";
+    mockPayments = [];
   });
   const openUnvoid = async (u: ReturnType<typeof user>) => {
     await u.click(screen.getByRole("button", { name: "Unvoid" }));
@@ -211,6 +213,15 @@ describe("invoices/[id]: Unvoid asks why (W-1504 PR-8a)", () => {
 
   it("W-3626: its order cancelled too: the box says what comes back, and one call brings both", async () => {
     mockOrderStatus = "CANCELLED";
+    mockPayments = [
+      {
+        id: "p1",
+        amount: "0.00",
+        method: "CASH",
+        status: "PAID",
+        paidAt: "2026-09-02T00:00:00.000Z",
+      }, // the void made it credit
+    ];
     mockPost.mockResolvedValue({
       data: {
         saleRestored: {
@@ -236,6 +247,14 @@ describe("invoices/[id]: Unvoid asks why (W-1504 PR-8a)", () => {
       description:
         "The sale is back, delivered as before. $50.00 paid stays as customer credit, $38.00 of it unused.",
     });
+  });
+
+  it("W-3626: nothing was paid: the box doesn't speak of money", async () => {
+    mockOrderStatus = "CANCELLED";
+    render();
+    const dialog = await openUnvoid(user());
+    expect(dialog).toHaveTextContent("The order comes back too, with the stock it took.");
+    expect(dialog).not.toHaveTextContent("Money the customer paid");
   });
 
   it("after a restriction warning, Sell anyway re-sends the SAME reason with the ack", async () => {

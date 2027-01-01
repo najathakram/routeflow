@@ -400,6 +400,27 @@ describe("ChangeCustomerDialog on a VOID invoice (W-1909)", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("W-3626: Unvoid now brought the order back too: the sheet says so, and that it isn't marked delivered", async () => {
+    landMove();
+    const saleRestored = {
+      order: "no-record",
+      delivered: false,
+      creditMade: 0,
+      creditLeft: 0,
+      otherCredit: 0,
+    };
+    openVoid(jest.fn().mockResolvedValue({ saleRestored, credit: { back: 0, notBack: 100 } }));
+    await pickNew();
+    fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Unvoid now" }));
+    expect(await screen.findByText(/The sale is open again/)).toHaveTextContent(
+      "The sale is open again. How it was before isn't on record, so it isn't marked delivered. $100.00 of credit memos didn't come back. Give the credit again if needed.",
+    );
+    expect(
+      screen.getByText("Reopened as a draft for Acme New. Check it, then send."),
+    ).toBeInTheDocument();
+  });
+
   it("an unvoid that is refused keeps the sheet on the moved state and shows the sentence the screen owns, not the server's text", async () => {
     landMove();
     const onUnvoid = jest.fn().mockRejectedValue({

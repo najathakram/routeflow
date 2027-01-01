@@ -31,8 +31,9 @@ export interface UnvoidInvoiceResult {
   amendedPeriod?: FiledPeriod | null;
   /** W-2938: the open drafts that gave the restored goods back. */
   invoicesRestated?: InvoiceRestated[];
-  /** POST /invoices/:id/restore-sale only. */
-  saleRestored?: SaleRestored;
+  /** W-3626: what the void took from the invoice's credit memos: open again, and what could not be given back. */
+  credit?: { back: number; notBack: number };
+  saleRestored?: SaleRestored; // POST /invoices/:id/restore-sale only
 }
 
 const monthLabel = (year: number, monthIndex: number): string =>
@@ -55,12 +56,18 @@ export function unvoidAmendedPeriodNote(
   return `Restored. The void was in ${voidMonth}, which is already filed. This sale is booked in ${bookedMonth}; an amended return for ${voidMonth} may be needed.`;
 }
 
-/** W-3626: how the sale came back, and the money that is not on the invoice. */
+/** W-3626: how the sale came back, its credit memos, and the money that is not on the invoice. */
 function saleRestoredNotes(
-  s: SaleRestored | undefined,
+  { saleRestored: s, credit }: UnvoidInvoiceResult,
   money: (amount: number) => string,
 ): string[] {
-  if (!s) return [];
+  const memos = [
+    credit?.back ? `${money(credit.back)} credit is back.` : "",
+    credit?.notBack
+      ? `${money(credit.notBack)} of credit memos didn't come back. Give the credit again if needed.`
+      : "",
+  ];
+  if (!s) return memos;
   const order = {
     "as-was": s.delivered
       ? "The sale is back, delivered as before."
@@ -72,9 +79,10 @@ function saleRestoredNotes(
   const left = s.creditLeft < s.creditMade ? `, ${money(s.creditLeft)} of it unused` : "";
   return [
     order,
+    ...memos,
     s.creditMade > 0 ? `${money(s.creditMade)} paid stays as customer credit${left}.` : "",
     s.otherCredit > 0
-      ? `${money(s.otherCredit)} of credit used before isn't on this invoice. Apply it again if needed.`
+      ? `The invoice had used ${money(s.otherCredit)} of credit. Apply it again if needed.`
       : "",
   ];
 }
@@ -85,7 +93,7 @@ export const unvoidedNote = (
   money: (amount: number) => string,
 ): string =>
   [
-    ...saleRestoredNotes(res?.saleRestored, money),
+    ...saleRestoredNotes(res ?? {}, money),
     ...(res?.invoicesRestated ?? []).map(
       (r) =>
         `${r.invoiceNumber ?? "A draft invoice"} changed from ${money(r.totalBefore)} to ${money(r.totalAfter)}.`,

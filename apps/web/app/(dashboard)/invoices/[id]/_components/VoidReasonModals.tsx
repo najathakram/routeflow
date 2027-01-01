@@ -95,9 +95,10 @@ export function UnvoidConfirmModal({
   invoiceNumber,
   isPending,
   saleWord,
+  paid,
 }: ConfirmProps & {
-  /** W-3626: what comes back with the invoice ("order" or "sale"), when it was cancelled. */
-  saleWord?: string | null;
+  saleWord?: string | null; // W-3626: what comes back with the invoice ("order" or "sale"), when it was cancelled
+  paid?: boolean;
 }) {
   const [reason, setReason] = useReasonText(isOpen);
   return (
@@ -122,7 +123,7 @@ export function UnvoidConfirmModal({
         Are you sure you want to unvoid this invoice? It will return to Draft status and can be
         edited and re-sent.
         {saleWord
-          ? ` The ${saleWord} comes back too, with the stock it took. Money the customer paid stays as customer credit.`
+          ? ` The ${saleWord} comes back too, with the stock it took.${paid ? " Money the customer paid stays as customer credit." : ""}`
           : null}
       </p>
       <ReasonField

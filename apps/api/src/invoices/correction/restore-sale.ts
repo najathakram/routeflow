@@ -1,10 +1,11 @@
 import { BadRequestException, ConflictException } from "@nestjs/common";
 import { InvoiceStatus, OrderStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
-import type { SaleRestored, UnvoidInvoiceResult } from "@routeflow/types";
+import type { RestrictionWarningError, SaleRestored, UnvoidInvoiceResult } from "@routeflow/types";
 import { AUDIT_ACTIONS } from "../../audit/audit-actions.constant";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
+import { advanceRemaining, creditNoteRemaining } from "../../customers/available-credit";
 import { markSaleDelivered } from "../../orders/delivered-stamp";
 import type { AskRestore } from "../../orders/order-reopen-claim";
 import { writeStatusIfUnchanged } from "../../orders/order-status-claim";
@@ -34,7 +35,6 @@ async function readVoidedSale(tx: any, orderId: string, invoiceId: string) {
       action: { in: [AUDIT_ACTIONS.ORDER_CANCELLED, AUDIT_ACTIONS.ORDER_REOPENED] },
     },
     orderBy: { createdAt: "desc" },
-    select: { meta: true },
   });
   const ours = (r?: (typeof rows)[number]) => r?.meta?.voidSale?.invoice?.id === invoiceId;
   if (ours(rows[0])) return { order: "as-was", was: rows[0].meta as VoidedSale } as const;
@@ -49,10 +49,7 @@ async function putBack(tx: any, orderId: string, { fromStatus, voidSale }: Voide
       data: { quantityDelivered: row.quantity },
     });
   if (fromStatus === OrderStatus.DELIVERED) {
-    const { deliveredAt } = await tx.order.findUnique({
-      where: { id: orderId },
-      select: { deliveredAt: true },
-    });
+    const { deliveredAt } = await tx.order.findUnique({ where: { id: orderId } });
     const counts = new Map(voidSale.lines.map((l) => [l.id, l.deliveredQty]));
     const inThisTx = { tenantTransaction: (fn: (t: any) => Promise<any>) => fn(tx) };
     const at = deliveredAt ?? new Date();
@@ -61,32 +58,38 @@ async function putBack(tx: any, orderId: string, { fromStatus, voidSale }: Voide
     await writeStatusIfUnchanged(tx, orderId, OrderStatus.PENDING, { status: fromStatus });
 }
 
-/** What was on the invoice and stays the customer's: the payments the void made credit, and any other credit used. */
-async function creditOf(tx: any, invoiceId: string, record?: VoidSaleRecord) {
+/** What was on the invoice and stays the customer's: the payments the void made credit, and other credit used, if free now. */
+async function creditOf(tx: any, inv: { id: string; customerId: string }, record?: VoidSaleRecord) {
   const emptied: Array<{ id: string }> =
     record?.payments ??
-    (await tx.invoicePayment.findMany({ where: { invoiceId, amount: 0 }, select: { id: true } }));
-  const made: Array<{ id: string; amount: unknown; balance: unknown }> =
-    await tx.advancePayment.findMany({
-      where: { sourcePaymentId: { in: emptied.map((p) => p.id) } },
-      select: { id: true, amount: true, balance: true },
-    });
-  const own = new Set(made.map((c) => c.id));
-  const used = (record?.payments ?? []).filter(
-    (p) => p.creditNoteId || (p.advancePaymentId && !own.has(p.advancePaymentId)),
-  );
-  const chosen = (record?.orderCredits ?? []).filter(
-    (c) => !used.some((p) => p.creditNoteId === c.creditNoteId),
-  );
+    (await tx.invoicePayment.findMany({ where: { invoiceId: inv.id, amount: 0 } }));
+  const made: any[] = await tx.advancePayment.findMany({
+    where: { sourcePaymentId: { in: emptied.map((p) => p.id) } },
+  });
+  const used = new Map<string, number>();
+  for (const p of record?.payments ?? []) {
+    const key = p.creditNoteId ?? p.advancePaymentId;
+    if (key && !made.some((c) => c.id === key)) used.set(key, (used.get(key) ?? 0) + p.amount);
+  }
+  for (const c of record?.orderCredits ?? [])
+    if (!used.has(c.creditNoteId)) used.set(c.creditNoteId, c.amount ?? 0);
+  const where = { customerId: inv.customerId, id: { in: [...used.keys()] } };
+  const memos: any[] = await tx.creditNote.findMany({ where });
+  const older: any[] = await tx.advancePayment.findMany({ where });
+  const left = (c: any) =>
+    "balance" in c ? advanceRemaining(c) : creditNoteRemaining(c, new Date());
   const sum = (of: unknown[]) => roundMoney(of.reduce<number>((s, a) => s + Number(a ?? 0), 0));
   return {
     creditMade: sum(made.map((c) => c.amount)),
     creditLeft: sum(made.map((c) => c.balance)),
-    otherCredit: sum([...used, ...chosen].map((c) => c.amount)),
+    otherCredit: sum([...memos, ...older].map((c) => Math.min(used.get(c.id)!, left(c)))),
   };
 }
 
-/** The order's question covers the invoice's same lines: the person's one reason per product answers both. */
+const questionOf = (e: any): RestrictionWarningError | undefined =>
+  e?.response?.code === API_ERROR_CODES.RESTRICTION_WARNING ? e.response : undefined;
+
+/** The order and the invoice ask about the same goods: the person's one reason per product answers both. */
 async function askedOnce<T>(
   ack: UnvoidAck,
   lines: ReadonlyArray<{ id: string; productId: string | null }>,
@@ -95,19 +98,17 @@ async function askedOnce<T>(
   try {
     return await ask(ack);
   } catch (e) {
-    const asked = e instanceof ConflictException ? (e.getResponse() as any) : undefined;
-    if (asked?.code !== API_ERROR_CODES.RESTRICTION_WARNING) throw e;
-    const reasonOf = (productId: string) => {
-      const keys = lines.filter((l) => l.productId === productId).map((l) => `l:${l.id}`);
-      return ack.restrictionOverrides?.find((o) => keys.includes(o.lineKey))?.reason;
-    };
-    const restrictionOverrides = (
-      asked.lines as Array<{ lineKey: string; productId: string }>
-    ).flatMap(({ lineKey, productId }) => {
-      const reason = reasonOf(productId);
-      return reason ? [{ lineKey, reason }] : [];
-    });
-    if (restrictionOverrides.length < asked.lines.length) throw e; // not answered yet: asked now, nothing written
+    const asked = questionOf(e);
+    if (!asked) throw e;
+    const productOf = new Map(lines.map((l) => [`l:${l.id}`, l.productId]));
+    const said = new Map(
+      ack.restrictionOverrides?.map((o) => [productOf.get(o.lineKey), o.reason]),
+    );
+    const restrictionOverrides = asked.lines.map((l) => ({
+      lineKey: l.lineKey,
+      reason: said.get(l.productId)!,
+    }));
+    if (restrictionOverrides.some((o) => !o.reason)) throw e; // not answered yet: asked now, nothing written
     return ask({ ...ack, warningHash: asked.warningHash, restrictionOverrides });
   }
 }
@@ -142,38 +143,56 @@ export async function restoreSale(
     return invoices.unvoidInvoice(id, user, dto);
   await counterPay.voidScope(prisma, id, user); // a till sale asks the right its void asks
 
+  const lines = [...order.lineItems, ...inv.items];
   let found: Awaited<ReturnType<typeof readVoidedSale>>;
   let out: UnvoidInvoiceResult = {};
+  let held: RestrictionWarningError | undefined; // the invoice's own question, asked together with the order's
   const ask: AskRestore = async () => {
+    const { was } = await readVoidedSale(db, orderId, id);
     const unvoid = await askedOnce(
       dto,
-      order.lineItems,
+      lines,
       (ack) => invoices.unvoidInvoice(id, user, ack, keep) as unknown as Promise<Writes>,
-    );
+    ).catch((e) => {
+      held = questionOf(e);
+      if (!held) throw e;
+      return undefined as never;
+    });
     return {
+      lines: was?.voidSale.lines.map((l) => l.id),
       before: async (tx) => {
+        if (held) throw new ConflictException(held);
         await lockReturnCustomersOf(tx, [orderId]);
         await lockInvoiceRow(tx, id, orderId);
         found = await readVoidedSale(tx, orderId, id);
         return found.was && { id: { in: found.was.voidSale.lines.map((l) => l.id) } };
       },
       after: async (tx) => {
-        const { amendedPeriod, invoicesRestated } = await unvoid(tx);
+        const { amendedPeriod, invoicesRestated, credit } = await unvoid(tx);
         if (found.was) await putBack(tx, orderId, found.was);
         const saleRestored: SaleRestored = {
           order: found.order,
           delivered: found.was?.fromStatus === OrderStatus.DELIVERED,
-          ...(await creditOf(tx, id, found.was?.voidSale)),
+          ...(await creditOf(tx, inv, found.was?.voidSale)),
         };
-        out = { amendedPeriod, invoicesRestated, saleRestored };
+        out = { amendedPeriod, invoicesRestated, credit, saleRestored };
       },
     };
   };
   try {
-    await orders.reopenOrder(orderId, user, dto, ask);
+    await askedOnce(dto, lines, (ack) =>
+      orders.reopenOrder(orderId, user, ack, ask).catch((e) => {
+        const asked = questionOf(e);
+        const seen = asked?.lines.map((l) => l.productId);
+        if (held) asked?.lines.push(...held.lines.filter((l) => !seen?.includes(l.productId)));
+        throw e;
+      }),
+    );
   } catch (e) {
     const now = await invoices.findOne(id, user);
     if (now.status !== InvoiceStatus.VOID) return now; // the other press brought it back first
+    const since = await db.order.findUnique({ where: { id: orderId }, select: { status: true } });
+    if (since?.status !== OrderStatus.CANCELLED) return restoreSale(deps, id, dto, user); // reopened by hand meanwhile
     if (!(e instanceof BadRequestException) || (e.getResponse() as any).code) throw e;
     // The reopen's own refusal has no code: a paid invoice still bills this order.
     throw new ConflictException({
