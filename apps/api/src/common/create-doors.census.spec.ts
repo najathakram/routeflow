@@ -77,7 +77,6 @@ product-categories/product-categories.controller.ts
 products/product-families.controller.ts
 products/product-pricing.controller.ts
 products/product-units.controller.ts
-products/products.controller.ts
 products/recipes.controller.ts
 promotions/promotions.controller.ts
 regulated/regulated.controller.ts
@@ -119,7 +118,7 @@ returns/credit-memo.controller.ts | returns/inline-returns.service.spec.ts | m-3
 returns/returns.controller.ts inline/capture | returns/inline-returns.service.spec.ts | m-3/N-2: a returnKey already captured
 inventory/inventory.controller.ts stock-count/commit | inventory/row354-count-replay-session-level.db.spec.ts | (G1) a true replay
 inventory/stock-reset.controller.ts | inventory/stock-reset-request-id.db.spec.ts | T8 the same id twice at once
-recurring-invoices/recurring-invoices.controller.ts :id/run | recurring-invoices/recurring-invoices.service.spec.ts | claims the cycle via updateMany BEFORE
+recurring-invoices/recurring-invoices.controller.ts :id/run | recurring-invoices/recurring-sale.db.spec.ts | W-2594 $name pressed twice with the same date bills once
 buyer/buyer.controller.ts orders | buyer/buyer-order-same-key.db.spec.ts | same key on the new-order path: one order
 credit-notes/credit-notes.controller.ts :id/apply | credit-notes/credit-note-create-replay.db.spec.ts | L1 (R-1321): apply twice with one key
 credit-notes/credit-notes.controller.ts :id/reissue | credit-notes/credit-note-reissue.spec.ts | idempotent replay: the same body returns
@@ -164,12 +163,17 @@ returns/returns.controller.ts inline/capture`,
 
   "answers what is already there, or finds nothing left to do": `
 bookkeeping/bookkeeping.controller.ts bills/bulk-mark-paid
+inventory/inventory.controller.ts purchase-orders/:id/reopen
 invoices/invoices.controller.ts from-order/:orderId
 invoices/invoices.controller.ts :id/write-off
+invoices/invoices.controller.ts :id/reinstate
 invoices/invoices.controller.ts :id/price-adjustment
 platform-admin/rf-invoices.controller.ts tenants/:id/rf-invoices/issue
 sales-agents/commission-statements.controller.ts generate
 supplier-statements/supplier-statements.controller.ts :id/apply`,
+
+  "books opening stock, but skips a product whose name, SKU or barcode is there": `
+products/products.controller.ts import`,
 
   "no key yet: the Ledger report's payment form, W-3715 part 3": `
 bookkeeping/bookkeeping.controller.ts transactions/:id/payments`,
@@ -188,6 +192,7 @@ buyer/buyer.controller.ts authorizations
 customers/customers.controller.ts
 customers/customers.controller.ts tags
 customers/customers.controller.ts geocode-all
+buyer/buyer.controller.ts orders/:id/items/total
 credit-notes/credit-notes.controller.ts :id/send-email
 customers/customers.controller.ts :id/account-statement/email
 customers/customers.controller.ts :id/prices
@@ -214,7 +219,12 @@ invoices/invoices.controller.ts :id/send-reminder
 invoices/payment-allocation.controller.ts payments/preview
 orders/counter-sale/counter-park.controller.ts
 orders/orders.controller.ts packing-slips
+orders/orders.controller.ts :id/items/total
 payment-review/payment-review.controller.ts match/preview
+products/products.controller.ts
+products/products.controller.ts msrp/bulk
+products/products.controller.ts :id/family-moves/preview
+products/products.controller.ts :id/images
 platform-admin/rf-invoices.controller.ts rf-invoices/:id/send
 platform-admin/rf-invoices.controller.ts rf-invoices/send
 returns/credit-memo.controller.ts quote

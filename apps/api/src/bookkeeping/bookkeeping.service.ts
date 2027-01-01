@@ -734,7 +734,7 @@ export class BookkeepingService implements OnModuleInit {
     let created = 0;
     let replayed = 0;
     const errors: string[] = [];
-    const failed: { rowKey?: string; code?: string }[] = [];
+    const failed: { rowKey?: string; code?: string; savedExpenseId?: string }[] = [];
     // One after another: a keyed row holds a connection for its own transaction.
     for (const { rowKey, ...dto } of rows) {
       try {
@@ -743,7 +743,8 @@ export class BookkeepingService implements OnModuleInit {
         else created++;
       } catch (e: any) {
         errors.push(e?.message ?? "Unknown error");
-        failed.push({ rowKey, code: e?.response?.code });
+        const { code, savedExpenseId } = e?.response ?? {};
+        failed.push({ rowKey, code, savedExpenseId });
       }
     }
     return { created, replayed, errors, failed };

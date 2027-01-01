@@ -72,6 +72,8 @@ const autoMock = () =>
   });
 
 type Row = Record<string, any>;
+const SAVED_AT = new Date("2026-12-30T10:00:00Z");
+const LATER = new Date("2026-12-30T10:05:00Z");
 
 /** `model.create` keeps its rows, and a read by id finds them. */
 function store(model: any, prefix: string, seed: Row[] = []) {
@@ -81,7 +83,7 @@ function store(model: any, prefix: string, seed: Row[] = []) {
       (r) => r.id === a.where?.id && !(a.where.status?.not && r.status === a.where.status.not),
     ) ?? null;
   model.create.mockImplementation(async (a: any) => {
-    const row = { id: `${prefix}-${rows.length + 1}`, ...a.data };
+    const row = { id: `${prefix}-${rows.length + 1}`, updatedAt: SAVED_AT, ...a.data };
     if (row.items?.create) row.items = row.items.create;
     rows.push(row);
     return row;
@@ -160,8 +162,7 @@ async function split(line: Row = {}) {
   });
   const send = jest.spyOn(t.service, "send").mockImplementation(async (id: any) => {
     const row = invoices.find((i) => i.id === id)!;
-    row.status = "SENT";
-    return row;
+    return Object.assign(row, { status: "SENT", updatedAt: LATER });
   });
   const press = (qty: number, key?: string, more: Row = {}) =>
     t.door.createPartialFromOrder("ord-1", { items: [{ orderItemId: "oi-1", qty }], ...more }, key);
@@ -598,7 +599,7 @@ async function said(answer: Promise<any>, first?: string): Promise<string> {
   try {
     const a = await answer;
     if (a.errors?.length) return [a.failed?.[0].code, ...a.errors].filter(Boolean).join(": ");
-    const again = a.replayed ? "the first, replayed" : "the first";
+    const again = `the first${a.replayed ? ", replayed" : ""}${a.changedSince ? ", changed since" : ""}`;
     return a.replayed || (first && a.id === first) ? again : "saved";
   } catch (e: any) {
     const { code, message, ...body } = e.response ?? e;
@@ -633,6 +634,11 @@ const MIXES: Record<string, (d: TableDoor) => Promise<string[]>> = {
     const { id } = await d.press("k1");
     d.remove();
     return [await said(d.press("k1"), id)];
+  },
+  "the same key, the draft changed since": async (d) => {
+    const first = await said(d.press("k1"));
+    const row = Object.assign(d.rows.at(-1)!, { status: "DRAFT", updatedAt: new Date() });
+    return [first, await said(d.press("k1"), row.id), row.status];
   },
   "one key, two at once": (d) => Promise.all([said(d.press("k1")), said(d.press("k1"))]),
   "a key, a check refuses": async (d) => {
@@ -673,11 +679,10 @@ const underAKey = (conflict: string, idField: string, gone: string): Expected =>
   "one key, two at once": [["saved", AGAIN], 1],
   "the same key, the record since removed": [[startsWith(gone)], 1],
 });
-const invoiceDoor = underAKey(
-  "INVOICE_CREATE_KEY_CONFLICT",
-  "savedInvoiceId",
-  "INVOICE_REPLAY_TARGET_REMOVED",
-);
+const invoiceDoor: Expected = {
+  ...underAKey("INVOICE_CREATE_KEY_CONFLICT", "savedInvoiceId", "INVOICE_REPLAY_TARGET_REMOVED"),
+  "the same key, the draft changed since": [["saved", `${AGAIN}, changed since`, "DRAFT"], 1],
+};
 const newDoor = (idField: string) =>
   underAKey("CREATE_KEY_CONFLICT", idField, "CREATE_REPLAY_TARGET_REMOVED");
 const expenseKeys = underAKey("EXPENSE_KEY_CONFLICT", "", "EXPENSE_REPLAY_TARGET_REMOVED");
@@ -729,7 +734,7 @@ const TABLE: Record<string, [check: string, rows: Expected]> = {
       underAKey("EXPENSE_KEY_CONFLICT", "savedExpenseId", "EXPENSE_REPLAY_TARGET_REMOVED"),
     ),
   ],
-  // The answer counts rows and lists messages, so it names no record.
+  // The answer is for the whole list; `failed` names the saved expense (its own test below).
   "bookkeeping/bookkeeping.controller.ts expenses/bulk": [
     "Customer not found",
     nowDeleted(expenseKeys),
@@ -764,7 +769,9 @@ const USUAL = (check: string): Expected => ({
 
 describe.each(Object.keys(DOORS))("%s", (name) => {
   // The two products-return doors refuse a request without a key.
-  const mixes = Object.keys(MIXES).filter((m) => !/^returns/.test(name) || !/^no key/.test(m));
+  const mixes = Object.keys(MIXES)
+    .filter((m) => !/^returns/.test(name) || !/^no key/.test(m))
+    .filter((m) => /^invoices|convert/.test(name) || !/draft changed/.test(m)); // only invoices are sent
   it.each(mixes)("%s", async (mix) => {
     const d = await DOORS[name]();
     realTransactions(d);
@@ -813,6 +820,17 @@ describe("Split into invoice", () => {
     await t.press(4, "k1", { send: true });
     expect(t.invoices).toHaveLength(1);
     expect(t.send).toHaveBeenCalledTimes(2); // the one that failed, and its retry
+    // refused under the invoice's lock when it changes between the look and the send
+    expect(t.send.mock.calls[1][1]).toEqual({ expectedUpdatedAt: SAVED_AT.toISOString() });
+  });
+
+  it("split and sent, back to draft, price corrected, the same key again: it stays that draft", async () => {
+    const t = await split();
+    await t.press(4, "k1", { send: true });
+    Object.assign(t.invoices[0], { status: "DRAFT", total: 36, updatedAt: new Date() });
+    const again = await t.press(4, "k1", { send: true });
+    expect(again).toMatchObject({ status: "DRAFT", total: 36, replayed: true, changedSince: true });
+    expect(t.send).toHaveBeenCalledTimes(1);
   });
 
   it("the invoice was voided since: 410, so the form asks under a new key", async () => {
@@ -929,6 +947,14 @@ describe("Add several expenses", () => {
       failed: [{ rowKey: "rb", code: undefined }],
     });
     expect(second).toMatchObject({ created: 1, replayed: 2 });
+  });
+
+  it("another amount under a used row key: the answer names the saved expense", async () => {
+    const t = await bulk();
+    await t.save(t.row("ra", 10));
+    const { failed } = await t.save(t.row("ra", 20));
+    const savedExpenseId = t.rows[0].id;
+    expect(failed).toEqual([{ rowKey: "ra", code: "EXPENSE_KEY_CONFLICT", savedExpenseId }]);
   });
 
   it("a page opened before this release sends no row key: every row is saved, as before", async () => {

@@ -22,8 +22,8 @@ export async function keyedCreate(
     idField: string;
     codes?: { conflict: Replay["conflict"]["code"]; gone: Replay["gone"]["code"] };
     make: (keyed: Keyed) => Promise<any>;
-    /** A part of the answer that is on no row; a repeat gets it back through `load`. */
-    keep?: (created: any) => unknown;
+    /** Read after the write, in its transaction, and kept with the key; a repeat gets it back through `load`. */
+    keep?: (created: any, tx: any) => unknown;
     /** Runs on a committed first try found again, for what it had left to do. */
     finish?: (saved: any) => Promise<any>;
   },
@@ -48,7 +48,7 @@ export async function keyedCreate(
     replay.inTx(tx, async () => {
       const created = await write(tx);
       wrote = true;
-      return { ...created, more: o.keep?.(created) };
+      return { ...created, more: await o.keep?.(created, tx) };
     });
   // The first try may commit between the look and a check of `make`, which then refuses: look once more. An error
   // after this request's own write (its email failed) is its own, and so is one no second look can follow.

@@ -124,7 +124,7 @@ export class InvoicesController {
       scope: "invoicePartial",
       body: { orderId, ...dto },
       make: (keyed) => this.invoicesService.createPartialFromOrder(orderId, dto, undefined, keyed),
-      send: dto.send ? (id) => this.invoicesService.send(id) : undefined,
+      send: dto.send ? (id, seen) => this.invoicesService.send(id, seen) : undefined,
     });
   }
 
