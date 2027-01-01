@@ -1603,6 +1603,8 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     ]);
     const other = (await credits(w))[1][2] as Date;
     expect(Date.now() - Number(other)).toBeLessThan(DAY);
+    // 200.00 is owed: last month's statement is too high by the part that is of today
+    expect([(await w.figures()).owes, (await w.months()).owedThen]).toEqual([200, 230]);
   });
 
   it("0.00 when it came back, then 50.00, the invoice dated after the return: from the invoice's date", async () => {
@@ -1745,6 +1747,77 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
       expect(await w.months()).toEqual({ owedThen: 50, netThen: 50, netNow: 0 });
     },
   );
+
+  it("the limit has no room for the order too: a plain invoice first, then the order's, and the credit as without a limit", async () => {
+    // opened on the plain invoice, 2 Tea and a Mug, so without the limit it would come last
+    const plain: Step = async (w) => {
+      const tea = { productId: w.products[0], description: "Tea", position: 0, qty: 2 };
+      const mug = { productId: w.products[1], description: "Mugs", position: 1, qty: 1 };
+      const { tenantId, customerId } = w;
+      const { id } = await h.prisma.invoice.create({
+        data: {
+          tenantId,
+          customerId,
+          invoiceNumber: `INV-PR-${RUN}-${seq}-P`,
+          status: "SENT",
+          subtotal: 110,
+          total: 110,
+          items: {
+            create: [
+              { ...tea, tenantId, unitPrice: 50, subtotal: 100 },
+              { ...mug, tenantId, unitPrice: 10, subtotal: 10 },
+            ],
+          },
+        },
+      });
+      w.invoices.push(id);
+    };
+    const { w } = await run({ ...TWO, limit: 300 }, [back(6), plain, all(0, 2)]);
+    await w.adjustAll(50, 2);
+    const got = await w.figures();
+    expect([got.invoiced, got.memo, got.owes, got.open]).toEqual([550, 300, 250, 0]);
+    expect(await creditOn(w)).toEqual([300, 0, 0]);
+    const invs = await h.prisma.invoice.findMany({ where: { tenantId: w.tenantId } });
+    const last = invs.sort((a, b) => Number(a.updatedAt) - Number(b.updatedAt));
+    expect(last[0].id).toBe(w.invoices[2]);
+  });
+
+  it("the history row has no mark for a first memo yet: saved, and the other invoice's part is of today", async () => {
+    // a 290.00 check on the first leaves room for 40.00 there, so the memo isn't used in full
+    const check: Step = async (w) =>
+      h.prisma.invoicePayment.create({
+        data: {
+          tenantId: w.tenantId,
+          invoiceId: w.invoices[0],
+          amount: 290,
+          method: "CHECK",
+          status: "PENDING",
+          checkStatus: "DEPOSITED",
+        },
+      });
+    const { w } = await run(TWO, [all(0), back(10), check, one(0, 50)]);
+    const at = { tenantId: w.tenantId, action: "return.credit-placed" };
+    const row = await h.prisma.auditLog.findFirstOrThrow({ where: at });
+    const { first, ...extra } = (row.meta as any).extra;
+    expect(first).toBe(true);
+    const meta = { ...(row.meta as any), extra };
+    await h.prisma.auditLog.update({ where: { id: row.id }, data: { meta } });
+    const where = { invoiceId: w.invoices[1], productId: w.products[0] };
+    const line = await h.prisma.invoiceItem.findFirstOrThrow({ where });
+    const items = [{ itemId: line.id, newUnitPrice: 50 }];
+    await w.inTenant(() =>
+      h.invoicesService.applyPriceAdjustment(w.invoices[1], { scope: "SINGLE", items }),
+    );
+    const got = await w.figures();
+    expect([got.invoiced, got.memo, got.owes, got.open]).toEqual([550, 500, 290, 240]);
+    const ret = await h.prisma.return.findFirstOrThrow({ where: { tenantId: w.tenantId } });
+    const [own, other] = await credits(w);
+    expect([own, other.slice(0, 2)]).toEqual([
+      [0, 40, ret.createdAt],
+      [1, 220],
+    ]);
+    expect(Date.now() - Number(other[2])).toBeLessThan(DAY);
+  });
 
   /** How each part of the live memo was put on its invoice, in the order of their days, then the memo's own automatic mark. */
   const putBy = async (w: W) => {
@@ -1952,6 +2025,23 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     await (turn ? together(w, adjust(45), back(1)) : together(w, back(1), adjust(45)));
     expect(await w.figures()).toMatchObject({ memo: 135, owes: 365, open: 0 });
   });
+
+  it.each([0, 1])(
+    "the second invoice at 45.00 while a Tea of the first comes back (%d): both saved",
+    async (turn) => {
+      // the 5 are the second invoice's 4 and one of the first's
+      const { w } = await run(TWO, [back(5)]);
+      await (turn ? together(w, one(1, 45), back(1)) : together(w, back(1), one(1, 45)));
+      const sums = async () => {
+        const { invoiced, memo, owes, open } = await w.figures();
+        return [invoiced, memo, owes, open];
+      };
+      expect(await sums()).toEqual([530, 280, 250, 0]);
+      await w.adjustAll(0);
+      await w.adjustAll(50);
+      expect(await sums()).toEqual([550, 300, 250, 0]);
+    },
+  );
 
   it.each([0, 1])("45.00 while the return is undone (%d): no refusal", async (turn) => {
     const { w } = await run(BOOKS, [back(2)]);
