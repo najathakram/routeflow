@@ -637,6 +637,13 @@ const orderKeeps = (lineDiscount?: string, after?: Promise<void>) =>
     if (lineDiscount === undefined) throw new Error("no order");
     return { data: { id: "o1", lineItems: [{ id: "oi-Peach", lineDiscount }] } };
   });
+/** Open the invoice, and wait until its order has answered. */
+const openRead = async (...args: Parameters<typeof open>) => {
+  const user = await open(...args);
+  await waitFor(() => expect(apiClient.get).toHaveBeenCalledWith("/orders/o1"));
+  await act(() => new Promise((r) => setTimeout(r, 20)));
+  return user;
+};
 const ten = { subtotal: 16, discount: 10 };
 /** 1.5 boxes without a split, less 10.00. */
 const partBox = { qty: 1.5, boxes: null, pieces: null, subtotal: 9.5 };
@@ -652,12 +659,10 @@ describe("a line with a discount", () => {
     ["the same, on a part box", { ...partBox, discount: 10 }, sale],
   ])("a sale's line that would lose it stays and is named: %s", async (_name, held, over) => {
     orderKeeps("0");
-    const user = await open([line("Lime"), line("Mango"), line("Peach", 13, held)], over);
+    const user = await openRead([line("Lime"), line("Mango"), line("Peach", 13, held)], over);
     await type(user, 0, "12");
     // only the order's own 0 says so
-    await waitFor(() =>
-      expect(said().join()).toContain("Peach would lose its discount, so it stays at $13.00."),
-    );
+    expect(said().join()).toContain("Peach would lose its discount, so it stays at $13.00.");
     await tap(user, "Make it $12.00 too");
     expect(values()).toEqual(["12.00", "12.00", "13.00"]);
   });
@@ -671,9 +676,7 @@ describe("a line with a discount", () => {
     orderKeeps();
     const user = await open([line("Lime"), line("Mango"), line("Peach", 13, ten)], sale);
     await type(user, 0, "12");
-    await waitFor(() =>
-      expect(said().join()).toContain("Peach has a discount, so it stays at $13.00."),
-    );
+    expect(said().join()).toContain("Peach has a discount, so it stays at $13.00.");
     const read = (apiClient.get as jest.Mock).mock.calls.some(([url]) => url === "/orders/o1");
     expect(read).toBe(!limited);
     await tap(user, "Make it $12.00 too");
@@ -686,31 +689,64 @@ describe("a line with a discount", () => {
     ["sent, with a part box", sale, { ...partBox, discount: 10 }],
   ])("a sale's line that keeps it takes the price (W-3670): %s", async (_name, over, held) => {
     orderKeeps("10");
-    const user = await open([line("Lime"), line("Peach", 13, held)], over);
+    const user = await openRead([line("Lime"), line("Peach", 13, held)], over);
     await type(user, 0, "12");
-    await screen.findByRole("button", { name: "Make it $12.00 too" });
     expect(said().join()).not.toContain("discount");
     await tap(user, "Make it $12.00 too");
     expect(values()).toEqual(["12.00", "12.00"]);
   });
 
-  it("the question waits for a late answer, only where a line has a discount", async () => {
-    let answer!: () => void;
-    orderKeeps("10", new Promise<void>((r) => (answer = r)));
-    const user = await open([line("Lime"), line("Mango"), line("Peach", 13, ten)], sale);
-    await type(user, 0, "12");
-    expect(offer()).toBeNull();
-    await act(async () => answer());
-    await screen.findByRole("button", { name: "Make the other 2 $12.00" });
-    await tap(user, "Make the other 2 $12.00");
-    expect(values()).toEqual(["12.00", "12.00", "12.00"]);
-  });
+  describe("an order that answers late", () => {
+    const peachStays = "Peach has a discount, so it stays at $13.00.";
+    let answer: () => Promise<void>;
+    const openLate = (...more: unknown[]) => {
+      let go!: () => void;
+      orderKeeps("10", new Promise<void>((r) => (go = r)));
+      answer = () => act(async () => (go(), await new Promise((r) => setTimeout(r, 20))));
+      return open([line("Lime"), line("Mango"), line("Peach", 13, ten), ...more], sale);
+    };
 
-  it("no discount, no wait", async () => {
-    orderKeeps("0", new Promise<void>(() => {}));
-    const user = await open([line("Lime"), line("Peach")], sale);
-    await type(user, 0, "12");
-    expect(offer()).toHaveTextContent("Make it $12.00 too");
+    it("never: the question comes at once", async () => {
+      const user = await openLate();
+      await type(user, 0, "12");
+      expect(said()).toEqual([`One other flavor is still $13.00. ${peachStays}`]);
+      await tap(user, "Make it $12.00 too");
+      expect(values()).toEqual(["12.00", "12.00", "13.00"]);
+    });
+
+    it("while the question is open: nothing in it changes, nor beside the Undo", async () => {
+      const user = await openLate();
+      await type(user, 0, "12");
+      const question = said();
+      await answer();
+      expect(said()).toEqual(question);
+      await tap(user, "Make it $12.00 too");
+      expect(values()).toEqual(["12.00", "12.00", "13.00"]);
+      expect(said().join()).toContain(peachStays);
+    });
+
+    it("after the press: the Undo still names the line, also once another family is asked", async () => {
+      const other = { parentProductId: "tea", parent: { id: "tea", name: "Tea" } };
+      const tea = (name: string) =>
+        line(name, 13, { product: { ...line(name).product, ...other } });
+      const user = await openLate(tea("Mint"), tea("Sage"));
+      await type(user, 0, "12");
+      await tap(user, "Make it $12.00 too");
+      await answer();
+      expect(said().join()).toContain(peachStays);
+      await type(user, 3, "11");
+      expect(offer()).toHaveTextContent("Make it $11.00 too");
+      expect(said().join()).toContain(peachStays);
+    });
+
+    it("before the next price: now the line moves", async () => {
+      const user = await openLate();
+      await type(user, 0, "12");
+      await answer();
+      await type(user, 0, "11");
+      await tap(user, "Make the other 2 $11.00");
+      expect(values()).toEqual(["11.00", "11.00", "11.00"]);
+    });
   });
 
   it("a sent sale saves only the price; each Undo gives it back, the discount is never sent", async () => {
@@ -719,9 +755,8 @@ describe("a line with a discount", () => {
       await sent(user);
       return mockPreview.mock.calls.at(-1)![0].items as Array<Record<string, unknown>>;
     };
-    const user = await open([line("Lime"), line("Mango"), line("Peach", 13, ten)], sale);
+    const user = await openRead([line("Lime"), line("Mango"), line("Peach", 13, ten)], sale);
     await type(user, 0, "12");
-    await screen.findByRole("button", { name: "Make the other 2 $12.00" });
     const before = await body();
     expect(before[2].discount).toBeUndefined();
     await tap(user, "Make the other 2 $12.00");
