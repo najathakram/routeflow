@@ -127,7 +127,7 @@ import {
 import { resolveRefusalToast, resolvedToastTitle } from "./_components/change-request-toasts";
 import { Figure, OrderEditTotalBox } from "./_components/OrderEditTotalBox";
 import { figuresLine, useOrderEditTotal } from "@/lib/api/order-edit-total";
-import { deleteUpdates, deliveredLockedLineIds, savedTitle } from "@/lib/order-line-lock";
+import { deleteUpdates, deliveredLockedLineIds, reopened, savedTitle } from "@/lib/order-line-lock";
 import { orderEditSavedToast } from "@/lib/order-edit-saved-toast";
 import { findLockedUnitLineEdit, lockedUnitLineRefusal } from "./_components/unit-line-lock";
 import { parseRegulatedAuthError, type BlockedCategory } from "@/lib/api/authorizations";
@@ -639,9 +639,10 @@ export default function OrderDetailPage() {
 
   /** What Save and Publish send: a hard delete (or CANCEL) for each removed line, then the edits. */
   function lineUpdates(mayPrice: boolean): ItemUpdate[] {
+    const lines = reopened(stale.baseLines() ?? order!.lineItems, order!.lineItems);
     return [
-      ...deleteUpdates(stale.baseLines() ?? order!.lineItems, pendingDeletes),
-      ...buildItemUpdates(editItems, stale.baseLines() ?? order!.lineItems, mayPrice, allLeft),
+      ...deleteUpdates(lines, pendingDeletes),
+      ...buildItemUpdates(editItems, lines, mayPrice, allLeft),
     ];
   }
 

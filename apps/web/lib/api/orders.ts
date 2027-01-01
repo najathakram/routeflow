@@ -605,7 +605,7 @@ export function useUpdateOrderStatus(options?: LocalErrorToastOption) {
       apiClient.patch(`/orders/${id}/status`, { status, reason, ...ack }).then((r) => r.data),
     onSuccess: (_, { id }) => {
       qc.invalidateQueries({ queryKey: ["orders"] });
-      qc.invalidateQueries({ queryKey: ["orders", id] });
+      return qc.invalidateQueries({ queryKey: ["orders", id] }); // W-3624: done once the open order is read again
     },
     // W-2934: the status DID save when only the invoice is missing: show it.
     onError: (err) => {

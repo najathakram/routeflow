@@ -26,7 +26,7 @@ jest.mock("@/components/ReAuthProvider", () => ({
 jest.mock("@/components/PlanGateNotice", () => ({ PlanGateNotice: () => null }));
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
-  useToast: () => ({ toast: mockToast }),
+  useToast: () => ({ toast: mockToast, dismiss: jest.fn() }),
 }));
 jest.mock("@/lib/api-client", () => ({
   ...jest.requireActual("@/lib/api-client"),
@@ -268,6 +268,188 @@ describe("W-1762: a refused edit of a delivered line", () => {
     fireEvent.click(screen.getByRole("button", { name: /^save changes$/i }));
     await waitFor(() => expect(patch).toHaveBeenCalledTimes(3));
     expect(screen.queryByTestId("delivered-line-refusal")).toBeNull();
+  });
+
+  describe("W-3624: Save after Reopen order, the editor still open", () => {
+    const gum = { ...order.lineItems[0], id: "li-2", productId: "p2" };
+    gum.product = { id: "p2", name: "Gum", unit: "each", unitsPerBox: null };
+    const locked = { lineEditMode: "LOCKED", lockedReason: "REOPEN_FIRST" };
+    const correct = { lineEditMode: "CORRECT", lockedReason: null, correctionBasis: "OFFICE" };
+    const now = (status: string, mode: object, lines: object[] = [order.lineItems[0], gum]) => ({
+      ...order,
+      status,
+      revisionNumber: 1,
+      lineItems: lines.map((l) => ({ ...l, ...mode })),
+    });
+    const scroll = Element.prototype.scrollIntoView; // jsdom has none; an added line scrolls to itself
+    beforeAll(() => void (Element.prototype.scrollIntoView = jest.fn()));
+    afterAll(() => void (Element.prototype.scrollIntoView = scroll));
+
+    /** What GET /orders/o1 answers; the reopen changes it, as on the server. */
+    let served: () => Promise<{ data: unknown }>;
+    const qty = (at: number) => screen.getAllByRole("spinbutton", { name: /qty/i })[at];
+    const type = (at: number, value: string) => fireEvent.change(qty(at), { target: { value } });
+    const save = () => fireEvent.click(screen.getByRole("button", { name: /^save changes$/i }));
+    const itemsSent = () =>
+      patch.mock.calls.filter(([url]) => url === "/orders/o1/items").map(([, body]) => body);
+
+    const openEditor = async () => {
+      seedSession("TENANT_ADMIN");
+      served = () => Promise.resolve({ data: now("DELIVERED", locked) });
+      get.mockImplementation((url: string) =>
+        url === "/orders/o1" ? served() : Promise.resolve({ data: [] }),
+      );
+      patch.mockReset();
+      let reopened = false;
+      patch.mockImplementation((url: string) => {
+        if (url === "/orders/o1/status") {
+          reopened = true;
+          served = () => Promise.resolve({ data: now("CONFIRMED", correct) });
+          return served();
+        }
+        return reopened ? served() : Promise.reject(refusal());
+      });
+      render(
+        <Providers>
+          <OrderDetailPage />
+        </Providers>,
+      );
+      fireEvent.click(await screen.findByRole("button", { name: /edit items/i }));
+      await screen.findAllByRole("spinbutton", { name: /qty/i });
+    };
+    const confirmReopen = async (button: HTMLElement) => {
+      fireEvent.click(button);
+      fireEvent.change(await screen.findByPlaceholderText(/Customer called/), {
+        target: { value: "office correction" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    };
+    const reopenInNote = async () => {
+      const note = await screen.findByTestId("delivered-line-refusal");
+      await confirmReopen(within(note).getByRole("button", { name: "Reopen order" }));
+    };
+    const reopenDone = () =>
+      waitFor(() => expect(screen.queryByPlaceholderText(/Customer called/)).toBeNull());
+
+    it("sends the typed quantity as a correction of what was delivered", async () => {
+      await openEditor();
+      type(0, "3");
+      save();
+      await reopenInNote();
+      await reopenDone();
+      expect(qty(0)).toHaveValue(3);
+      save();
+      await waitFor(() => expect(itemsSent()).toHaveLength(2));
+      expect(itemsSent()[0].items[0]).not.toHaveProperty("correctDelivered");
+      expect(itemsSent()[1].items).toEqual([
+        expect.objectContaining({ id: "li-1", qty: 3, correctDelivered: true }),
+      ]);
+      expect(itemsSent()[1].expectedRevisionNumber).toBe(1);
+    });
+
+    it("keeps a second change typed after the reopen", async () => {
+      await openEditor();
+      type(0, "3");
+      save();
+      await reopenInNote();
+      await reopenDone();
+      type(1, "4");
+      save();
+      await waitFor(() => expect(itemsSent()).toHaveLength(2));
+      expect(itemsSent()[1].items).toEqual([
+        expect.objectContaining({ id: "li-1", qty: 3, correctDelivered: true }),
+        expect.objectContaining({ id: "li-2", qty: 4, correctDelivered: true }),
+      ]);
+    });
+
+    it("keeps a line added and a line removed before the reopen", async () => {
+      await openEditor();
+      fireEvent.click(screen.getByRole("button", { name: "Remove Gum" }));
+      fireEvent.click(screen.getByRole("button", { name: "Add custom item" }));
+      const name = screen.getByPlaceholderText(/Pallet delivery/);
+      const form = within(name.closest<HTMLElement>(".flex-wrap")!);
+      fireEvent.change(name, { target: { value: "Pallet fee" } });
+      fireEvent.change(form.getByPlaceholderText("0.00"), { target: { value: "15" } });
+      fireEvent.click(form.getByRole("button", { name: "Add" }));
+      save();
+      await reopenInNote();
+      await reopenDone();
+      save();
+      await waitFor(() => expect(itemsSent()).toHaveLength(2));
+      expect(itemsSent()[1].items).toContainEqual({ id: "li-2", action: "DELETE", deliveredTo: 0 });
+      expect(itemsSent()[1].items).toContainEqual(
+        expect.objectContaining({ name: "Pallet fee", qty: 1, unitPrice: 15 }),
+      );
+      expect(itemsSent()[1].items).toHaveLength(2);
+    });
+
+    it("works the same when reopened from the page header", async () => {
+      await openEditor();
+      type(0, "3");
+      await confirmReopen(screen.getByRole("button", { name: "Reopen order" }));
+      await reopenDone();
+      save();
+      await waitFor(() => expect(itemsSent()).toHaveLength(1));
+      expect(itemsSent()[0].items).toEqual([
+        expect.objectContaining({ id: "li-1", qty: 3, correctDelivered: true }),
+      ]);
+    });
+
+    it("the prompt stays up until the reopened order is read, so Save can't go out on the old one", async () => {
+      await openEditor();
+      type(0, "3");
+      save();
+      await screen.findByTestId("delivered-line-refusal");
+      let arrive = () => {};
+      patch.mockImplementationOnce(() => {
+        served = () =>
+          new Promise((resolve) => {
+            arrive = () => resolve({ data: now("CONFIRMED", correct) });
+          });
+        return Promise.resolve({ data: {} });
+      });
+      await reopenInNote();
+      await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
+      await new Promise((r) => setTimeout(r, 50));
+      expect(screen.getByPlaceholderText(/Customer called/)).toBeInTheDocument();
+      arrive();
+      await reopenDone();
+    });
+
+    it("a refused or cancelled reopen leaves the editor and the typed values", async () => {
+      await openEditor();
+      type(0, "3");
+      save();
+      const note = await screen.findByTestId("delivered-line-refusal");
+      patch.mockRejectedValueOnce({ response: { status: 409, data: {} } });
+      await reopenInNote();
+      await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
+      const cancel = within(
+        screen.getByPlaceholderText(/Customer called/).closest<HTMLElement>(".fixed")!,
+      ).getByRole("button", { name: "Cancel" });
+      await waitFor(() => expect(cancel).toBeEnabled());
+      fireEvent.click(cancel);
+      await reopenDone();
+      expect(note).toBeInTheDocument();
+      expect(qty(0)).toHaveValue(3);
+    });
+
+    it("someone else's change meanwhile still says so and keeps the typed values", async () => {
+      await openEditor();
+      type(0, "3");
+      save();
+      await reopenInNote();
+      await reopenDone();
+      patch.mockRejectedValueOnce({
+        response: { status: 409, data: { code: "ORDER_REVISION_STALE" } },
+      });
+      save();
+      expect(await screen.findByTestId("order-stale-notice")).toHaveTextContent(
+        /changed since you opened it/,
+      );
+      expect(itemsSent()[1].expectedRevisionNumber).toBe(1);
+      expect(qty(0)).toHaveValue(3);
+    });
   });
 
   it("Cancel after the refusal brings the top Reopen order button back", async () => {

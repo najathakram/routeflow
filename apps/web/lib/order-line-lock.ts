@@ -103,6 +103,14 @@ export const correctedQtyFields = (
 ): { correctDelivered?: true } =>
   line && qtyChanged && isLineCorrectable(line) ? { correctDelivered: true } : {};
 
+/** W-3624: lines locked when editing started, correctable since a reopen. One delivered meanwhile is not (W-3175). */
+export const reopened = <L extends ModeLine>(opened: L[], now: ReadonlyArray<ModeLine>): L[] =>
+  opened.map((l) =>
+    l.lineEditMode === "LOCKED" && now.some((n) => n.id === l.id && isLineCorrectable(n))
+      ? { ...l, lineEditMode: "CORRECT" }
+      : l,
+  );
+
 /** The DELETE entries for the lines the user removed with the trash button. */
 export const deleteUpdates = (
   lines: ReadonlyArray<ModeLine>,

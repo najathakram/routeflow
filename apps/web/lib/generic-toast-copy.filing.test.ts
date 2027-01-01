@@ -37,6 +37,14 @@ describe("genericToastCopy: filing-lock codes", () => {
     expect(shown).not.toContain("raw server text");
   });
 
+  it("W-3624: a date in a filed month names the month and the next step, in the counter page's words", () => {
+    const refused = err("ORDER_DATE_PERIOD_LOCKED");
+    Object.assign(refused.response.data, { periodKey: "2026-11", categoryName: "Tobacco" });
+    expect(genericToastCopy(refused)).toBe(
+      "November 2026 is filed and locked for Tobacco. Pick a date in an open month, or use today.",
+    );
+  });
+
   it("W-3624: the server's real locked-month sentence never takes the next step away", () => {
     const said =
       "The 2026-09 filing for this category is locked: the regulated ledger cannot take a row for 2026-09.";

@@ -43,6 +43,7 @@ import { creditLimitSentence, creditRefusedSentence } from "./credit-limit-copy"
 import { COUNTER_VOID_ERROR_COPY } from "./counter-void-copy";
 import { IMPORT_REFUSAL_COPY } from "./import-job-copy";
 import { COUNTER_SALE_DAY_CLOSED_COPY, DAY_CLOSED_FOR_PAYMENT_DATE_COPY } from "./day-closed-copy";
+import { orderDateRefusalCopy } from "./counter-order-date";
 import { CUSTOMER_CODE_COPY, KNOWN_SERVER_SENTENCES } from "./customer-form-error-copy";
 import { updateFromOrderCopy } from "./update-from-order-copy";
 import { creditedTotalCopy, ORDER_OVERPAY_GENERIC_COPY } from "./order-overpay";
@@ -941,6 +942,7 @@ export function codedToastCopy(err: unknown): string | null {
   if (code === API_ERROR_CODES.PACK_OPEN_LINES) return packOpenLinesCopy(data);
   if (code === API_ERROR_CODES.DUPLICATE_VENDOR_BILL) return duplicateBillCopy(data);
   if (code === API_ERROR_CODES.RECEIVE_EXCEEDS_OUTSTANDING) return receiveExceedsCopy(data);
+  if (code === API_ERROR_CODES.ORDER_DATE_PERIOD_LOCKED) return orderDateRefusalCopy(err); // W-3624: the counter's words
   // Row 563: a backdated stock write into a filed period (tobacco report / regulated filing). Fixed copy, the period from
   // the structured field (B986): what is wrong, and the next step.
   if (code === API_ERROR_CODES.STOCK_DATE_IN_FILED_PERIOD) {

@@ -34,9 +34,13 @@ describe("order edit sends expectedRevisionNumber (row 372)", () => {
   it("every save diffs against the lines captured at edit-open, never the live refetch (MF3)", () => {
     const calls = page.match(/buildItemUpdates\(\s*editItems,[^)]*\)/g) ?? [];
     expect(calls.length).toBeGreaterThanOrEqual(1);
-    for (const c of calls) expect(c).toContain("stale.baseLines()");
+    for (const c of calls) expect(c).toContain("editItems, lines,");
+    // W-3624: only the delivered lock of each line follows the live order, after a reopen
+    expect(page).toContain(
+      "const lines = reopened(stale.baseLines() ?? order!.lineItems, order!.lineItems);",
+    );
     // W-3175: a removal is judged on the same lines
-    expect(page).toContain("deleteUpdates(stale.baseLines() ?? order!.lineItems, pendingDeletes)");
+    expect(page).toContain("deleteUpdates(lines, pendingDeletes)");
     // Save, Publish and the return's credit all send what the one call builds
     expect(page.match(/lineUpdates\(priceEditAllowed\)/g)).toHaveLength(1);
   });
