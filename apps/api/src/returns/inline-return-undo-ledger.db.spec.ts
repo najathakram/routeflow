@@ -47,6 +47,8 @@ type Sale = {
   box?: number;
   mugs?: boolean;
   twice?: boolean;
+  /** Sold in parts or by weight: this many, not 10. */
+  qty?: number;
 };
 
 describeDb("the tax ledger after a return is undone (real Postgres)", () => {
@@ -143,12 +145,13 @@ describeDb("the tax ledger after a return is undone (real Postgres)", () => {
         ).id;
     const price = o.price ?? 50;
     const unitsPerBox = o.box ?? null;
-    const subtotal = price * 10 - (o.off ?? 0);
+    const qty = o.qty ?? 10;
+    const subtotal = roundMoney(price * qty - (o.off ?? 0));
     const tax = roundMoney(subtotal * (o.levy ?? 0));
     const mugs = o.mugs ? 50 : 0;
     const total = subtotal + tax + mugs;
     const bills = o.twice ? 2 : 1;
-    const sold = { deliveredQty: 10 * bills, invoicedQty: 10 * bills, qty: 10 * bills };
+    const sold = { deliveredQty: qty * bills, invoicedQty: qty * bills, qty: qty * bills };
     const { id: productId } = await prisma.product.create({
       data: {
         name: `Tea ${slug}`,
@@ -170,7 +173,7 @@ describeDb("the tax ledger after a return is undone (real Postgres)", () => {
         tenantId,
       },
     });
-    const line = { tenantId, productId, qty: 10, unitPrice: price, unitsPerBox, subtotal };
+    const line = { tenantId, productId, qty, unitPrice: price, unitsPerBox, subtotal };
     const { id: orderItemId } = await prisma.orderItem.create({
       data: { ...line, ...sold, orderId, status: "DELIVERED", subtotal: subtotal * bills },
     });
@@ -240,7 +243,7 @@ describeDb("the tax ledger after a return is undone (real Postgres)", () => {
               invoiceItemId: inv.items[0].id,
               orderItemId,
               trackedCategoryId,
-              qty: 10,
+              qty,
               packAtSale: unitsPerBox,
               netSales: subtotal,
               categoryTax: tax,
@@ -404,6 +407,7 @@ describeDb("the tax ledger after a return is undone (real Postgres)", () => {
   });
 
   const DRAFT: Sale = { status: "DRAFT" };
+  const OLD: Sale = { price: 600, box: 24 };
 
   /** The last numbers: pieces, net sales and excise the ledger holds, and the rows it took. */
   // prettier-ignore
@@ -445,7 +449,18 @@ describeDb("the tax ledger after a return is undone (real Postgres)", () => {
     ["pieces of 3 on both sides of 590.00, the oldest undone", { price: 600, box: 3 }, [back(1), adjust(590), back(1), undoOldest], [9.67, 5703.33, 0], 6],
     ["pieces of 3, two after 599.50, the oldest undone", { price: 600, box: 3 }, [back(1), adjust(599.5), back(1), back(1), undoOldest], [9.33, 5595.33, 0], 7],
     ["pieces of 24, a whole case still back, the oldest undone", { price: 600, box: 24 }, [back(1), back(19), adjust(588), back(1), back(4), undoOldest], [9, 5292, 0], 8],
-    ["pieces of 24, the sale from before pieces were held", { price: 600, box: 24 }, [back(24), legacy, back(5), answer, adjust(588), undo], [9, 5292, 0], 8],
+    // the sale and its first return are from before the ledger held pieces; the office's answer corrects both
+    ["pieces of 24, an old sale, the newest undone", OLD, [back(24), legacy, back(5), answer, adjust(588), undo], [9, 5292, 0], 8],
+    ["pieces of 24, an old sale, the oldest undone", OLD, [back(24), legacy, back(5), answer, adjust(588), undoOldest], [9.79, 5757.5, 0], 8],
+    ["pieces of 24, an old sale, both undone, the newest first", OLD, [back(24), legacy, back(5), answer, adjust(588), undo, undo], [10, 5880, 0], 10],
+    ["pieces of 24, an old sale, both undone, the oldest first", OLD, [back(24), legacy, back(5), answer, adjust(588), undoOldest, undo], [10, 5880, 0], 10],
+    ["pieces of 24, an old sale with 2 whole cases back, the oldest undone", OLD, [back(48), legacy, back(5), answer, adjust(588), undoOldest], [9.79, 5757.5, 0], 8],
+    // other ways to sell
+    ["loose pieces on both sides of 45.00, the oldest undone", {}, [back(1), adjust(45), back(2), undoOldest], [8, 360, 0], 6],
+    ["12.5 sold, on both sides of 45.00, the oldest undone", { qty: 12.5 }, [back(1), adjust(45), back(2), undoOldest], [10.5, 472.5, 0], 6],
+    ["2.5 cases of 12 sold, on both sides of 540.00, the oldest undone", { price: 600, box: 12, qty: 2.5 }, [back(1), adjust(540), back(5), undoOldest], [2.08, 1125, 0], 6],
+    ["10.002 sold by weight, 450.00, undone", { price: 500, qty: 10.002 }, [back(2), adjust(450), undo], [10, 4500.9, 0], 5],
+    ["cases on a draft, priced again once sent, the oldest undone", { ...DRAFT, price: 600, box: 24 }, [adjust(590), send, back(1), adjust(588), back(1), undoOldest], [9.96, 5855.5, 0], 8],
   ];
 
   it.each(UNDONE)("undone after %s", async (_name, sale, steps, net, rows) => {
