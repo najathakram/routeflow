@@ -109,6 +109,16 @@ export function useCreditNote(id: string) {
   });
 }
 
+/** One read beside the page's own: when it fails, the page stays as it is. */
+export function useReadCreditNote(id: string) {
+  const qc = useQueryClient();
+  return async () => {
+    const { data } = await apiClient.get<CreditNote>(`/credit-notes/${id}`);
+    qc.setQueryData(["credit-notes", id], data);
+    return data;
+  };
+}
+
 // ─── Mutations ────────────────────────────────────────────────────────────────
 
 export interface CreateCreditNoteDto {
@@ -161,7 +171,7 @@ export function useCreateCreditNote(options?: LocalErrorToastOption) {
         ? apiClient
             .post("/credit-notes", dto, { headers: { "Idempotency-Key": idempotencyKey } })
             .then((r) => r.data)
-        : postWithKey("/credit-notes", dto, targetKeys("memo")),
+        : postWithKey("/credit-notes", dto, targetKeys(`memo:${dto.customerId}`)),
     onError: (err) => void (isSpentKey(err) && sayGone(err)), // a lost answer: the form says it
     // B343: the customer statement's outstanding/available-credit figures come from a
     // separate query (useCustomerStatement) that this mutation never invalidated — a
@@ -181,8 +191,19 @@ export function useApplyCreditNote() {
   const qc = useQueryClient();
   return useMutation<CreditNote, Error, { id: string; invoiceId: string }>({
     meta: { localErrorToast: true }, // the page says it
-    mutationFn: ({ id, invoiceId }) =>
-      postWithKey(`/credit-notes/${id}/apply`, { invoiceId }, targetKeys(memoApplyKey(id))),
+    mutationFn: async ({ id, invoiceId }) => {
+      const apply = () =>
+        postWithKey<CreditNote & { payments?: { creditNoteId?: string; status: string }[] }>(
+          `/credit-notes/${id}/apply`,
+          { invoiceId },
+          targetKeys(memoApplyKey(id)),
+        );
+      const repeat = !!targetKeys(memoApplyKey(id)).peek(); // an earlier answer is still unknown
+      const answer = await apply();
+      // a repeat answers with the invoice as it is now: the use may have been taken off since, then it is made now
+      const on = answer.payments?.some((p) => p.creditNoteId === id && p.status !== "VOID") ?? true;
+      return on || !repeat ? answer : apply();
+    },
     onSuccess: (data, { id, invoiceId }) => {
       qc.invalidateQueries({ queryKey: ["credit-notes"] });
       qc.invalidateQueries({ queryKey: ["credit-notes", id] });

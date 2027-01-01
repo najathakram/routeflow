@@ -70,6 +70,7 @@ export function CreditAmountPane({
     autoApplyResult?: MemoAutoApplyResult,
     creditNoteNumber?: string,
     forInvoiceId?: string | null,
+    replayed?: boolean,
   ) => void;
   /** W-1722: a line under the success toast, from the created memo (the saved `invoiceId`, not the form's state). */
   describeCreated?: (cn: {
@@ -218,7 +219,7 @@ export function CreditAmountPane({
                 : description,
               variant: "success",
             });
-            onCreated(cn.id, cn.autoApplyResult, cn.creditNoteNumber, cn.invoiceId);
+            onCreated(cn.id, cn.autoApplyResult, cn.creditNoteNumber, cn.invoiceId, cn.replayed);
           };
           // W-1722: a host's line may need the server's answer after the create, so it is awaited (a failed read says
           // nothing); with no host line the toast stays synchronous as before.

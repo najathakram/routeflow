@@ -156,7 +156,7 @@ export function CreateEstimateModal({
   estimate?: Estimate;
 }) {
   const { toast } = useToast();
-  const createEstimate = useCreateEstimate();
+  const createEstimate = useCreateEstimate(isOpen);
   const updateEstimate = useUpdateEstimate();
   const [firstTry, setFirstTry] = React.useState<SavedTry | null>(null);
   const { waiting, waitFor, pressed } = useNoticeWait(isOpen);
@@ -289,6 +289,7 @@ export function CreateEstimateModal({
       setProductSearch("");
       setDebouncedProductSearch("");
       setErrors({});
+      setFirstTry(null);
       if (estimate) {
         setSelectedCustomer({
           id: estimate.customerId,

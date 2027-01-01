@@ -31,6 +31,13 @@ let answered = 0;
 let out: Promise<void> | null = null;
 /** The memo can't be read: that answer never comes. */
 let stuck = false;
+/** The memo can't be read: the server fails. */
+let unread = false;
+/** What a colleague did meanwhile on another device: uses made (newest first), and uses taken off. */
+let theirs: { invoiceId: string; amount: number }[] = [];
+const takenOff = new Set<string>();
+/** A fresh use that the answer doesn't name. */
+let unnamed = false;
 const SAVED_ID: Record<string, string> = {
   "/credit-notes": "savedCreditNoteId",
   "/estimates": "savedEstimateId",
@@ -45,7 +52,9 @@ function save(url: string, body: Body, key?: string) {
   const first = key ? byKey.get(url + key) : undefined;
   if (first && first.text !== text) {
     const code = OLD_CODE.test(url) ? "IDEMPOTENCY_KEY_CONFLICT" : "CREATE_KEY_CONFLICT";
-    const id = SAVED_ID[url] && { [SAVED_ID[url]]: first.id };
+    const id = url.endsWith("/apply")
+      ? { savedInvoiceId: first.body.invoiceId }
+      : SAVED_ID[url] && { [SAVED_ID[url]]: first.id };
     throw { response: { status: 409, data: { code, ...id } } };
   }
   const paper = first ?? { id: `p${papers.length + 1}`, url, text, body };
@@ -88,6 +97,15 @@ async function answer(url: string, body: Body, config?: { headers?: Record<strin
     const names = { creditNoteNumber: `CM-${paper.id}`, estimateNumber: `EST-${paper.id}` };
     const row = { id: paper.id, customerId: "c1", status: "ISSUED", amount: body.amount };
     data = { ...row, ...names, amountUsed: 0, reason: "r", replayed };
+    if (url.endsWith("/apply")) {
+      // the invoice as it is now, with every use of the memo on it
+      const on = papers.filter((p) => p.url === url && p.body.invoiceId === body.invoiceId);
+      const payments = on.map((p) => ({
+        creditNoteId: url.split("/")[2],
+        status: takenOff.has(p.id) ? "VOID" : "COMPLETED",
+      }));
+      data = { id: body.invoiceId, customerId: "c1", payments: unnamed ? [] : payments };
+    }
   }
   await new Promise((r) => setTimeout(r, 0));
   if (loseNext) {
@@ -96,21 +114,29 @@ async function answer(url: string, body: Body, config?: { headers?: Record<strin
   }
   return { data };
 }
-const MEMO = { id: "cn-1", creditNoteNumber: "CM-1", customerId: "c1", status: "ISSUED" };
+const MEMO = { creditNoteNumber: "CM-1", customerId: "c1", status: "ISSUED" };
+let mockMemoId = "cn-1";
 const open = (id: string) => ({
   ...{ id, invoiceNumber: `INV-${id}`, status: "SENT", balanceDue: 40 },
 });
 async function mockGet(url: string) {
   const paper = papers.find((p) => url.endsWith(`/${p.id}`));
   if (paper) return { data: { id: paper.id, amount: paper.body.amount, subtotal: 36 } };
-  if (url === "/credit-notes/cn-1") {
+  if (url.startsWith("/credit-notes/cn-")) {
     if (stuck) return new Promise<never>(() => {});
-    const uses = papers.map((p) => ({
-      ...{ id: p.id, invoiceId: p.body.invoiceId, invoiceNumber: `INV-${p.body.invoiceId}` },
-      ...{ amount: 40, status: "LIVE", at: "2026-12-01T00:00:00.000Z" },
-    }));
+    if (unread) throw { response: { status: 500, data: {} } };
+    const id = url.split("/")[2];
+    const mine = papers.filter((p) => p.url.startsWith(`${url}/`));
+    // newest first, as the server lists them; one that was taken off stays in the list
+    const uses = [
+      ...theirs.map((use, i) => ({ id: `their-${i}`, status: "LIVE", ...use })),
+      ...[...mine].reverse().map((p) => ({
+        ...{ id: p.id, invoiceId: p.body.invoiceId, amount: 40 },
+        status: takenOff.has(p.id) ? "UNDONE" : "LIVE",
+      })),
+    ].map((u) => ({ ...u, invoiceNumber: `INV-${u.invoiceId}`, at: "2026-12-01T00:00:00.000Z" }));
     const dates = { createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z" };
-    return { data: { ...MEMO, ...dates, amount: 100, amountUsed: 0, reason: "r", uses } };
+    return { data: { id, ...MEMO, ...dates, amount: 100, amountUsed: 0, reason: "r", uses } };
   }
   if (url === "/invoices") return { data: { data: [open("a"), open("b")] } };
   if (url.includes("expense-categories") || url.includes("categories"))
@@ -135,7 +161,7 @@ const mockPush = jest.fn();
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: mockPush, replace: jest.fn() }),
   usePathname: () => "/",
-  useParams: () => ({ id: "cn-1" }),
+  useParams: () => ({ id: mockMemoId }),
   useSearchParams: () => new URLSearchParams(),
 }));
 jest.mock("@/lib/api/units-v2", () => ({ usePricesV2Enabled: () => false }));
@@ -144,7 +170,10 @@ jest.mock("@/lib/api/my-permissions", () => ({
   usePriceEditAllowed: () => true,
   useDeniedGroups: () => [],
 }));
-const mockCustomer = { id: "c1", businessName: "Acme Foods", pricingTier: 3 };
+const ACME = { id: "c1", businessName: "Acme Foods", pricingTier: 3 };
+const OTHER = { id: "c2", businessName: "Acme Market", pricingTier: 3 };
+/** Whom the form is for. */
+let mockCustomer = ACME;
 jest.mock("@/lib/api/customers", () => ({
   ...jest.requireActual("@/lib/api/customers"),
   useCustomers: () => ({ data: { data: [mockCustomer] }, isLoading: false }),
@@ -165,7 +194,7 @@ jest.mock("@/app/(dashboard)/invoices/recurring/_components/RecurringInvoiceForm
         <textarea value={notes} onChange={(e) => setNotes(e.target.value)} />
         <button
           disabled={props.isPending}
-          onClick={() => props.onSubmit({ customerId: "c1", notes })}
+          onClick={() => props.onSubmit({ customerId: mockCustomer.id, notes })}
         >
           Create template
         </button>
@@ -236,7 +265,7 @@ interface Door {
 const DOORS: Door[] = [
   {
     name: "credit memo on an order",
-    el: () => <CreditNotePicker customerId="c1" value={[]} onChange={onChange} />,
+    el: () => <CreditNotePicker customerId={mockCustomer.id} value={[]} onChange={onChange} />,
     ready: () => {
       fireEvent.click(button("+ New credit memo"));
       fill(screen.getByPlaceholderText("0.00"), "40");
@@ -287,7 +316,7 @@ const DOORS: Door[] = [
     el: () => <CreateEstimateModal isOpen onClose={jest.fn()} onSuccess={done} />,
     ready: async () => {
       fill(screen.getByPlaceholderText(/search customers/i), "Acme");
-      fireEvent.click(await screen.findByText("Acme Foods"));
+      fireEvent.click(await screen.findByText(mockCustomer.businessName));
       fill(screen.getByPlaceholderText(/search by name, sku/i), "Widget");
       fireEvent.click(await screen.findByText("Widget"));
     },
@@ -304,9 +333,9 @@ const DOORS: Door[] = [
     name: "purchase order",
     el: () => (
       <CreatePOModal
-        suppliers={[{ id: "s1", name: "Acme Supply", isActive: true }] as never}
+        suppliers={["c1", "c2"].map((id) => ({ id, name: `Acme ${id}`, isActive: true })) as never}
         products={[mockProduct] as never}
-        defaultSupplierId="s1"
+        defaultSupplierId={mockCustomer.id}
         initialLines={[{ ...emptyPOLine(), productId: "w", qty: "3", unitCost: "2" }]}
         onClose={done}
       />
@@ -359,11 +388,17 @@ beforeEach(() => {
   jest.clearAllMocks();
   papers.length = 0;
   byKey = new Map();
-  loseNext = dropNext = refuseNext = stuck = false;
+  loseNext = dropNext = refuseNext = stuck = unread = unnamed = false;
+  theirs = [];
+  takenOff.clear();
+  mockMemoId = "cn-1";
+  mockCustomer = ACME;
   out = null;
   lostAs = { request: {} };
   asked = answered = 0;
-  ["memo", "memo-apply:cn-1", "estimate", "po", "recurring"].forEach(forgetKey);
+  for (const who of ["", ":c1", ":c2"])
+    ["memo", "estimate", "po", "recurring"].forEach((what) => forgetKey(what + who));
+  ["memo-apply:cn-1", "memo-apply:cn-2"].forEach(forgetKey);
 });
 
 describe.each(DOORS)("$name", (door) => {
@@ -477,13 +512,13 @@ describe.each(DOORS)("$name", (door) => {
 it.each(DOORS.filter((d) => d.left))(
   "$name, answer lost: one message, with the window still open and with the page left",
   async (door) => {
-    const one = [
-      expect.objectContaining({
-        title: door.left,
-        description: expect.stringContaining("it can't be saved twice"),
-      }),
-    ];
     for (const leave of [false, true]) {
+      // the rows of several expenses hold their keys: once they are gone, pressing again is not safe
+      const safe = !(leave && door.name === "several expenses");
+      const says = safe ? "it can't be saved twice" : "Refresh and check";
+      const one = [
+        expect.objectContaining({ title: door.left, description: expect.stringContaining(says) }),
+      ];
       mockToast.mockClear();
       const page = renderWithProviders(door.el());
       await door.ready();
@@ -494,6 +529,81 @@ it.each(DOORS.filter((d) => d.left))(
     }
   },
 );
+
+describe.each(DOORS.filter((d) => !["apply a credit memo", "several expenses"].includes(d.name)))(
+  "$name, answer lost and the form left",
+  (door) => {
+    const press = async () => {
+      if (door.first) act(() => button(door.first as string).click());
+      await pressUntil(door.button, () => undefined);
+    };
+    const lostAndLeft = async () => {
+      const page = renderWithProviders(door.el());
+      await door.ready();
+      loseNext = true;
+      await press();
+      page.unmount();
+      expect(papers).toHaveLength(1);
+    };
+
+    it("then one for somebody else: saved with the first press, and no word of the other one", async () => {
+      await lostAndLeft();
+      mockCustomer = OTHER;
+      renderWithProviders(door.el());
+      await door.ready();
+      await press();
+      expect(papers).toHaveLength(2);
+      expect(papers[1].text).toContain('"c2"');
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("then typed again the same: still one", async () => {
+      await lostAndLeft();
+      renderWithProviders(door.el());
+      await door.ready();
+      await press();
+      expect(papers).toHaveLength(1);
+      await waitFor(() => expect(door.ok()).toBe(1));
+    });
+  },
+);
+
+it("estimate: the notice of the last one is gone when the window opens again", async () => {
+  const door = DOORS[3];
+  const modal = (isOpen: boolean) => (
+    <CreateEstimateModal isOpen={isOpen} onClose={jest.fn()} onSuccess={done} />
+  );
+  const page = renderWithProviders(modal(true));
+  await door.ready();
+  loseNext = true;
+  await pressUntil(door.button, LOST);
+  door.change();
+  await pressUntil(door.button, () =>
+    expect(screen.getByRole("alert")).toHaveTextContent(door.says),
+  );
+  page.rerender(modal(false));
+  page.rerender(modal(true));
+  await waitFor(() => expect(button(door.button)).toBeInTheDocument());
+  expect(screen.queryByText(/first try was saved/)).toBeNull();
+});
+
+it("several expenses, two rows changed after a lost answer: the message names the amounts that weren't saved", async () => {
+  const page = renderWithProviders(<NewExpensePage />);
+  await DOORS[6].ready();
+  const row = document.querySelectorAll("tbody tr")[1];
+  fill(row.querySelector('input[type="date"]'), "2026-12-02");
+  fill(row.querySelector("select"), "fuel");
+  fill(number(1), "14");
+  loseNext = true;
+  await pressUntil("Save all", LOST);
+  fill(number(), "45");
+  fill(number(1), "15");
+  mockToast.mockClear();
+  await pressOnce("Save all", page);
+  expect(messages().map((t) => t.description)).toEqual([
+    expect.stringContaining("Not saved: $45.00. Not saved: $15.00."),
+  ]);
+});
 
 it("several expenses, one saved and one already saved before its change: left, the message doesn't say nothing was saved", async () => {
   const { ready } = DOORS[6];
@@ -528,6 +638,76 @@ describe("applying one credit memo more than once on purpose", () => {
     }
     expect(papers.map((p) => p.body.invoiceId)).toEqual(["a", "b", "b"]);
     expect(saved()).toHaveLength(3);
+  });
+
+  /** Applied to INV-a, and the answer lost. */
+  const lostOnA = async () => {
+    const page = renderWithProviders(<CreditNoteDetailPage />);
+    await pick("a");
+    loseNext = true;
+    await apply(LOST);
+    return page;
+  };
+  const notice = (says: RegExp) =>
+    apply(() => expect(screen.getByRole("alert")).toHaveTextContent(says));
+
+  it("a colleague used the rest on another invoice: the notice names the first invoice and its own amount", async () => {
+    await lostOnA();
+    theirs = [{ invoiceId: "z", amount: 60 }];
+    fill(screen.getByRole("combobox"), "b");
+    await notice(/^The first try was saved: \$40\.00 is on INV-a\. Your change isn't in it\./);
+    expect(screen.getByRole("alert").querySelector("a")).toHaveAttribute("href", "/invoices/a");
+    await apply(() => expect(saved()).toHaveLength(1));
+    expect(papers.map((p) => p.body.invoiceId)).toEqual(["a", "b"]);
+  });
+
+  it("a colleague took the first use off: the notice doesn't say that it is on the invoice", async () => {
+    await lostOnA();
+    takenOff.add("p1");
+    theirs = [{ invoiceId: "z", amount: 60 }];
+    fill(screen.getByRole("combobox"), "b");
+    await notice(/^The first try was saved\. Your change isn't in it\.$/);
+  });
+
+  it("the memo can't be read again: the page and its window stay, and the notice comes without the amount", async () => {
+    await lostOnA();
+    fill(screen.getByRole("combobox"), "b");
+    unread = true;
+    await notice(/^The first try was saved\. Your change isn't in it\.$/);
+    expect(document.body.textContent).not.toMatch(/not found/i);
+    await waitFor(() => expect(button("Apply credit memo")).toBeEnabled());
+  });
+
+  it("a colleague took the use off, applied again to the same invoice: it is applied, not only said", async () => {
+    await lostOnA();
+    takenOff.add("p1");
+    await apply(() => expect(saved()).toHaveLength(1));
+    expect(papers.map((p) => p.body.invoiceId)).toEqual(["a", "a"]);
+    expect(papers.filter((p) => !takenOff.has(p.id))).toHaveLength(1);
+  });
+
+  it("a first press whose answer names no use is sent once", async () => {
+    unnamed = true;
+    renderWithProviders(<CreditNoteDetailPage />);
+    await pick("a");
+    await apply(() => expect(saved()).toHaveLength(1));
+    expect(papers).toHaveLength(1);
+  });
+
+  it("two memos of one customer: each is applied once, also when the first answer was lost", async () => {
+    (await lostOnA()).unmount();
+    for (const memo of ["cn-2", "cn-1"]) {
+      mockMemoId = memo;
+      const page = renderWithProviders(<CreditNoteDetailPage />);
+      await pick("a");
+      const before = saved().length;
+      await apply(() => expect(saved()).toHaveLength(before + 1));
+      page.unmount();
+    }
+    expect(papers.map((p) => p.url)).toEqual([
+      "/credit-notes/cn-1/apply",
+      "/credit-notes/cn-2/apply",
+    ]);
   });
 
   it("the memo can't be read in 10 seconds: the notice comes without the amount, and the button is free", async () => {

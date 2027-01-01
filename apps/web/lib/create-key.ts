@@ -84,6 +84,19 @@ export function forgetKey(target: string) {
   forgetStored(STORE + target);
 }
 
+/**
+ * W-3715: one form's key, by whom its paper is for: the next customer's paper is never taken for a changed first try.
+ * While the form stays open it keeps the key of a lost answer, also when the customer is changed in it.
+ */
+export function useFormKeys(what: string, open = true) {
+  const target = useRef("");
+  useEffect(() => void (target.current = ""), [open]);
+  return (who: string) => {
+    if (!target.current || !targetKeys(target.current).peek()) target.current = `${what}:${who}`;
+    return targetKeys(target.current);
+  };
+}
+
 /** Key answers that prove the first try landed: only a new key can record another. */
 const KEY_SPENT = new Set<string | undefined>([
   API_ERROR_CODES.SUPPLIER_PAYMENT_KEY_CONFLICT,
@@ -168,7 +181,7 @@ const FIRST_SAVED = "The first try was saved. Your changes aren't in it.";
 const asToast = (description: string, title = "Nothing new was saved") =>
   ({ title, description, variant: "error" }) as const;
 /** True while the page, and its window when it has one, is on the screen. */
-function useShown(open = true) {
+export function useShown(open = true) {
   const shown = useRef(open);
   useEffect(() => {
     shown.current = open;

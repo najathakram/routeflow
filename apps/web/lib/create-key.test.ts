@@ -1,4 +1,5 @@
-import { changedTry, newCreateKeys, postWithKey } from "./create-key";
+import { renderHook } from "@testing-library/react";
+import { changedTry, newCreateKeys, postWithKey, useFormKeys } from "./create-key";
 
 /** W-3295: one key sent twice, both answered "gone": only one of them books again. */
 const mockPost = jest.fn();
@@ -175,4 +176,19 @@ it("W-3715: what was saved can't be read in 10 seconds: the notice comes without
   jest.useRealTimers();
   const text = "The first try was saved. Your changes aren't in it.";
   await expect(notice).resolves.toMatchObject({ text, link });
+});
+
+it("W-3715: an open form keeps the key of a lost answer when its customer is changed; a new form doesn't", async () => {
+  mockPost.mockRejectedValueOnce(new Error("Network Error")).mockResolvedValue({ data: {} });
+  const { result, rerender } = renderHook(({ open }) => useFormKeys("row", open), {
+    initialProps: { open: true },
+  });
+  await expect(postWithKey("/x", { to: "a" }, result.current("a"))).rejects.toThrow();
+  await postWithKey("/x", { to: "b" }, result.current("b")); // told of the first try by the server
+  rerender({ open: false });
+  rerender({ open: true });
+  await postWithKey("/x", { to: "b" }, result.current("b"));
+  const [first, changed, next] = sentKeys();
+  expect(changed).toBe(first);
+  expect(next).not.toBe(first);
 });

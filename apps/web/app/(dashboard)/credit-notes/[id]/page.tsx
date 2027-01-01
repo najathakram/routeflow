@@ -20,6 +20,7 @@ import { usePageTitle } from "@/lib/page-title-context";
 import {
   useCreditNote,
   useApplyCreditNote,
+  useReadCreditNote,
   useVoidPreview,
   openCreditBalance,
 } from "@/lib/api/credit-notes";
@@ -200,7 +201,8 @@ export default function CreditNoteDetailPage() {
   const { setTitle } = usePageTitle();
   const { toast } = useToast();
 
-  const { data: cn, isLoading, isError, refetch } = useCreditNote(id);
+  const { data: cn, isLoading, isError } = useCreditNote(id);
+  const readMemo = useReadCreditNote(id);
   const applyCreditNote = useApplyCreditNote();
   // R-1615: "Use on INV-n" from the memo form lands here with the apply step open on that invoice.
   const applyTo = useSearchParams()?.get("applyTo") ?? undefined;
@@ -287,8 +289,11 @@ export default function CreditNoteDetailPage() {
       );
     } catch (err: unknown) {
       if (isSpentKey(err)) {
-        // W-3715: another invoice was picked while the first answer was lost; the newest use is that first try
-        const read = readSoon(refetch()).then((r) => r.data?.uses?.[0]);
+        // W-3715: another invoice was picked while the first answer was lost; the server names the first one
+        const first = (err as { response: { data: { savedInvoiceId?: string } } }).response.data;
+        const read = readSoon(readMemo()).then((memo) =>
+          memo.uses?.find((u) => u.invoiceId === first.savedInvoiceId && u.status === "LIVE"),
+        );
         const notice = read
           .catch(() => undefined)
           .then((use): SavedTry => ({

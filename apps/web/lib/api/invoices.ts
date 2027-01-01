@@ -45,7 +45,14 @@ import {
   withAttemptKey,
 } from "@routeflow/types/sale-attempt";
 import { apiClient } from "../api-client";
-import { isKeyOutcome, isSpentKey, postWithKey, targetKeys, useSayLost } from "../create-key";
+import {
+  isKeyOutcome,
+  isSpentKey,
+  postWithKey,
+  targetKeys,
+  useFormKeys,
+  useSayLost,
+} from "../create-key";
 import { outcomeUnknown } from "../credit-note-error-copy";
 import { isRecordPaymentLocalRefusal } from "@/lib/duplicate-payment-ref";
 import { isDayClosedRefusal } from "../day-closed-copy";
@@ -1441,9 +1448,10 @@ export function useRecurringInvoice(id: string) {
 
 export function useCreateRecurringInvoice() {
   const qc = useQueryClient();
+  const keys = useFormKeys("recurring");
   return useMutation<RecurringInvoice & { replayed?: boolean }, Error, CreateRecurringInvoiceDto>({
     meta: { localErrorToast: isKeyOutcome },
-    mutationFn: (dto) => postWithKey("/recurring-invoices", dto, targetKeys("recurring")),
+    mutationFn: (dto) => postWithKey("/recurring-invoices", dto, keys(dto.customerId)),
     onError: useSayLost("Failed to create template", "Create template", true),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["recurring-invoices"] }),
   });
