@@ -21,6 +21,7 @@ import { linesOffered } from "./correction/mirror-door";
 import { BILL_TO_ADDRESS_ORDER, invoiceAddresses } from "./invoice-bill-to";
 import { deriveInvoiceDetailFields } from "./invoice-detail-read";
 import { creditedLineIdsOf, invoiceStaffDetailFields } from "./invoice-edit-policy";
+import { pricesOpen } from "./price-adjustment-ledger";
 import { returnMemosOf } from "./price-return-credit";
 import { readInvoiceLayout } from "./invoice-layout";
 import { invoiceLinesInOrder } from "./invoice-line-position";
@@ -178,6 +179,7 @@ export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?
           ...(user && user.role !== UserRole.DRIVER
             ? {
                 returnMemos: await returnMemosOf(db, inv), // W-3907
+                pricesOpen: await pricesOpen(db, inv),
                 movedPrices: await movedPricesOf(deps.prisma, deps.entitlements, inv, user),
               }
             : {}),

@@ -36,8 +36,13 @@ import {
   tenantPreferredRate,
   type TaxStateVerdict,
 } from "./stored-tax-state";
-import { paymentsWithout, planReturnCredits, returnCreditsOf } from "./price-return-credit";
-import { sumConfirmed, type ConfirmablePaymentRow } from "./payment-predicates";
+import {
+  paidByReturn,
+  paymentsWithout,
+  planReturnCredits,
+  returnCreditsOf,
+} from "./price-return-credit";
+import { CONFIRMED_PAYMENT, sumConfirmed, type ConfirmablePaymentRow } from "./payment-predicates";
 import { creditModeOf, type CreditCheck } from "../orders/credit-sites";
 import { assertIssuedRaiseCredit, judgeInvoiceRaise } from "./invoice-credit-gate";
 import { paidByDiscounts } from "./order-edit-revert-set";
@@ -808,20 +813,34 @@ function logPartial(what: string, applied: string[], failingId: string, error: u
   );
 }
 
-/** W-3647: the invoices a bulk change reads: every open one, and a paid one whose lines hold a discount (`leavePaid`). */
+/** The one rule of "Adjust prices": not paid, or paid only by its line discounts or with a return's credit (W-3907). */
+export const pricesOpen = async (db: any, inv: any): Promise<boolean> =>
+  inv.status !== InvoiceStatus.VOID &&
+  inv.status !== InvoiceStatus.WRITTEN_OFF &&
+  (inv.status !== InvoiceStatus.PAID || paidByDiscounts(inv) || (await paidByReturn(db, inv)));
+
+/** W-3647: the invoices a bulk change reads: every open one, and a paid one that `leavePaid` takes, names or leaves. */
 export const BULK_TARGETS = [
   { status: { notIn: [InvoiceStatus.PAID, InvoiceStatus.VOID, InvoiceStatus.WRITTEN_OFF] } },
   { status: InvoiceStatus.PAID, items: { some: { discount: { gt: 0 } } } },
+  {
+    status: InvoiceStatus.PAID,
+    payments: { some: { ...CONFIRMED_PAYMENT, creditNoteId: { not: null } } },
+  },
 ];
 
 /**
  * W-3647: an invoice only its line discounts brought to 0.00, with no money on it, is not paid: bulk changes it. One with
- * money on it stays closed, and the reply names it when the new price would have changed it.
+ * money on it stays closed, and the reply names it when the new price would have changed it. W-3907: so for one paid with a
+ * return's credit: changed when nothing else is on it and the save would take it alone (`judge`), else named.
  */
-export function leavePaid<P extends { inv: any; localMap: Map<string, number> }>(
+export async function leavePaid<P extends { inv: any; localMap: Map<string, number> }>(
+  db: any,
   plans: P[],
   sourceId: string,
-): { plans: P[]; notice?: string } {
+  isTaxExempt: boolean,
+  judge: (plans: P[]) => Promise<unknown>,
+): Promise<{ plans: P[]; notice?: string }> {
   const isPaid = ({ inv }: P) =>
     inv.id !== sourceId &&
     inv.status === InvoiceStatus.PAID &&
@@ -830,11 +849,25 @@ export function leavePaid<P extends { inv: any; localMap: Map<string, number> }>
     inv.items.some(
       (i: any) => localMap.has(i.id) && roundMoney(localMap.get(i.id)!) !== Number(i.unitPrice),
     );
-  const names = plans.filter((p) => isPaid(p) && moves(p)).map((p) => invoiceLabel(p.inv));
+  const [take, left]: P[][] = [[], []];
+  for (const p of plans) {
+    const { inv } = p;
+    if (!isPaid(p)) take.push(p);
+    else if (await paidByReturn(db, inv)) {
+      const { follow } = planReturnCredits(inv, inv, await returnCreditsOf(db, inv), isTaxExempt);
+      const own = inv.payments.filter((m: any) => !follow.includes(m.creditNoteId));
+      const alone = await judge([p]).catch((e: unknown) => {
+        if (!isBulkRefusal(e)) throw e;
+      });
+      (alone && sumConfirmed(own) === 0 ? take : left).push(p);
+    } else if (inv.items.some((i: any) => Number(i.discount) > 0)) left.push(p);
+    // else: a memo made by hand paid it. Out without a word, as before.
+  }
+  const names = left.filter(moves).map((p) => invoiceLabel(p.inv));
   const [are, their, one] =
     names.length > 1 ? ["are", "their prices", "one"] : ["is", "its price", "it"];
   return {
-    plans: plans.filter((p) => !isPaid(p)),
+    plans: take,
     ...(names.length && {
       notice: `${names.join(", ")} ${are} paid, so ${their} stayed the same. Open ${one} to change it.`,
     }),
@@ -1016,11 +1049,7 @@ export async function lockInvoiceForPriceAdjustment(tx: any, inv: any): Promise<
     include: { items: true, payments: true, ...DISCOUNT_SOURCE_SELECT }, // SA-1141 R6: the row's own mode
   });
   if (!live) return inv;
-  if (
-    (live.status === InvoiceStatus.PAID && !paidByDiscounts(live)) ||
-    live.status === InvoiceStatus.WRITTEN_OFF ||
-    live.status === InvoiceStatus.VOID
-  ) {
+  if (!(await pricesOpen(tx, live))) {
     throw new ConflictException({
       code: API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY,
       message: `The invoice became ${live.status} while the price was being adjusted. Issue a credit memo instead.`,
@@ -1156,7 +1185,11 @@ export async function commitPriceAdjustment(args: {
       taxAmount,
       total,
       status: newStatus,
-      paidAt: newStatus === InvoiceStatus.PAID ? new Date() : null,
+      // W-3907: paid before and after: it keeps its day
+      paidAt:
+        newStatus === InvoiceStatus.PAID
+          ? (inv.status === newStatus && inv.paidAt) || new Date()
+          : null,
       internalNotes: existingInternal ? `${existingInternal}\n${auditLine}` : auditLine,
     },
   });

@@ -164,9 +164,23 @@ describe("the bar at 1440", () => {
         discount,
       };
       const payment = { id: "p1", amount: "190.00", status: "PAID", method: "ZELLE" };
-      mockExtra = { ...mockExtra, total: "185.00", items: [item], payments: [payment] };
+      // the server's answer (W-3907)
+      const pricesOpen = there;
+      mockExtra = { ...mockExtra, total: "185.00", items: [item], payments: [payment], pricesOpen };
       renderWithProviders(<InvoiceDetailPage />);
       expect(onBar("Adjust prices")).toBe(there);
+    },
+  );
+
+  it.each([true, false])(
+    "paid with a credit memo, and the server says %s: Adjust prices is there just then (W-3907)",
+    (pricesOpen) => {
+      mockStatus = "PAID";
+      mockBalance = "0.00";
+      const payment = { id: "p1", amount: "450.00", status: "PAID", method: "CREDIT_NOTE" };
+      mockExtra = { ...mockExtra, total: "450.00", payments: [payment], pricesOpen };
+      renderWithProviders(<InvoiceDetailPage />);
+      expect(onBar("Adjust prices")).toBe(pricesOpen);
     },
   );
 

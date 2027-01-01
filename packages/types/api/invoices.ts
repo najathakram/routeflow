@@ -170,6 +170,8 @@ export interface InvoiceEditFields {
   creditedLineIds?: string[];
   /** W-3907: staff only, and only when something was credited on a line. */
   returnMemos?: ReturnMemos;
+  /** W-3907: staff only: "Adjust prices" is open (the save's own rule). */
+  pricesOpen?: boolean;
   /** W-3621: after a customer change, each line's price before and this customer's own (staff only). */
   movedPrices?: MovedPrice[];
   /** IF-1S.5 PR 5b: the server's test for the "Void sale" menu item (an open invoice-led sale invoice; staff only). Never derived here. */

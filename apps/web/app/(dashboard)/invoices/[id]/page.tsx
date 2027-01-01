@@ -111,7 +111,6 @@ import {
   formatPerBaseUnitPrice,
   keptDiscounts,
   resolveConfirmedAmounts,
-  roundMoney,
   formatInvoiceLineCounts,
 } from "@routeflow/pricing";
 import { useInvoiceTaxSplit } from "@/lib/use-invoice-tax-split";
@@ -1305,10 +1304,7 @@ export default function InvoiceDetailPage() {
   // Revert to draft: an open invoice (the shared open statuses) that is not PARTIAL, with no payment rows at all.
   const showRevert =
     !(invoiceFirst || hideReopen) && canRecordPayment && status !== "PARTIAL" && !payments.length;
-  // W-3647: paid only because its lines keep their discounts: still open to a new price, as on the server
-  const openAgain =
-    keptOff > 0 && roundMoney(total + keptOff) > amountPaid + creditApplied + advanceApplied;
-  const settled = status === "PAID" && !openAgain;
+  const settled = status === "PAID" && !invoice.pricesOpen;
   const showAdjust = status !== "VOID" && status !== "WRITTEN_OFF" && !settled && !isPendingMirror;
   const paymentPrimary = canRecordPayment && balanceDue > 0;
   const issueAgain = mayIssueAgain(invoice); // W-3620: beside a saved sale's Mark delivered too

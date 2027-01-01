@@ -77,13 +77,14 @@ const partOf = (p: any, memoAuto: boolean) => {
   const by = p.recordedById && { via: p.recordedVia, userId: p.recordedById };
   return { id: p.id, by, autoApplied: p.autoApplied, memoAuto, notes: p.notes };
 };
-const placedOf = (memo: any): Placed | null => {
+const placedOf = (memo: any, places: any[] = []): Placed | null => {
   if (!memo) return null;
   const on = memo.invoicePayments.map((p: any) => [
     p.invoiceId,
     Number(p.amount),
     p.paidAt,
-    p.invoice.paidAt,
+    // open only until this save gets to it: its day is kept here
+    p.invoice.paidAt ?? places.find((b) => b.id === p.invoiceId)?.paidAt ?? null,
     partOf(p, memo.autoApplied),
   ]);
   const asks = memo.orderLinks.map((l: any) => [l.orderId, l.amount && Number(l.amount)]);
@@ -111,6 +112,7 @@ async function withPlaces(db: any, ret: any, inv: any, next: Map<string, number>
   const own = placedOf(ret.memo);
   const untouched = !!kept && samePlaced(kept.now, own);
   const set = (untouched && kept.set) || own;
+  const last = untouched ? kept.now : null;
   // No memo before the price changes: the return was worth 0.00 when it came back.
   const first = (!own && !set) || (untouched && !!kept.first);
   // A memo used in full was paying since the last of these days: what moves to another invoice still counts from then.
@@ -144,7 +146,7 @@ async function withPlaces(db: any, ret: any, inv: any, next: Map<string, number>
       const day = first && b.id === inv.id ? Number(ret.createdAt) : paying;
       if (day !== null && since.length === 0)
         since.push([0, new Date(Math.max(day, Number(b.issueDate)))]);
-      const paidAt = [...is, ...was].find(([, , , at]) => at)?.[3];
+      const paidAt = [...is, ...was, ...on(last, b.id)].find(([, , , at]) => at)?.[3];
       return {
         ...b,
         was: roundMoney(was.reduce((t, [, n]) => t + n, 0)),
@@ -177,6 +179,15 @@ export async function returnCreditsOf(db: any, inv: any): Promise<any[]> {
     include: MEMO,
   });
   return returns.map((r) => ({ ...r, memo: memos.find((m) => m.id === r.creditNoteId) }));
+}
+
+/** A return's credit pays part of it. That credit follows the price, so PAID may be RouteFlow's own doing. */
+export async function paidByReturn(db: any, inv: any): Promise<boolean> {
+  const ids = (inv.payments ?? []).flatMap(
+    (p: any) => (p.status === "PAID" && p.creditNoteId) || [],
+  );
+  const where = { customerId: inv.customerId, kind: "INLINE", creditNoteId: { in: ids } };
+  return ids.length > 0 && (await db.return.count({ where })) > 0;
 }
 
 /** Return, Order, Invoice, CreditNote, as the return's undo. */
@@ -326,7 +337,7 @@ const writePlaced = (tx: any, tenantId: string | null, ret: any, memo: any) =>
     before: null,
     after: null,
     refs: [],
-    extra: { set: ret.set, now: placedOf(memo), first: ret.first },
+    extra: { set: ret.set, now: placedOf(memo, ret.places), first: ret.first },
   });
 
 /** All old memos void, then each return's new amounts and new memo, back where the old one sat. */

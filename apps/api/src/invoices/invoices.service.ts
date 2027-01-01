@@ -167,6 +167,7 @@ import {
   loadPriceAdjustmentReference,
   lockInvoiceForPriceAdjustment,
   preflightBulkPriceAdjustment,
+  pricesOpen,
   priceAdjustmentTaxState,
 } from "./price-adjustment-ledger";
 import { ReturnCreditSwaps } from "./price-return-credit";
@@ -353,7 +354,7 @@ import {
   type InvoiceDraftReturnDeps,
 } from "./invoice-draft-return";
 import { assertNoWriteOffHistory } from "./invoice-write-off-history";
-import { paidByDiscounts, revertLinkedInvoicesToDraft } from "./order-edit-revert-set";
+import { revertLinkedInvoicesToDraft } from "./order-edit-revert-set";
 import { assertNoCashRefundOnInvoice } from "./invoice-cash-refund-guard";
 import { assertInvoiceDeletable } from "./invoice-delete-guard";
 import { assertPartialRequestShape, bumpInvoicedQtyCas } from "./partial-invoice-cas";
@@ -4001,11 +4002,7 @@ export class InvoicesService {
     if (!invoice) throw new NotFoundException("Invoice not found");
 
     // Block adjustments on fully PAID invoices — create a credit note instead
-    if (
-      (invoice.status === InvoiceStatus.PAID && !paidByDiscounts(invoice)) ||
-      invoice.status === InvoiceStatus.WRITTEN_OFF ||
-      invoice.status === InvoiceStatus.VOID
-    ) {
+    if (!(await pricesOpen(this.prisma.forTenant(), invoice))) {
       throw new BadRequestException(
         `Cannot adjust prices on a ${invoice.status} invoice. Issue a credit memo instead.`,
       );
@@ -4154,7 +4151,15 @@ export class InvoicesService {
         }
         if (localMap.size > 0) matched.push({ inv, localMap });
       }
-      const { plans, ...left } = leavePaid(matched, invoice.id);
+      const db = this.prisma.forTenant();
+      const orderCounts = await countOrdersInvoices(
+        db,
+        matched.map((p) => p.inv.orderId),
+      ); // SA-814e: the guard's per-order allocation tolerance
+      const tenantId = iGate.tenantId(this.prisma);
+      const judge = (ps: typeof matched, out?: Set<string>) =>
+        preflightBulkPriceAdjustment(ps, isTaxExempt, db, tenantId, orderCounts, creditOn, out);
+      const { plans, ...left } = await leavePaid(db, matched, invoice.id, isTaxExempt, judge);
       notice = left.notice;
       // W-2012: the source commits LAST, so a stop earlier leaves its price "changed" and a repeat finishes the rest.
       plans.sort((a, b) => Number(a.inv.id === invoice.id) - Number(b.inv.id === invoice.id));
@@ -4165,19 +4170,7 @@ export class InvoicesService {
         );
       }
       // B1031/B1058: judge every target (bad line, totals, overpayment) BEFORE writing any.
-      const orderCounts = await countOrdersInvoices(
-        this.prisma.forTenant(),
-        plans.map((p) => p.inv.orderId),
-      ); // SA-814e: the guard's per-order allocation tolerance
-      const toWrite = await preflightBulkPriceAdjustment(
-        plans,
-        isTaxExempt,
-        this.prisma.forTenant(),
-        iGate.tenantId(this.prisma),
-        orderCounts,
-        creditOn,
-        leaveOut,
-      );
+      const toWrite = await judge(plans, leaveOut);
       const toKeep = plans.filter((p) => toWrite.has(p.inv.id));
       const kept = await bulkWriteOrder(this.prisma.forTenant(), toKeep, toWrite, creditOn);
       sourceInScope = kept.some((p) => p.inv.id === invoice.id);

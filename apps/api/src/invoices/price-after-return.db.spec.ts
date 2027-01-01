@@ -1168,8 +1168,8 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     ["staff took the memo off the first, then the second at 35.00 and 50.00", 160, [back(3), takeOff, second(35), second(50)], [150, 190, 70], [0, 80]],
     ["staff put the memo on the second only, then 45.00 and 50.00", 0, [back(6), toSecond, first(45), first(50)], [260, 230, 60], [0, 200]],
     ["every invoice since, 35.00 and then 50.00", 100, [back(2), all(35), all(50)], [100, 230, 0], [40, 60]],
-    // At 35.00 the memo pays the second in full, so the next change leaves it as it is.
-    ["every invoice since, 35.00 and then 50.00, the second paid", 160, [back(6), all(35), all(50)], [200, 10, 0], [70, 130]],
+    // At 35.00 the memo pays the second in full, and the next change goes on it all the same.
+    ["every invoice since, 35.00 and then 50.00, the second paid", 160, [back(6), all(35), all(50)], [260, 10, 0], [70, 190]],
   ];
 
   it.each(TWO_BILLS)("two invoices: %s", async (_n, paid, list, want, parts) => {
@@ -1715,7 +1715,7 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     ["0.00, then the second and the first at 50.00", TWO, [back(6), all(0), one(1, 50), one(0, 50)], [550, 300, 250, 0], [300, 0]],
     ["0.00, then the first and the second at 50.00", TWO, [back(6), all(0), one(0, 50), one(1, 50)], [550, 300, 250, 0], [300, 0]],
     ["two returns, 20.00, the first at 10.00, then 50.00", TWO, [back(1), back(2), all(20), one(0, 10), all(50)], [550, 150, 400, 0], [50, 100]],
-    ["three invoices, two returns, the second at 10.00, then 60.00 and 45.00", THREE, [back(5), back(1), one(1, 10), all(60), all(45)], [530, 300, 230, 0], [225, 75, 0]],
+    ["three invoices, two returns, the second at 10.00, then 60.00 and 45.00", THREE, [back(5), back(1), one(1, 10), all(60), all(45)], [500, 270, 230, 0], [235, 35, 0]],
     ["three invoices, two of them paid by the memo, 0.00 and 50.00 from the last", THREE, [back(9), all(0, 2), all(50, 2)], [550, 450, 100, 0], [260, 170, 20]],
     ["three invoices, the first paid with cash, 0.00 and 50.00 on the others", THREE, [back(5), cash(10), all(0, 1), all(50, 1)], [550, 250, 290, 0], [250, 0, 0]],
     ["three invoices, the first paid with cash, the others at 0.00, then all at 60.00", THREE, [back(5), cash(10), all(0, 1), all(60)], [650, 300, 340, 0], [180, 0, 120]],
@@ -1747,6 +1747,145 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
       expect(await w.months()).toEqual({ owedThen: 50, netThen: 50, netNow: 0 });
     },
   );
+
+  it("the mark for a first memo is read again: the second invoice's part, priced later, is of the memo's day", async () => {
+    // a 290.00 check on the first leaves room for 40.00 there, so the memo isn't used in full
+    const check: Step = async (w) =>
+      h.prisma.invoicePayment.create({
+        data: {
+          tenantId: w.tenantId,
+          invoiceId: w.invoices[0],
+          amount: 290,
+          method: "CHECK",
+          status: "PENDING",
+          checkStatus: "DEPOSITED",
+        },
+      });
+    const { w, got } = await run(TWO, [all(0), back(10), check, one(0, 50), one(1, 50)]);
+    expect([got.invoiced, got.memo, got.owes, got.open]).toEqual([550, 500, 290, 240]);
+    const ret = await h.prisma.return.findFirstOrThrow({ where: { tenantId: w.tenantId } });
+    expect(await credits(w)).toEqual(
+      expect.arrayContaining([
+        [0, 40, ret.createdAt],
+        [1, 220, ret.createdAt],
+      ]),
+    );
+  });
+
+  /** A return's credit made the invoice paid, and the next price still goes on. The sums as above, then the credit on each. */
+  // prettier-ignore
+  const PAID_BY_RETURN: Array<[string, Sale, Step[], number[], number[]]> = [
+    ["three invoices, all 10 back at 0.00, 50.00, then 45.00", THREE, [all(0), back(10), all(50), all(45)], [500, 450, 50, 0], [235, 155, 60]],
+    ["two invoices, 6 back at 0.00, then 50.00, 45.00 and 50.00", TWO, [all(0), back(6), all(50), all(45), all(50)], [550, 300, 250, 0], [100, 200]],
+    ["two invoices, 5 back at 0.00, then the same one by one", TWO, [all(0), back(5), adjust(50), adjust(45), adjust(50)], [550, 250, 300, 0], [50, 200]],
+    ["2 back, 55.00, the rest paid in cash, then 60.00", {}, [back(2), adjust(55), cash(490), adjust(60)], [650, 120, 40, 0], [120]],
+  ];
+  it.each(PAID_BY_RETURN)(
+    "paid with a return's credit: %s",
+    async (_n, sale, list, sums, parts) => {
+      const { w, got } = await run(sale, list);
+      expect([[got.invoiced, got.memo, got.owes, got.open], await creditOn(w)]).toEqual([
+        sums,
+        parts,
+      ]);
+      expect((await w.months()).owedThen).toBe(sums[2]);
+    },
+  );
+
+  /** Still paid after the next price: the sums, and the day it was paid stays. */
+  // prettier-ignore
+  const STAYS_PAID: Array<[string, Sale, Step[], Step, number[]]> = [
+    ["the memo paid the whole bill, 45.00", PART, [back(10)], adjust(45), [450, 450, 0, 0]],
+    ["memo half used, 45.00", { paid: 500 }, [back(2)], adjust(45), [500, 90, 0, 90]],
+    ["memo half used, 55.00", { paid: 500 }, [back(2)], adjust(55), [600, 110, 0, 10]],
+  ];
+  it.each(STAYS_PAID)("paid, and its day stays: %s", async (_n, sale, list, price, sums) => {
+    const { w } = await run(sale, list);
+    await price(w);
+    const got = await w.figures();
+    expect([got.invoiced, got.memo, got.owes, got.open]).toEqual(sums);
+    const inv = await h.prisma.invoice.findUniqueOrThrow({ where: { id: w.invoices[0] } });
+    expect([inv.status, Date.now() - Number(inv.paidAt) > 30 * DAY]).toEqual(["PAID", true]);
+  });
+
+  const nameOf = async (w: W, i: number) =>
+    (await h.prisma.invoice.findUniqueOrThrow({ where: { id: w.invoices[i] } })).invoiceNumber;
+  const leftAsPaid = async (w: W, i: number) =>
+    `${await nameOf(w, i)} is paid, so its price stayed the same. Open it to change it.`;
+
+  it("every invoice since, one paid with cash and a return's credit: left and named, and opened it takes the price", async () => {
+    const { w } = await run(TWO, [back(2), all(55), cash(250), all(60, 1)]);
+    const sums = async () => {
+      const { invoiced, memo, owes, open } = await w.figures();
+      return [invoiced, memo, owes, open];
+    };
+    expect(await sums()).toEqual([620, 120, 250, 0]);
+    expect(w.said.at(-1).notice).toBe(await leftAsPaid(w, 0));
+    await one(0, 60)(w);
+    expect(await sums()).toEqual([650, 120, 280, 0]);
+  });
+
+  it("every invoice since, one paid by the memo alone but in a filed month: the others are saved, this one is named", async () => {
+    const filed: Step = async (w) => {
+      const { tenantId } = w;
+      const where = { tenantId, invoiceId: w.invoices[0] };
+      const row = await h.prisma.regulatedSalesLedger.findFirstOrThrow({ where });
+      await h.prisma.regulatedSalesLedger.updateMany({ where, data: { periodBucket: "2026-01" } });
+      await h.prisma.regulatedFiling.create({
+        data: {
+          tenantId,
+          trackedCategoryId: row.trackedCategoryId,
+          reportTemplate: "GENERIC",
+          periodKey: "2026-01",
+          periodStart: new Date("2026-01-01T00:00:00Z"),
+          periodEnd: new Date("2026-02-01T00:00:00Z"),
+          status: "LOCKED",
+          rows: [],
+          lockedAt: new Date("2026-02-02T00:00:00Z"),
+        },
+      });
+    };
+    const { w, got } = await run({ ...THREE, regulated: true }, [back(6), filed, all(45, 2)]);
+    expect([got.invoiced, got.memo, got.owes, got.open]).toEqual([525, 275, 250, 0]);
+    expect(w.said.at(-1).notice).toBe(await leftAsPaid(w, 0));
+  });
+
+  /** A memo that is no return's pays this much of the first invoice, and cash the rest. */
+  const paidByHand =
+    (amount: number, rest: number): Step =>
+    async (w) => {
+      const { id } = await w.inTenant<any>(() =>
+        creditNotes.create({ customerId: w.customerId, amount, reason: "goodwill" } as any),
+      );
+      const by = { via: "STAFF" as const, userId: w.admin.sub };
+      await w.inTenant(() => creditNotes.applyToInvoice(id, w.invoices[0], by, amount));
+      if (rest > 0) await cash(rest)(w);
+    };
+  it("every invoice since, one paid by a memo made by hand: left without a word, as before", async () => {
+    const { w, got } = await run(TWO, [paidByHand(330, 0), all(45, 1)]);
+    expect([got.invoiced, got.memo, got.owes, got.open]).toEqual([530, 330, 200, 0]);
+    expect(w.said.at(-1).notice).toBeUndefined();
+  });
+
+  /** The invoice page's button asks what the save asks, and only the office gets the answer. */
+  // prettier-ignore
+  const OPEN: Array<[string, boolean, Sale, Step[]]> = [
+    ["not paid", true, {}, [back(2)]],
+    ["paid with a return's credit", true, {}, [back(2), cash(450)]],
+    ["paid by cash alone", false, { paid: 550 }, []],
+    ["paid by a memo made by hand", false, {}, [paidByHand(550, 0)]],
+    ["paid with a memo of a return from the Returns page", false, {}, [(w) => paidByStandard(w)]],
+  ];
+  it.each(OPEN)("Adjust prices is open, %s: %s", async (_n, open, sale, list) => {
+    const { w, got } = await run(sale, list);
+    const read = (user: object) =>
+      w.inTenant<any>(() => h.invoicesService.findOne(w.invoices[0], user as JwtPayload));
+    expect((await read(w.admin)).pricesOpen).toBe(open);
+    expect((await read({ ...w.admin, role: "DRIVER" })).pricesOpen).toBeUndefined();
+    if (open) return;
+    await expect(w.adjust(45)).rejects.toThrow(/PAID invoice/);
+    expect(await w.figures()).toEqual(got);
+  });
 
   it("the limit has no room for the order too: a plain invoice first, then the order's, and the credit as without a limit", async () => {
     // opened on the plain invoice, 2 Tea and a Mug, so without the limit it would come last
@@ -2043,6 +2182,16 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     },
   );
 
+  it.each([0, 1])(
+    "the second invoice at 45.00 while one more Tea of it comes back (%d): at the new price",
+    async (turn) => {
+      const { w } = await run(TWO, [back(2)]);
+      await (turn ? together(w, one(1, 45), back(1)) : together(w, back(1), one(1, 45)));
+      const { invoiced, memo, owes, open } = await w.figures();
+      expect([invoiced, memo, owes, open]).toEqual([530, 135, 395, 0]);
+    },
+  );
+
   it.each([0, 1])("45.00 while the return is undone (%d): no refusal", async (turn) => {
     const { w } = await run(BOOKS, [back(2)]);
     await (turn ? together(w, adjust(45), undo) : together(w, undo, adjust(45)));
@@ -2231,6 +2380,14 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     });
   };
 
+  const paidByStandard: Step = async (w) => {
+    await standard(w);
+    const by = { via: "STAFF" as const, userId: w.admin.sub };
+    const { id } = await w.memo();
+    await w.inTenant(() => creditNotes.applyToInvoice(id, w.invoices[0], by, 100));
+    await cash(450)(w);
+  };
+
   /** What the price panel says before a save, and that the save then does it. */
   // prettier-ignore
   const PANEL: Array<[string, Step[], string[], string[]]> = [
@@ -2283,9 +2440,6 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     ["the order page", {}, [back(2)], (w) => w.saveOrder(45), /ORDER_EDIT_BELOW_CREDIT/],
     ["Save changes on the sent invoice", {}, [back(2)], (w) => w.saveInvoice(45), /ORDER_EDIT_BELOW_CREDIT/],
     ["Save changes on a draft", { status: "DRAFT" }, [back(2)], (w) => w.saveInvoice(45), /INVOICE_EDIT_REFUSED/],
-    ["Adjust prices, the memo paid the whole bill", PART, [back(10)], adjust(45), /PAID invoice/],
-    ["Adjust prices, memo half used", { paid: 500 }, [back(2)], adjust(45), /PAID invoice/],
-    ["Adjust prices to 55.00, memo half used", { paid: 500 }, [back(2)], adjust(55), /PAID invoice/],
     ["the order page, memo half used", { paid: 500 }, [back(2)], (w) => w.saveOrder(45), /ORDER_EDIT_BELOW_CREDIT/],
     ["Save changes, memo half used", { paid: 500 }, [back(2)], (w) => w.saveInvoice(45), /ORDER_EDIT_BELOW_CREDIT/],
     ["a credit typed at 48.00 after the price", {}, [adjust(45)], typed(48), /RETURN_CREDIT_OVER_CAP/],
