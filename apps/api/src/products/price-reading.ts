@@ -90,8 +90,10 @@ export async function applyPiecePrices(
   await lockProductRow(tx, tenantId, productId);
   const stored = await tx.product.findUniqueOrThrow({
     where: { id: productId },
-    select: { ...PRICE_SELECT, updatedAt: true },
+    select: { ...PRICE_SELECT, updatedAt: true, unitsPerBox: true },
   });
+  // W-3965: the variants table changed the size meanwhile: these prices start from the size this person saw, so it goes back first.
+  await recordBoxSize(tx, { tenantId, productId, from: stored.unitsPerBox, to: from }, actor);
   // The product's time this answer replaces (a first box size has written the row by now, so its caller hands it over). The
   // answer's own time is always later, also after a write by a server whose clock is ahead.
   const readAt = product.readAt ?? stored.updatedAt;

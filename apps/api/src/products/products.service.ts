@@ -92,7 +92,6 @@ import { isPackIntroduction, type PackReading } from "./pack-intro";
 import { applyPiecePrices, priceReadingOf, recordBoxSize } from "./price-reading";
 import { applyPackIntroduction } from "./pack-intro-apply";
 import { isMsrpBelowWholesale, wholesalePerPiece } from "../common/msrp";
-import { lockProductsForStock } from "../common/product-locks";
 import { TOBACCO_CATEGORY_NAME, isTobaccoCategoryName } from "../common/tobacco-category";
 import {
   assertBarcodeAvailable,
@@ -1945,8 +1944,6 @@ export class ProductsService {
       // W-2963: a price write reads the prices it replaces under the same lock; so do a family's rename and an Undo (W-3743).
       if (costWrite || hasPriceColumns(data) || flavors.length > 0 || options.link?.back) {
         await lockProductRow(tx, tenantId, id);
-      } else if (size.to !== undefined) {
-        await lockProductsForStock(tx, tenantId, [id]); // W-3965: the size too, and this lock doesn't wait for an open sale
       }
       // W-2207: a cost typed per a unit is read at the pack this save leaves, under the row lock (so a pack
       // change in the same save counts), or at `expectedFactor`, the pieces the person saw, when it is sent.
@@ -1978,17 +1975,17 @@ export class ProductsService {
           category: true,
           ...LINK_STATE_SELECT,
           standardCost: true,
-          unitsPerBox: true,
           ...PRICE_SELECT,
         },
       });
       assertAsLinked(before, options.link);
-      // W-3965: never from `packBefore`, nor only when the size moved from it: the variants table may have changed it since.
-      const replaced = { ...product, from: before?.unitsPerBox, to: size.to };
-      if (priceReading !== "piece") await recordBoxSize(tx, replaced, sizeActor);
+      // W-3965: the size is written last. This UPDATE takes the lock its own columns need, with none held before it (a changed
+      // code needs a stronger one than a size), and returns the size really replaced: `packBefore` can be older than that.
+      const first =
+        size.to === undefined ? data : { updatedAt: new Date(), ...data, unitsPerBox: undefined };
       let row;
       try {
-        row = await tx.product.update({ where: { id }, data });
+        row = await tx.product.update({ where: { id }, data: first });
       } catch (e) {
         try {
           mapBarcodeUniqueViolation(e, effectiveBarcode ?? "");
@@ -1996,6 +1993,14 @@ export class ProductsService {
           const label = stripParentPrefix(shownName, familyName);
           mapNameUniqueViolation(mapped, label, !!nameParentId);
         }
+      }
+      if (size.to !== undefined && row.unitsPerBox !== size.to) {
+        const replaced = { ...product, from: row.unitsPerBox, to: size.to };
+        if (priceReading !== "piece") await recordBoxSize(tx, replaced, sizeActor);
+        row = await tx.product.update({
+          where: { id },
+          data: { unitsPerBox: size.to, updatedAt: row.updatedAt },
+        });
       }
       // W-1504 R9: one product.cost-changed row when the cost really moved (4 dp), in this transaction.
       if (costWrite && costChanged(before?.standardCost, row.standardCost)) {
