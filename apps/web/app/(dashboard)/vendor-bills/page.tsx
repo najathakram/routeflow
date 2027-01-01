@@ -2076,19 +2076,18 @@ function OtherExpensesTab() {
                   <td className="px-5 py-3 text-right font-semibold text-navy">
                     {fmt(Number(e.amount))}
                   </td>
-                  <td className="px-5 py-3">
+                  <td className="px-1.5">
                     {confirmDelete === e.id ? (
-                      <div className="flex items-center gap-1">
+                      <div className="flex w-11 flex-col">
                         <button
                           onClick={() => handleDelete(e.id)}
-                          className="text-xs text-danger hover:underline"
+                          className="py-3.5 text-xs text-danger hover:underline md:py-1"
                         >
                           Delete
                         </button>
-                        <span className="text-navy/30">|</span>
                         <button
                           onClick={() => setConfirmDelete(null)}
-                          className="text-xs text-navy/70 hover:underline"
+                          className="py-3.5 text-xs text-navy/70 hover:underline md:py-1"
                         >
                           Cancel
                         </button>
@@ -2096,7 +2095,8 @@ function OtherExpensesTab() {
                     ) : (
                       <button
                         onClick={() => setConfirmDelete(e.id)}
-                        className="opacity-0 group-hover:opacity-100 transition-opacity text-navy/30 hover:text-danger"
+                        aria-label="Delete expense"
+                        className="touch-reveal flex h-11 w-11 items-center justify-center opacity-0 focus:opacity-100 group-hover:opacity-100 transition-opacity text-navy/30 hover:text-danger"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
