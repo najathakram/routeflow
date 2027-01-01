@@ -1,4 +1,6 @@
 import {
+  bulkChangeCost,
+  bulkSetCost,
   bulkSetQuantity,
   buildUpdateItems,
   emptyEditLine,
@@ -155,6 +157,34 @@ describe("buildUpdateItems", () => {
   });
 });
 
+describe("W-3632: a bulk cost change says nothing about the box", () => {
+  const picked = new Set([0]);
+  const unstated = () => toEditLine(item({ unitCost: "48", totalCost: "480" }), 24);
+  const sent = (l: ReturnType<typeof unstated>) => buildUpdateItems([l], () => 24)[0];
+
+  it("+5% on 10 at 48.00 with no pack, a box of 24 today: 1,209.60 a box, and the pack stays as stored", () => {
+    const [l] = bulkChangeCost([unstated()], picked, 5).lines;
+    expect(sent(l)).toMatchObject({ caseCost: 1209.6, cases: 0, loosePieces: 10, keepPack: true });
+    expect(resolvePOLineAmounts(l, 24)).toMatchObject({ unitCost: 50.4, totalCost: 504 });
+  });
+
+  it("Set cost on the picked line: the same", () => {
+    const [l] = bulkSetCost([unstated()], picked, 1200).lines;
+    expect(sent(l)).toMatchObject({ caseCost: 1200, keepPack: true });
+  });
+
+  it("a line that states its pack, and a new line, send exactly what they sent before", () => {
+    const stated = toEditLine(
+      item({ qtyOrdered: "240", unitCost: "2", totalCost: "480", packSize: 24 }),
+      24,
+    );
+    const fresh = { ...emptyEditLine(), productId: "p1", boxes: "10", unitCost: "48" };
+    const [a, b] = bulkChangeCost([stated, fresh], new Set([0, 1]), 5).lines;
+    const line = { productId: "p1", packSize: 24, caseCost: 50.4, cases: 10, loosePieces: 0 };
+    expect(buildUpdateItems([a, b], () => 24)).toEqual([{ ...line, id: "i1", sku: null }, line]);
+  });
+});
+
 // PO line money: 1,000 boxes of 12 entered at $11.00 a box total exactly $11,000.00. The old per-piece route
 // stored 0.9167 a piece and totalled $11,000.40; the edit form read 11.0004 back.
 describe("exact case cost (PO line money)", () => {
@@ -189,7 +219,8 @@ describe("exact case cost (PO line money)", () => {
   });
 
   it("re-entering the case cost as 11.00 IS an edit: the quantity and 4 dp cost match but the total moves 11,000.40 -> 11,000.00", () => {
-    const built = buildUpdateItems([{ ...toEditLine(stored, 12), unitCost: "11" }], p);
+    const typed = { ...toEditLine(stored, 12), unitCost: "11", costTyped: true };
+    const built = buildUpdateItems([typed], p);
     expect(built[0]).toEqual({
       id: "i1",
       productId: "p2",

@@ -46,6 +46,8 @@ export interface EditLine extends POLineItem {
   ordered?: number;
   sku?: string | null;
   packSize?: number | null;
+  /** W-3632: a cost was typed on the line itself, which states the box it is shown at; a bulk change does not. */
+  costTyped?: boolean;
   /** The stored line's own unit name; read-only here (the save never sends it). */
   unitLabel?: string | null;
   /** W-1484: undefined = the note is closed (none stored); a string = its input is open. */
@@ -159,6 +161,7 @@ export function buildUpdateItems(
           cases: a.cases ?? 0,
           loosePieces: a.loosePieces ?? 0,
           ...(l.id ? { sku: l.sku ?? null } : {}),
+          ...(l.id && !l.costTyped && !(Number(l.packSize) > 1) ? { keepPack: true } : {}),
         };
       }
       const { qty, unitCost } = resolvePOLine(l, upb);

@@ -56,6 +56,8 @@ export class UpdatePurchaseOrderItemDto {
   cases?: number;
   /** PER CASE: loose pieces beyond whole cases. */
   @IsOptional() @IsInt() @Min(0) @Max(9_999_999) loosePieces?: number;
+  /** PER CASE, W-3632: nobody stated `packSize` (a bulk cost change); a line that was there keeps its stored pack. */
+  @IsOptional() @IsBoolean() keepPack?: boolean;
   /** Supplier's own SKU for the line (null clears it). */
   @IsOptional() @IsString() @MaxLength(100) sku?: string | null;
   /**

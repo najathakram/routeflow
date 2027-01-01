@@ -337,7 +337,7 @@ export function PurchaseOrderLinesTable({
                       title={`Cost per ${isBoxed ? UW.pack.lower : UW.base.lower}`}
                       aria-label={`Cost per ${isBoxed ? UW.pack.lower : UW.base.lower}`}
                       value={line.unitCost}
-                      onChange={(e) => updateLine(i, { unitCost: e.target.value })}
+                      onChange={(e) => updateLine(i, { unitCost: e.target.value, costTyped: true })}
                       {...gridCell(i, 2)}
                       className={`${inputCls} ${NUM_MIN}`}
                     />
