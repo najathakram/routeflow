@@ -151,3 +151,58 @@ describe("REG-B1595 C4: the below-credit notice (409 ORDER_EDIT_BELOW_CREDIT)", 
     expect(screen.queryByTestId("order-below-credit-notice")).toBeNull();
   });
 });
+
+describe("W-3624: an edit that would empty the invoice (409 ORDER_EDIT_EMPTIES_INVOICE)", () => {
+  const two = [
+    { id: "i1", status: "SENT", invoiceNumber: "INV-1" },
+    { id: "i2", status: "SENT", invoiceNumber: "INV-2" },
+  ];
+  const empties = (invoiceNumber?: string) => ({
+    response: {
+      status: 409,
+      data: { code: "ORDER_EDIT_EMPTIES_INVOICE", message: "RAW SERVER TEXT", invoiceNumber },
+    },
+  });
+  function Guard({ error, invoices }: { error: unknown; invoices: typeof two }) {
+    const guard = useOrderOverpayGuard({ id: "o1", customerId: "c1", invoices });
+    return (
+      <div>
+        <button onClick={() => guard.capture(error)}>go</button>
+        <output>{String(guard.ownsToast(error))}</output>
+        {guard.node}
+      </div>
+    );
+  }
+  const go = (error: unknown, invoices: typeof two) => {
+    render(<Guard error={error} invoices={invoices} />);
+    fireEvent.click(screen.getByText("go"));
+  };
+
+  it.each<[string, string | undefined, typeof two, string]>([
+    ["the named one of two", "INV-2", two, "/invoices/i2"],
+    [
+      "the only live one, unnamed",
+      undefined,
+      [{ ...two[0], status: "VOID" }, two[1]],
+      "/invoices/i2",
+    ],
+  ])("%s: one notice with its link, no toast", (_name, number, invoices, href) => {
+    go(empties(number), invoices);
+    const notice = screen.getByRole("alert");
+    expect(notice).toHaveTextContent(
+      "This would leave the invoice with nothing on it. To bill nothing for this order, open the invoice and void it.",
+    );
+    expect(notice).not.toHaveTextContent("RAW SERVER TEXT");
+    expect(screen.getByRole("link", { name: "Open the invoice" })).toHaveAttribute("href", href);
+    expect(screen.getByRole("status")).toHaveTextContent("true");
+  });
+
+  it.each<[string, string | undefined]>([
+    ["a number not on the order", "INV-9"],
+    ["no number, two live", undefined],
+  ])("%s: no notice, today's toast", (_name, number) => {
+    go(empties(number), two);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("false");
+  });
+});

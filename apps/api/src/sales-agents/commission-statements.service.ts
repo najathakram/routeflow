@@ -3,7 +3,10 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
+import { IdempotencyService } from "../common/idempotency.service";
+import { keyedCreate, unkeyed } from "../common/keyed-create";
 import { numberYear } from "../common/number-year";
 import { PrismaService } from "../prisma/prisma.service";
 import { roundMoney } from "@routeflow/pricing";
@@ -38,7 +41,10 @@ type PendingLine = {
  */
 @Injectable()
 export class CommissionStatementsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly idempotency?: IdempotencyService,
+  ) {}
 
   async findAll(query: ListCommissionStatementsDto) {
     const where: any = {};
@@ -334,10 +340,25 @@ export class CommissionStatementsService {
     });
   }
 
-  async recordPayout(id: string, dto: RecordCommissionPayoutDto) {
+  /** `key` (W-3715): a repeat of the same payout answers the first one, also on a statement it paid in full. */
+  recordPayoutOnce(id: string, dto: RecordCommissionPayoutDto, key?: string) {
+    return keyedCreate({
+      prisma: this.prisma,
+      idempotency: this.idempotency,
+      key,
+      scope: "commissionPayout",
+      body: { id, ...dto },
+      what: "payout",
+      idField: "savedPayoutId",
+      load: (payoutId) =>
+        this.prisma.forTenant().commissionPayout.findUnique({ where: { id: payoutId } }),
+      make: (keyed) => this.recordPayout(id, dto, keyed),
+    });
+  }
+
+  async recordPayout(id: string, dto: RecordCommissionPayoutDto, keyed = unkeyed) {
     const tz = await tenantTimeZone(this.prisma); // SA-943: once per request, outside the tx
-    return this.prisma.tenantTransaction(async (tx) => {
-      await lockCommissionStatement(tx, this.prisma.getTenantId(), id);
+    const write = keyed(async (tx) => {
       const statement = await tx.commissionStatement.findUnique({
         where: { id },
         include: { agent: { select: { name: true } } },
@@ -410,6 +431,10 @@ export class CommissionStatementsService {
       });
 
       return payout;
+    });
+    return this.prisma.tenantTransaction(async (tx) => {
+      await lockCommissionStatement(tx, this.prisma.getTenantId(), id);
+      return write(tx);
     });
   }
 

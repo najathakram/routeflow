@@ -1294,6 +1294,10 @@ export const API_ERROR_CODES = {
   VENDOR_BILL_RECEIVE_KEY_CONFLICT: "VENDOR_BILL_RECEIVE_KEY_CONFLICT",
   /** 410 from the same route: the receipt this key saved has since been reverted or voided. Nothing was written. */
   VENDOR_BILL_RECEIVE_REPLAY_TARGET_REMOVED: "VENDOR_BILL_RECEIVE_REPLAY_TARGET_REMOVED",
+  /** 409 from the estimate, repeating-invoice and agent-payout creates (W-3715): this Idempotency-Key already saved a DIFFERENT one; the body names it. Nothing was written. */
+  CREATE_KEY_CONFLICT: "CREATE_KEY_CONFLICT",
+  /** 410 from the same creates (W-3715): what this Idempotency-Key saved has since been removed. Nothing was written. */
+  CREATE_REPLAY_TARGET_REMOVED: "CREATE_REPLAY_TARGET_REMOVED",
 } as const satisfies Record<string, ApiErrorCode>;
 
 /** The `flag` of a PLAN_GATE body that gates a count (a meter), not a feature flag. Not an error code. */

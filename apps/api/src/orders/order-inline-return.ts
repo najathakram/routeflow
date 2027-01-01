@@ -384,12 +384,17 @@ export async function runEditTx<T>(
   fn: (tx: any) => Promise<T>,
   opts?: any,
   settings?: EditSettings,
+  attempt = 1,
 ): Promise<T> {
   if (settings) await readSettingsFirst(prisma, settings);
-  if (opts?.stop) return boundedTenantTx(prisma, fn, { timeout: opts.timeout }); // W-3683: an ask is never tried again
+  const { again, ...tx } = opts ?? {};
   try {
-    return await stockTxBounded(prisma, "orders.updateOrderItems", fn, opts);
+    // W-3683: an ask is never tried again on a conflict
+    if (opts?.stop) return await boundedTenantTx(prisma, fn, { timeout: opts.timeout });
+    return await stockTxBounded(prisma, "orders.updateOrderItems", fn, opts && tx);
   } catch (e) {
+    // W-3803: everything of the refused attempt rolled back. Three attempts at most, whatever `again` says
+    if (attempt < 3 && again?.(e)) return runEditTx(prisma, fn, opts, undefined, attempt + 1);
     // #2590: a retried edit whose returnKey was taken between the pre-check and the insert rolled back
     // on the unique index (nothing written); the client gets a 409, not a raw 500.
     if (uniqueViolationOn(e, "Return_tenantId_returnKey_key", { exact: true })) {

@@ -81,6 +81,10 @@ export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }
     v: "N/A",
     why: "order-bound: a marked invoice has no order",
   },
+  "invoices/invoice-audit.ts": {
+    v: "N/A",
+    why: "one invoice by id: its addresses and customer name for the version being saved, no money (W-3914)",
+  },
   "invoices/invoice-customer-move.ts": {
     v: "N/A",
     why: "one invoice by id: reads its stored figures to prove a move changes none (W-1850, W-1854)",
@@ -176,6 +180,10 @@ export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }
   },
   "invoices/order-draft-plan.ts": { v: "N/A", why: "order-bound: a marked invoice has no order" },
   "invoices/resync-plan.ts": { v: "N/A", why: "order-bound: a marked invoice has no order" },
+  "invoices/return-undo-ledger.ts": {
+    v: "N/A",
+    why: "a write or guard on one invoice by id: a marked invoice is reached only by its own id",
+  },
   "invoices/standalone-payment-writer.ts": {
     v: "N/A",
     why: "a write or guard on one invoice by id: a marked invoice is reached only by its own id",

@@ -8,6 +8,7 @@ import { clearAllLiveCarts, liveCartKey } from "./counter-live-cart-keys";
 import { parkStoredLiveCarts } from "./counter-live-cart-park";
 import { clearAllInvoiceDrafts, resumeInvoiceDraftWrites } from "./invoice-draft-storage";
 import { requireToken, serverDidNotJudge } from "./refresh-no-answer";
+import { forgetSession, renewOnce } from "./renew-once";
 
 export { OP_PRESENCE_COOKIE, clearOpPresenceCookie } from "./presence-cookies";
 
@@ -124,6 +125,7 @@ export async function login(
     password,
     tenantId,
   });
+  requireToken(data);
   adoptTokenPair(data);
   resumeInvoiceDraftWrites(); // a fresh sign-in may save drafts again
   return data;
@@ -142,8 +144,7 @@ export async function endStaffSession(): Promise<void> {
   } catch {
     // Best-effort — clear tokens regardless of server response
   }
-  localStorage.removeItem(OP_KEYS.accessToken);
-  localStorage.removeItem(OP_KEYS.refreshToken);
+  forgetSession(OP_KEYS);
   // #3731 review 3: the legacy unprefixed staff keys the Google callback still writes for unmigrated readers.
   localStorage.removeItem("accessToken");
   localStorage.removeItem("refreshToken");
@@ -162,42 +163,28 @@ export async function logout(): Promise<void> {
 
 /** null: no session to restore. Throws when the server didn't answer (W-2741): the session may still be good. */
 export async function refreshTokens(): Promise<AuthResponse | null> {
-  const refreshToken =
-    typeof window !== "undefined" ? localStorage.getItem(OP_KEYS.refreshToken) : null;
-  if (!refreshToken) return null;
-  // Signed in, signed out or renewed meanwhile (here or in another tab): this answer is about a session that is gone.
-  const accessToken = localStorage.getItem(OP_KEYS.accessToken);
-  const replaced = () =>
-    localStorage.getItem(OP_KEYS.refreshToken) !== refreshToken ||
-    localStorage.getItem(OP_KEYS.accessToken) !== accessToken;
-  // A renewal made elsewhere is announced here too, so this tab reads what it brought.
-  const superseded = () => {
-    if (localStorage.getItem(OP_KEYS.accessToken)) announceSessionRefresh();
-    return null;
-  };
+  if (typeof window === "undefined" || !localStorage.getItem(OP_KEYS.refreshToken)) return null;
   try {
-    const { data } = await apiClient.post<AuthResponse>("/auth/refresh", {
-      refreshToken,
-    });
-    requireToken(data);
-    if (replaced()) return superseded();
-    localStorage.setItem(OP_KEYS.accessToken, data.accessToken);
-    localStorage.setItem(OP_KEYS.refreshToken, data.refreshToken);
-    // Sliding window: keep the middleware-visible presence signal alive only
-    // as long as the session actually refreshes.
-    setOpPresenceCookie();
-    // Re-sync the tenant cookie in case it drifted (impersonation, multi-tab
-    // tenant switch) while this session's access token was still valid.
-    if (data.user?.tenantSlug) {
-      setTenantCookie(data.user.tenantSlug);
-      // W-2916: /login fills this in after sign-out; a support session never changes it.
-      if (!getImpersonation()) rememberLastWorkspace(data.user.tenantSlug);
+    const { data } = await renewOnce<AuthResponse>(OP_KEYS, (refreshToken) =>
+      apiClient.post("/auth/refresh", { refreshToken }),
+    );
+    if (data) {
+      // Sliding window: keep the middleware-visible presence signal alive only
+      // as long as the session actually refreshes.
+      setOpPresenceCookie();
+      // Re-sync the tenant cookie in case it drifted (impersonation, multi-tab
+      // tenant switch) while this session's access token was still valid.
+      if (data.user?.tenantSlug) {
+        setTenantCookie(data.user.tenantSlug);
+        // W-2916: /login fills this in after sign-out; a support session never changes it.
+        if (!getImpersonation()) rememberLastWorkspace(data.user.tenantSlug);
+      }
     }
+    // A renewal made elsewhere is announced here too, so this tab reads what it brought.
     announceSessionRefresh();
     return data;
   } catch (err) {
     if (serverDidNotJudge(err)) throw err;
-    if (replaced()) return superseded();
     // The session is dead (token rejected) → drop the presence signal so the
     // landing page stops auto-redirecting.
     const status = (err as { response?: { status?: number } })?.response?.status;

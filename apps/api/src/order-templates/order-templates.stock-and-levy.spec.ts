@@ -422,6 +422,10 @@ describe("OrderTemplatesService — stock decrement + regulated levy on generate
       ]);
       setTemplate([{ productId: "p1", qty: 3, notes: null }]);
     };
+    /** The attempts at the order itself; the run's snapshot read (W-3898) carries an isolation level. */
+    const orderWrites = () =>
+      prisma.tenantTransaction.mock.calls.filter(([, options]: any[]) => !options?.isolationLevel)
+        .length;
     /** Writes of a tx attempt that threw are rolled back: count only the attempts that committed. */
     const committedOrders = () => {
       const real = prisma.tenantTransaction.getMockImplementation()!;
@@ -445,7 +449,7 @@ describe("OrderTemplatesService — stock decrement + regulated levy on generate
 
       await expect(service.generateOrder("t1")).resolves.toMatchObject({ id: "o1" });
 
-      expect(prisma.tenantTransaction).toHaveBeenCalledTimes(2);
+      expect(orderWrites()).toBe(2);
       expect(mockDecrementStockForSale).toHaveBeenCalledTimes(2);
       expect(committed()).toBe(1);
     });
@@ -460,7 +464,7 @@ describe("OrderTemplatesService — stock decrement + regulated levy on generate
         response: { code: "LOCK_UNAVAILABLE" },
       });
 
-      expect(prisma.tenantTransaction).toHaveBeenCalledTimes(3);
+      expect(orderWrites()).toBe(3);
       expect(committed()).toBe(0);
       mockDecrementStockForSale.mockResolvedValue(undefined);
     });
@@ -471,7 +475,7 @@ describe("OrderTemplatesService — stock decrement + regulated levy on generate
       mockDecrementStockForSale.mockRejectedValueOnce(boom);
 
       await expect(service.generateOrder("t1")).rejects.toBe(boom);
-      expect(prisma.tenantTransaction).toHaveBeenCalledTimes(1);
+      expect(orderWrites()).toBe(1);
     });
   });
 });

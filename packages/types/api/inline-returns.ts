@@ -110,10 +110,8 @@ export interface CaptureInlineReturnRequest {
   /**
    * REQUIRED. One UUID minted per capture ATTEMPT (not per network call) — re-send the
    * SAME value unchanged on a retry. `@@unique([tenantId, returnKey])` server-side makes a
-   * retried submission resolve to the same row instead of a duplicate. The capture response
-   * carries no `replayed` flag (the service never attaches one to the Return row it
-   * returns) — a successful replay is a plain 200 with the same Return object a fresh
-   * capture would return, not a distinguishable shape.
+   * retried submission resolve to the same row instead of a duplicate; the answer is then the
+   * saved return with `replayed: true`.
    */
   returnKey: string;
   /** SA-727: omitted = STORE_CREDIT (today's behaviour, byte for byte). Standalone capture only. */
@@ -328,6 +326,8 @@ export interface InlineReturnParkedReversals {
 }
 
 export interface InlineReturnRecord {
+  /** W-3715: this `returnKey` had already saved the return; nothing new was written. */
+  replayed?: boolean;
   id: string;
   returnNumber: string | null;
   orderId: string;
