@@ -1888,6 +1888,7 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
       choices: Row = Object.fromEntries(
         s.rows.slice(s.invoices.length - 1).map((r) => [`order:${r.id}`, choice]),
       ),
+      also: Row = {},
     ) => {
       const ask = (more: Row) =>
         h.tenantCtx.run(s.tenantId, () =>
@@ -1896,6 +1897,7 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
             {
               replaceAll: false,
               ackSentRevert: true,
+              ...also,
               items: typed.map((t, i) =>
                 typeof t === "number"
                   ? { id: s.rows[i].id, unitPrice: t, overrideReason: "deal" }
@@ -2017,6 +2019,40 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
         h.prisma.creditNote.updateMany({ where: { tenantId }, data: { status: "VOID" } }),
     };
     const KEPT = "saved, INV-1 OTHER_INVOICE_KEPT";
+
+    // W-3353: the other invoice's money waits or stays, so there is no payment to change, and nothing is refused
+    it.each([...Object.keys(HOLDS).flatMap((hold) => BOTH.map((c) => [hold, c] as const))])(
+      "%s, %s, and the payment to change: the same as with nothing chosen",
+      async (hold, choice) => {
+        const after: unknown[] = [];
+        for (const chosen of [false, true]) {
+          const s = await sell({ ...TEN_EIGHT, paid: 50 });
+          await HOLDS[hold](s);
+          const [{ id }] = await h.prisma.invoicePayment.findMany({
+            where: { tenantId: s.tenantId },
+          });
+          const paidCut = { answer: "PAYMENT", paymentId: id, from: 50, to: 30 };
+          const also = chosen ? { paidCut } : {};
+          const first = await cutAndUpdate(s, choice, [3], undefined, also);
+          after.push([first, await books(s), await cutAndUpdate(s, choice, [3], undefined, also)]);
+        }
+        expect(after[1]).toEqual(after[0]);
+      },
+      120_000,
+    );
+
+    it.each(BOTH)("50.00 paid, %s, the payment to change: 30.00 and no credit", async (choice) => {
+      const s = await sell({ ...TEN_EIGHT, paid: 50 });
+      const [{ id }] = await h.prisma.invoicePayment.findMany({ where: { tenantId: s.tenantId } });
+      const paidCut = { answer: "PAYMENT", paymentId: id, from: 50, to: 30 };
+      const draft = draftOf[choice];
+      expect(await cutAndUpdate(s, choice, [3], undefined, { paidCut })).toEqual([
+        ...[draft, 130, null, "saved"],
+      ]);
+      expect(await books(s)).toEqual([
+        ...["30, 30 paid, PAID", "credit 0", `draft ${draft}`, "order 130"],
+      ]);
+    });
     /** Each live invoice's total, what the order says and what of it no invoice bills yet; bills and order agree. */
     const sums = async (s: Sold, pack = 1) => {
       const { invoices, order } = await state(s);

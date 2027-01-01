@@ -21,10 +21,13 @@ export function assertInvoiceCurrent(
   }
   const current = invoice.updatedAt ? new Date(invoice.updatedAt).getTime() : NaN;
   if (new Date(expected).getTime() !== current) {
-    throw new ConflictException({
-      code: API_ERROR_CODES.INVOICE_STALE,
-      message:
-        "This invoice was changed by someone else since you opened it. Reload to see the latest, then re-apply your changes.",
-    });
+    throw invoiceStale();
   }
 }
+
+export const invoiceStale = () =>
+  new ConflictException({
+    code: API_ERROR_CODES.INVOICE_STALE,
+    message:
+      "This invoice was changed by someone else since you opened it. Reload to see the latest, then re-apply your changes.",
+  });
