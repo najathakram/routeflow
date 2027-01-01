@@ -84,6 +84,7 @@
 - `apps/web/app/(dashboard)/vendor-bills/_components/ReviewPrices.ts`: `useMayReviewPrices(bill?)`
 - `apps/web/app/(dashboard)/vendor-bills/_components/StatTile.tsx`: `StatTile({…})`, `KPI_CELL`
 - `apps/web/app/(dashboard)/vendor-bills/_components/SupplierBillsFilter.tsx`: `useSupplierFilter()`, `useSupplierBills(params)`, `SupplierFilterSelect()`, `SupplierFilterChip({…})`, `SupplierNameLink({…})`
+- `apps/web/app/(dashboard)/vendor-bills/_components/SupplierPaymentEdit.tsx`: `interface SupplierPaymentForm`, `SupplierPaymentFields({…})`, `SupplierPaymentEdit(props)`
 - `apps/web/app/(dashboard)/vendor-bills/_components/TakenOutOfStock.tsx`: `TakenOutOfStockNote()`, `TakenOutOfStockMark()`, `revertedText(bill)`
 - `apps/web/app/(dashboard)/vendor-bills/_components/bill-errors.tsx`: `billProblems(supplierId, billDate, dueDate, lineItems)`, `stillWrong(flagged, problems)`, `dropLine(flagged, i)`, `LineErrors({…})`
 - `apps/web/app/(dashboard)/vendor-bills/_components/bill-line.ts`: `interface LineItemRow`, `patchLine(row, updates)`, `emptyLineItem()`, `getDaysForBillTerms(terms)`, `BILL_TERMS_OPTIONS`
