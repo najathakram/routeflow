@@ -671,6 +671,11 @@ export const invoiceCustomerMoveVoidStays = (invoiceNumber: string): string =>
   `${invoiceNumber} is void and stays where it is.`;
 export const invoiceCustomerMoveTogetherMoved = (invoices: number, newName: string): string =>
   `Moved ${invoices} invoices and the order to ${newName}.`;
+/** After an Undo: the sale's other invoices that were issued are drafts now. */
+export const invoiceCustomerMoveUndoDrafts = (numbers: string[], oldName: string): string =>
+  numbers.length === 1
+    ? `${numbers[0]} is a draft again. Send it if ${oldName} should have it.`
+    : `${numbers.join(", ").replace(/, ([^,]*)$/, " and $1")} are drafts again. Send them if ${oldName} should have them.`;
 
 /** W-1949: a list row of an invoice moved in from another customer (staff reads only). `null`/absent = never moved in. */
 export interface InvoiceMovedFrom {

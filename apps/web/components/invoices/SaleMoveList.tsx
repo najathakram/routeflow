@@ -9,7 +9,7 @@ import {
 import { roundMoney } from "@routeflow/pricing";
 import { badgeStatusLabel } from "@routeflow/ui/web";
 import type { Invoice } from "@/lib/api/invoices";
-import { useOrder } from "@/lib/api/orders";
+import { fetchOrder, useOrder, type Order } from "@/lib/api/orders";
 import { fmt } from "@/lib/formatting";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
 
@@ -27,6 +27,17 @@ export function useSaleToMove(invoice: Pick<Invoice, "id" | "orderId" | "custome
       ? live.map((i) => ({ invoiceId: i.id, expectedUpdatedAt: i.updatedAt }))
       : undefined,
   };
+}
+
+/** Read just before an Undo: the other invoices it leaves as drafts, one issued to the new customer since the move too. */
+export async function issuedBeforeUndo(pressedId: string, opened: Order): Promise<string[]> {
+  const issued = (o: Order) => (o.invoices ?? []).filter((i) => isOpenInvoiceStatus(i.status));
+  const before = issued(opened).map((i) => i.id);
+  const now = await fetchOrder(opened.id).catch(() => opened); // a failed read still undoes
+  return (now.invoices ?? [])
+    .filter((i) => i.id !== pressedId)
+    .filter((i) => isOpenInvoiceStatus(i.status) || (i.status === "DRAFT" && before.includes(i.id)))
+    .map((i) => i.invoiceNumber);
 }
 
 export function SaleMoveList({

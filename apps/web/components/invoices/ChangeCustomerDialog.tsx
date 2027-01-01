@@ -35,6 +35,7 @@ import {
   invoiceCustomerMoveVoidNotice,
   invoiceCustomerMoveVoidReopened,
   invoiceCustomerMoveTogetherMoved,
+  invoiceCustomerMoveUndoDrafts,
   invoiceCustomerMoveUndoRecorded,
   unvoidAmendedPeriodNote,
   type InvoiceCustomerMoveNextStep,
@@ -55,7 +56,7 @@ import { moveFailureCopy } from "@/lib/invoice-customer-move-failure-copy";
 import { unvoidFailureCopy } from "@/lib/unvoid-refusal-copy";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { useChangeInvoiceCustomer, type Invoice } from "@/lib/api/invoices";
-import { SaleMoveList, useSaleToMove } from "./SaleMoveList";
+import { issuedBeforeUndo, SaleMoveList, useSaleToMove } from "./SaleMoveList";
 import { useOptionalAuth } from "@/lib/auth-context";
 import { fmt, fmtDate } from "@/lib/formatting";
 import {
@@ -231,11 +232,8 @@ export function ChangeCustomerDialog({
     id: string;
     name: string;
     note?: string | null;
-    /** For Undo: the invoice token after the move, and the customer it left. */
-    token?: string;
-    /** The move just written (`customerMoveId`): Move back names it as `undoOf`. */
-    moveId?: string | null;
-    backId?: string;
+    /** Undo, and the customer it left: takes the move back and answers what to say under "Back to {old}". */
+    takeBack?: () => Promise<string | undefined>;
     backName?: string;
     /** One-step: the date the old customer's copy went out (apple-ux P06/P07). */
     sentOn?: string;
@@ -325,42 +323,38 @@ export function ChangeCustomerDialog({
         onSuccess: (moved) => {
           const stop = moved.needsStop ? INVOICE_CUSTOMER_MOVE_NEEDS_STOP_NOTE : undefined;
           const note = [allMoved, stop].filter(Boolean).join(" ");
-          if (oneStep) {
-            const mail = invoice.sendState;
-            // Stays open on the result, with Move back and Done, no timer (apple-ux #4).
-            setPhase({
-              kind: "moved",
-              id: target.id,
-              name: target.businessName,
-              token: moved.updatedAt,
-              moveId: moved.customerMoveId,
-              note,
-              backId: invoice.customer?.id,
-              backName: oldName,
-              oneStep: true,
-              sentOn: emailedOf(mail) && mail?.lastSentAt ? fmtDate(mail.lastSentAt) : undefined,
+          const back = invoice.customer?.id;
+          const takeBack = async () => {
+            const drafts = together.order ? await issuedBeforeUndo(invoice.id, together.order) : [];
+            // mutateAsync: the dialog is unmounted by the time Undo is tapped, so per-call callbacks would not fire.
+            const undone = await move.mutateAsync({
+              id: invoice.id,
+              customerId: back!,
+              expectedUpdatedAt: moved.updatedAt,
+              ...(moved.customerMoveId ? { undoOf: moved.customerMoveId } : {}),
             });
-            onMoved?.();
-            return;
-          }
-          if (isVoid) {
-            // Stays void: the dialog stays open on its result, with Unvoid now (W-1909).
+            const named = drafts.length > 0 && invoiceCustomerMoveUndoDrafts(drafts, oldName);
+            const needsStop = undone.needsStop && INVOICE_CUSTOMER_MOVE_NEEDS_STOP_NOTE;
+            return [named, needsStop].filter(Boolean).join(" ") || undefined;
+          };
+          if (oneStep || isVoid) {
+            const mail = invoice.sendState;
+            // Stays open on the result, no timer: Move back and Done (apple-ux #4), a void one with Unvoid now (W-1909).
             setPhase({
               kind: "moved",
               id: target.id,
               name: target.businessName,
-              token: moved.updatedAt,
-              moveId: moved.customerMoveId,
               note,
-              backId: invoice.customer?.id,
+              takeBack: back ? takeBack : undefined,
               backName: oldName,
+              oneStep,
+              sentOn: emailedOf(mail) && mail?.lastSentAt ? fmtDate(mail.lastSentAt) : undefined,
             });
             onMoved?.();
             return;
           }
           onClose();
           onMoved?.();
-          const back = invoice.customer?.id;
           toast({
             title: allMoved ?? `Moved to ${target.businessName}.`,
             description: stop,
@@ -369,22 +363,13 @@ export function ChangeCustomerDialog({
             action: back
               ? {
                   label: "Undo",
-                  // mutateAsync: the dialog is unmounted by the time Undo is tapped, so per-call callbacks would not fire.
                   onClick: () =>
-                    move
-                      .mutateAsync({
-                        id: invoice.id,
-                        customerId: back,
-                        expectedUpdatedAt: moved.updatedAt,
-                        ...(moved.customerMoveId ? { undoOf: moved.customerMoveId } : {}),
-                      })
-                      .then((undone) => {
+                    takeBack()
+                      .then((description) => {
                         onMoved?.(); // the page re-reads the invoice: its token moved again
                         toast({
                           title: `Back to ${oldName}.`,
-                          description: undone.needsStop
-                            ? INVOICE_CUSTOMER_MOVE_NEEDS_STOP_NOTE
-                            : undefined,
+                          description,
                           variant: "success",
                         });
                       })
@@ -416,25 +401,20 @@ export function ChangeCustomerDialog({
 
   /** W-1909: Undo in the moved view puts the invoice back with the customer it left (the fresh token, and still void). */
   const undoMove = () => {
-    if (phase?.kind !== "moved" || !phase.backId || !phase.token) return;
-    const { backId, backName, token, moveId } = phase;
+    if (phase?.kind !== "moved" || !phase.takeBack) return;
+    const { backName } = phase;
     setRefusal(null);
     setWorking(true);
-    move
-      .mutateAsync({
-        id: invoice.id,
-        customerId: backId,
-        expectedUpdatedAt: token,
-        ...(moveId ? { undoOf: moveId } : {}),
-      })
-      .then((undone) => {
+    phase
+      .takeBack()
+      .then((description) => {
         onMoved?.();
         onClose();
         toast({
           title: phase.oneStep
             ? invoiceCustomerMoveSentUndone(backName ?? oldName)
             : `Back to ${backName}.`,
-          description: undone.needsStop ? INVOICE_CUSTOMER_MOVE_NEEDS_STOP_NOTE : undefined,
+          description,
           variant: "success",
         });
       })
@@ -497,7 +477,7 @@ export function ChangeCustomerDialog({
             <Button variant="secondary" onClick={onClose} disabled={working}>
               Done
             </Button>
-            {phase.kind === "moved" && phase.backId ? (
+            {phase.kind === "moved" && phase.takeBack ? (
               <Button variant="secondary" onClick={undoMove} disabled={working}>
                 {phase.oneStep
                   ? invoiceCustomerMoveSentBackLabel(phase.backName ?? oldName)

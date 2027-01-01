@@ -14,7 +14,7 @@ export function moveFailureCopy(err: unknown, targetName?: string): string | nul
   const code = res?.data?.code;
   if (isReadOnlyRefusal(err)) return readOnlyRefusalCopy(); // a read-only workspace says so, never "no permission"
   if (code === API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY)
-    return "This sale changed in the meantime, so nothing moved. Check it, then try again.";
+    return "This sale changed since you opened it. Check who it's billed to, then try again.";
   if (code === API_ERROR_CODES.SELLING_RESTRICTED)
     return `${targetName ?? "This customer"} can't be sold some items on this invoice. Pick a different customer, or create a new invoice without those items.`;
   if (code === API_ERROR_CODES.AUDIT_REASON_REQUIRED) return codedToastCopy(err); // an older API, mid-deploy

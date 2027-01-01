@@ -321,10 +321,13 @@ export function useOrders(
   });
 }
 
+export const fetchOrder = (id: string): Promise<Order> =>
+  apiClient.get(`/orders/${id}`).then((r) => r.data);
+
 export function useOrder(id: string) {
   return useQuery<Order>({
     queryKey: ["orders", id],
-    queryFn: () => apiClient.get(`/orders/${id}`).then((r) => r.data),
+    queryFn: () => fetchOrder(id),
     enabled: !!id,
   });
 }

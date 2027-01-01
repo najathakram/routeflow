@@ -30,9 +30,11 @@ jest.mock("@/lib/api/invoices", () => ({
 }));
 /** The order read behind "These move together" (W-3910); null = it didn't load. */
 let mockOrder: { data?: unknown; isFetching: boolean };
+const mockFetchOrder = jest.fn(); // the order as it reads just before an Undo
 jest.mock("@/lib/api/orders", () => ({
   ...jest.requireActual("@/lib/api/orders"),
   useOrder: (id: string) => (id ? mockOrder : { isFetching: false }),
+  fetchOrder: (id: string) => mockFetchOrder(id),
 }));
 jest.mock("@/lib/tenant-timezone", () => ({
   ...jest.requireActual("@/lib/tenant-timezone"),
@@ -115,6 +117,7 @@ beforeEach(() => {
   mockUseCustomers.mockImplementation(() => ALL_CUSTOMERS);
   mockLed = false;
   mockOrder = { isFetching: false };
+  mockFetchOrder.mockRejectedValue(new Error("offline"));
 });
 
 describe("ChangeCustomerDialog", () => {
@@ -728,7 +731,7 @@ describe("W-1909 PR-2: refusal sentences with a next step", () => {
     [
       "INVOICE_CHANGED_CONCURRENTLY",
       409,
-      "This sale changed in the meantime, so nothing moved. Check it, then try again.",
+      "This sale changed since you opened it. Check who it's billed to, then try again.",
     ],
     [
       "SELLING_RESTRICTED",
@@ -2018,7 +2021,7 @@ describe("W-3910: the whole sale moves", () => {
     expect(screen.queryByRole("button", { name: "Void this invoice" })).toBeNull();
   });
 
-  it("the sale changed meanwhile: nothing moved, and who paid is asked again", async () => {
+  it("the sale changed meanwhile: who paid is asked again", async () => {
     mockOrder = order();
     mutate.mockImplementation((_dto: unknown, h: { onError: (e: unknown) => void }) =>
       h.onError({ response: { status: 409, data: { code: "INVOICE_CHANGED_CONCURRENTLY" } } }),
@@ -2026,7 +2029,56 @@ describe("W-3910: the whole sale moves", () => {
     await show();
     fireEvent.click(screen.getByRole("radio", { name: "Acme New paid" }));
     fireEvent.click(moveIt());
-    expect(screen.getByRole("alert")).toHaveTextContent("so nothing moved. Check it");
+    expect(screen.getByRole("alert")).toHaveTextContent("Check who it's billed to");
     expect(moveIt()).toBeDisabled();
+  });
+
+  /** Moves `before`, then presses Undo while the order reads `now` (null: that read fails). */
+  const undoOf = async (before: object[], now: object[] | null, inv: object = sale) => {
+    mockOrder = order({ id: "o-1", status: "DELIVERED", invoices: before });
+    if (now) mockFetchOrder.mockResolvedValue({ id: "o-1", invoices: now });
+    else mockFetchOrder.mockRejectedValue(new Error("offline"));
+    mutate.mockImplementation((_dto: unknown, h: { onSuccess: (r: unknown) => void }) =>
+      h.onSuccess({ updatedAt: "x", customerMoveId: "m-1" }),
+    );
+    mutateAsync.mockResolvedValue({});
+    await show(inv);
+    fireEvent.click(moveIt());
+    const back = screen.queryByRole("button", { name: "Move back to Acme Old" });
+    if (back) fireEvent.click(back);
+    else toast.mock.calls[0][0].action.onClick();
+    const isBack = (t: { title: string }) => t.title.startsWith("Back to Acme Old");
+    await waitFor(() => expect(toast.mock.calls.some(([t]) => isBack(t))).toBe(true));
+    return toast.mock.calls.map(([t]) => t).find(isBack).description;
+  };
+  const again = "INV-1043 is a draft again. Send it if Acme Old should have it.";
+
+  it.each([
+    [
+      "issued before the move",
+      [row(1, "DRAFT", 40), row(3, "SENT", 10.5)],
+      [row(3, "DRAFT", 10.5)],
+    ],
+    ["issued to the new customer after it", [row(1, "DRAFT", 40)], [row(3, "SENT", 10.5)]],
+    ["issued before, and the order can't be read", [row(3, "SENT", 10.5)], null],
+  ])("Undo names the invoice it returned to draft: %s", async (_when, before, now) => {
+    expect(await undoOf(before, now)).toBe(again);
+  });
+
+  it("Undo of a sent invoice, two others issued: both are named", async () => {
+    const two = [row(2, "OVERDUE", 60), row(3, "SENT", 10.5)];
+    expect(await undoOf(two, two, { ...sale, status: "SENT" })).toBe(
+      "INV-1042 and INV-1043 are drafts again. Send them if Acme Old should have them.",
+    );
+  });
+
+  it("Undo with no other invoice issued adds nothing: a draft, a paid and a void one", async () => {
+    const none = [
+      row(1, "DRAFT", 40),
+      row(2, "DRAFT", 60),
+      row(3, "PAID", 10.5),
+      row(4, "VOID", 7),
+    ];
+    expect(await undoOf([row(1, "DRAFT", 40), row(2, "DRAFT", 60)], none)).toBeUndefined();
   });
 });
