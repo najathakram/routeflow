@@ -2076,20 +2076,21 @@ function OtherExpensesTab() {
                   <td className="px-5 py-3 text-right font-semibold text-navy">
                     {fmt(Number(e.amount))}
                   </td>
-                  <td className="px-1.5">
+                  <td className="px-1.5 align-top">
                     {confirmDelete === e.id ? (
                       <div className="flex w-11 flex-col">
+                        {/* Cancel lies where the trash was: a double tap never deletes. */}
+                        <button
+                          onClick={() => setConfirmDelete(null)}
+                          className="h-11 text-xs text-navy/70 hover:underline"
+                        >
+                          Cancel
+                        </button>
                         <button
                           onClick={() => handleDelete(e.id)}
                           className="py-3.5 text-xs text-danger hover:underline md:py-1"
                         >
                           Delete
-                        </button>
-                        <button
-                          onClick={() => setConfirmDelete(null)}
-                          className="py-3.5 text-xs text-navy/70 hover:underline md:py-1"
-                        >
-                          Cancel
                         </button>
                       </div>
                     ) : (

@@ -720,37 +720,39 @@ function SupplierRow({
       {show("status") && <td className="px-4 py-3">{!supplier.isActive && <InactiveBadge />}</td>}
 
       {/* Actions */}
-      <td className="px-4 py-3">
-        <div className="touch-reveal flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+      <td className="px-4 py-3 align-top">
+        <div className="touch-reveal flex items-start justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
           <button
             onClick={onEdit}
-            className="rounded p-1 text-navy/70 hover:bg-surface-raised hover:text-navy transition-colors"
+            className="flex h-[22px] w-[22px] [@media(hover:none)]:h-11 [@media(hover:none)]:w-11 items-center justify-center rounded text-navy/70 hover:bg-surface-raised hover:text-navy transition-colors"
             title="Edit"
           >
             <Pencil className="h-3.5 w-3.5" />
           </button>
           {confirmDelete ? (
-            <div className="flex items-center gap-1">
+            <div className="flex w-[22px] flex-col items-end [@media(hover:none)]:w-11">
+              {/* ✕ lies where the trash was: a double tap never deletes. */}
+              <button
+                onClick={() => setConfirmDelete(false)}
+                aria-label="Cancel"
+                className="h-[22px] w-[22px] [@media(hover:none)]:h-11 [@media(hover:none)]:w-11 text-xs text-navy/70 hover:text-navy"
+              >
+                ✕
+              </button>
               <button
                 onClick={() => {
                   setConfirmDelete(false);
                   onDelete();
                 }}
-                className="text-xs text-danger hover:underline"
+                className="text-xs text-danger hover:underline [@media(hover:none)]:h-11 [@media(hover:none)]:w-11"
               >
                 Delete
-              </button>
-              <button
-                onClick={() => setConfirmDelete(false)}
-                className="text-xs text-navy/70 hover:text-navy"
-              >
-                ✕
               </button>
             </div>
           ) : (
             <button
               onClick={() => setConfirmDelete(true)}
-              className="rounded p-1 text-navy/30 hover:bg-danger/10 hover:text-danger transition-colors"
+              className="flex h-[22px] w-[22px] [@media(hover:none)]:h-11 [@media(hover:none)]:w-11 items-center justify-center rounded text-navy/30 hover:bg-danger/10 hover:text-danger transition-colors"
               title="Delete"
             >
               <Trash2 className="h-3.5 w-3.5" />

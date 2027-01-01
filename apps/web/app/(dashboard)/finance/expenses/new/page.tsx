@@ -16,6 +16,7 @@ import { useOnTenantToday } from "@/lib/tenant-timezone";
 import { useToast } from "@routeflow/ui/web";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { SupplierSelect } from "@/components/SupplierSelect";
+import { OrdersMoreMenu } from "../../../orders/_components/OrdersMoreMenu";
 import { SavedTryNotice } from "@/components/SavedTryNotice";
 import { newCreateKeys, savedTry, type SavedTry } from "@/lib/create-key";
 import { SELECTABLE_PAYMENT_METHODS, PAYMENT_METHOD_LABELS } from "@/lib/payment-methods";
@@ -393,30 +394,21 @@ function RecordExpenseTab({ onSaved }: { onSaved: () => void }) {
                 placeholder="0.00"
                 className={fieldCls}
               />
-              <div className="relative group">
-                <button
-                  type="button"
-                  className="w-8 h-8 flex items-center justify-center rounded-lg border border-surface-border hover:bg-surface-raised text-navy/70 hover:text-navy transition-colors"
-                >
-                  ⋮
-                </button>
-                <div className="absolute right-0 top-9 z-10 hidden group-focus-within:block bg-white border border-surface-border rounded-lg shadow-md min-w-[140px] py-1">
+              <OrdersMoreMenu
+                trigger={
                   <button
                     type="button"
-                    onClick={() => cloneLineItem(idx)}
-                    className="block w-full px-3 py-1.5 text-left text-sm hover:bg-surface-raised"
+                    aria-label={`More actions for line ${idx + 1}`}
+                    className="w-8 h-8 flex items-center justify-center rounded-lg border border-surface-border hover:bg-surface-raised text-navy/70 hover:text-navy transition-colors"
                   >
-                    Clone row
+                    ⋮
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => removeLineItem(idx)}
-                    className="block w-full px-3 py-1.5 text-left text-sm text-red-500 hover:bg-red-50"
-                  >
-                    Remove
-                  </button>
-                </div>
-              </div>
+                }
+                items={[
+                  { label: "Clone row", onSelect: () => cloneLineItem(idx) },
+                  { label: "Remove", onSelect: () => removeLineItem(idx), danger: true },
+                ]}
+              />
             </div>
           ))}
           <button

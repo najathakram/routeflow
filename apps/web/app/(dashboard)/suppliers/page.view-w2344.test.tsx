@@ -83,3 +83,23 @@ describe("suppliers remembers its view (W-2344)", () => {
     );
   });
 });
+
+// W-3936: on touch the question fits in the trash's own column, and a double tap meets ✕, never Delete.
+it("list: ✕ takes the trash's place and size; Delete is under it", async () => {
+  renderWithProviders(<SuppliersPage />);
+  const trash = await screen.findByTitle("Delete");
+  const size = ["h-[22px]", "w-[22px]", "[@media(hover:none)]:h-11", "[@media(hover:none)]:w-11"];
+  expect(trash).toHaveClass(...size);
+  expect(trash.closest("td")).toHaveClass("align-top"); // the row grows downward only
+  await userEvent.click(trash);
+  const cancel = screen.getByRole("button", { name: "Cancel" });
+  expect(cancel).toHaveTextContent("✕");
+  expect(cancel).toHaveClass(...size);
+  const del = screen.getByRole("button", { name: "Delete" });
+  expect(del).toHaveClass("[@media(hover:none)]:h-11", "[@media(hover:none)]:w-11");
+  expect(cancel.parentElement!.firstElementChild).toBe(cancel);
+  expect(cancel.nextElementSibling).toBe(del);
+  expect(screen.getByTitle("Edit")).toBeInTheDocument();
+  await userEvent.click(cancel);
+  expect(screen.getByTitle("Delete")).toBeInTheDocument();
+});

@@ -48,4 +48,16 @@ describe("Other expenses on a phone (W-2753)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.getByRole("button", { name: "Delete expense" })).toBeInTheDocument();
   });
+
+  // W-3936: a double tap on the trash meets Cancel, never Delete.
+  it("Cancel takes the trash's place and size; Delete is under it", () => {
+    renderWithProviders(<ExpensesPage />);
+    const trash = screen.getByRole("button", { name: "Delete expense" });
+    expect(trash.closest("td")).toHaveClass("align-top"); // the row grows downward only
+    fireEvent.click(trash);
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    expect(cancel).toHaveClass("h-11");
+    expect(cancel.parentElement!.firstElementChild).toBe(cancel);
+    expect(cancel.nextElementSibling).toBe(screen.getByRole("button", { name: "Delete" }));
+  });
 });
