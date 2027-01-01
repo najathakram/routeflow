@@ -145,7 +145,10 @@ export interface CreateCreditNoteDto {
 
 /** POST /credit-notes answers the saved note plus, when "Automatically apply credits" ran, what the pass did (R-1616).
  *  `autoApplyResult`, never `autoApplied`: that is the note's own boolean column. */
-export type CreatedCreditNote = CreditNote & { autoApplyResult?: MemoAutoApplyResult };
+export type CreatedCreditNote = CreditNote & {
+  autoApplyResult?: MemoAutoApplyResult;
+  replayed?: boolean;
+};
 
 export function useCreateCreditNote(options?: LocalErrorToastOption) {
   const qc = useQueryClient();

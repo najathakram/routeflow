@@ -146,6 +146,9 @@ export const isSavedTry = (err: unknown) => savedTry(err) !== null;
 export const pressAgainCopy = (button: string) =>
   `We couldn't confirm whether this was saved. Press ${button} again: it can't be saved twice.`;
 
+/** A repeat (`replayed`) found the paper there: under a title that says so. */
+export const FIRST_TRY_SAVED = "Your first try saved it. Nothing new was made now.";
+
 /**
  * W-3715: the form was changed while the first answer was lost. What was saved, what wasn't, and the saved paper.
  * `amountOf` reads that paper: the page can't know which of its tries landed. Without it no amount is named.

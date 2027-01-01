@@ -1420,7 +1420,7 @@ export function useRecurringInvoice(id: string) {
 
 export function useCreateRecurringInvoice() {
   const qc = useQueryClient();
-  return useMutation<RecurringInvoice, Error, CreateRecurringInvoiceDto>({
+  return useMutation<RecurringInvoice & { replayed?: boolean }, Error, CreateRecurringInvoiceDto>({
     meta: { localErrorToast: isKeyOutcome },
     mutationFn: (dto) => postWithKey("/recurring-invoices", dto, targetKeys("recurring")),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["recurring-invoices"] }),

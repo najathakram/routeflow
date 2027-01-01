@@ -11,7 +11,13 @@ import { Button, cn, useToast } from "@routeflow/ui/web";
 import type { MemoAutoApplyResult } from "@routeflow/types";
 import { useCreateCreditNote } from "@/lib/api/credit-notes";
 import { SavedTryNotice } from "@/components/SavedTryNotice";
-import { changedMemoTry, isSpentKey, pressAgainCopy, type SavedTry } from "@/lib/create-key";
+import {
+  changedMemoTry,
+  FIRST_TRY_SAVED,
+  isSpentKey,
+  pressAgainCopy,
+  type SavedTry,
+} from "@/lib/create-key";
 import {
   creditNoteErrorCopy,
   isExcessBoundRefusal,
@@ -202,11 +208,12 @@ export function CreditAmountPane({
         onSuccess: (cn) => {
           const finish = (description?: string) => {
             setSettling(false);
+            const memo = cn.creditNoteNumber ? `Credit memo ${cn.creditNoteNumber}` : "Credit memo";
             toast({
-              title: cn.creditNoteNumber
-                ? `Credit memo ${cn.creditNoteNumber} created`
-                : "Credit memo created",
-              description,
+              title: `${memo} ${cn.replayed ? "was already saved" : "created"}`,
+              description: cn.replayed
+                ? [FIRST_TRY_SAVED, description].filter(Boolean).join(" ")
+                : description,
               variant: "success",
             });
             onCreated(cn.id, cn.autoApplyResult, cn.creditNoteNumber, cn.invoiceId);

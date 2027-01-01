@@ -19,6 +19,12 @@ type Paper = { id: string; url: string; text: string; body: Body };
 const papers: Paper[] = [];
 let byKey = new Map<string, Paper>();
 let loseNext = false;
+/** The next request never arrives: nothing is saved. */
+let dropNext = false;
+/** The next request is refused before anything is saved. */
+let refuseNext = false;
+let asked = 0;
+let answered = 0;
 const SAVED_ID: Record<string, string> = {
   "/credit-notes": "savedCreditNoteId",
   "/estimates": "savedEstimateId",
@@ -41,7 +47,19 @@ function save(url: string, body: Body, key?: string) {
   if (key) byKey.set(url + key, paper);
   return { paper, replayed: !!first };
 }
-async function mockPost(url: string, body: Body, config?: { headers?: Record<string, string> }) {
+const mockPost = async (...a: Parameters<typeof answer>) => {
+  asked += 1;
+  return answer(...a).finally(() => (answered += 1));
+};
+async function answer(url: string, body: Body, config?: { headers?: Record<string, string> }) {
+  if (dropNext) {
+    dropNext = false;
+    throw Object.assign(new Error("Network Error"), { request: {} });
+  }
+  if (refuseNext) {
+    refuseNext = false;
+    throw { response: { status: 400, data: { message: "raw" } } };
+  }
   if (url.endsWith("/unapply")) return { data: { customerId: "c1" } };
   let data: object;
   if (body.expenses) {
@@ -141,12 +159,28 @@ jest.mock("@/app/(dashboard)/invoices/recurring/_components/RecurringInvoiceForm
   },
 }));
 
-const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 30))));
 const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
 const fill = (el: Element | null, value: string) =>
   fireEvent.change(el as HTMLElement, { target: { value } });
 const box = () => document.querySelector("textarea");
 const number = (i = 0) => document.querySelectorAll('input[type="number"]')[i];
+/** All the page says, in messages and on itself. */
+const words = () => JSON.stringify(mockToast.mock.calls) + document.body.textContent;
+const LOST = () => expect(words()).toContain("it can't be saved twice");
+/** Presses, and goes on when the server has answered every request and `until` holds: no fixed wait. */
+const pressUntil = async (name: string, until: () => void, times = 1) => {
+  await waitFor(() => expect(button(name)).toBeEnabled());
+  const before = asked;
+  const el = button(name);
+  act(() => {
+    for (let i = 0; i < times; i++) el.click();
+  });
+  await waitFor(() => {
+    expect(asked).toBeGreaterThan(before);
+    expect(answered).toBe(asked);
+    until();
+  });
+};
 const saved = () => mockToast.mock.calls.map(([t]) => t).filter((t) => t.variant === "success");
 
 const onChange = jest.fn();
@@ -164,6 +198,10 @@ interface Door {
   says: string;
   href: string;
   ok: () => number;
+  /** What the changed form sends. */
+  sends: RegExp;
+  /** The message when a repeat finds the paper there. None: the page names no new paper. */
+  again?: string;
 }
 const DOORS: Door[] = [
   {
@@ -179,6 +217,7 @@ const DOORS: Door[] = [
     says: "The first try was saved: $40.00. Your change to $45.00 isn't in it.",
     href: "/credit-notes/p1",
     ok: () => onChange.mock.calls.length,
+    sends: /"amount":45/,
   },
   {
     name: "credit memo form",
@@ -195,6 +234,8 @@ const DOORS: Door[] = [
     says: "The first try was saved: $40.00. Your change to $45.00 isn't in it.",
     href: "/credit-notes/p1",
     ok: () => onCreated.mock.calls.length,
+    sends: /"amount":45/,
+    again: "Credit memo CM-p1 was already saved",
   },
   {
     name: "apply a credit memo",
@@ -208,6 +249,7 @@ const DOORS: Door[] = [
     says: "The first try was saved: $40.00 is on INV-a. Your change isn't in it.",
     href: "/invoices/a",
     ok: () => saved().length,
+    sends: /"invoiceId":"b"/,
   },
   {
     name: "estimate",
@@ -223,6 +265,8 @@ const DOORS: Door[] = [
     says: "The first try was saved: $36.00. Your change to $30.00 isn't in it.",
     href: "/estimates/p1",
     ok: () => done.mock.calls.length,
+    sends: /"unitPrice":30/,
+    again: "Estimate EST-p1 was already saved",
   },
   {
     name: "purchase order",
@@ -241,6 +285,8 @@ const DOORS: Door[] = [
     says: "The first try was saved. Your changes aren't in it.",
     href: "/purchase-orders/p1",
     ok: () => done.mock.calls.length,
+    sends: /call first/,
+    again: "Purchase order was already saved",
   },
   {
     name: "repeating invoice",
@@ -251,6 +297,8 @@ const DOORS: Door[] = [
     says: "The first try was saved. Your changes aren't in it.",
     href: "/invoices/recurring/p1/edit",
     ok: () => saved().length,
+    sends: /call first/,
+    again: "Recurring template was already saved",
   },
   {
     name: "several expenses",
@@ -267,6 +315,8 @@ const DOORS: Door[] = [
     says: "Your first try was saved as an expense, so these changes weren't saved.",
     href: "/vendor-bills?tab=other",
     ok: () => mockPush.mock.calls.length,
+    sends: /"amount":45/,
+    again: "1 expense saved",
   },
 ];
 
@@ -274,20 +324,21 @@ beforeEach(() => {
   jest.clearAllMocks();
   papers.length = 0;
   byKey = new Map();
-  loseNext = false;
+  loseNext = dropNext = refuseNext = false;
+  asked = answered = 0;
   ["memo", "memo-apply:cn-1", "estimate", "po", "recurring"].forEach(forgetKey);
 });
 
 describe.each(DOORS)("$name", (door) => {
-  const press = async (lose = false, times = 1) => {
-    loseNext = lose;
+  const press = (until: () => void, times = 1) => {
     if (door.first) act(() => button(door.first as string).click());
-    const el = button(door.button);
-    act(() => {
-      for (let i = 0; i < times; i++) el.click();
-    });
-    await settle();
+    return pressUntil(door.button, until, times);
   };
+  const lost = () => {
+    loseNext = true;
+    return press(LOST);
+  };
+  const done = () => expect(door.ok()).toBe(1);
   const start = async () => {
     renderWithProviders(door.el());
     await door.ready();
@@ -295,47 +346,61 @@ describe.each(DOORS)("$name", (door) => {
 
   it("answer lost, pressed again: one paper, success, and the page said it was safe", async () => {
     await start();
-    await press(true);
+    await lost();
     expect(papers).toHaveLength(1);
     expect(door.ok()).toBe(0);
-    const said = JSON.stringify(mockToast.mock.calls) + document.body.textContent;
-    expect(said).toContain("it can't be saved twice");
-    expect(said).not.toContain("Refresh and check");
-    await press();
+    expect(words()).not.toContain("Refresh and check");
+    await press(done);
     expect(papers).toHaveLength(1);
-    expect(door.ok()).toBe(1);
+    if (door.again)
+      expect(saved()).toEqual([
+        expect.objectContaining({
+          title: door.again,
+          description: expect.stringMatching(/first try/),
+        }),
+      ]);
   });
 
   it("two fast presses: one paper, and success once", async () => {
     await start();
-    await press(false, 2);
+    await press(done, 2);
     expect(papers).toHaveLength(1);
-    expect(door.ok()).toBe(1);
     expect(mockToast.mock.calls.filter(([t]) => t.variant === "error")).toEqual([]);
   });
 
   it("changed while the answer is lost: says what was saved, and the next press saves", async () => {
     await start();
-    await press(true);
+    await lost();
     door.change();
-    await press();
+    await press(() => expect(screen.getByRole("alert")).toHaveTextContent(door.says));
     expect(papers).toHaveLength(1);
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(door.says);
-    expect(alert.querySelector("a")).toHaveAttribute("href", door.href);
+    expect(screen.getByRole("alert").querySelector("a")).toHaveAttribute("href", door.href);
     expect(mockToast).toHaveBeenCalledTimes(door.name.startsWith("credit memo") ? 0 : 1); // the lost answer's
-    await press();
+    await press(done);
     expect(papers).toHaveLength(2);
-    expect(door.ok()).toBe(1);
+  });
+
+  it("nothing was saved, then the changed form is refused: the next press saves what it shows", async () => {
+    await start();
+    dropNext = true;
+    await press(LOST);
+    door.change();
+    refuseNext = true;
+    const toasts = mockToast.mock.calls.length;
+    await press(() =>
+      expect(
+        mockToast.mock.calls.length > toasts ||
+          !document.body.textContent?.includes("it can't be saved twice"),
+      ).toBe(true),
+    );
+    expect(papers).toHaveLength(0);
+    await press(done);
+    expect(papers.map((p) => p.text)).toEqual([expect.stringMatching(door.sends)]);
   });
 });
 
 describe("applying one credit memo more than once on purpose", () => {
-  const apply = async (lose = false) => {
-    loseNext = lose;
-    act(() => button("Apply credit memo").click());
-    await settle();
-  };
+  const apply = (until: () => void) => pressUntil("Apply credit memo", until);
   const pick = async (invoice: string) => {
     fireEvent.click((await screen.findAllByRole("button", { name: /^Apply to invoice/ }))[0]);
     fill(await screen.findByRole("combobox"), invoice);
@@ -345,7 +410,8 @@ describe("applying one credit memo more than once on purpose", () => {
     renderWithProviders(<CreditNoteDetailPage />);
     for (const invoice of ["a", "b", "b"]) {
       await pick(invoice);
-      await apply();
+      const before = saved().length;
+      await apply(() => expect(saved()).toHaveLength(before + 1));
     }
     expect(papers.map((p) => p.body.invoiceId)).toEqual(["a", "b", "b"]);
     expect(saved()).toHaveLength(3);
@@ -361,9 +427,10 @@ describe("applying one credit memo more than once on purpose", () => {
       </>,
     );
     await pick("a");
-    await apply(true);
+    loseNext = true;
+    await apply(LOST);
     await act(async () => void (await unapply.mutateAsync({ id: "cn-1", invoiceId: "a" })));
-    await apply();
+    await apply(() => expect(saved()).toHaveLength(1));
     expect(papers).toHaveLength(2);
   });
 });
@@ -376,18 +443,13 @@ it("several expenses: a repeat counts what the first try saved, and saves only w
   fill(row.querySelector('input[type="date"]'), "2026-12-02");
   fill(row.querySelector("select"), "fuel");
   fill(number(1), "13"); // the server refuses this one
-  const save = async () => {
-    act(() => button("Save all").click());
-    await settle();
-  };
-  await save();
   const titles = () => mockToast.mock.calls.map(([t]) => t.title);
-  expect(titles()).toEqual(["1 expense saved", "1 row failed"]);
+  await pressUntil("Save all", () => expect(titles()).toEqual(["1 expense saved", "1 row failed"]));
   fill(number(1), "14");
   mockToast.mockClear();
-  await save();
+  await pressUntil("Save all", () => expect(titles()).toEqual(["2 expenses saved"]));
   expect(papers.map((p) => p.body.amount)).toEqual([40, 14]);
-  expect(titles()).toEqual(["2 expenses saved"]);
+  expect(saved()[0].description).toBe("1 already saved by your first try.");
 });
 
 it("the unused second apply hook sends the key too", async () => {

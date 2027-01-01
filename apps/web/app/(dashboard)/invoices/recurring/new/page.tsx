@@ -5,7 +5,13 @@ import { useRouter } from "next/navigation";
 import { useToast } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
 import { SavedTryNotice } from "@/components/SavedTryNotice";
-import { changedTry, isSpentKey, pressAgainCopy, type SavedTry } from "@/lib/create-key";
+import {
+  changedTry,
+  FIRST_TRY_SAVED,
+  isSpentKey,
+  pressAgainCopy,
+  type SavedTry,
+} from "@/lib/create-key";
 import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { useCreateRecurringInvoice } from "@/lib/api/invoices";
 import { RecurringInvoiceForm } from "../_components/RecurringInvoiceForm";
@@ -34,8 +40,14 @@ export default function NewRecurringInvoicePage() {
         onSubmit={(dto) => {
           setFirstTry(null);
           createRecurring.mutate(dto, {
-            onSuccess: () => {
-              toast({ title: "Recurring template created", variant: "success" });
+            onSuccess: (made) => {
+              toast({
+                title: made.replayed
+                  ? "Recurring template was already saved"
+                  : "Recurring template created",
+                description: made.replayed ? FIRST_TRY_SAVED : undefined,
+                variant: "success",
+              });
               router.push("/invoices/recurring");
             },
             onError: (err: any) => {

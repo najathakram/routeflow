@@ -51,7 +51,13 @@ import { fmt } from "@/lib/formatting";
 import { tenantDateOf, useOnTenantToday, useTenantTimeZone } from "@/lib/tenant-timezone";
 import type { PriceType } from "@routeflow/types";
 import { SavedTryNotice } from "@/components/SavedTryNotice";
-import { changedTry, isSpentKey, pressAgainCopy, type SavedTry } from "@/lib/create-key";
+import {
+  changedTry,
+  FIRST_TRY_SAVED,
+  isSpentKey,
+  pressAgainCopy,
+  type SavedTry,
+} from "@/lib/create-key";
 import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { defaultExpiryDate, defaultIssueDate } from "./estimate-date-defaults";
@@ -583,7 +589,13 @@ export function CreateEstimateModal({
       },
       {
         onSuccess: (est) => {
-          toast({ title: "Estimate created", description: est.estimateNumber, variant: "success" });
+          toast({
+            title: est.replayed
+              ? `Estimate ${est.estimateNumber} was already saved`
+              : "Estimate created",
+            description: est.replayed ? FIRST_TRY_SAVED : est.estimateNumber,
+            variant: "success",
+          });
           onClose();
           onSuccess(est.id);
         },

@@ -50,7 +50,7 @@ it("PIN: a resend that is refused, then another count, saves", async () => {
   expect(mockPost).toHaveBeenCalledTimes(3);
 });
 
-it.each(["CREATE_KEY_CONFLICT", "INVOICE_CREATE_KEY_CONFLICT"])(
+it.each(["CREATE_KEY_CONFLICT", "INVOICE_CREATE_KEY_CONFLICT", "IDEMPOTENCY_KEY_CONFLICT"])(
   "W-3715: a lost answer, then %s: the next press saves under a new key",
   async (code) => {
     const conflict = { response: { status: 409, data: { code } } };

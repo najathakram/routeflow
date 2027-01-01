@@ -805,7 +805,8 @@ function BulkAddTab({ onSaved }: { onSaved: () => void }) {
     sending.current = true;
     try {
       const result = await bulkCreate.mutateAsync(expenses);
-      const saved = result.created + (result.replayed ?? 0);
+      const before = result.replayed ?? 0;
+      const saved = result.created + before;
       // W-3715: a row changed after its first try was saved. It gets a new key, so the next press saves it.
       const tries = (result.failed ?? []).flatMap(({ rowKey, code }) => {
         const first = savedTry({ response: { data: { code } } });
@@ -818,6 +819,7 @@ function BulkAddTab({ onSaved }: { onSaved: () => void }) {
       if (saved || !tries.length)
         toast({
           title: `${saved} ${saved === 1 ? "expense" : "expenses"} saved`,
+          description: before ? `${before} already saved by your first try.` : undefined,
           variant: "success",
         });
       if (refused) {

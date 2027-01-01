@@ -68,7 +68,7 @@ export interface CreateEstimateDto {
 
 export function useCreateEstimate() {
   const qc = useQueryClient();
-  return useMutation<Estimate, Error, CreateEstimateDto>({
+  return useMutation<Estimate & { replayed?: boolean }, Error, CreateEstimateDto>({
     meta: { localErrorToast: isKeyOutcome },
     mutationFn: (dto) => postWithKey("/estimates", dto, targetKeys("estimate")),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["estimates"] }),

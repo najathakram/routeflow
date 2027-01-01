@@ -6,7 +6,13 @@ import { Button, Modal, ScrollShadow, useToast } from "@routeflow/ui/web";
 import { formatMoney } from "@/lib/format";
 import { Cost, CostEye, CostField, OwnCosts } from "@/components/cost/CostDisplay";
 import { SavedTryNotice } from "@/components/SavedTryNotice";
-import { changedTry, isSpentKey, pressAgainCopy, type SavedTry } from "@/lib/create-key";
+import {
+  changedTry,
+  FIRST_TRY_SAVED,
+  isSpentKey,
+  pressAgainCopy,
+  type SavedTry,
+} from "@/lib/create-key";
 import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { useCreatePurchaseOrder, useStockPositions } from "@/lib/api/inventory";
 import { POLineStock } from "./POLineStock";
@@ -163,8 +169,12 @@ function CreatePOWindow({
         notes: notes || undefined,
       },
       {
-        onSuccess: () => {
-          toast({ title: "Purchase order created.", variant: "success" });
+        onSuccess: (po) => {
+          toast({
+            title: po.replayed ? "Purchase order was already saved" : "Purchase order created.",
+            description: po.replayed ? FIRST_TRY_SAVED : undefined,
+            variant: "success",
+          });
           onClose();
         },
         onError: (err) => {

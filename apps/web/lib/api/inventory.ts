@@ -412,7 +412,7 @@ export function useCreatePurchaseOrder() {
   return useMutation({
     meta: { localErrorToast: isKeyOutcome },
     mutationFn: (data: CreatePurchaseOrderInput) =>
-      postWithKey("/inventory/purchase-orders", data, targetKeys("po")),
+      postWithKey<{ replayed?: boolean }>("/inventory/purchase-orders", data, targetKeys("po")),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders"] });
       qc.invalidateQueries({ queryKey: ["inventory", "stock-position"] });
