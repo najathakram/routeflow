@@ -145,7 +145,7 @@ const REGISTRY: Record<string, Entry> = {
   "invoices/correction/follow-invoice-lines.ts::followInvoiceLines": {
     kind: "exempt",
     reason:
-      "W-3802: the first step of updateOrderItems for a sale's edit, under its Order lock; the same transaction's syncCompositions runs after it",
+      "W-3802, W-3852: the first step of updateOrderItems, under its Order lock; the same transaction's syncCompositions runs after it",
   },
   "orders/office-evidence-completion.ts::completeOfficeEvidencedLines": {
     kind: "exempt",

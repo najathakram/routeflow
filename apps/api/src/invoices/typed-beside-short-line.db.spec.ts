@@ -2674,11 +2674,12 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
         }
         return all;
       };
-      /** An order cheaper than its bill, from before the rule, with a credit memo on the line. */
+      /** An order with 4 fewer than its bill (30.00 beside 50.00), from before the rule, and a credit memo on the line. */
       const cheaper = async (s: Sold) => {
         await HOLDS["a credit memo on the order"](s);
         const where = { id: s.rows[0].id };
-        await h.prisma.orderItem.update({ where, data: { unitPrice: 3, subtotal: 30 } });
+        const fewer = { qty: 6, deliveredQty: 6, subtotal: 30 };
+        await h.prisma.orderItem.update({ where, data: fewer });
         const total = { subtotal: 130, total: 130 };
         await h.prisma.order.update({ where: { id: s.orderId }, data: total });
       };

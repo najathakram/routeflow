@@ -129,6 +129,7 @@ import {
   type CorrectionInput,
 } from "./correction-void-draft";
 import { keepLineDiscount } from "./line-discounts";
+import { followUntouchedLines } from "./untouched-lines";
 import { OFFICE_MARKED_NOTE } from "./office-evidence-completion";
 import { handSplitDrafts } from "../invoices/split-draft-reconcile";
 import { unbilledDiscount } from "../invoices/order-discount-share";
@@ -366,6 +367,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   // sale's own edit follows the invoice-led rules whatever the switch says; `isSaleEdit` decided who may make one.
   let invoiceLedRead: Promise<boolean> | undefined;
   let billed = 0; // what the sale's invoices billed before this attempt
+  let rose = 0; // W-3852: what the order rose by as untouched lines took their invoice's price
   const billedNow = async (tx: any): Promise<number> => {
     const where = { orderId: i.order.id, status: { not: InvoiceStatus.VOID } };
     const live: any[] = await tx.invoice.findMany({ where, select: { total: true } });
@@ -766,6 +768,12 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         select: { status: true },
       });
       lockedStatus = locked?.status ?? i.order.status;
+      // goods delivered, billed in part, the switch off: only a draft follows, an issued invoice keeps its price on purpose
+      const delivered = POST_DELIVERY_EDIT_STATUSES.has(lockedStatus) || preHolds;
+      const draftsOnly = delivered && shouldSkipInPlaceResync(held) && !(await ledRead());
+      const replaces = editReplacesLines(i.dto, i.user?.role);
+      const sent = { entries: named, replaces, draftsOnly };
+      rose = i.sale ? 0 : await followUntouchedLines(tx, i.order.id, held, sent);
       heldBefore = held.map((l) => ({ ...l }));
       partsBefore = await readPartLines(tx, i.order.id);
       unbilled = await unbilledDiscount(tx, i.order.id);
@@ -807,7 +815,9 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       return modes;
     },
     totalBefore: async (tx, orderTotal, newTotal) =>
-      i.sale ? sumSignedMoney([newTotal, billed, -(await billedNow(tx))]) : orderTotal,
+      i.sale
+        ? sumSignedMoney([newTotal, billed, -(await billedNow(tx))])
+        : sumSignedMoney([orderTotal, rose]),
     reduce: (modes, booked, items) => {
       const held = booked.map(asBilled);
       // W-3175: for a line it loaded as correctable the page sends a new price or unit with no quantity. The line's own

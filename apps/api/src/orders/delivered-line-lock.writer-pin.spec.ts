@@ -132,7 +132,7 @@ const REGISTRY: Record<string, Entry> = {
   "invoices/correction/follow-invoice-lines.ts::followInvoiceLines": {
     kind: "not-a-lock-column",
     reason:
-      "W-3802: an order line takes the figures its own invoice line stores, never a sent one; first step of the guarded sale edit",
+      "W-3802: an order line takes the figures its own invoice line stores, never a sent one; first step of the guarded edit (W-3852: of any order edit, for lines nobody touched)",
   },
   "orders/delivered-stamp.ts::stampAddedCharges": {
     kind: "not-a-lock-column",
