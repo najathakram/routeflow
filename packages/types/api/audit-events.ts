@@ -143,7 +143,7 @@ export const AUDIT_EVENT_REGISTRY = {
   ]),
   // W-1913 PR-B: a delivered route order moved to another customer marks its stop (the guard reads this row).
   ...area("INVOICES", "route-stop", FINANCE, [
-    ["route-stop.customer-moved", "required", "Delivery stop moved to another customer"],
+    ["route-stop.customer-moved", "optional", "Delivery stop moved to another customer"],
   ]),
   // Credit notes: the adopted rows keep SA-442's stored words.
   ...area("CREDIT", "CreditNote", FINANCE, [

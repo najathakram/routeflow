@@ -16,7 +16,7 @@ import type {
   InvoiceCustomerMoveRefusalBody,
   InvoiceCustomerMovePaidBy,
 } from "@routeflow/types";
-import { assertReasonGiven, writeAuditEvent } from "../audit/audit-event";
+import { writeAuditEvent } from "../audit/audit-event";
 import { auditActorOf } from "../audit/request-actor";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { AuthorizationGuardService } from "../authorizations/authorization-guard.service";
@@ -389,7 +389,7 @@ export interface CustomerMoveFacts {
   paidMoney?: PaidMoneyFacts;
   /** W-1913: the audit row of the move this one undoes; an Undo writes it, never an answer. */
   undoOf?: string | null;
-  /** W-1913 PR-B: the request named the last move (`dto.undoOf`) and this move exactly reverses it; the one exemption from a reason. */
+  /** W-1913 PR-B: the request named the last move (`dto.undoOf`) and this move exactly reverses it; stored as an Undo. */
   undoExempt?: string | null;
   /** PENDING / SETTLING pay requests of the OLD customer by customerId, or naming this invoice. */
   openPayRequests: number;
@@ -481,14 +481,6 @@ export const oneStepAdmits = (f: CustomerMoveFacts): boolean =>
   f.actorIsAdmin &&
   !f.anyPaymentRows &&
   !f.nsfFeeLine;
-
-/**
- * W-1913 PR-B: the ONE rule for "this move needs a typed reason": a sent one-step move, a paid move, or a route order's
- * move (its stop audit row carries it), except an exact Undo (`undoExempt`: the request names the last move), which
- * records "Undo of move <id>" instead. Mirrors `invoiceCustomerMoveNeedsReason` in @routeflow/types (parity-pinned).
- */
-export const moveNeedsReason = (f: CustomerMoveFacts): boolean =>
-  !f.undoExempt && (oneStepAdmits(f) || paidAdmits(f) || !!f.order?.routeRunStopId);
 
 /** The automatic reason of an exact Undo, plain words: History shows it as is. The link to the undone move is `meta.extra.undoOf`. */
 export const UNDO_REASON = "Undo of the earlier move";
@@ -1041,8 +1033,6 @@ export class InvoiceCustomerMove {
       throw new ForbiddenException("Only an admin can move an order that is on a route.");
     const refused = customerMoveRefusal(pre.facts);
     if (refused) refusalError(refused, pre.inv.status, pre.facts);
-    // W-1913 S4: a route order's move marks its stop, and that audit row needs the reason, so it is asked for first.
-    if (moveNeedsReason(pre.facts)) assertReasonGiven(dto.reason); // before any write
     if (goodsToGo(pre.facts.order) && !pre.facts.undoExempt)
       await this.askLicence(pre.inv.orderId, pre.targetId);
     // The new customer's selling restrictions: the same gate a duplicate runs (its own 409 and acknowledgement).
@@ -1164,12 +1154,10 @@ export class InvoiceCustomerMove {
       // W-1909 PR-3: a sent invoice admitted above is un-issued first, under the same row lock, so the writes below see a
       // DRAFT. One transaction: any later refusal or failure leaves it SENT. Its sync is the single one below.
       if (oneStepAdmits(now.facts)) {
-        if (moveNeedsReason(now.facts)) assertReasonGiven(dto.reason);
         await returnToDraftInTx(tx, id, auditActorOf(user));
       }
       // W-1913: a PAID invoice moves in place; no payment, advance or ledger row is written.
       const paidMove = paidAdmits(now.facts);
-      if (paidMove && moveNeedsReason(now.facts)) assertReasonGiven(dto.reason);
       const fromCustomerId: string = now.inv.customerId;
       if (now.inv.orderId) {
         await tx.order.update({
@@ -1316,7 +1304,6 @@ export class InvoiceCustomerMove {
   ) {
     const stopId = now.facts.order?.routeRunStopId ?? null;
     if (!now.inv.orderId || !stopId) return;
-    if (moveNeedsReason(now.facts)) assertReasonGiven(dto.reason);
     await tx.routeRunStop.update({ where: { id: stopId }, data: { customerId: now.targetId } });
     await writeAuditEvent(tx, {
       tenantId,
