@@ -8,7 +8,7 @@ import { clearAllLiveCarts, liveCartKey } from "./counter-live-cart-keys";
 import { parkStoredLiveCarts } from "./counter-live-cart-park";
 import { clearAllInvoiceDrafts, resumeInvoiceDraftWrites } from "./invoice-draft-storage";
 import { requireToken, serverDidNotJudge } from "./refresh-no-answer";
-import { renewOnce } from "./renew-once";
+import { forgetSession, renewOnce } from "./renew-once";
 
 export { OP_PRESENCE_COOKIE, clearOpPresenceCookie } from "./presence-cookies";
 
@@ -144,8 +144,7 @@ export async function endStaffSession(): Promise<void> {
   } catch {
     // Best-effort — clear tokens regardless of server response
   }
-  localStorage.removeItem(OP_KEYS.accessToken);
-  localStorage.removeItem(OP_KEYS.refreshToken);
+  forgetSession(OP_KEYS);
   // #3731 review 3: the legacy unprefixed staff keys the Google callback still writes for unmigrated readers.
   localStorage.removeItem("accessToken");
   localStorage.removeItem("refreshToken");

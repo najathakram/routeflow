@@ -3,7 +3,7 @@ import { BUYER_KEYS } from "./auth-keys";
 import { setBuyerPresenceCookie, clearBuyerPresenceCookie } from "./presence-cookies";
 import { clearAllBuyerSubmitKeys } from "./api/buyer-submit-key";
 import { requireToken, serverDidNotJudge } from "./refresh-no-answer";
-import { renewOnce, sameUser } from "./renew-once";
+import { forgetSession, renewOnce, sameUser } from "./renew-once";
 
 const BASE_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000/api/v1").replace(
   /\/$/,
@@ -174,8 +174,7 @@ export async function buyerLogout(reason?: "session-expired"): Promise<void> {
   } catch {
     /* best-effort */
   }
-  localStorage.removeItem(BUYER_KEYS.accessToken);
-  localStorage.removeItem(BUYER_KEYS.refreshToken);
+  forgetSession(BUYER_KEYS);
   localStorage.removeItem(BUYER_KEYS.activeSeller);
   LEGACY_BUYER_KEYS.forEach((k) => localStorage.removeItem(k)); // B139
   if (reason !== "session-expired") clearAllBuyerSubmitKeys(); // keys are per buyer and seller

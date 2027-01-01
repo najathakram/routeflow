@@ -344,6 +344,61 @@ describe("#2167 expiry recovery", () => {
     });
   });
 
+  /**
+   * W-3695: every mix of what ended the connection, the token stored then, and the renewal's answers (a late one is "no
+   * answer" first). A code is `connects by hand, renewals asked, session over`, two minutes later.
+   * On master a refusal to connect left the connecting to socket.io, one unanswered try ended the session, and a
+   * token renewed in another tab was not looked at after a kick.
+   */
+  describe("W-3695: the table of mixes", () => {
+    const KICK = ["disconnect", "io server disconnect"];
+    const REFUSED = ["connect_error", new Error("unauthorized")];
+    const DROP = ["disconnect", "transport close"];
+    const ANSWERS = ["yes", "no", "late yes", "late no", "never"];
+    const ROWS: [name: string, stored: string, signal: unknown[], codes: string][] = [
+      ["kicked", "expired", KICK, "1,1,- 0,1,over 1,2,- 0,2,over 0,11,-"],
+      ["refused", "expired", REFUSED, "1,1,- 0,1,over 1,2,- 0,2,over 0,11,-"],
+      ["dropped", "expired", DROP, "0,0,- 0,0,- 0,0,- 0,0,- 0,0,-"],
+      // A role change or a switched-off account: the token's time isn't over, so the page's next call finds out.
+      ["kicked", "still valid", KICK, "0,0,- 0,0,- 0,0,- 0,0,- 0,0,-"],
+      ["refused", "still valid", REFUSED, "0,0,- 0,0,- 0,0,- 0,0,- 0,0,-"],
+      ["dropped", "still valid", DROP, "0,0,- 0,0,- 0,0,- 0,0,- 0,0,-"],
+      ["kicked", "renewed elsewhere", KICK, "1,0,- 1,0,- 1,0,- 1,0,- 1,0,-"],
+      ["refused", "renewed elsewhere", REFUSED, "1,0,- 1,0,- 1,0,- 1,0,- 1,0,-"],
+      ["dropped", "renewed elsewhere", DROP, "0,0,- 0,0,- 0,0,- 0,0,- 0,0,-"],
+      ["kicked", "signed out", KICK, "1,1,- 0,1,over 1,2,- 0,2,over 0,11,-"],
+    ];
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    it.each(ROWS)("%s, token: %s", async (_name, stored, signal, codes) => {
+      const seen: string[] = [];
+      for (const answer of ANSWERS) {
+        disconnectSocket();
+        const valid = jwtWithExp(nowSec() + 3600);
+        let token: string | null = stored === "still valid" ? valid : jwtWithExp(nowSec() - 5);
+        let asked = 0;
+        const refresh = async () => {
+          asked += 1;
+          if (answer === "never" || (answer.startsWith("late") && asked === 1))
+            throw Object.assign(new Error("Network Error"), { request: {} });
+          if (answer.endsWith("yes")) token = valid;
+          return answer.endsWith("yes");
+        };
+        const onSessionExpired = jest.fn();
+        const socket = connectSocket(() => token, { refresh, onSessionExpired });
+        mockIo.mock.calls.at(-1)![1].auth(() => undefined);
+        if (stored === "renewed elsewhere") token = valid;
+        if (stored === "signed out") token = null;
+        (socket as unknown as FakeSocket).emit(...(signal as [string, unknown]));
+        await jest.advanceTimersByTimeAsync(120_000);
+        const over = onSessionExpired.mock.calls.length ? "over" : "-";
+        seen.push([(socket.connect as jest.Mock).mock.calls.length, asked, over].join());
+      }
+      expect(seen.join(" ")).toBe(codes);
+    });
+  });
+
   it("W-3695: only a socket with recovery goes on retrying through a long outage", () => {
     setup(true, jwtWithExp(nowSec() + 3600));
     expect(mockIo.mock.calls[0][1].reconnectionAttempts).toBe(Infinity);

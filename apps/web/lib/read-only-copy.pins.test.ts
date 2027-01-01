@@ -18,8 +18,8 @@ const COPY_FILE = /(copy|errors?|error-text)\.tsx?$/i;
 /** Allow-list: path (relative to apps/web, forward slashes) -> why it never sees a write refusal. */
 const NEVER_SEES_WRITE_REFUSALS: Record<string, string> = {
   "lib/api-client.ts": "token-refresh interceptor on 401; shows no copy",
-  "lib/admin-api.ts": "platform-admin token-refresh interceptor on 401; shows no copy",
-  "lib/buyer-api-client.ts": "buyer token-refresh interceptor on 401; shows no copy",
+  "lib/renew-and-resend.ts":
+    "platform-admin and buyer token-refresh interceptor on 401; shows no copy",
   "lib/auth.ts": "clears a presence cookie on a failed session read; shows no copy",
   "lib/buyer-auth.ts": "clears a presence cookie on a failed session read; shows no copy",
   "lib/customer-not-linked.ts":

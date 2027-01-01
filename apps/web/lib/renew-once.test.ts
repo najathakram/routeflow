@@ -87,13 +87,18 @@ function openTab(module: string) {
   });
   require(module);
   const onError = instance.interceptors.response.use.mock.calls[0][1] as ErrorHandler;
-  return { resend, refused: (token: string) => onError(unauthorized(token)) };
+  return { resend, refused: (token: string, more = {}) => onError(unauthorized(token, more)) };
 }
 
-const unauthorized = (token: string) => ({
+const unauthorized = (token: string, more = {}) => ({
   message: "the call's own 401",
   response: { status: 401 },
-  config: { url: "/orders", method: "post", headers: { Authorization: `Bearer ${token}` } },
+  config: {
+    url: "/orders",
+    method: "post",
+    headers: { Authorization: `Bearer ${token}` },
+    ...more,
+  },
 });
 
 /** The renewal is out; the test answers it by hand. */
@@ -178,6 +183,24 @@ describe.each(CLIENTS)("W-3695: $name client", (c) => {
     expect(session()).toEqual([fresh.accessToken, "r2"]);
   });
 
+  it.each(["login", "logout", "refresh"])(
+    "a 401 of /auth/%s itself renews nothing",
+    async (end) => {
+      await expect(openTab(c.module).refused(old, { url: `/auth/${end}` })).rejects.toMatchObject({
+        message: "the call's own 401",
+      });
+      expect(post).not.toHaveBeenCalled();
+      expect(session()).toEqual([old, "r1"]);
+    },
+  );
+
+  it("a call that was sent again once and is refused again renews nothing", async () => {
+    await expect(openTab(c.module).refused(old, { _retry: true })).rejects.toMatchObject({
+      message: "the call's own 401",
+    });
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it("a 200 without a token is no answer: the session stays", async () => {
     post.mockResolvedValueOnce({ data: "<html>Bad gateway</html>" });
     const tab = openTab(c.module);
@@ -255,6 +278,82 @@ describe.each(CLIENTS)("W-3695: $name client", (c) => {
       expect(navigations()).toBe(0);
     });
 
+    it("a tab asleep had used the token, a second tab was refused: the sleeper's token still counts", async () => {
+      const sleeper = held();
+      void openTab(c.module)
+        .refused(old)
+        .catch(() => undefined);
+      await wait(0);
+      post.mockRejectedValue(refusal(401));
+      const awake = openTab(c.module);
+      void awake.refused(old).catch(() => undefined);
+      await wait(33);
+      const next = awake.refused(old).catch((e: Error) => e.message);
+      await wait(2);
+      await expect(next).resolves.toBe("HTTP 401");
+      expect(session()).toEqual([null, null]);
+      sleeper.answer(fresh);
+      await wait(0);
+      expect(session()).toEqual([fresh.accessToken, "r2"]);
+    });
+
+    it.each(["signed out after it", "someone else came and was refused"])(
+      "a refusal, then %s: the slower tab's token brings nobody back",
+      async (then) => {
+        setLocks(undefined);
+        const slow = held();
+        void openTab(c.module)
+          .refused(old)
+          .catch(() => undefined);
+        await wait(0);
+        post.mockRejectedValue(refusal(401));
+        const tab = openTab(c.module);
+        await tab.refused(old).catch(() => undefined);
+        if (then === "signed out after it") {
+          if (c.name === "operator") await require("./auth").endStaffSession();
+          else if (c.name === "buyer") await require("./buyer-auth").buyerLogout();
+          else require("./renew-once").forgetSession(require("./admin-api").ADMIN_KEYS); // the layout's sign-out
+        } else {
+          localStorage.setItem(c.access, jwt("u2"));
+          localStorage.setItem(c.refresh, "r-theirs");
+          await tab.refused(jwt("u2")).catch(() => undefined);
+        }
+        expect(session()).toEqual([null, null]);
+        slow.answer(fresh);
+        await wait(0);
+        expect(session()).toEqual([null, null]);
+        expect(JSON.stringify({ ...localStorage })).not.toContain("r1");
+      },
+    );
+
+    it("a call joins the page's own renewal, but asks by itself once that got no answer", async () => {
+      if (c.name === "platform admin") return; // it has no renewal of the page's own
+      const tab = openTab(c.module);
+      const page = (): Promise<unknown> =>
+        c.name === "buyer"
+          ? require("./buyer-auth").buyerRefreshTokens()
+          : require("./auth").refreshTokens();
+      const pages = held();
+      void page().catch(() => undefined);
+      await wait(1);
+      void tab.refused(old).catch(() => undefined);
+      await wait(28);
+      expect(post).toHaveBeenCalledTimes(1);
+      await wait(2); // 31 s; the joined call hears at 31 s as well
+      const calls = held();
+      const next = tab.refused(old);
+      await wait(0);
+      expect(post).toHaveBeenCalledTimes(2);
+      pages.refuse(refusal(500));
+      await wait(0);
+      void page().catch(() => undefined); // joins the call's renewal, which is still open
+      await wait(0);
+      expect(post).toHaveBeenCalledTimes(2);
+      calls.answer(fresh);
+      await expect(next).resolves.toBe(`Bearer ${fresh.accessToken}`);
+      expect(session()).toEqual([fresh.accessToken, "r2"]);
+    });
+
     it("the wait for a sleeping tab ends, but a third tab has renewed: its token is used, nothing asked", async () => {
       held();
       void openTab(c.module)
@@ -286,6 +385,18 @@ describe.each(CLIENTS)("W-3695: $name client", (c) => {
     expect(b.resend).not.toHaveBeenCalled();
   });
 
+  it("the server refuses: a call that waited hears it as well", async () => {
+    const renewal = held();
+    const tab = openTab(c.module);
+    const calls = [tab.refused(old), tab.refused(old)];
+    await tick();
+    renewal.refuse(refusal(401));
+    expect(await Promise.allSettled(calls)).toMatchObject([
+      { status: "rejected", reason: { response: { status: 401 } } },
+      { status: "rejected", reason: { response: { status: 401 } } },
+    ]);
+  });
+
   it("signed out in another tab while the renewal is out: the answer brings nothing back", async () => {
     const renewal = held();
     const tab = openTab(c.module);
@@ -296,6 +407,18 @@ describe.each(CLIENTS)("W-3695: $name client", (c) => {
     await expect(call).rejects.toThrow("No refresh token");
     expect(session()).toEqual([null, null]);
     expect(tab.resend).not.toHaveBeenCalled();
+  });
+
+  it("another refresh token stands there when the answer comes: it is not overwritten", async () => {
+    const renewal = held();
+    const call = openTab(c.module).refused(old);
+    call.catch(() => undefined);
+    await tick();
+    localStorage.removeItem(c.access);
+    localStorage.setItem(c.refresh, "r9");
+    renewal.answer(fresh);
+    await expect(call).rejects.toBeDefined();
+    expect(localStorage.getItem(c.access)).toBeNull();
   });
 
   describe("another person's token", () => {
@@ -339,7 +462,9 @@ describe.each(CLIENTS)("W-3695: $name client", (c) => {
       const tab = openTab(c.module);
       await expect(tab.refused(old)).rejects.toThrow("No refresh token");
       expect(tab.resend).not.toHaveBeenCalled();
-      expect(set).not.toHaveBeenCalled();
+      const keys = set.mock.calls.map(([key]) => key);
+      expect(keys).not.toContain(c.access);
+      expect(keys).not.toContain(c.refresh);
     });
 
     it("a waiting call of someone else is not sent with this person's renewal", async () => {
@@ -381,7 +506,9 @@ it("one sign-in never waits for another's renewal", async () => {
   }
   window.history.pushState({}, "", "/dashboard");
   held(); // the buyer's renewal never comes back
-  void openTab("./buyer-api-client").refused(jwt("u1", "old"));
+  void openTab("./buyer-api-client")
+    .refused(jwt("u1", "old"))
+    .catch(() => undefined);
   await tick();
   post.mockResolvedValue({ data: { accessToken: jwt("u1", "new"), refreshToken: "r2" } });
   await expect(openTab("./api-client").refused(jwt("u1", "old"))).resolves.toBeDefined();
@@ -404,6 +531,68 @@ it("a tab that waits in the password sheet doesn't stop another tab's renewal", 
 
   post.mockResolvedValueOnce({ data: { accessToken: jwt("u1", "new"), refreshToken: "r2" } });
   await expect(openTab("./api-client").refused(old)).resolves.toBe(`Bearer ${jwt("u1", "new")}`);
+});
+
+it("leaving from the password sheet is a sign-out: another tab's late token brings nothing back", async () => {
+  window.history.pushState({}, "", "/dashboard");
+  setLocks(undefined);
+  localStorage.setItem("rf:op:accessToken", jwt("u1", "old"));
+  localStorage.setItem("rf:op:refreshToken", "r1");
+  const slow = held();
+  const other = openTab("./api-client")
+    .refused(jwt("u1", "old"))
+    .catch(() => undefined);
+  await tick();
+  post.mockRejectedValueOnce(refusal(401));
+  const tab = openTab("./api-client");
+  require("./session-expiry").registerReauthHandler(async () => false); // "Switch account"
+  await expect(tab.refused(jwt("u1", "old"))).rejects.toThrow("HTTP 401");
+  slow.answer({ accessToken: jwt("u1", "new"), refreshToken: "r2" });
+  await other;
+  expect(localStorage.getItem("rf:op:accessToken")).toBeNull();
+});
+
+it.each([
+  ["alone: the session stays", false],
+  ["with a person's call waiting: the session ends", true],
+])("staff: a background read is refused, %s", async (_name, waiting) => {
+  const old = jwt("u1", "old");
+  localStorage.setItem("rf:op:accessToken", old);
+  localStorage.setItem("rf:op:refreshToken", "r1");
+  const renewal = held();
+  const tab = openTab("./api-client");
+  const calls = [tab.refused(old, { quietAuth: true })];
+  if (waiting) calls.push(tab.refused(old));
+  await tick();
+  renewal.refuse(refusal(401));
+  await Promise.allSettled(calls);
+  expect(localStorage.getItem("rf:op:refreshToken")).toBe(waiting ? null : "r1");
+});
+
+it.each([
+  ["/buyer/orders", 1],
+  ["/dashboard", 0],
+])("buyer: refused on %s: the chosen seller goes, page changes: %s", async (path, times) => {
+  window.history.pushState({}, "", path);
+  localStorage.setItem("rf:buyer:accessToken", jwt("u1", "old"));
+  localStorage.setItem("rf:buyer:refreshToken", "r1");
+  localStorage.setItem("rf:buyer:activeSeller", "{}");
+  post.mockRejectedValueOnce(refusal(401));
+  await openTab("./buyer-api-client")
+    .refused(jwt("u1", "old"))
+    .catch(() => undefined);
+  expect(localStorage.getItem("rf:buyer:activeSeller")).toBeNull();
+  expect(navigations()).toBe(times);
+});
+
+it("staff: another tab renewed after an account change: this page reads what it brought", async () => {
+  localStorage.setItem("rf:op:accessToken", jwt("u1", "new"));
+  localStorage.setItem("rf:op:refreshToken", "r2");
+  const reread = jest.fn();
+  window.addEventListener("rf:session-refreshed", reread);
+  await openTab("./api-client").refused(jwt("u1", "old"));
+  window.removeEventListener("rf:session-refreshed", reread);
+  expect(reread).toHaveBeenCalledTimes(1);
 });
 
 describe("W-3695: the page's own renewal", () => {
@@ -481,6 +670,8 @@ describe("W-3695: the page's own renewal", () => {
 /**
  * Every mix of the server's answer, what is stored meanwhile, the browser's lock and who asks, the same for all clients.
  * A code is `what the caller gets > the same tab's next call, 140 s later : renewals asked until then`.
+ * Without locks the codes are master's own, but for these: a 200 without a token leaves the session, nobody who signed
+ * out comes back, someone else's session is never overwritten, and a refused tab uses a token stored meanwhile.
  */
 describe("W-3695: the table of mixes", () => {
   type Tab = ReturnType<typeof openTab> & { page?: () => Promise<unknown>; until?: Function };
@@ -494,6 +685,7 @@ describe("W-3695: the table of mixes", () => {
   const SERVERS = [
     ...["token 1", "empty 1", "401 1", "403 1", "429 1", "500 1", "network 1"],
     ...["token 32", "401 32", "500 32", "silent 0", "lost 0"],
+    ...["empty 32", "403 32", "429 32", "network 32"],
   ];
   const tabs: Record<string, Tab> = {};
   const open = (c: (typeof CLIENTS)[number], n: number): Tab =>
@@ -505,6 +697,7 @@ describe("W-3695: the table of mixes", () => {
       return tab;
     })());
   let run = 0;
+  let left = false;
 
   beforeEach(() => jest.useFakeTimers());
   afterEach(() => jest.useRealTimers());
@@ -535,6 +728,8 @@ describe("W-3695: the table of mixes", () => {
       if (lock === "asleep")
         void request(`renew ${c.refresh}`, { signal }, () => new Promise(() => {}));
     }
+    if (left) Object.keys(tabs).forEach((k) => delete tabs[k]); // without locks a renewal can hang: new tabs then
+    left = false;
     const used = new Set<string>();
     let asked = 0;
     post.mockImplementation((_url, { refreshToken }) => {
@@ -582,10 +777,11 @@ describe("W-3695: the table of mixes", () => {
         got[0] = who() === "theirs" ? "them" : ["gone", "old"].includes(who()) ? "no" : "on";
       });
     } else for (let n = 0; n < (caller === "two tabs" ? 2 : 1); n++) call(open(c, n), n);
-    await wait(0.5);
-    if (stored === "newer" || stored === "theirs") store(stored, `r ${stored}`);
-    if (stored === "signed out") localStorage.clear();
-    await wait(139.5);
+    const [what, at] = stored.split(" at ") as [string, string?];
+    await wait(Number(at ?? 0.5));
+    if (what === "newer" || what === "theirs") store(what, `r ${what}`);
+    if (what === "signed out") localStorage.clear();
+    await wait(140 - Number(at ?? 0.5));
     const [first, total] = [got.join("+"), asked];
     stop();
     let next = who() === "gone" ? "gone" : who() === "theirs" ? "them" : "on";
@@ -594,237 +790,266 @@ describe("W-3695: the table of mixes", () => {
       await wait(31);
       next = got[5]!;
     }
+    left = lock === "none" && (answer === "silent" || answer === "lost");
     return `${first}>${next}:${total}`;
   }
 
-  // One code per server, in the order of SERVERS. Meant to differ from master: "wait" for a token after 32 s or behind a tab
-  // asleep (no answer is said at 30 s, the token is kept), "gone" stays gone, "them" stays them. Known, needs the server:
-  // "lost", the token was used up and its answer never came. "-" has its own test below.
+  // One code per server, in the order of SERVERS; a single code stands for all. With locks, meant to differ from master:
+  // "wait" for a token after 32 s or behind a tab asleep (no answer is said at 30 s, the token is kept), and "lost", the token
+  // was used up and its answer never came, which needs the server.
   const ROWS: [caller: string, lock: string, stored: string, codes: string][] = [
     [
       "call",
       "yes",
       "nothing",
-      "on>on:1 wait>on:1 no>gone:1 no>gone:1 wait>on:1 wait>on:1 wait>on:1 wait>on:1 wait>no:1 wait>on:1 wait>wait:1 wait>wait:1",
+      "on>on:1 wait>on:1 no>gone:1 no>gone:1 wait>on:1 wait>on:1 wait>on:1 wait>on:1 wait>no:1 wait>on:1 wait>wait:1 wait>wait:1 wait>on:1 wait>no:1 wait>on:1 wait>on:1",
     ],
-    [
-      "call",
-      "yes",
-      "newer",
-      "on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1",
-    ],
-    [
-      "call",
-      "yes",
-      "theirs",
-      "no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1",
-    ],
+    ["call", "yes", "newer", "on>on:1"],
+    ["call", "yes", "theirs", "no>them:1"],
     [
       "call",
       "yes",
       "signed out",
-      "no>gone:1 wait>gone:1 no>gone:1 no>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1",
+      "no>gone:1 wait>gone:1 no>gone:1 no>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1",
     ],
     [
       "call",
       "none",
       "nothing",
-      "on>on:1 wait>on:1 no>gone:1 no>gone:1 wait>on:1 wait>on:1 wait>on:1 wait>on:1 wait>no:1 wait>on:1 wait>wait:1 wait>wait:1",
+      "on>on:1 wait>on:1 no>gone:1 no>gone:1 wait>on:1 wait>on:1 wait>on:1 on>on:1 no>gone:1 wait>on:1 hangs>hangs:1 hangs>hangs:1 wait>on:1 no>gone:1 wait>on:1 wait>on:1",
     ],
     [
       "call",
       "none",
       "newer",
-      "on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1",
+      "on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 hangs>on:1 hangs>on:1 on>on:1 on>on:1 on>on:1 on>on:1",
     ],
     [
       "call",
       "none",
       "theirs",
-      "no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1",
+      "no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 hangs>them:1 hangs>them:1 no>them:1 no>them:1 no>them:1 no>them:1",
     ],
     [
       "call",
       "none",
       "signed out",
-      "no>gone:1 wait>gone:1 no>gone:1 no>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1",
+      "no>gone:1 wait>gone:1 no>gone:1 no>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 no>gone:1 no>gone:1 wait>gone:1 hangs>gone:1 hangs>gone:1 wait>gone:1 no>gone:1 wait>gone:1 wait>gone:1",
     ],
     [
       "call",
       "asleep",
       "nothing",
-      "wait>on:1 wait>on:1 wait>no:1 wait>no:1 wait>on:1 wait>on:1 wait>on:1 wait>on:1 wait>no:1 wait>on:1 wait>wait:1 wait>wait:1",
+      "wait>on:1 wait>on:1 wait>no:1 wait>no:1 wait>on:1 wait>on:1 wait>on:1 wait>on:1 wait>no:1 wait>on:1 wait>wait:1 wait>wait:1 wait>on:1 wait>no:1 wait>on:1 wait>on:1",
+    ],
+    ["call", "asleep", "newer", "on>on:0"],
+    ["call", "asleep", "theirs", "no>them:0"],
+    ["call", "asleep", "signed out", "wait>gone:0"],
+    [
+      "page",
+      "yes",
+      "nothing",
+      "on>on:1 on>on:7 no>no:1 no>no:1 on>on:7 on>on:7 on>on:7 on>on:3 no>no:3 on>on:3 wait>on:1 wait>no:1 on>on:3 no>no:3 on>on:3 on>on:3",
+    ],
+    ["page", "yes", "newer", "on>on:1"],
+    ["page", "yes", "theirs", "them>them:1"],
+    ["page", "yes", "signed out", "no>gone:1"],
+    [
+      "page",
+      "none",
+      "nothing",
+      "on>on:1 on>on:7 no>no:1 no>no:1 on>on:7 on>on:7 on>on:7 on>on:1 no>no:1 on>on:3 wait>on:1 wait>no:1 on>on:3 no>no:1 on>on:3 on>on:3",
+    ],
+    [
+      "page",
+      "none",
+      "newer",
+      "on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 wait>on:1 wait>on:1 on>on:1 on>on:1 on>on:1 on>on:1",
+    ],
+    [
+      "page",
+      "none",
+      "theirs",
+      "them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 wait>them:1 wait>them:1 them>them:1 them>them:1 them>them:1 them>them:1",
+    ],
+    [
+      "page",
+      "none",
+      "signed out",
+      "no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 wait>gone:1 wait>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1",
+    ],
+    [
+      "page",
+      "asleep",
+      "nothing",
+      "on>on:1 on>on:4 no>no:1 no>no:1 on>on:4 on>on:4 on>on:4 on>on:1 no>no:1 on>on:2 wait>on:1 wait>no:1 on>on:2 no>no:1 on>on:2 on>on:2",
+    ],
+    ["page", "asleep", "newer", "on>on:0"],
+    ["page", "asleep", "theirs", "them>them:0"],
+    ["page", "asleep", "signed out", "no>gone:0"],
+    [
+      "two tabs",
+      "yes",
+      "nothing",
+      "on+on>on:1 wait+wait>on:2 no+no>gone:2 no+no>gone:2 wait+wait>on:2 wait+wait>on:2 wait+wait>on:2 wait+wait>on:1 wait+wait>no:2 wait+wait>on:2 wait+wait>wait:2 wait+wait>wait:2 wait+wait>on:2 wait+wait>no:2 wait+wait>on:2 wait+wait>on:2",
+    ],
+    ["two tabs", "yes", "newer", "on+on>on:1"],
+    ["two tabs", "yes", "theirs", "no+no>them:1"],
+    [
+      "two tabs",
+      "yes",
+      "signed out",
+      "no+no>gone:1 wait+no>gone:1 no+no>gone:1 no+no>gone:1 wait+no>gone:1 wait+no>gone:1 wait+no>gone:1 wait+wait>gone:1 wait+wait>gone:1 wait+wait>gone:1 wait+wait>gone:1 wait+wait>gone:1 wait+wait>gone:1 wait+wait>gone:1 wait+wait>gone:1 wait+wait>gone:1",
+    ],
+    [
+      "two tabs",
+      "none",
+      "nothing",
+      "on+on>on:2 wait+wait>on:2 no+no>gone:2 no+no>gone:2 wait+wait>on:2 wait+wait>on:2 wait+wait>on:2 on+on>on:2 no+no>gone:2 wait+wait>on:2 hangs+hangs>hangs:2 hangs+no>gone:2 wait+wait>on:2 no+no>gone:2 wait+wait>on:2 wait+wait>on:2",
+    ],
+    [
+      "two tabs",
+      "none",
+      "newer",
+      "on+on>on:2 on+on>on:2 on+on>on:2 on+on>on:2 on+on>on:2 on+on>on:2 on+on>on:2 on+on>on:2 on+on>on:2 on+on>on:2 hangs+hangs>on:2 hangs+on>on:2 on+on>on:2 on+on>on:2 on+on>on:2 on+on>on:2",
+    ],
+    [
+      "two tabs",
+      "none",
+      "theirs",
+      "no+no>them:2 no+no>them:2 no+no>them:2 no+no>them:2 no+no>them:2 no+no>them:2 no+no>them:2 no+no>them:2 no+no>them:2 no+no>them:2 hangs+hangs>them:2 hangs+no>them:2 no+no>them:2 no+no>them:2 no+no>them:2 no+no>them:2",
+    ],
+    [
+      "two tabs",
+      "none",
+      "signed out",
+      "no+no>gone:2 wait+wait>gone:2 no+no>gone:2 no+no>gone:2 wait+wait>gone:2 wait+wait>gone:2 wait+wait>gone:2 no+no>gone:2 no+no>gone:2 wait+wait>gone:2 hangs+hangs>gone:2 hangs+no>gone:2 wait+wait>gone:2 no+no>gone:2 wait+wait>gone:2 wait+wait>gone:2",
+    ],
+    [
+      "two tabs",
+      "asleep",
+      "nothing",
+      "wait+wait>on:2 wait+wait>on:2 wait+wait>no:2 wait+wait>no:2 wait+wait>on:2 wait+wait>on:2 wait+wait>on:2 wait+wait>on:2 wait+wait>no:2 wait+wait>on:2 wait+wait>wait:2 wait+wait>wait:2 wait+wait>on:2 wait+wait>no:2 wait+wait>on:2 wait+wait>on:2",
+    ],
+    ["two tabs", "asleep", "newer", "on+on>on:0"],
+    ["two tabs", "asleep", "theirs", "no+no>them:0"],
+    ["two tabs", "asleep", "signed out", "wait+wait>gone:0"],
+    [
+      "call",
+      "yes",
+      "newer at 31",
+      "on>on:1 wait>on:1 no>on:1 no>on:1 wait>on:1 wait>on:1 wait>on:1 wait>on:1 wait>on:1 wait>on:1 wait>on:1 wait>on:1 wait>on:1 wait>on:1 wait>on:1 wait>on:1",
     ],
     [
       "call",
-      "asleep",
-      "newer",
-      "on>on:0 on>on:0 on>on:0 on>on:0 on>on:0 on>on:0 on>on:0 on>on:0 on>on:0 on>on:0 on>on:0 on>on:0",
+      "yes",
+      "theirs at 31",
+      "on>them:1 wait>them:1 no>them:1 no>them:1 wait>them:1 wait>them:1 wait>them:1 wait>them:1 wait>them:1 wait>them:1 wait>them:1 wait>them:1 wait>them:1 wait>them:1 wait>them:1 wait>them:1",
     ],
     [
       "call",
-      "asleep",
-      "theirs",
-      "no>them:0 no>them:0 no>them:0 no>them:0 no>them:0 no>them:0 no>them:0 no>them:0 no>them:0 no>them:0 no>them:0 no>them:0",
+      "yes",
+      "signed out at 31",
+      "on>gone:1 wait>gone:1 no>gone:1 no>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1",
     ],
     [
       "call",
-      "asleep",
-      "signed out",
-      "wait>gone:0 wait>gone:0 wait>gone:0 wait>gone:0 wait>gone:0 wait>gone:0 wait>gone:0 wait>gone:0 wait>gone:0 wait>gone:0 wait>gone:0 wait>gone:0",
+      "none",
+      "newer at 31",
+      "on>on:1 wait>on:1 no>on:1 no>on:1 wait>on:1 wait>on:1 wait>on:1 on>on:1 on>on:1 on>on:1 hangs>on:1 hangs>on:1 on>on:1 on>on:1 on>on:1 on>on:1",
+    ],
+    [
+      "call",
+      "none",
+      "theirs at 31",
+      "on>them:1 wait>them:1 no>them:1 no>them:1 wait>them:1 wait>them:1 wait>them:1 no>them:1 no>them:1 no>them:1 hangs>them:1 hangs>them:1 no>them:1 no>them:1 no>them:1 no>them:1",
+    ],
+    [
+      "call",
+      "none",
+      "signed out at 31",
+      "on>gone:1 wait>gone:1 no>gone:1 no>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 no>gone:1 no>gone:1 wait>gone:1 hangs>gone:1 hangs>gone:1 wait>gone:1 no>gone:1 wait>gone:1 wait>gone:1",
     ],
     [
       "page",
       "yes",
-      "nothing",
-      "on>on:1 on>on:7 no>no:1 no>no:1 on>on:7 on>on:7 on>on:7 on>on:3 no>no:3 on>on:3 - wait>wait:1",
+      "newer at 31",
+      "on>on:1 on>on:7 no>on:1 no>on:1 on>on:7 on>on:7 on>on:7 on>on:3 on>on:3 on>on:3 on>on:2 on>on:2 on>on:3 on>on:3 on>on:3 on>on:3",
     ],
     [
       "page",
       "yes",
-      "newer",
-      "on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1",
+      "theirs at 31",
+      "on>them:1 them>them:7 no>them:1 no>them:1 them>them:7 them>them:7 them>them:7 them>them:3 them>them:3 them>them:3 them>them:2 them>them:2 them>them:3 them>them:3 them>them:3 them>them:3",
     ],
     [
       "page",
       "yes",
-      "theirs",
-      "them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1",
-    ],
-    [
-      "page",
-      "yes",
-      "signed out",
-      "no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1",
+      "signed out at 31",
+      "on>gone:1 no>gone:4 no>gone:1 no>gone:1 no>gone:4 no>gone:4 no>gone:4 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1",
     ],
     [
       "page",
       "none",
-      "nothing",
-      "on>on:1 on>on:7 no>no:1 no>no:1 on>on:7 on>on:7 on>on:7 on>on:3 no>no:3 on>on:3 - wait>wait:1",
+      "newer at 31",
+      "on>on:1 on>on:7 no>on:1 no>on:1 on>on:7 on>on:7 on>on:7 on>on:1 on>on:1 on>on:1 wait>on:1 wait>on:1 on>on:1 on>on:1 on>on:1 on>on:1",
     ],
     [
       "page",
       "none",
-      "newer",
-      "on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1",
+      "theirs at 31",
+      "on>them:1 them>them:7 no>them:1 no>them:1 them>them:7 them>them:7 them>them:7 them>them:1 them>them:1 them>them:1 wait>them:1 wait>them:1 them>them:1 them>them:1 them>them:1 them>them:1",
     ],
     [
       "page",
       "none",
-      "theirs",
-      "them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1",
-    ],
-    [
-      "page",
-      "none",
-      "signed out",
-      "no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1",
-    ],
-    [
-      "page",
-      "asleep",
-      "nothing",
-      "on>on:1 on>on:4 no>no:1 no>no:1 on>on:4 on>on:4 on>on:4 on>on:1 no>no:1 on>on:2 - wait>wait:1",
-    ],
-    [
-      "page",
-      "asleep",
-      "newer",
-      "on>on:0 on>on:0 on>on:0 on>on:0 on>on:0 on>on:0 on>on:0 on>on:0 on>on:0 on>on:0 on>on:0 on>on:0",
-    ],
-    [
-      "page",
-      "asleep",
-      "theirs",
-      "them>them:0 them>them:0 them>them:0 them>them:0 them>them:0 them>them:0 them>them:0 them>them:0 them>them:0 them>them:0 them>them:0 them>them:0",
-    ],
-    [
-      "page",
-      "asleep",
-      "signed out",
-      "no>gone:0 no>gone:0 no>gone:0 no>gone:0 no>gone:0 no>gone:0 no>gone:0 no>gone:0 no>gone:0 no>gone:0 no>gone:0 no>gone:0",
+      "signed out at 31",
+      "on>gone:1 no>gone:4 no>gone:1 no>gone:1 no>gone:4 no>gone:4 no>gone:4 no>gone:1 no>gone:1 no>gone:1 wait>gone:1 wait>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1",
     ],
     [
       "two tabs",
       "yes",
-      "nothing",
-      "on+on>on:1 wait+wait>on:2 no+no>gone:2 no+no>gone:2 wait+wait>on:2 wait+wait>on:2 wait+wait>on:2 wait+wait>on:1 wait+wait>no:2 wait+wait>on:2 wait+wait>wait:2 wait+wait>wait:2",
+      "newer at 31",
+      "on+on>on:1 wait+wait>on:2 no+no>on:2 no+no>on:2 wait+wait>on:2 wait+wait>on:2 wait+wait>on:2 wait+wait>on:1 wait+wait>on:1 wait+wait>on:1 wait+wait>on:1 wait+wait>on:1 wait+wait>on:1 wait+wait>on:1 wait+wait>on:1 wait+wait>on:1",
     ],
     [
       "two tabs",
       "yes",
-      "newer",
-      "on+on>on:1 on+on>on:1 on+on>on:1 on+on>on:1 on+on>on:1 on+on>on:1 on+on>on:1 on+on>on:1 on+on>on:1 on+on>on:1 on+on>on:1 on+on>on:1",
+      "theirs at 31",
+      "on+on>them:1 wait+wait>them:2 no+no>them:2 no+no>them:2 wait+wait>them:2 wait+wait>them:2 wait+wait>them:2 wait+wait>them:1 wait+wait>them:1 wait+wait>them:1 wait+wait>them:1 wait+wait>them:1 wait+wait>them:1 wait+wait>them:1 wait+wait>them:1 wait+wait>them:1",
     ],
     [
       "two tabs",
       "yes",
-      "theirs",
-      "no+no>them:1 no+no>them:1 no+no>them:1 no+no>them:1 no+no>them:1 no+no>them:1 no+no>them:1 no+no>them:1 no+no>them:1 no+no>them:1 no+no>them:1 no+no>them:1",
-    ],
-    [
-      "two tabs",
-      "yes",
-      "signed out",
-      "no+no>gone:1 wait+no>gone:1 no+no>gone:1 no+no>gone:1 wait+no>gone:1 wait+no>gone:1 wait+no>gone:1 wait+wait>gone:1 wait+wait>gone:1 wait+wait>gone:1 wait+wait>gone:1 wait+wait>gone:1",
+      "signed out at 31",
+      "on+on>gone:1 wait+wait>gone:2 no+no>gone:2 no+no>gone:2 wait+wait>gone:2 wait+wait>gone:2 wait+wait>gone:2 wait+wait>gone:1 wait+wait>gone:1 wait+wait>gone:1 wait+wait>gone:1 wait+wait>gone:1 wait+wait>gone:1 wait+wait>gone:1 wait+wait>gone:1 wait+wait>gone:1",
     ],
     [
       "two tabs",
       "none",
-      "nothing",
-      "on+on>on:2 wait+wait>on:2 no+no>gone:2 no+no>gone:2 wait+wait>on:2 wait+wait>on:2 wait+wait>on:2 wait+wait>on:2 wait+wait>no:2 wait+wait>on:2 wait+wait>wait:2 wait+no>gone:2",
+      "newer at 31",
+      "on+on>on:2 wait+wait>on:2 no+no>on:2 no+no>on:2 wait+wait>on:2 wait+wait>on:2 wait+wait>on:2 on+on>on:2 on+on>on:2 on+on>on:2 hangs+hangs>on:2 hangs+no>on:2 on+on>on:2 on+on>on:2 on+on>on:2 on+on>on:2",
     ],
     [
       "two tabs",
       "none",
-      "newer",
-      "on+on>on:2 on+on>on:2 on+on>on:2 on+on>on:2 on+on>on:2 on+on>on:2 on+on>on:2 on+on>on:2 on+on>on:2 on+on>on:2 on+on>on:2 on+on>on:2",
+      "theirs at 31",
+      "on+on>them:2 wait+wait>them:2 no+no>them:2 no+no>them:2 wait+wait>them:2 wait+wait>them:2 wait+wait>them:2 no+no>them:2 no+no>them:2 no+no>them:2 hangs+hangs>them:2 hangs+no>them:2 no+no>them:2 no+no>them:2 no+no>them:2 no+no>them:2",
     ],
     [
       "two tabs",
       "none",
-      "theirs",
-      "no+no>them:2 no+no>them:2 no+no>them:2 no+no>them:2 no+no>them:2 no+no>them:2 no+no>them:2 no+no>them:2 no+no>them:2 no+no>them:2 no+no>them:2 no+no>them:2",
-    ],
-    [
-      "two tabs",
-      "none",
-      "signed out",
-      "no+no>gone:2 wait+wait>gone:2 no+no>gone:2 no+no>gone:2 wait+wait>gone:2 wait+wait>gone:2 wait+wait>gone:2 wait+wait>gone:2 wait+wait>gone:2 wait+wait>gone:2 wait+wait>gone:2 wait+no>gone:2",
-    ],
-    [
-      "two tabs",
-      "asleep",
-      "nothing",
-      "wait+wait>on:2 wait+wait>on:2 wait+wait>no:2 wait+wait>no:2 wait+wait>on:2 wait+wait>on:2 wait+wait>on:2 wait+wait>on:2 wait+wait>no:2 wait+wait>on:2 wait+wait>wait:2 wait+wait>wait:2",
-    ],
-    [
-      "two tabs",
-      "asleep",
-      "newer",
-      "on+on>on:0 on+on>on:0 on+on>on:0 on+on>on:0 on+on>on:0 on+on>on:0 on+on>on:0 on+on>on:0 on+on>on:0 on+on>on:0 on+on>on:0 on+on>on:0",
-    ],
-    [
-      "two tabs",
-      "asleep",
-      "theirs",
-      "no+no>them:0 no+no>them:0 no+no>them:0 no+no>them:0 no+no>them:0 no+no>them:0 no+no>them:0 no+no>them:0 no+no>them:0 no+no>them:0 no+no>them:0 no+no>them:0",
-    ],
-    [
-      "two tabs",
-      "asleep",
-      "signed out",
-      "wait+wait>gone:0 wait+wait>gone:0 wait+wait>gone:0 wait+wait>gone:0 wait+wait>gone:0 wait+wait>gone:0 wait+wait>gone:0 wait+wait>gone:0 wait+wait>gone:0 wait+wait>gone:0 wait+wait>gone:0 wait+wait>gone:0",
+      "signed out at 31",
+      "on+on>gone:2 wait+wait>gone:2 no+no>gone:2 no+no>gone:2 wait+wait>gone:2 wait+wait>gone:2 wait+wait>gone:2 no+no>gone:2 no+no>gone:2 wait+wait>gone:2 hangs+hangs>gone:2 hangs+no>gone:2 wait+wait>gone:2 no+no>gone:2 wait+wait>gone:2 wait+wait>gone:2",
     ],
   ];
   it.each(ROWS)("%s, lock: %s, stored meanwhile: %s", async (caller, lock, stored, codes) => {
     const expected: Record<string, string> = {};
-    codes.split(" ").forEach((code, i) => (expected[SERVERS[i]!] = code));
+    const all = codes.split(" ");
+    SERVERS.forEach((s, i) => (expected[s] = all[i] ?? codes)); // one code: whatever the server says
     for (const c of CLIENTS.filter((o) => caller !== "page" || o.name !== "platform admin")) {
       const seen: Record<string, string> = {};
-      for (const server of SERVERS.filter((s) => expected[s] !== "-"))
-        seen[server] = await mix(c, caller, lock, stored, server);
+      for (const server of SERVERS) seen[server] = await mix(c, caller, lock, stored, server);
       expect({ client: c.name, ...expected, ...seen }).toEqual({ client: c.name, ...expected });
     }
   });

@@ -17,7 +17,15 @@ import { parsePlanGate, type PlanGateBody } from "./plan-gate";
 import { getImpersonation, expireImpersonation, isImpersonationExpiring } from "./impersonation";
 import { MARKETING_PAGE_PATHS } from "./marketing-routes";
 import { serverDidNotJudge } from "./refresh-no-answer";
-import { renewOnce, sameUser, sentToken, tokenClaims, type TokenPair } from "./renew-once";
+import { waitingCalls } from "./renew-and-resend";
+import {
+  forgetSession,
+  renewOnce,
+  sameUser,
+  sentToken,
+  tokenClaims,
+  type TokenPair,
+} from "./renew-once";
 
 export { tokenClaims };
 
@@ -139,18 +147,7 @@ declare module "axios" {
 // ─── Response interceptor: refresh on 401 ────────────────────────────────────
 
 let isRefreshing = false;
-let failedQueue: Array<{
-  resolve: (token: string) => void;
-  reject: (err: unknown) => void;
-}> = [];
-
-function processQueue(error: unknown, token: string | null = null) {
-  failedQueue.forEach((p) => {
-    if (error) p.reject(error);
-    else p.resolve(token!);
-  });
-  failedQueue = [];
-}
+const waiting = waitingCalls(apiClient);
 
 apiClient.interceptors.response.use(
   (response) => response,
@@ -186,19 +183,8 @@ apiClient.interceptors.response.use(
       return Promise.reject(error);
     }
 
+    if (isRefreshing) return waiting.add(error);
     const sent = sentToken(original);
-    if (isRefreshing) {
-      return new Promise((resolve, reject) => {
-        failedQueue.push({
-          resolve: (token) => {
-            if (!sameUser(sent, token)) return reject(error);
-            original.headers.Authorization = `Bearer ${token}`;
-            resolve(apiClient(original));
-          },
-          reject,
-        });
-      });
-    }
 
     original._retry = true;
     isRefreshing = true;
@@ -206,12 +192,12 @@ apiClient.interceptors.response.use(
     // A paused request is only ever sent again for the person who made it.
     const resend = (token: string) => {
       if (!sameUser(sent, token)) {
-        processQueue(error, null);
+        waiting.settle(error, null);
         window.location.href = "/dashboard";
         return Promise.reject(error);
       }
       original.headers.Authorization = `Bearer ${token}`;
-      processQueue(null, token);
+      waiting.settle(null, token);
       return apiClient(original);
     };
 
@@ -230,23 +216,24 @@ apiClient.interceptors.response.use(
           setTenantCookie(data.user.tenantSlug);
           rememberLastWorkspace(data.user.tenantSlug); // /login fills it in after sign-out
         }
-        announceSessionRefresh();
       }
+      announceSessionRefresh(); // also when another tab renewed: this page reads what it brought
       return resend(token);
     } catch (refreshError) {
       if (serverDidNotJudge(refreshError)) {
-        processQueue(refreshError, null);
+        waiting.settle(refreshError, null);
         return Promise.reject(refreshError);
       }
 
       // A background read never ends the session by itself: the next real call decides.
-      if (original.quietAuth && !failedQueue.length) return Promise.reject(refreshError);
+      if (original.quietAuth && !waiting.any()) return Promise.reject(refreshError);
 
       // Refresh failed. Before bouncing to /login (which discards drafts),
       // offer an in-place re-auth sheet when one is mounted (operator surfaces).
       // The failed request stays queued until the user unlocks or declines.
       const username = tokenClaims(localStorage.getItem(OP_KEYS.accessToken))?.username;
-      if (isOperatorSurface() && username && hasReauthHandler()) {
+      const asks = isOperatorSurface() && !!username && hasReauthHandler();
+      if (asks) {
         try {
           const unlocked = await requestReauth({ username });
           if (unlocked) {
@@ -258,11 +245,10 @@ apiClient.interceptors.response.use(
         }
       }
       // Gave up (declined / no sheet mounted): clear tokens and redirect.
-      processQueue(refreshError, null);
+      waiting.settle(refreshError, null);
       const buyerToken = localStorage.getItem(BUYER_KEYS.accessToken);
       const opToken = localStorage.getItem(OP_KEYS.accessToken);
-      localStorage.removeItem(OP_KEYS.accessToken);
-      localStorage.removeItem(OP_KEYS.refreshToken);
+      forgetSession(OP_KEYS, !asks); // leaving from the sheet is the person's own choice
       // Dead session → drop the presence signal so the landing page stops
       // auto-redirecting (the stale-cookie bounce that killed the old
       // client-side redirect).
