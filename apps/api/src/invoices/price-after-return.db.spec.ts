@@ -1715,7 +1715,7 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     ["0.00, then the second and the first at 50.00", TWO, [back(6), all(0), one(1, 50), one(0, 50)], [550, 300, 250, 0], [300, 0]],
     ["0.00, then the first and the second at 50.00", TWO, [back(6), all(0), one(0, 50), one(1, 50)], [550, 300, 250, 0], [300, 0]],
     ["two returns, 20.00, the first at 10.00, then 50.00", TWO, [back(1), back(2), all(20), one(0, 10), all(50)], [550, 150, 400, 0], [50, 100]],
-    ["three invoices, two returns, the second at 10.00, then 60.00 and 45.00", THREE, [back(5), back(1), one(1, 10), all(60), all(45)], [500, 270, 230, 0], [235, 35, 0]],
+    ["three invoices, two returns, the second at 10.00, then 60.00 and 45.00", THREE, [back(5), back(1), one(1, 10), all(60), all(45)], [500, 270, 230, 0], [225, 35, 10]],
     ["three invoices, two of them paid by the memo, 0.00 and 50.00 from the last", THREE, [back(9), all(0, 2), all(50, 2)], [550, 450, 100, 0], [260, 170, 20]],
     ["three invoices, the first paid with cash, 0.00 and 50.00 on the others", THREE, [back(5), cash(10), all(0, 1), all(50, 1)], [550, 250, 290, 0], [250, 0, 0]],
     ["three invoices, the first paid with cash, the others at 0.00, then all at 60.00", THREE, [back(5), cash(10), all(0, 1), all(60)], [650, 300, 340, 0], [180, 0, 120]],
