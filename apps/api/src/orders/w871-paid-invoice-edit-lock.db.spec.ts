@@ -394,9 +394,39 @@ describeDb(
       expect(Number(after.header.total)).toBe(40);
     }, 60_000);
 
-    it("case 8 (guard): the deposit mirror fully PAID: a quantity increase is refused", async () => {
+    it("case 8 (W-3671): the deposit mirror fully PAID: a quantity increase is accepted, the mirror follows and no money moves", async () => {
       const { o, lines } = await pendingOrder({ status: "PAID", paid: 20, deposit: true });
-      await expectLocked(o.id, { items: [{ id: lines[0].id, action: "UPDATE", qty: 3 }] });
+      const before = await snapshot(o.id);
+      await edit(o.id, { items: [{ id: lines[0].id, action: "UPDATE", qty: 3 }] });
+      const after = await snapshot(o.id);
+      expect(Number(after.header.total)).toBe(40);
+      expect(after.invoices).toHaveLength(1);
+      expect(after.invoices[0].status).toBe("PARTIAL");
+      expect(Number(after.invoices[0].total)).toBe(40);
+      expect(after.payments).toEqual(before.payments);
+    }, 60_000);
+
+    it("case 8b (W-3671): the same mirror, a cut to $10 under the $20 paid: refused with the same code, nothing written", async () => {
+      const { o, lines } = await pendingOrder({ status: "PAID", paid: 20, deposit: true });
+      await expectLocked(o.id, { items: [{ id: lines[0].id, action: "CANCEL" }] });
+    }, 60_000);
+
+    it("case 8c (W-3671): the at-door apply on a fully PAID deposit mirror still refuses 409, nothing written", async () => {
+      const { o, lines, products } = await pendingOrder({
+        status: "PAID",
+        paid: 20,
+        deposit: true,
+      });
+      const cr = await atDoor(o.id, lines[0].id, products[0], o.customerId);
+      const before = await snapshot(o.id);
+      const resolver = {
+        ...{ sub: driverUserId, username: `driver-${run}`, role: "DRIVER", status: "ACTIVE" },
+        ...{ forcePasswordChange: false, tenantId, tenantSlug: slug },
+      } as JwtPayload;
+      await expect(
+        tenantCtx.run(tenantId, () => orders.approveChangeRequestAtStop(cr.id, resolver)),
+      ).rejects.toMatchObject({ status: 409, response: { code: CODE } });
+      expect(await snapshot(o.id)).toEqual(before);
     }, 60_000);
 
     it("case 9 (guard): a SENT invoice with no payment: a per-line cut is accepted and the invoice reverts to DRAFT", async () => {
@@ -544,7 +574,7 @@ describeDb(
       await expectLocked(o.id, { items: [{ id: lines[0].id, action: "CANCEL" }] });
     }, 60_000);
 
-    it("case 20: the exempt deposit mirror takes its final payment right after the edit's first invoice read: the edit refuses 400, nothing written", async () => {
+    it("case 20: the exempt deposit mirror takes its final payment right after the edit's first invoice read: a cut under it refuses 400, nothing written; a raise is saved (W-3671)", async () => {
       const { o, lines, inv } = await pendingOrder({ status: "PARTIAL", paid: 10, deposit: true });
       afterFirstInvoiceRead = async () => {
         await raw.invoicePayment.create({
@@ -558,13 +588,20 @@ describeDb(
         });
         await raw.invoice.update({ where: { id: inv.id }, data: { status: "PAID" } });
       };
-      const dto = { items: [{ id: lines[0].id, action: "UPDATE", qty: 3 }] };
-      await expect(edit(o.id, dto)).rejects.toMatchObject({
+      const cut = { items: [{ id: lines[1].id, action: "CANCEL" }] };
+      await expect(edit(o.id, cut)).rejects.toMatchObject({
         status: 400,
         response: { code: CODE },
       });
-      const line = await raw.orderItem.findUniqueOrThrow({ where: { id: lines[0].id } });
-      expect(Number(line.qty)).toBe(1);
+      const refused = await snapshot(o.id);
+      expect(Number(refused.header.total)).toBe(20);
+      expect(refused.lines).toHaveLength(2);
+      await edit(o.id, { items: [{ id: lines[0].id, action: "UPDATE", qty: 3 }] });
+      const after = await snapshot(o.id);
+      expect(Number(after.header.total)).toBe(40);
+      expect(Number(after.invoices[0].total)).toBe(40);
+      expect(after.invoices[0].status).toBe("PARTIAL");
+      expect(after.payments).toEqual(refused.payments);
     }, 60_000);
 
     // ---- SA-1156: what the post-edit settle re-adjusts (a credit-note payment on a DRAFT) does not lock; everything else does ----

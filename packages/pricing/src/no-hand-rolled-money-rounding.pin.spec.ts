@@ -469,7 +469,7 @@ const ALLOW: Allow[] = [
   {
     file: "apps/api/src/import/import.service.ts",
     form: "F4",
-    count: 2,
+    count: 1,
     why: "byte-stable",
     note: "the import composite ref, stored and matched again on re-import",
   },
@@ -988,7 +988,7 @@ describe("no hand-rolled money rounding (SA-1048 G-2)", () => {
   it("the byte-stable sites are the three that must keep their raw toFixed(2)", () => {
     const stable = ALLOW.filter((a) => a.why === "byte-stable").map((a) => `${a.file}|${a.count}`);
     expect(stable.sort()).toEqual([
-      "apps/api/src/import/import.service.ts|2",
+      "apps/api/src/import/import.service.ts|1",
       "apps/api/src/vendor-bills/invoice-scan.fingerprint.ts|1",
     ]);
   });

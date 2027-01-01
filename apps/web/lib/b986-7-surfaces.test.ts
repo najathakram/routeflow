@@ -3,6 +3,7 @@ import * as path from "path";
 import * as React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
+import { ToastProvider } from "@routeflow/ui/web";
 import ALLOWLIST from "./raw-message-allowlist.json";
 
 /**
@@ -88,7 +89,11 @@ describe("the hooks carry meta.localErrorToast only when asked", () => {
   const metaOf = async (make: () => { mutate: (v: any, o?: any) => void }) => {
     const qc = new QueryClient();
     const wrapper = ({ children }: { children: React.ReactNode }) =>
-      React.createElement(QueryClientProvider, { client: qc }, children);
+      React.createElement(
+        QueryClientProvider,
+        { client: qc },
+        React.createElement(ToastProvider, null, children),
+      );
     const { result } = renderHook(make, { wrapper });
     await act(async () => {
       result.current.mutate({ id: "1", fulfillPath: "ROUTE" }, { onError: () => undefined });

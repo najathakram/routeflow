@@ -1358,10 +1358,11 @@ export class InlineReturnsQuoteService {
         if (upb == null && item.boxes == null) {
           // B786 Amendment 1 (SA plan-w1475): a pack answered after this line was written says what the line counted in
           // (SA-1093: Boxes x N multiplies, a Pieces answer is 1). With no answer since, a product loose today is pieces and
-          // one packed above 1 today is unknown: the item loop refuses (409), never the live pack.
+          // one packed above 1 today is unknown: the item loop refuses (409), never the live pack. A "kept" pack (W-1999) was
+          // set with nobody asked, so it's no answer here.
           const livePack = Number(productUpbMap.get(item.productId) ?? 0);
           const intros = await introsOf(item.productId);
-          if (intros.some((i) => i.at > item.createdAt)) {
+          if (intros.some((i) => i.at > item.createdAt && i.reading !== "kept")) {
             upb = packFactor(
               introsAfterLine(boxIntrosIn(intros), { createdAt: item.createdAt }, livePack),
             );
