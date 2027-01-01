@@ -66,13 +66,7 @@ import { csvShape, isEntitlementDenial, normalizeNameKey } from "./import-file-h
 import { parseImportMoney, parseImportNumber, unreadableCell } from "./parse-import-number";
 import { parse } from "csv-parse/sync";
 import { CONFIRMED_STATUS, sumConfirmed } from "../invoices/payment-predicates";
-import {
-  ImportEntityType,
-  InvoiceStatus,
-  Prisma,
-  UserRole,
-  type Invoice as InvoiceRow,
-} from "@prisma/client";
+import { ImportEntityType, InvoiceStatus, Prisma, UserRole, type Invoice } from "@prisma/client";
 import { pairExpenseDuplicates, type PlannedExpense } from "./expense-duplicate-pairing";
 import { importInventory, type InventoryImportOptions } from "./inventory-import";
 import {
@@ -106,6 +100,7 @@ const PRODUCT_MONEY_FIELDS = new Set([
   "msrp",
 ]);
 
+type InvoiceRow = Pick<Invoice, "id" | "invoiceNumber" | "customerId" | "total" | "status">;
 type PaymentRow = PlanRow & { row: number; text: string; names?: string };
 
 export interface ImportRowPlan {
