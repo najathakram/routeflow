@@ -1,0 +1,864 @@
+/**
+ * W-3478 rule 6: the payments of one invoice, planned together. First the cases by name, then 3,000 small random files
+ * against the truth found by trying everything. The upload below does what the importer does with the plan, with the real
+ * ImportRun for the answers; the importer itself, on a real database, is in import-questions.w3478.db.spec.ts.
+ */
+import { confirmedBalance } from "../invoices/invoice-balance-classify";
+import {
+  paymentRefKey,
+  planPayments,
+  type PlanPayment,
+  type PlanRow,
+  type RowPlan,
+} from "./import-payment-plan";
+import { ImportRun } from "./import-questions";
+
+type Pay = PlanPayment & { amount: number; status: string };
+type Row = Pick<PlanRow, "amount" | "method" | "createdAt" | "ref" | "id" | "other">;
+type World = { total: number; here: Pay[]; rows: Row[]; zone?: string };
+type Answers = Record<string, string>;
+type Sent = { plan: RowPlan<Pay>[]; asked: string[]; wrote: number; file: string };
+
+const day = (n: number) => new Date(Date.UTC(2026, 8, n));
+const SEP15 = day(15);
+/** Recorded on a screen, on its day. */
+const h = (reference: string | null, over: Partial<Pay> = {}): Pay => ({
+  amount: 50,
+  method: "CHECK",
+  reference,
+  notes: null,
+  createdAt: SEP15,
+  paidAt: SEP15,
+  recordedVia: "STAFF",
+  status: "PAID",
+  ...over,
+});
+/** Written by an import: the file's day is in createdAt, the moment of the import in paidAt. */
+const i = (ref: string | null, over: Partial<Pay> = {}, id = ""): Pay =>
+  h(id || ref, { notes: ref === id ? null : ref, paidAt: day(46), recordedVia: "IMPORT", ...over });
+const row = (ref = "", over: Partial<Row> = {}): Row => ({
+  amount: 50,
+  method: "CHECK",
+  createdAt: SEP15,
+  ref: ref || null,
+  id: "",
+  other: false,
+  ...over,
+});
+const OTHER = { other: true };
+const paid = (w: World) =>
+  w.here.reduce((s, p) => s + (p.status === "VOID" ? 0 : Number(p.amount)), 0);
+
+/** One upload: plan once, then write the new rows that nobody has a question about. */
+function upload(w: World, answers?: object, rows = w.rows): Sent {
+  const run = new ImportRun(
+    Buffer.from(JSON.stringify(rows)),
+    [],
+    "qa-plan",
+    answers && JSON.stringify(answers),
+  );
+  const here = w.here.filter((p) => p.status !== "VOID");
+  const keys = rows.map((_, k) => [`payer:${k + 1}`, `payment:${k + 1}`]);
+  const settled = keys.map((k) => run.leavesOut(...k));
+  const plan = planPayments(
+    confirmedBalance(w.total, here as never),
+    here,
+    rows.map((r, k) => ({
+      ...r,
+      settled: settled[k],
+      payer: run.chosen(keys[k][0]),
+      payment: run.chosen(keys[k][1]),
+    })),
+    w.zone ?? null,
+  );
+  let wrote = 0;
+  plan.forEach((p, k) => {
+    if (settled[k] || p.is === "same" || p.is === "twice") return;
+    const r = rows[k];
+    const payer = r.other ? run.ask(keys[k][0], "", { invoice: "", skip: "" }) : "invoice";
+    if (p.is === "ask" && payer !== "skip") run.ask(keys[k][1], "", { same: "", another: "" });
+    if (p.is !== "new" || payer !== "invoice") return;
+    w.here.push(i(r.ref, { amount: r.amount, method: r.method, createdAt: r.createdAt }, r.id));
+    wrote++;
+  });
+  return { plan, asked: run.result.questions.map((q) => q.key), wrote, file: run.result.file };
+}
+
+/** "Finish import" as the page sends it: every open question with its choice or "", and all earlier answers. */
+class Page {
+  last!: Sent;
+  private earlier: Answers = {};
+  constructor(readonly w: World) {}
+  send(): Sent {
+    this.earlier = {};
+    return (this.last = upload(this.w));
+  }
+  press(choose: Answers, again = true): Sent[] {
+    const choices = Object.fromEntries(this.last.asked.map((k) => [k, choose[k] ?? ""]));
+    const answered = Object.entries(choices).filter(([, v]) => v);
+    this.earlier = { ...this.earlier, ...Object.fromEntries(answered) };
+    const answers = { file: this.last.file, choices, earlier: this.earlier };
+    return Array.from({ length: again ? 2 : 1 }, () => (this.last = upload(this.w, answers)));
+  }
+}
+
+type Step = "send" | Answers | ((w: World) => void);
+/** What is here, the file, what the person does, and the truth: questions after each step, and the sum at the end. */
+type Case = [string, Pay[], Row[], Step[], number[], number, { total?: number; zone?: string }?];
+const one = (payment: string) => ({ "payment:1": payment });
+const both = (a: string, b: string) => ({ "payment:1": a, "payment:2": b });
+const voidAll = (w: World) => w.here.forEach((p) => (p.status = "VOID"));
+const OCT16 = day(46);
+const NY = { zone: "America/New_York" };
+const ninePm = new Date("2026-09-16T01:00:00Z"); // Sep 15, 9 pm in New York
+
+const CASES: Case[] = [
+  // the lead's cases; every press is sent twice
+  [
+    "A1 1042 by hand; 77 and a blank one: both asked; 77 same, the other another",
+    [h("1042")],
+    [row("77"), row()],
+    ["send", both("same", "another")],
+    [2, 0],
+    100,
+  ],
+  [
+    "A1 only 77 is answered same: the other stays asked; then another",
+    [h("1042")],
+    [row("77"), row()],
+    ["send", one("same"), { "payment:2": "another" }],
+    [2, 1, 0],
+    100,
+  ],
+  [
+    "A1b 77 by hand; 77 of another customer and a blank one: no payment question",
+    [h("77")],
+    [row("77", OTHER), row()],
+    ["send"],
+    [0],
+    100,
+  ],
+  [
+    "A2 88 twice: same and another",
+    [h("1042")],
+    [row("88"), row("88")],
+    ["send", both("same", "another")],
+    [2, 0],
+    100,
+  ],
+  [
+    "A2 the second row is answered in a later press",
+    [h("1042")],
+    [row("88"), row("88")],
+    ["send", one("same"), { "payment:2": "another" }],
+    [2, 1, 0],
+    100,
+  ],
+  [
+    "A4 77 by hand, typed later for Sep 15: already here",
+    [h("77", { createdAt: day(30) })],
+    [row("77")],
+    ["send"],
+    [0],
+    50,
+  ],
+  [
+    "A4 1042 typed Sep 15 but dated Aug 1: asked; same",
+    [h("1042", { paidAt: day(-30) })],
+    [row("1042")],
+    ["send", one("same")],
+    [1, 0],
+    50,
+  ],
+  [
+    "A an old import of no known origin, 77, paid date the day of that import; 88 of that day",
+    [i("77", { recordedVia: null, createdAt: day(1), paidAt: SEP15 })],
+    [row("88")],
+    ["send"],
+    [0],
+    100,
+  ],
+  [
+    "A no known origin, only the paid date fits, no number: asked; another",
+    [h(null, { recordedVia: null, createdAt: day(1) })],
+    [row()],
+    ["send", one("another")],
+    [1, 0],
+    100,
+  ],
+  [
+    "A 77 imported of Sep 10; 88 of Sep 15",
+    [i("77", { createdAt: day(10) })],
+    [row("88")],
+    ["send"],
+    [0],
+    100,
+  ],
+  [
+    "A Other and Check, one check by hand",
+    [h(null)],
+    [row("", { method: "OTHER" }), row()],
+    ["send"],
+    [0],
+    100,
+  ],
+  [
+    "A Other, and a credit memo is here",
+    [h(null, { method: "CREDIT_NOTE" })],
+    [row("", { method: "OTHER" })],
+    ["send"],
+    [0],
+    100,
+  ],
+  [
+    "B1 77 of Sep 10 imported on the day of the new 88",
+    [i("77", { createdAt: day(10), paidAt: SEP15 })],
+    [row("88")],
+    ["send"],
+    [0],
+    100,
+  ],
+  [
+    "B1 typed at 9 pm in New York",
+    [h("1042", { createdAt: ninePm, paidAt: ninePm })],
+    [row("1042")],
+    ["send"],
+    [0],
+    50,
+    NY,
+  ],
+  [
+    "B2 a card by hand, and the file says Other: asked; same",
+    [h(null, { method: "CREDIT_CARD" })],
+    [row("", { method: "OTHER" })],
+    ["send", one("same")],
+    [1, 0],
+    50,
+  ],
+  [
+    "B2 a bank transfer, and the file says Other: another; the file again",
+    [h(null, { method: "ACH" })],
+    [row("", { method: "OTHER" })],
+    ["send", one("another"), "send"],
+    [1, 0, 0],
+    100,
+  ],
+  [
+    "B3 77 is the same and 88 stays open",
+    [h("1042")],
+    [row("77"), row("88")],
+    ["send", one("same")],
+    [2, 1],
+    50,
+  ],
+  [
+    "B3 and 6a: 77 same, an equal row of another customer, 88 open",
+    [h("1042")],
+    [row("77"), row("", OTHER), row("88")],
+    ["send", one("same")],
+    [4, 3],
+    50,
+    { total: 100 },
+  ],
+  [
+    "B3 then the other two are another payment",
+    [h("1042")],
+    [row("77"), row("", OTHER), row("88")],
+    ["send", one("same"), { "payer:2": "invoice", "payment:2": "another", "payment:3": "another" }],
+    [4, 3, 0],
+    150,
+  ],
+  [
+    "B4 1042 is voided, then same: nothing is written",
+    [h("1042")],
+    [row("77")],
+    ["send", voidAll, one("same")],
+    [1, 0],
+    0,
+  ],
+  [
+    "A a colleague records 77 in between, then another: found",
+    [h("1042")],
+    [row("77")],
+    ["send", (w) => w.here.push(h("77")), one("another")],
+    [1, 0],
+    100,
+  ],
+  [
+    "77 dated Aug 20 with check date Sep 15",
+    [h("77", { createdAt: day(-11), paidAt: day(-11), checkDate: SEP15 })],
+    [row("77")],
+    ["send"],
+    [0],
+    50,
+  ],
+  [
+    "1042 by hand of Aug 10: the same number far apart is asked; same",
+    [h("1042", { createdAt: day(-21), paidAt: day(-21) })],
+    [row("1042")],
+    ["send", one("same")],
+    [1, 0],
+    50,
+  ],
+  [
+    "1042 imported of Aug 10: no question",
+    [i("1042", { createdAt: day(-21) })],
+    [row("1042")],
+    ["send"],
+    [0],
+    100,
+  ],
+  [
+    "REG-B99: no paid date and no origin; two equal rows",
+    [h(null, { paidAt: undefined, recordedVia: undefined })],
+    [row(), row()],
+    ["send"],
+    [0],
+    100,
+  ],
+  [
+    "REG-B99: a new source ID against an old one",
+    [h("P-1", { paidAt: undefined, recordedVia: undefined })],
+    [row("", { id: "P-2" })],
+    ["send"],
+    [0],
+    100,
+  ],
+  [
+    "no number, one day apart: asked; another; the file again",
+    [h(null, { createdAt: day(14), paidAt: day(14) })],
+    [row()],
+    ["send", one("another"), "send"],
+    [1, 0, 0],
+    100,
+  ],
+  [
+    "no number, typed a week later: 77 is asked",
+    [h(null, { createdAt: day(22) })],
+    [row("77")],
+    ["send"],
+    [1],
+    50,
+  ],
+  ["no number, typed that day: 77 is already here", [h(null)], [row("77")], ["send"], [0], 50],
+  [
+    "one source ID twice in a file",
+    [],
+    [row("1", { id: "P-1" }), row("1", { id: "P-1" })],
+    ["send"],
+    [0],
+    50,
+  ],
+  // the builder's cases
+  [
+    "a second check of the same day, still owed",
+    [i("1")],
+    [row("1"), row("2")],
+    ["send"],
+    [0],
+    100,
+  ],
+  [
+    "a second check the invoice no longer owes: asked",
+    [i("1", { amount: 150 })],
+    [row("2", { amount: 150 })],
+    ["send"],
+    [1],
+    150,
+  ],
+  ["the same number with check and zeros", [h("Check #01042")], [row("1042")], ["send"], [0], 50],
+  [
+    "another number by hand: another; the file again",
+    [h("1042")],
+    [row("77")],
+    ["send", one("another"), "send"],
+    [1, 0, 0],
+    100,
+  ],
+  [
+    "a blank row takes the blank payment, 9 is asked about 7",
+    [h(null), h("7")],
+    [row(), row("9")],
+    ["send", { "payment:2": "another" }],
+    [1, 0],
+    150,
+  ],
+  [
+    "another customer and maybe the same payment: two questions",
+    [h("1042")],
+    [row("77", OTHER)],
+    ["send"],
+    [2],
+    50,
+  ],
+  [
+    "two questions, the customer first",
+    [h("1042")],
+    [row("77", OTHER)],
+    ["send", { "payer:1": "invoice" }, one("another")],
+    [2, 1, 0],
+    100,
+  ],
+  [
+    "two questions, the payment first",
+    [h("1042")],
+    [row("77", OTHER)],
+    ["send", one("another"), { "payer:1": "invoice" }],
+    [2, 1, 0],
+    100,
+  ],
+  [
+    "a number spoiled by a spreadsheet: asked; another",
+    [i("123456789012345")],
+    [row("1.23457E+14")],
+    ["send", one("another")],
+    [1, 0],
+    100,
+  ],
+  [
+    "a source ID, recorded by hand before: asked",
+    [h("1042")],
+    [row("77", { id: "P-1" })],
+    ["send"],
+    [1],
+    50,
+  ],
+  [
+    "two source IDs on one day",
+    [i("1", {}, "P-1")],
+    [row("1", { id: "P-1" }), row("2", { id: "P-2" })],
+    ["send"],
+    [0],
+    100,
+  ],
+  [
+    "an earlier row is the payment here; the other one keeps both questions",
+    [h("1042")],
+    [row("77"), row("88", OTHER)],
+    ["send", one("same"), { "payer:2": "invoice" }, { "payment:2": "another" }],
+    [3, 2, 1, 0],
+    100,
+  ],
+  [
+    "1042 is another row's: the blank row has no question",
+    [h("1042")],
+    [row(), row("1042"), row("5", { amount: 20, ...OTHER })],
+    ["send", { "payer:3": "invoice" }],
+    [1, 0],
+    120,
+  ],
+  [
+    "two payments by hand fit 77; the same one",
+    [h("1042"), h("77 Bob")],
+    [row("77")],
+    ["send", one("same")],
+    [1, 0],
+    100,
+  ],
+  [
+    "1042 is another row's: 77 is asked about the other payment",
+    [h("1042"), h("77 Bob")],
+    [row("77"), row("1042")],
+    ["send", one("same")],
+    [1, 0],
+    100,
+  ],
+  [
+    "two equal rows, one of another customer: both recorded; the file again",
+    [],
+    [row("", OTHER), row()],
+    ["send", { "payer:1": "invoice" }, "send"],
+    [1, 0, 0],
+    100,
+  ],
+  [
+    "two equal rows of another customer, the last one first",
+    [],
+    [row("", OTHER), row("", OTHER)],
+    ["send", { "payer:2": "invoice" }, { "payer:1": "invoice" }],
+    [2, 1, 0],
+    100,
+  ],
+  [
+    "three equal rows, one left out and one recorded; the file again",
+    [],
+    [row("", OTHER), row("", OTHER), row()],
+    ["send", { "payer:1": "skip", "payer:2": "invoice" }, "send"],
+    [2, 0, 1],
+    100,
+  ],
+  [
+    "two rows are both the one payment here",
+    [h("1042")],
+    [row("77"), row("88")],
+    ["send", both("same", "same")],
+    [2, 0],
+    50,
+  ],
+  [
+    "two payments here and two rows that are the same",
+    [h("1042"), h("1043")],
+    [row("77"), row("88")],
+    ["send", both("same", "same")],
+    [2, 0],
+    100,
+  ],
+  [
+    "the first is another and the second the same",
+    [h("1042")],
+    [row("77"), row("88")],
+    ["send", both("another", "same")],
+    [2, 0],
+    100,
+  ],
+  [
+    "a new row of the day of an import",
+    [i(null)],
+    [row("", { createdAt: OCT16 })],
+    ["send"],
+    [0],
+    100,
+  ],
+  [
+    "two blank checks, one typed later, one blank row: already here",
+    [h(null, { createdAt: day(30) }), h(null)],
+    [row()],
+    ["send"],
+    [0],
+    100,
+  ],
+  [
+    "three blank checks and two blank rows: already here",
+    [h(null), h(null), h(null)],
+    [row(), row()],
+    ["send"],
+    [0],
+    150,
+  ],
+  [
+    "a credit card by hand and Other, the same number: asked",
+    [h("1042", { method: "CREDIT_CARD" })],
+    [row("1042", { method: "OTHER" })],
+    ["send"],
+    [1],
+    50,
+  ],
+  [
+    "a check typed today for an earlier day, and a check of today: asked",
+    [h(null, { createdAt: OCT16 })],
+    [row("", { createdAt: OCT16 })],
+    ["send"],
+    [1],
+    50,
+  ],
+];
+
+describe("planPayments: the cases", () => {
+  it.each(CASES)("%s", (_name, here, rows, steps, asked, sum, over = {}) => {
+    const page = new Page({ total: 200, here: here.map((p) => ({ ...p })), rows, ...over });
+    const got: number[] = [];
+    for (const step of steps) {
+      if (typeof step === "function") step(page.w);
+      else if (step === "send") got.push(page.send().asked.length);
+      else {
+        const [first, again] = page.press(step);
+        expect([again.wrote, again.asked]).toEqual([0, first.asked]);
+        got.push(first.asked.length);
+      }
+    }
+    expect({ asked: got, paid: paid(page.w) }).toEqual({ asked, paid: sum });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The random files. `may` says again, in its own words, what one row can be to one payment; the rest is trying everything.
+
+type May = "id" | "exact" | "near" | "loose" | "ask" | "over";
+const SURE = ["id", "exact", "near"];
+const nearBy = (a: Date | null | undefined, b: Date) =>
+  a ? Math.round(Math.abs(a.getTime() - b.getTime()) / 86_400_000) : Infinity;
+
+function may(r: Row, p: Pay): May | null {
+  const hand = p.recordedVia === "STAFF";
+  const imported = p.recordedVia === "IMPORT";
+  if (r.id && r.id === p.reference) return "id";
+  if (p.amount !== r.amount || p.method === "CREDIT_NOTE") return null;
+  const numbers = [imported ? null : p.reference, hand ? null : p.notes]
+    .map(paymentRefKey)
+    .filter(Boolean);
+  const mine = paymentRefKey(r.ref);
+  const equal = !!mine && numbers.includes(mine);
+  const differ = !!mine && numbers.length > 0 && !equal;
+  const withId = p.reference !== p.notes && (imported || (!hand && !equal));
+  if (r.id && withId) return null;
+  const own = hand
+    ? Math.min(nearBy(p.paidAt ?? p.createdAt, r.createdAt), nearBy(p.checkDate, r.createdAt))
+    : nearBy(p.createdAt, r.createdAt);
+  const anyDay = Math.min(nearBy(p.createdAt, r.createdAt), nearBy(p.paidAt, r.createdAt));
+  if (p.method !== r.method)
+    return r.method === "OTHER" &&
+      !imported &&
+      !differ &&
+      own <= 1 &&
+      (equal || p.method === "CREDIT_CARD")
+      ? "ask"
+      : null;
+  if (own > 1) {
+    if (imported || differ) return null;
+    return anyDay <= 1 || (equal && /\d/.test(mine)) ? "ask" : null;
+  }
+  if (equal) return own ? "near" : "exact";
+  if (differ) return imported ? "over" : "ask";
+  if (r.id || own) return "ask";
+  if (!mine && !numbers.length) return "exact";
+  return nearBy(p.createdAt, r.createdAt) <= 1 ? "loose" : "ask";
+}
+
+/** Every way to give each of the rows `who` one payment of its own, or none. */
+function* ways(
+  who: number[],
+  of: (k: number) => number[],
+  used: number[] = [],
+): Generator<number[]> {
+  if (!who.length) return void (yield []);
+  const [k, ...rest] = who;
+  for (const j of [-1, ...of(k).filter((x) => !used.includes(x))])
+    for (const more of ways(rest, of, j < 0 ? used : [...used, j])) yield [j, ...more];
+}
+const most = (who: number[], of: (k: number) => number[]) =>
+  Math.max(...[...ways(who, of)].map((w) => w.filter((j) => j >= 0).length));
+
+/** What the first upload must say, by trying everything. Returns the payments each asked row may be. */
+function judge(w: World, here: Pay[], first: Sent): Map<number, number[]> {
+  const { plan } = first;
+  const all = w.rows.map((_, k) => k);
+  const twice = all.filter(
+    (k) => w.rows[k].id && all.some((o) => o < k && w.rows[o].id === w.rows[k].id),
+  );
+  expect(all.filter((k) => plan[k].is === "twice")).toEqual(twice);
+  const rows = all.filter((k) => !twice.includes(k));
+  const level = w.rows.map((r) => here.map((p) => may(r, p)));
+  const pick = (k: number, ...of: string[]) =>
+    here.map((_, j) => j).filter((j) => of.includes(level[k][j] ?? ""));
+  const mine = new Map<number, number>();
+  for (const k of rows) {
+    const p = plan[k];
+    if (p.is === "same") mine.set(k, here.indexOf(p.here!));
+  }
+  // I1: a payment stands for one row
+  expect(new Set(mine.values()).size).toBe(mine.size);
+  // I2: as many sure pairs as there can be, the surest first
+  const sure = [...mine].filter(([k, j]) => SURE.includes(level[k][j] ?? "")).map(([k]) => k);
+  expect(sure.length).toBe(most(rows, (k) => pick(k, ...SURE)));
+  expect(most(sure, (k) => pick(k, "id", "exact"))).toBe(most(rows, (k) => pick(k, "id", "exact")));
+  const left = rows.filter((k) => !sure.includes(k));
+  const taken = sure.map((k) => mine.get(k)!);
+  const names = (k: number, j: number) => {
+    const key = paymentRefKey(w.rows[k].ref);
+    const p = here[j];
+    const numbers = [
+      p.recordedVia === "IMPORT" ? null : p.reference,
+      p.recordedVia === "STAFF" ? null : p.notes,
+    ];
+    return !!key && numbers.map(paymentRefKey).includes(key);
+  };
+  for (const k of left)
+    here.forEach((_, j) => {
+      const claimed = rows.some((o) => level[o][j] && names(o, j));
+      if (taken.includes(j) || (claimed && !names(k, j))) level[k][j] = null;
+    });
+  // two numbers of two imports: a question only when all rows together would overpay. Every amount by itself.
+  let sum = 0;
+  for (const amount of new Set(left.map((k) => w.rows[k].amount))) {
+    const these = left.filter((k) => w.rows[k].amount === amount);
+    sum += amount * (these.length - most(these, (k) => pick(k, "loose")));
+  }
+  if (sum <= confirmedBalance(w.total, here as never))
+    for (const k of left) level[k] = level[k].map((l) => (l === "over" ? null : l));
+  const offered = new Map(left.map((k) => [k, pick(k, "loose", "ask", "over")]));
+  // a number on one side only is no question, unless somebody else may be that payment
+  const unsure = (k: number) => pick(k, "ask", "over").length > 0;
+  for (let again = true; again;) {
+    again = false;
+    here.forEach((_, j) => {
+      const who = left.filter((k) => level[k][j]);
+      if (who.length > 1 && who.some(unsure))
+        for (const k of who) if (level[k][j] === "loose") [level[k][j], again] = ["ask", true];
+    });
+  }
+  const silent = left.filter((k) => mine.has(k));
+  expect(silent.every((k) => level[k][mine.get(k)!] === "loose")).toBe(true);
+  expect(silent.length).toBe(most(left, (k) => pick(k, "loose")));
+  // I2, I3, I9: asked about every payment it may be, and about nothing the rules already know
+  const asked = left.filter((k) => !mine.has(k) && unsure(k));
+  for (const k of left) {
+    const p = plan[k];
+    if (mine.has(k)) continue;
+    expect(p.is).toBe(asked.includes(k) ? "ask" : "new");
+    if (p.is === "ask") expect(p.here.map((x) => here.indexOf(x))).toEqual(offered.get(k));
+  }
+  return new Map(asked.map((k) => [k, offered.get(k)!]));
+}
+
+/** What master recorded for the same file: one earlier payment of that amount and method, a day apart, per row. */
+function master(w: World): number {
+  const before = [...w.here];
+  let sum = paid(w);
+  for (const r of w.rows) {
+    if (r.id && w.here.some((p) => p.reference === r.id)) continue;
+    const j = r.id
+      ? -1
+      : before.findIndex(
+          (p) =>
+            p.amount === r.amount && p.method === r.method && nearBy(p.createdAt, r.createdAt) <= 1,
+        );
+    if (j >= 0) before.splice(j, 1);
+    else sum += r.amount;
+  }
+  return sum;
+}
+
+/** Numbers that are the same in every run (mulberry32). */
+const dice = (seed: number) => () => {
+  seed = (seed + 0x6d2b79f5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+
+describe("planPayments: random files against the truth", () => {
+  const FILES = Number(process.env.W3478_FILES ?? 3000);
+  it(`${FILES} files, answered by the truth, every press sent twice`, () => {
+    const rnd = dice(3478);
+    const some = <T>(...of: T[]): T => of[Math.floor(rnd() * of.length)];
+    let truths = 0;
+    const broken: string[] = [];
+    for (let file = 0; file < FILES; file++) {
+      const date = () => day(some(15, 15, 15, 16, 20, 46));
+      const number = () => some(null, null, "77", "88", "1042");
+      const amount = () => some(50, 50, 50, 50, 20);
+      const here = Array.from({ length: some(0, 1, 1, 2, 2, 3) }, () => {
+        const at = date();
+        const typed = some(at, at, date());
+        const about = {
+          amount: amount(),
+          method: some("CHECK", "CHECK", "CHECK", "CREDIT_CARD", "CREDIT_NOTE"),
+        };
+        return some(
+          () =>
+            h(number(), {
+              ...about,
+              paidAt: at,
+              createdAt: typed,
+              checkDate: some(null, null, date()),
+            }),
+          () => i(number(), { ...about, createdAt: at, paidAt: typed }, some("", "", "Z1", "Z2")),
+          () =>
+            i(
+              number(),
+              { ...about, createdAt: at, paidAt: typed, recordedVia: null },
+              some("", "", "Z1"),
+            ),
+        )();
+      });
+      const rows = Array.from({ length: some(1, 1, 2, 2, 3, 3, 4) }, () =>
+        row(number() ?? "", {
+          amount: amount(),
+          method: some("CHECK", "CHECK", "CHECK", "OTHER"),
+          createdAt: date(),
+          id: some("", "", "", "Z1", "Z2"),
+          other: rnd() < 0.2,
+        }),
+      );
+      const start: World = { total: some(50, 100, 150, 200, 400), here, rows };
+      const fresh = (): Page => new Page({ ...start, here: here.map((p) => ({ ...p })) });
+      let choices = new Map<number, number[]>();
+      const look = fresh();
+      try {
+        choices = judge(look.w, look.w.here.slice(), look.send());
+      } catch (e) {
+        broken.push(`${(e as Error).message}\n${JSON.stringify({ file, start, last: look.last })}`);
+      }
+      const asked = [...choices.keys()];
+      for (const way of ways(asked, (k) => choices.get(k)!)) {
+        truths++;
+        const truth = new Map(asked.map((k, n) => [k, way[n]]));
+        const page = fresh();
+        const now = page.w.here.slice();
+        page.send();
+        const say: Answers = {};
+        rows.forEach((_, k) => {
+          say[`payer:${k + 1}`] = some("invoice", "invoice", "skip");
+          say[`payment:${k + 1}`] = (truth.get(k) ?? -1) < 0 ? "another" : "same";
+        });
+        // the truth of the books: what was here, and every real new row once (I6)
+        let right = paid(start);
+        page.last.plan.forEach((p, k) => {
+          const isNew = p.is === "new" || (p.is === "ask" && truth.get(k)! < 0);
+          const left = rows[k].other && say[`payer:${k + 1}`] === "skip";
+          if (isNew && !left) right += rows[k].amount;
+        });
+        const event = rnd();
+        const fixed = asked.filter(
+          (k) => truth.get(k)! < 0 && !rows[k].other && (rows[k].ref || !rows[k].id),
+        );
+        const same = asked.filter((k) => truth.get(k)! >= 0);
+        let atOnce = rnd() < 0.5;
+        let voided = false;
+        if (event < 0.15 && fixed.length) {
+          // a colleague records one of the real new rows by hand
+          const r = rows[some(...fixed)];
+          page.w.here.push(
+            h(r.ref, {
+              amount: r.amount,
+              method: r.method,
+              createdAt: r.createdAt,
+              paidAt: r.createdAt,
+            }),
+          );
+        } else if (event < 0.3 && same.length) {
+          const p = now[truth.get(some(...same))!];
+          p.status = "VOID";
+          right -= p.amount;
+          atOnce = voided = true;
+        }
+        try {
+          for (let press = 0; page.last.asked.length; press++) {
+            if (press > 8) throw new Error("the questions never end");
+            const open = page.last.asked;
+            const now = atOnce
+              ? open
+              : open.filter((_, n) => n === press % open.length || rnd() < 0.3);
+            const [sent, again] = page.press(Object.fromEntries(now.map((k) => [k, say[k]])));
+            // I5: the same answers again write nothing
+            expect([again.wrote, again.asked]).toEqual([0, sent.asked]);
+            // I4: a question stays until it is answered, or its row is left out or found
+            for (const k of open.filter((q) => !now.includes(q) && !sent.asked.includes(q))) {
+              const n = Number(k.split(":")[1]);
+              const done = sent.plan[n - 1].is === "same" || now.includes(`payer:${n}`);
+              expect([k, done]).toEqual([k, true]);
+            }
+          }
+          expect(paid(page.w)).toBe(right);
+          // I10: with one row or one payment the sum is never further from the truth than master's
+          const skipped = rows.some((r, k) => r.other && say[`payer:${k + 1}`] === "skip");
+          if ((rows.length === 1 || here.length === 1) && !skipped && event >= 0.3)
+            expect(Math.abs(paid(page.w) - right)).toBeLessThanOrEqual(
+              Math.abs(master(start) - right),
+            );
+          // after a void, "import the file again" is how a payment of its own is written
+          if (voided) continue;
+          // I8: a longer file writes only its new row. I7: the file again writes nothing by itself
+          const more = upload(page.w, undefined, [...rows, row("9001", { createdAt: day(200) })]);
+          expect(more.wrote).toBe(1);
+          expect(page.send().wrote).toBe(0);
+        } catch (e) {
+          const at = { file, start, truth: [...truth], say, here: page.w.here, last: page.last };
+          broken.push(`${(e as Error).message}\n${JSON.stringify(at)}`);
+        }
+      }
+    }
+    expect(broken.slice(0, 3)).toEqual([]);
+    expect(truths).toBeGreaterThan(FILES);
+  });
+});

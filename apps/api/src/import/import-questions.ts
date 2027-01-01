@@ -1,13 +1,11 @@
 import { createHash } from "crypto";
 import type { Customer as CustomerRow, InvoicePayment } from "@prisma/client";
 import type { ImportAsked, ImportQuestion } from "@routeflow/types";
-import { DEDUPE_STATUSES } from "@routeflow/pricing";
-import { collectedDayOf } from "../common/calendar-date";
 import { LockTimeoutError, LockUnavailableError, withAdvisoryLock } from "../common/db-locks";
 import { fmtPdfMoney } from "../common/pdf-money";
 import { excludeWalkIn } from "../customers/walk-in-protected";
-import { confirmedBalance } from "../invoices/invoice-balance-classify";
 import type { PrismaService } from "../prisma/prisma.service";
+import { paymentDay } from "./import-payment-plan";
 
 export const dayText = (d: Date): string =>
   d.toLocaleDateString("en-US", { dateStyle: "medium", timeZone: "UTC" });
@@ -20,8 +18,8 @@ export const dayText = (d: Date): string =>
  */
 export class ImportRun {
   readonly result: ImportAsked;
-  private readonly answers: Record<string, unknown> | null = null;
-  private earlier: Record<string, unknown> = {};
+  private readonly answers: Record<string, string> | null = null;
+  private earlier: Record<string, string> = {};
   private stuck = false;
 
   constructor(
@@ -48,8 +46,9 @@ export class ImportRun {
     return !!this.answers && !keys.some((k) => Object.hasOwn(this.answers!, k));
   }
 
-  chosen(key: string): unknown {
-    return this.answers?.[key] || this.earlier[key];
+  /** undefined = never asked, "" = asked and still open. */
+  chosen(key: string): string | undefined {
+    return this.answers?.[key] || (this.earlier[key] ?? this.answers?.[key]);
   }
 
   /** The chosen answer, or null after the question was put in the result (once per key). */
@@ -78,8 +77,8 @@ export class ImportRun {
   }
 
   /**
-   * One row at a time per business, so a row sees what another upload of this moment wrote. False = the row did not run.
-   * After one wait that ran out the other rows are listed at once: 300 rows never wait 300 times.
+   * One invoice at a time per business, so it sees what another upload of this moment wrote. False = it did not run.
+   * After one wait that ran out the others are listed at once: 300 invoices never wait 300 times.
    */
   async row(label: string, write: () => Promise<void>): Promise<boolean> {
     try {
@@ -191,103 +190,7 @@ export class ImportCustomers {
   }
 }
 
-const LONG_NUMBER = /^\d(\.\d+)?e\+?\d+$/i;
-/** A check or reference number without "check", punctuation and leading zeros. */
-export const paymentRefKey = (ref?: string | null): string => {
-  const raw = (ref ?? "").trim();
-  if (LONG_NUMBER.test(raw)) return raw.toLowerCase();
-  return raw
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]/gu, "")
-    .replace(/^(cheque|check|chk|ck)(number|no)?(?=\d|$)/, "")
-    .replace(/^0+(?=.)/, "");
-};
-
 export type Paid = InvoicePayment;
-const imported = (p: Paid) => p.recordedVia === "IMPORT";
-/**
- * The calendar day of a payment, the one its text names first. An import keeps the file's day in `createdAt`, and its `paidAt`
- * is the moment of the import; a person's day is in `paidAt`. Of no known origin: both, the earlier first.
- */
-const paidDays = (p: Paid, zone: string | null): Date[] => {
-  const [filed, typed] = [collectedDayOf(p.createdAt, null), collectedDayOf(p.paidAt, zone)];
-  const days = imported(p) ? [filed] : p.recordedVia ? [typed] : [filed, typed].sort();
-  return days.map((d) => new Date(d));
-};
-/**
- * W-3478 rule 6: what a file row is to the payments already on its invoice. `seen` holds the payments this upload wrote or
- * already paired, so one earlier payment stands for one row; `inFile` says another row of the file names a reference.
- */
-export function matchPayment(
-  total: unknown,
-  payments: readonly Paid[],
-  /** `id` is the source's own payment ID, "" when the file has none. */
-  row: { amount: number; method: string; createdAt: Date; ref: string | null; id: string },
-  seen: ReadonlySet<string>,
-  inFile: (refKey: string) => boolean,
-  zone: string | null,
-  alike: () => Date[], // the days of the rows like this one that have no payment yet, this one included
-): { is: "new" | "same" | "unclear"; payments: Paid[] } {
-  // an import keeps the file's reference in the note: `reference` may hold the source's own payment ID
-  const refs = (p: Paid) =>
-    (imported(p) ? [p.notes] : p.recordedVia ? [p.reference] : [p.reference, p.notes])
-      .map(paymentRefKey)
-      .filter(Boolean);
-  const ref = paymentRefKey(row.ref);
-  // a payment of no known origin counts as imported here, as it always did, unless the references are equal
-  const otherId = (p: Paid) =>
-    p.reference !== (p.notes ?? null) &&
-    (imported(p) || (!p.recordedVia && !refs(p).includes(ref)));
-  const day = new Date(collectedDayOf(row.createdAt, null)).getTime();
-  const close = (d: Date) => Math.abs(d.getTime() - day) <= 86_400_000;
-  const near = payments.filter(
-    (p) =>
-      // an import's stand-in is replaced by the real payment, and a void one repeats nothing
-      p.reference !== "zoho-import" &&
-      (DEDUPE_STATUSES as readonly string[]).includes(p.status) &&
-      !seen.has(p.id) &&
-      Math.abs(Number(p.amount) - row.amount) < 0.005 &&
-      // the file's "Credit Card" and "Bank Transfer" are OTHER here, and a person chose the real one
-      (p.method === row.method ||
-        (row.method === "OTHER" &&
-          !imported(p) &&
-          !["CREDIT_NOTE", "ADVANCE"].includes(p.method))) &&
-      paidDays(p, zone).some(close) &&
-      // two IDs of the source are two payments
-      !(row.id && otherId(p)),
-  );
-  // a question names every payment it may be, without those another row of the file names
-  const free = near.filter((p) => !refs(p).some(inFile));
-  const open = free.length ? free : near;
-  const unclear = (first: Paid) => ({
-    is: "unclear" as const,
-    payments: [first, ...open.filter((p) => p !== first)],
-  });
-  const equals = near.filter((p) => (ref ? refs(p).includes(ref) : !refs(p).length));
-  const byHand = ref || row.id ? [] : equals.filter((p) => p.recordedVia && !imported(p));
-  // of more payments by hand than such rows nobody knows which one it is
-  const crowd = byHand[1] && byHand.length > alike().filter(close).length;
-  const sure = (p: Paid) =>
-    p.method === row.method &&
-    ((ref && refs(p).includes(ref)) ||
-      // the later day of a payment of no known origin may be the day of an old import
-      (!row.id && close(paidDays(p, zone)[0]) && !(crowd && byHand.includes(p))));
-  // what an import wrote is the row itself
-  const equal = equals.find((p) => sure(p) && !byHand.includes(p)) ?? equals.find(sure);
-  const blanks = ref ? near.filter((p) => !refs(p).length) : free;
-  const one = equal ?? equals[0] ?? blanks.find(sure) ?? blanks[0];
-  if (one) return sure(one) ? { is: "same", payments: [one] } : unclear(one);
-  const unsure = open.find(
-    (p) => !imported(p) || [ref, ...refs(p)].some((r) => LONG_NUMBER.test(r)),
-  );
-  const owed = confirmedBalance(
-    total,
-    payments.filter((p) => p.reference !== "zoho-import"),
-  );
-  const first = unsure ?? (owed < row.amount ? open[0] : undefined);
-  return first ? unclear(first) : { is: "new", payments: [] };
-}
-
 /** "$50.00 of Sep 15, 2026 (1042)": the payment that is already here. */
 export const paymentText = (p: Paid, zone: string | null): string =>
-  `${fmtPdfMoney(Number(p.amount))} of ${dayText(paidDays(p, zone)[0])}${p.reference ? ` (${p.reference})` : ""}`;
+  `${fmtPdfMoney(Number(p.amount))} of ${dayText(new Date(paymentDay(p, zone)))}${p.reference ? ` (${p.reference})` : ""}`;

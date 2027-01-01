@@ -66,7 +66,13 @@ import { csvShape, isEntitlementDenial, normalizeNameKey } from "./import-file-h
 import { parseImportMoney, parseImportNumber, unreadableCell } from "./parse-import-number";
 import { parse } from "csv-parse/sync";
 import { CONFIRMED_STATUS, sumConfirmed } from "../invoices/payment-predicates";
-import { ImportEntityType, InvoiceStatus, Prisma, UserRole } from "@prisma/client";
+import {
+  ImportEntityType,
+  InvoiceStatus,
+  Prisma,
+  UserRole,
+  type Invoice as InvoiceRow,
+} from "@prisma/client";
 import { pairExpenseDuplicates, type PlannedExpense } from "./expense-duplicate-pairing";
 import { importInventory, type InventoryImportOptions } from "./inventory-import";
 import {
@@ -99,6 +105,8 @@ const PRODUCT_MONEY_FIELDS = new Set([
   "standardCost",
   "msrp",
 ]);
+
+type PaymentRow = PlanRow & { row: number; text: string; names?: string };
 
 export interface ImportRowPlan {
   row: number;
@@ -136,11 +144,11 @@ import {
   dayText,
   ImportCustomers,
   ImportRun,
-  matchPayment,
-  paymentRefKey,
   paymentText,
   type Paid,
 } from "./import-questions";
+import { planPayments, type PlanRow, type RowPlan } from "./import-payment-plan";
+import { confirmedBalance } from "../invoices/invoice-balance-classify";
 import { fmtPdfMoney } from "../common/pdf-money";
 import { withImportPackReading } from "./import-pack-reading";
 import * as IN from "./import-notes";
@@ -1330,13 +1338,17 @@ export class ImportService {
       // An invoice that reused an ID for another customer or total is under the longer key, so the plain key stays with the
       // ORIGINAL invoice (REG-B268-F).
       const refOf = (customerId: string) => `${importRef}|${customerId}|${total.toFixed(2)}`;
+      const sameTotal = (p: { total: unknown }) => !(Math.abs(Number(p.total) - total) > 0.01);
       const invoiceById = async (...customerIds: string[]) => {
         if (!importRef) return null;
+        // one whose total was changed here since gives way to the one that still has the file's total
+        let changed: Awaited<ReturnType<typeof invoiceByRef>> = null;
         for (const id of customerIds) {
           const found = await invoiceByRef(refOf(id));
-          if (found) return found;
+          if (found && sameTotal(found)) return found;
+          changed ??= found;
         }
-        return invoiceByRef(importRef);
+        return changed ?? invoiceByRef(importRef);
       };
 
       // W-3478 rule 2: the invoice that is already here (same ID or number, same total) names the customer, unless the
@@ -1345,7 +1357,6 @@ export class ImportService {
       const called = like.filter((c) => customerKey(c.businessName) === customerKey(customerName));
       const other = (p: { customerId: string }) =>
         !!sure && !sure.deletedAt && sure.id !== p.customerId;
-      const sameTotal = (p: { total: unknown }) => !(Math.abs(Number(p.total) - total) > 0.01);
       let prior = numberFromSource
         ? await this.prisma
             .forTenant()
@@ -1865,26 +1876,15 @@ export class ImportService {
 
     const run = new ImportRun(buffer, errors, this.prisma.getTenantId() ?? "", answers);
     const customers = new ImportCustomers(this.prisma, run);
-    // W-3478: the payments this upload wrote or already paired: two equal rows of one file are two payments
-    const seen = new Set<string>();
-    const inFile = new Set(
-      rows.map((r) => `${r["Invoice Number"]}|${paymentRefKey(r["Reference Number"])}`),
-    );
-
-    // rows like this one that have no payment yet: two of them and two payments by hand are two pairs, and no question
-    const unpaired = new Set<any>(rows);
-    const likeness = (r: any) =>
-      `${r["Invoice Number"]}|${r["Amount Applied to Invoice"] || r["Amount"]}|${r["Mode"]}|${paymentRefKey(r["Reference Number"])}`;
-    const isSame = (i: number) => run.chosen(`payment:${i + 1}`) === "same";
-    const here = (p: Paid) => paymentText(p, zone);
-    // rows that name another customer wait: an equal row that names none of them pairs with a payment first
-    const late = new Set<number>();
-    // `left`: an earlier run settled this row, so "Finish import" only pairs it with its payment again
-    const importRow = async (rowIdx: number, row: any, left: boolean): Promise<void> => {
+    // W-3478: the good rows, by invoice: the payments of one invoice are planned together
+    const files = new Map<string, { invoice: InvoiceRow; rows: PaymentRow[] }>();
+    const readRow = async (i: number, row: any): Promise<void> => {
+      const keys = [`payer:${i + 1}`, `payment:${i + 1}`];
+      const settled = run.leavesOut(...keys);
       const invoiceNumber = row["Invoice Number"];
-      const rowName = `Row ${rowIdx + 1}`;
+      const rowName = `Row ${i + 1}`;
       const skip = (text: string) => {
-        if (left) return;
+        if (settled) return;
         skipped++;
         run.notWritten(text);
       };
@@ -1905,86 +1905,76 @@ export class ImportService {
           `${rowName}: a payment of ${fmtPdfMoney(amount)} on ${invoiceNumber} can't be imported. Nothing was written. Fix the amount, then import the row again.`,
         );
 
-      const method = this.mapPaymentMethod(row["Mode"]) as any;
-      const reference = row["Reference Number"] || null;
       const createdAt = row["Date"] ? new Date(row["Date"]) : new Date();
       const bad = unreadableCell(row, "payment", amount, createdAt);
-      if (bad) return skip(`Row ${rowIdx + 1} (payment for ${invoiceNumber}): ${bad}`);
+      if (bad) return skip(`${rowName} (payment for ${invoiceNumber}): ${bad}`);
+      const ref = row["Reference Number"] || null;
+      const payer = (row["Customer Name"] || "").trim();
+      const named = payer ? (await customers.find(payer)).sure : undefined;
+      const file = files.get(invoice.id) ?? { invoice, rows: [] };
+      files.set(invoice.id, file);
+      file.rows.push({
+        row: i + 1,
+        text: `${rowName}: ${fmtPdfMoney(amount)} of ${dayText(createdAt)}${ref ? ` (${ref})` : ""} on ${invoiceNumber}`,
+        names: named?.businessName,
+        amount,
+        method: this.mapPaymentMethod(row["Mode"]),
+        createdAt,
+        ref,
+        id: (row["InvoicePayment ID"] || "").trim(), // Zoho's InvoicePayment ID
+        other: !!named && !named.deletedAt && named.id !== invoice.customerId,
+        settled,
+        payer: run.chosen(keys[0]),
+        payment: run.chosen(keys[1]),
+      });
+    };
+    for (const [i, row] of rows.entries()) await readRow(i, row);
 
-      // Zoho's InvoicePayment ID used as zohoId for deduplication
-      const zohoPaymentId = (row["InvoicePayment ID"] || "").trim();
-
+    const importRow = async (
+      invoice: InvoiceRow,
+      r: PaymentRow,
+      plan: RowPlan<Paid>,
+      group: PaymentRow[],
+    ): Promise<void> => {
+      if (r.settled) return;
+      const { invoiceNumber } = invoice;
+      const { amount, createdAt, ref: reference, id: zohoPaymentId } = r;
+      const method = r.method as any;
       try {
-        const payer = (row["Customer Name"] || "").trim();
-        const named = payer ? (await customers.find(payer)).sure : undefined;
-        const other = named && !named.deletedAt && named.id !== invoice.customerId ? named : null;
-        if (other && !late.has(rowIdx)) return void late.add(rowIdx);
-
-        // W-3478: read fresh, inside the row's lock: another upload may have written this payment a moment ago
-        const dup = zohoPaymentId
-          ? await this.prisma.forTenant().invoicePayment.findFirst({
-              // W-1469 H-1: a VOID row with the same reference is never a duplicate (row 498).
-              where: {
-                invoiceId: invoice.id,
-                reference: zohoPaymentId,
-                status: { in: [...DEDUPE_STATUSES] },
-              },
-            })
-          : null;
-        const found = dup
-          ? { is: "same" as const, payments: [dup] }
-          : matchPayment(
-              invoice.total,
-              await this.prisma
-                .forTenant()
-                .invoicePayment.findMany({ where: { invoiceId: invoice.id } }),
-              { amount, method, createdAt, ref: reference, id: zohoPaymentId },
-              seen,
-              (ref) => inFile.has(`${invoiceNumber}|${ref}`),
-              zone,
-              () =>
-                [...unpaired]
-                  .filter((r) => likeness(r) === likeness(row))
-                  .map((r) => new Date(r["Date"] || Date.now())),
-            );
-        const text = `${rowName}: ${fmtPdfMoney(amount)} of ${dayText(createdAt)}${reference ? ` (${reference})` : ""} on ${invoiceNumber}`;
-        const alreadyHere = (p: Paid) => {
-          seen.add(p.id);
-          unpaired.delete(row);
-          if (left) return;
-          // a row with the source's own payment ID counts as skipped, as it always did
-          if (zohoPaymentId && p.reference === zohoPaymentId) skipped++;
-          else duplicates++;
-          run.note(`${text} is already here: ${here(p)}. Nothing was written.`, invoice.id);
-        };
-        const same = found.is === "same" || isSame(rowIdx);
-        if (found.payments.length && same) return alreadyHere(found.payments[0]);
-        if (left) return;
-        if (same) {
-          duplicates++;
+        if (plan.is === "twice") {
+          skipped++;
           return run.note(
-            `${text} was not written: you chose The same payment, and no other payment here matches it. If it is a payment of its own, import the file again.`,
+            `${r.text} has the same payment ID as row ${group[plan.row].row}. Nothing was written.`,
+            invoice.id,
+          );
+        }
+        if (plan.is === "same") {
+          // a row with the source's own payment ID counts as skipped, as it always did
+          if (r.id && plan.here?.reference === r.id) skipped++;
+          else duplicates++;
+          return run.note(
+            plan.here
+              ? `${r.text} is already here: ${paymentText(plan.here, zone)}. Nothing was written.`
+              : `${r.text} was not written: you chose "The same payment", and no other payment here matches it. If it is a payment of its own, import the file again.`,
             invoice.id,
           );
         }
 
-        const onInvoice = !other
+        const payer = !r.other
           ? "invoice"
           : run.ask(
-              `payer:${rowIdx + 1}`,
-              `${text} names ${other.businessName}, but the invoice belongs to ${customers.nameOf(invoice.customerId)}. Nothing was written yet.`,
+              `payer:${r.row}`,
+              `${r.text} names ${r.names}, but the invoice belongs to ${customers.nameOf(invoice.customerId)}. Nothing was written yet.`,
               { invoice: "Record it on this invoice", skip: "Leave out" },
             );
-        const another =
-          found.is === "new" || onInvoice === "skip"
-            ? "another"
-            : run.ask(
-                `payment:${rowIdx + 1}`,
-                `${text} looks like a payment that is already here: ${found.payments.map(here).join(" or ")}. Is it the same one? Nothing was written yet.`,
-                { same: "The same payment", another: "Another payment" },
-              );
-        if (onInvoice === "skip") run.note(`${text} was left out.`, invoice.id);
-        if (onInvoice !== "invoice" || !another) return void skipped++;
+        if (payer === "skip") run.note(`${r.text} was left out.`, invoice.id);
+        else if (plan.is === "ask")
+          run.ask(
+            `payment:${r.row}`,
+            `${r.text} looks like a payment that is already here: ${plan.here.map((p) => paymentText(p, zone)).join(" or ")}. Is it the same one? Nothing was written yet.`,
+            { same: "The same payment", another: "Another payment" },
+          );
+        if (payer !== "invoice" || plan.is === "ask") return void skipped++;
 
         // Also remove any synthetic "zoho-import" placeholder payment for this invoice
         // now that we have the real payment record
@@ -2018,7 +2008,7 @@ export class ImportService {
               recorderActor(by),
               p,
             );
-          const written = await createPaymentRowInTx(
+          await createPaymentRowInTx(
             tx,
             {
               invoiceId: invoice.id,
@@ -2030,8 +2020,6 @@ export class ImportService {
             },
             by,
           );
-          seen.add(written?.id);
-          unpaired.delete(row);
           const locked = await tx.invoice.findFirst({
             where: { id: invoice.id },
             include: { payments: true },
@@ -2052,22 +2040,25 @@ export class ImportService {
         skipped++;
       }
     };
-    const isLeft = (i: number) => run.leavesOut(`payer:${i + 1}`, `payment:${i + 1}`);
-    // the settled rows take their own payments before an asked row looks for one
-    // and "The same payment" comes last: it takes no payment another row still has a question about
-    const order = [true, false].flatMap((left) => [false, true].map((same) => [left, same]));
-    for (const [left, same] of order) {
-      const turns = [...rows.keys()].filter((i) => isLeft(i) === left && isSame(i) === same);
-      const turn = async (i: number) => {
-        if (left) await importRow(i, rows[i], true);
-        else if (!(await run.row(`Row ${i + 1}`, () => importRow(i, rows[i], false)))) skipped++;
-      };
-      for (const i of turns) await turn(i);
-      // the answers may arrive twice: a recorded row finds its payment before an open one, and a left-out row has none
-      const rank = (i: number) =>
-        ({ invoice: 0, skip: 2 })[run.chosen(`payer:${i + 1}`) as string] ?? 1;
-      const waiting = turns.filter((i) => late.has(i) && !(left && rank(i) === 2));
-      for (const i of waiting.sort((a, b) => rank(a) - rank(b))) await turn(i);
+    for (const { invoice, rows: group } of files.values()) {
+      const open = group.filter((r) => !r.settled).map((r) => r.row);
+      if (!open.length) continue;
+      const ran = await run.row(`Row${open[1] ? "s" : ""} ${open.join(", ")}`, async () => {
+        // read inside the lock: another upload may have written a payment a moment ago
+        const here = (
+          await this.prisma
+            .forTenant()
+            .invoicePayment.findMany({ where: { invoiceId: invoice.id } })
+        ).filter(
+          // an import's stand-in is replaced by the real payment, and a void one repeats nothing
+          (p) =>
+            p.reference !== "zoho-import" &&
+            (DEDUPE_STATUSES as readonly string[]).includes(p.status),
+        );
+        const plan = planPayments(confirmedBalance(invoice.total, here), here, group, zone);
+        for (const [k, r] of group.entries()) await importRow(invoice, r, plan[k], group);
+      });
+      if (!ran) skipped += open.length;
     }
 
     // Sweep every invoice's status from its payments (wrapped in a single transaction) with the

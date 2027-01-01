@@ -152,8 +152,8 @@ export const LOCK_FAMILIES = [
   "credit-memo-send",
   // W-3827: `<tenantId>` serialises the next customer number with the insert, and a typed one with its check (xact lock, customers/customer-number.ts).
   "customer-number",
-  // W-3478: `<tenantId>` serialises ONE row of an invoices or payments import with the same business's other imports (is it already
-  // here -> customer -> invoice or payment; session lock per row, never over the file). It takes `customer-number` and row locks inside.
+  // W-3478: `<tenantId>` serialises ONE invoice of an invoices or payments import with the same business's other imports (is it already
+  // here -> customer -> invoice or payment; session lock per invoice, never over the file). It takes `customer-number` and row locks inside.
   "import-row",
 ] as const;
 export type LockFamily = (typeof LOCK_FAMILIES)[number];
@@ -189,7 +189,7 @@ export const SHARED_LOCK_FAMILIES = ["counter-close"] as const;
  * holds it takes `order-merge` or `invoice-first-sale`. `counter-close` is the shared form (`SHARED_LOCK_FAMILIES`).
  */
 export const ADVISORY_LOCK_ORDER = [
-  // W-3478: taken around one import row, before every other lock of that row.
+  // W-3478: taken around one invoice of an import, before every other lock of its rows.
   "import-row",
   "invoice-first-sale",
   "order-merge",
