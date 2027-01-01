@@ -4,6 +4,7 @@ import { tenantTimeZone } from "../common/tenant-time-zone";
 import type { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { hasSourceDeletedMarker } from "../credit-notes/sourced-credit-guard";
 import { moveInvoiceExcessToCreditInTx, planExcessMoveInTx } from "./excess-to-credit";
+import { sourcedLiveNotesWhere } from "./invoice-void-tx";
 import {
   EDITABLE_ISSUED_STATUSES,
   paymentCountsOf,
@@ -95,8 +96,8 @@ export async function planOrderlessCut(
   const paidBack = isPaidBackCharge(invoice);
   if (!(over > 0) || !(paidBack || (await readCorrectIssued(db, tenantId)))) return null;
   // a memo of an amount names the invoice (a memo made with products names none)
-  const named = { invoiceId: invoice.id, status: { not: "VOID" } };
-  if (!paidBack && (await db.creditNote.count({ where: named }))) return null;
+  if (!paidBack && (await db.creditNote.count({ where: sourcedLiveNotesWhere(invoice.id) })))
+    return null;
   const { from, stuck } = paidBack ? await appliedOn(db, invoice.id) : { from: [], stuck: [] };
   const creditReturned = Math.min(over, sumConfirmed(from));
   const outside = roundMoney(sumConfirmed(payments as any) - sumConfirmed([...from, ...stuck]));
