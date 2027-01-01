@@ -5,7 +5,12 @@ import { keptDiscounts, remainingCapacity, roundMoney } from "@routeflow/pricing
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { lockRowsNoWait } from "../common/db-locks";
 import { carrierEditGuard, resyncsInPlace, type CarrierOrder } from "../orders/order-carrier-guard";
-import { holdsLiveDeliveredLine } from "../orders/delivered-line-lock";
+import {
+  entryTouchesLine,
+  holdsLiveDeliveredLine,
+  type DeliveredLockEntry,
+  type DeliveredLockLine,
+} from "../orders/delivered-line-lock";
 /** SA-1506 PR-1a (B4): the held lines the routing rule reads; REQUIRED so no caller can leave them out. */
 type HeldLinesForRouting = {
   lineItems: ReadonlyArray<{ status?: unknown; deliveredQty?: unknown }>;
@@ -250,20 +255,53 @@ export function sentRevertNeedsAck(
 }
 
 /**
+ * W-3671: THE list of what an edit can change about an order's money; a new money field of the edit belongs here. A save of
+ * notes, or of lines and a fee sent back as they are, changes none of it and never brings today's tax onto a paid invoice.
+ */
+function changesOrderMoney(
+  dto: {
+    items?: readonly DeliveredLockEntry[];
+    replaceAll?: boolean;
+    shippingFee?: number;
+    appliedCreditNotes?: readonly unknown[];
+  },
+  order: {
+    shippingFee?: unknown;
+    lineItems: ReadonlyArray<DeliveredLockLine & { status?: unknown }>;
+  },
+): boolean {
+  const items = dto.items ?? [];
+  const idOf = (e: DeliveredLockEntry) => e.id ?? e.orderItemId;
+  const touched = items.some((e) => {
+    const line = order.lineItems.find((l) => l.id === idOf(e));
+    return !line || entryTouchesLine(e, line);
+  });
+  const dropped =
+    !!dto.replaceAll &&
+    order.lineItems.some((l) => l.status !== "CANCELLED" && !items.some((e) => idOf(e) === l.id));
+  const fee = roundMoney(Number(order.shippingFee ?? 0));
+  const newFee = dto.shippingFee != null && roundMoney(dto.shippingFee) !== fee;
+  return touched || dropped || newFee || !!dto.appliedCreditNotes?.length;
+}
+
+/**
  * What an items edit may do to its order's invoices. `paidDeposit` (W-3671): only the office's own save (or its total, asked)
- * takes a fully paid deposit invoice along. A buyer, a driver, a merge, a correction and a save that carries a return or an
- * invoice update are refused as before.
+ * that changes the order's money takes a fully paid deposit invoice along. A buyer, a driver, a merge, a correction and a save
+ * that carries a return or an invoice update are refused as before.
  */
 export function editRevertRules(
   user: Parameters<typeof sentRevertNeedsAck>[0],
-  dto: { ackSentRevert?: boolean; inlineReturn?: unknown; invoiceUpdate?: unknown },
-  opts?: { isCreateMerge?: boolean; askOnly?: unknown },
+  dto: { ackSentRevert?: boolean; inlineReturn?: unknown; invoiceUpdate?: unknown } & Parameters<
+    typeof changesOrderMoney
+  >[0],
+  opts: { isCreateMerge?: boolean; askOnly?: unknown } | undefined,
+  order: Parameters<typeof changesOrderMoney>[1],
 ) {
   const staff = user?.role === UserRole.OPERATOR || user?.role === UserRole.TENANT_ADMIN;
   const own = (!opts || !!opts.askOnly) && !dto.inlineReturn && !dto.invoiceUpdate;
   return {
     requireAck: sentRevertNeedsAck(user, dto, opts),
-    ...(staff && own ? { paidDeposit: true } : {}),
+    ...(staff && own && changesOrderMoney(dto, order) ? { paidDeposit: true } : {}),
   };
 }
 
