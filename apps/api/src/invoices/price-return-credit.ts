@@ -44,6 +44,12 @@ const creditOf = (rows: any[]): number => {
 const sameAmounts = (a: any, b: any): boolean =>
   ["subtotal", "taxAmount", "categoryTax"].every((f) => total([a], f) === total([b], f));
 
+/** A cent off at most: a return worked out after another one, since undone. */
+const nearAmounts = (a: any, b: any): boolean =>
+  ["subtotal", "taxAmount", "categoryTax"].every(
+    (f) => Math.abs(total([a], f) - total([b], f)) < 0.015,
+  );
+
 /** The live returns of an order invoice's goods, in the order they came back, each with its memo. */
 export async function returnCreditsOf(db: any, inv: any): Promise<any[]> {
   if (!inv.orderId) return [];
@@ -138,7 +144,7 @@ function staysWhole({ memo, items, ...ret }: any): PriceAdjustmentKeptMemo["reas
   if (memo.status === "VOID" || Number(memo.amountUsed) !== total(own, "amount")) return "USED";
 }
 
-/** Before any write: a slice follows its line when the old price gives back exactly the stored amounts. */
+/** Before any write: a slice follows its line when the old price gives back the stored amounts, to the cent. */
 export function planReturnCredits(before: any, after: any, credits: any[], isTaxExempt: boolean) {
   const plan: ReturnCreditPlan = { swaps: [], kept: [], follow: [] };
   const byRow = (a: any, b: any) =>
@@ -151,8 +157,8 @@ export function planReturnCredits(before: any, after: any, credits: any[], isTax
       if (!was.items.some((li: any) => li.id === i.sourceInvoiceItemId)) return [i, i, i];
       const old = worthOf(was, i, tookWas, isTaxExempt);
       const fresh = worthOf(now, i, tookNow, isTaxExempt) ?? i;
-      const follows = !whole && old && sameAmounts(old, i) && i.priceSource !== "MANUAL";
-      const next = follows ? fresh : i;
+      const follows = !whole && old && nearAmounts(old, i) && i.priceSource !== "MANUAL";
+      const next = follows && !sameAmounts(old, fresh) ? fresh : i;
       tookWas.push(i);
       tookNow.push(next);
       if (follows && ret.memo) plan.follow.push(ret.memo.id);
@@ -221,8 +227,8 @@ export async function swapReturnCreditsInTx(
         data: { unitPrice, subtotal, taxAmount, categoryTax },
       });
     const { net: creditSubtotal, tax: creditTax, categoryTax: creditCategoryTax } = sumOf(rows);
-    // Worth something and no memo yet: it waits for approval. Else received and without a memo, as a return worth 0.00.
-    const waits = !ret.memo && creditOf(ret.items) > 0;
+    // No memo yet, and on hold or worth something: it waits for approval. Else received and without a memo, as a return worth 0.00.
+    const waits = !ret.memo && (!!ret.holdReason || creditOf(ret.items) > 0);
     const state = waits
       ? { heldAmount: ret.heldAmount && amount }
       : { status: "RECEIVED", creditNoteId: null, refundMethod: null, refundAmount: null };

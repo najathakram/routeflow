@@ -521,16 +521,16 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
           creditNotes.applyToInvoice(memo.id, other.id, { via: "STAFF", userId: admin.sub }),
         );
       },
-      /** "Undo" on the newest return. */
-      undo: async () => {
+      /** "Undo" on the newest return, or on the oldest. */
+      undo: async (createdAt: "desc" | "asc" = "desc") => {
         const ret = await prisma.return.findFirstOrThrow({
           where: { tenantId },
-          orderBy: { createdAt: "desc" },
+          orderBy: { createdAt },
         });
         await inTenant(() => inline.cancel(ret.id, admin));
       },
       /** A driver's return of 2 Tea, waiting for the office. */
-      hold: async () => {
+      hold: async (holdReason = "DRIVER_CAP") => {
         const [line] = await itemsOf(invoices[0]);
         const held = await prisma.return.create({
           data: {
@@ -540,7 +540,7 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
             kind: "INLINE",
             status: "RECEIVED",
             reason: "DAMAGED",
-            holdReason: "DRIVER_CAP",
+            holdReason,
             heldAmount: 100,
             creditSubtotal: 100,
             creditTax: 0,
@@ -564,9 +564,9 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
         });
         return held.id;
       },
-      approve: async (amount?: number) => {
+      approve: async (amount?: number, reason?: string) => {
         const held = await prisma.return.findFirstOrThrow({ where: { tenantId } });
-        await inTenant(() => inline.approve(held.id, admin, amount ? { amount } : undefined));
+        await inTenant(() => inline.approve(held.id, admin, { amount, reason }));
       },
       /** What the return's memo leaves in the books. */
       books: async () => {
@@ -1006,6 +1006,53 @@ describeDb("a new price on an invoice after a return (real Postgres)", () => {
     expect(await w.memos()).toEqual([]);
     await w.approve();
     expect(await w.figures()).toMatchObject({ memo: 90, owes: 410 });
+  });
+
+  it.each(["DRIVER_CAP", "ALREADY_RETURNED"])(
+    "a return on hold (%s), 0.00 and then 50.00 again: it still waits",
+    async (reason) => {
+      const { w, got } = await run({}, [(w) => w.hold(reason), adjust(0), adjust(50)]);
+      expect(got).toMatchObject({ memo: 0, owes: 550, shelf: 990 });
+      const where = { tenantId: w.tenantId };
+      const ret = await h.prisma.return.findFirstOrThrow({ where });
+      expect([ret.status, ret.holdReason, cents(ret.heldAmount)]).toEqual([
+        "RECEIVED",
+        reason,
+        100,
+      ]);
+      await w.approve(undefined, "checked");
+      expect(await w.figures()).toMatchObject({ memo: 100, owes: 450, shelf: 992 });
+    },
+  );
+
+  const undoOldest: Step = (w) => w.undo("asc");
+
+  /** The later return was worked out after the earlier one, so alone it can be a cent off. */
+  // prettier-ignore
+  const OLDEST_UNDONE: Array<[string, Sale, Step[], Step, number, number]> = [
+    // a memo's figure comes from the returns that still stand when it is worked out: here one, so 45.00 plus 8.25 %
+    ["45.00, tax 8.25", { rate: TAX }, [back(1), back(1)], adjust(45), 48.71, 492.54],
+    ["55.00, tax 8.25", { rate: TAX }, [back(1), back(1)], adjust(55), 59.54, 589.96],
+    ["45.00, order discount 20", { orderOff: 20 }, [back(1), back(2)], adjust(45), 86.4, 393.6],
+    ["Mugs 8.00 only, tax 8.25", { rate: TAX }, [back(1), back(1)], adjust(50, 8), 54.12, 530.43],
+  ];
+
+  it.each(OLDEST_UNDONE)(
+    "two returns, the oldest undone, then %s",
+    async (_name, sale, returns, price, memo, owes) => {
+      const { w } = await run(sale, [...returns, undoOldest]);
+      const { returnMemos }: any = await w.inTenant(() =>
+        h.invoicesService.findOne(w.invoices[0], w.admin),
+      );
+      expect(returnMemos).toEqual({ follow: [(await w.memo()).creditNoteNumber], stay: [] });
+      await price(w);
+      expect(await w.figures()).toMatchObject({ memo, owes });
+    },
+  );
+
+  it("two returns, 45.00 while both stand (97.43), then the oldest undone: the other keeps its share", async () => {
+    const { got } = await run({ rate: TAX }, [back(1), back(1), adjust(45), undoOldest]);
+    expect(got).toMatchObject({ memo: 48.72, owes: 492.53 });
   });
 
   it("a raise at the credit limit still saves", async () => {
