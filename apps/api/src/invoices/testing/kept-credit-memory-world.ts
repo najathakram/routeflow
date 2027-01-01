@@ -173,8 +173,9 @@ export function world(seed: Seed) {
     ...row,
     ...(name === "invoicePayment" && { invoice: rel(row, "invoice") }),
     ...(name === "invoice" && {
-      payments: t.invoicePayment.filter((p) => p.invoiceId === row.id),
-      items: t.invoiceItem.filter((l) => l.invoiceId === row.id),
+      // copies, as a read gives: a later write doesn't change what was read before it
+      payments: t.invoicePayment.filter((p) => p.invoiceId === row.id).map((p) => ({ ...p })),
+      items: t.invoiceItem.filter((l) => l.invoiceId === row.id).map((l) => ({ ...l })),
       order: null,
       estimate: null,
       customer: t.customer.find((c) => c.id === row.customerId) ?? null,

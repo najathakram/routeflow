@@ -197,10 +197,10 @@ describe("invoices/[id]: credit paid out of a check (W-3415)", () => {
     },
   );
 
-  it("the fee hint says so on an opening balance too", async () => {
+  it("an opening balance keeps the ordinary hint", async () => {
     mockLegacy = "doc-1";
     impactIs(async () => ({ data: { reasonRequired: false, credit: 0 } }));
-    expect(await openBounce()).toHaveTextContent("The fee goes on its own invoice.");
+    expect(await openBounce()).toHaveTextContent("Adds a non-taxable fee line to the invoice");
   });
 
   it("a returned-check fee's invoice keeps the ordinary hint", async () => {

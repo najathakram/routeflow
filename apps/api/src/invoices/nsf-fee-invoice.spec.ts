@@ -32,7 +32,7 @@ describe("feeBillsSeparately (R1): a WRITTEN_OFF invoice, or one that is no sale
   });
   it.each([
     ["bills paid-out credit (W-3415)", { feeForPaymentId: "paid-back:pay-1" }, true],
-    ["an opening balance (W-3415)", { legacyDocumentId: "doc-1" }, true],
+    ["is an opening balance: on it, as before", { legacyDocumentId: "doc-1" }, false],
     ["bills a returned-check fee: a sale", { feeForPaymentId: "pay-1" }, false],
   ])("a SENT invoice that %s", (_name, facts, separate) => {
     expect(feeBillsSeparately({ ...PLAIN, status: "SENT", ...facts })).toBe(separate);

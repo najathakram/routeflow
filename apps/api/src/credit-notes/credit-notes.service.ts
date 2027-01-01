@@ -2037,12 +2037,16 @@ export class CreditNotesService {
     return restore;
   }
 
-  /** W-3415: takes `amount` off these applied credits and memos, in their order, as the order settle does. */
+  /**
+   * W-3415: takes `amount` off these applied credits and memos, in their order, as the order settle does. `to`: memos whose
+   * own invoice was deleted. They are never free credit, so what comes off pays that invoice in the same transaction.
+   */
   async giveAppliedBackInTx(
     tx: any,
     { tenantId, timeZone: tz }: { tenantId: string | null; timeZone: string | null },
     payments: any[],
     amount: number,
+    to?: { invoiceId: string; by: PaymentRecorder },
   ): Promise<void> {
     const ids = payments.map((p) => p.creditNoteId);
     await lockCreditNotes(tx, tenantId, ids);
@@ -2051,8 +2055,15 @@ export class CreditNotesService {
       const back = p.creditNoteId
         ? await this.restoreCreditFromPaymentInTx(tx, tz, p, { cause: "invoice-edit" }, left, {
             door: "order-edit",
+            ...(to && { voidingNoteId: p.creditNoteId }),
           })
         : await this.restoreAdvanceFromPaymentInTx(tx, tz, p, tenantId, left, "order-edit");
+      if (to && back) {
+        const cn = await tx.creditNote.findUnique({ where: { id: p.creditNoteId } });
+        const where = { id: to.invoiceId };
+        const inv = await tx.invoice.findUnique({ where, include: { payments: true } });
+        await this.applyCreditInTx(tx, tz, cn, inv, to.by, back, { tenantId });
+      }
       left = roundMoney(left - back);
     }
   }

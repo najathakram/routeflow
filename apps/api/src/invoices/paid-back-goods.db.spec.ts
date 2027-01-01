@@ -1,6 +1,7 @@
 /**
  * W-3415 on real Postgres: the invoice that bills paid-out credit after a returned check (T0 to T21), the same save sent
- * twice, a payment on it that hasn't cleared, and credit or a credit memo on it that goes back when it is made smaller. The same cases over an in-memory world: paid-back-goods.spec.ts and
+ * twice, a payment on it that hasn't cleared, and credit or a credit memo on it that goes back when it is made smaller.
+ * The same cases over an in-memory world: paid-back-goods.spec.ts, paid-back-goods.table.spec.ts and
  * kept-credit-paid-out.spec.ts. Run with `npm run local:test:db` or `RUN_DB_SPECS=1` on an `rf_dbspec_*` database.
  *
  * The start of a row: invoice 300.00 paid by a check of 500.00, 200.00 kept as credit and paid out in cash, check returned.
@@ -15,6 +16,7 @@ import { fetchAccrualNetSales } from "../common/invoiced-sales";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { buildDbPaymentServices } from "../common/testing/payment-db-harness";
 import { TEST_RECORDER } from "../common/testing/test-recorder";
+import { unlinkSourcedCredits } from "../credit-notes/sourced-credit-guard";
 import { PrismaService } from "../prisma/prisma.service";
 import { recordRefund } from "../refunds/refund-writer";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
@@ -305,12 +307,12 @@ describeDb("W-3415 the invoice that bills paid-out credit — real Postgres", ()
       await s.pure();
     });
 
-    row("T20 the fee of an opening-balance invoice is in sales too", async () => {
+    row("T20 the fee of an opening-balance invoice stays on it, as before", async () => {
       const s = await start("t20");
       const open = await s.invoice(80, { legacyDocumentId: `doc-${randomUUID()}` });
       await s.bounce(open.id, (await s.pay(open.id, 80)).id, { nsfFeeAmount: 25 });
-      expect(await s.sales()).toBe(325);
-      expect(n((await s.read(open.id)).total)).toBe(80);
+      expect(await s.sales()).toBe(300);
+      expect(n((await s.read(open.id)).total)).toBe(105);
     });
 
     row("T21 written off: it asks first, then the fee is its own invoice", async () => {
@@ -680,6 +682,80 @@ describeDb("W-3415 the invoice that bills paid-out credit — real Postgres", ()
       await s.seedRow("creditNoteItem", of);
       await s.save(swap);
       expect([await s.due(), await free(s)]).toEqual([[0, 80], 100]);
+    });
+
+    row(
+      "the switch for paid invoices off: a check of 200.00 still clears after the swap",
+      async () => {
+        const s = await start("switch-off", TWO);
+        const off = { key: "invoices.correctIssued", value: "false" };
+        await prisma.systemConfig.create({ data: { tenantId: s.tenantId, ...off } });
+        const check = await s.pay(s.paidOut.id, 200, { status: "DRAFT" });
+        await s.save(swap);
+        const dto: any = { amount: 200, method: "CHECK", status: "PAID" };
+        const by: any = { user: TILL_ADMIN };
+        await s.run(() => invoices.updatePayment(s.paidOut.id, check.id, dto, by));
+        expect([await s.due(), await free(s)]).toEqual(DONE);
+      },
+    );
+
+    /** A memo of `amount`, all of it on the invoice, whose own invoice was deleted since. */
+    const goneMemo = async (s: Start, amount: number) => {
+      const id = await memo(s, amount);
+      const source = await s.invoice(amount, { status: "VOID" });
+      await prisma.creditNote.update({ where: { id }, data: { invoiceId: source.id } });
+      await s.run(() =>
+        prisma.tenantTransaction((tx: any) => unlinkSourcedCredits(tx, [source], s.tenantId)),
+      );
+      await prisma.invoice.delete({ where: { id: source.id } });
+      return id;
+    };
+    const memoOf = async (id: string) => {
+      const note = await prisma.creditNote.findUniqueOrThrow({ where: { id } });
+      return [note.status, n(note.amountUsed)];
+    };
+
+    it.each<[string, number, number, number, Row]>([
+      // the memo, the cash beside it, what of the memo pays the goods, what the save says
+      ["alone: nothing is owed", 200, 0, 80, {}],
+      ["with cash of 50.00 beside it", 150, 50, 30, { creditCreated: 50 }],
+    ])(
+      "a credit memo whose invoice was deleted pays the goods, never free credit: %s",
+      async (_name, amount, beside, pays, moved) => {
+        const s = await start("gone-memo", TWO);
+        const id = await goneMemo(s, amount);
+        if (beside) await cash(s, beside);
+        const said: any = await s.preview(swap);
+        expect(said).toMatchObject({ balanceAfter: 80 - pays, statusAfter: "PAID", ...moved });
+        const res = await s.save(swap);
+        expect(res).toMatchObject({ status: "PAID", invoicesRestated: [moved] });
+        expect([said.creditReturned, res.invoicesRestated[0].creditReturned]).toEqual([
+          undefined,
+          undefined,
+        ]);
+        expect([await s.due(), await free(s)]).toEqual([[0, 80 - pays], 80 - pays]);
+        expect(await memoOf(id)).toEqual(["APPLIED", amount]);
+        await s.save(same);
+        expect([await s.due(), await free(s)]).toEqual([[0, 80 - pays], 80 - pays]);
+        await s.pure();
+      },
+      60_000,
+    );
+
+    row("two people swap the same line at once: that memo pays the goods once", async () => {
+      const s = await start("gone-memo-two", TWO);
+      const id = await goneMemo(s, 200);
+      const sent = await s.body(swap);
+      const other = { ...TILL_ADMIN, sub: "spec-admin-2" };
+      const done = await Promise.allSettled([s.send(sent), s.send(sent, other)]);
+      const lost = done.filter((d) => d.status === "rejected");
+      expect(lost).toHaveLength(1);
+      expect(lost[0].reason).toMatchObject({ response: { code: API_ERROR_CODES.INVOICE_STALE } });
+      expect([await s.due(), await free(s), await memoOf(id)]).toEqual([
+        [0, 0],
+        0,
+        ["APPLIED", 200],
+      ]);
     });
 
     row("two people make it smaller at once: 80.00 is given back once", async () => {

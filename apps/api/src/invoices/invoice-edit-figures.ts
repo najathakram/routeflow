@@ -211,14 +211,16 @@ export function splitPaidBack(
   const shippingFee = intakeMoney(dto.shippingFee, invoice.shippingFee);
   if (!added.length && !shippingFee) return null;
   const keep = paidOut.map((l) => l.rowId);
-  if (!keep.length) return { keep, write: { feeForPaymentId: null } };
+  const discount = intakeMoney(dto.discount, invoice.discount);
+  // the sum owed and each amount are as stored, so no money moves: judged as before W-3415
+  const sameBill = !!lines && !orderSyncLines(lines, storedRows, invoice, discount, shippingFee);
+  if (!keep.length) return { keep, sameBill, write: { feeForPaymentId: null } };
   const { createdAt } = stampDiscountMode();
   const half = (part: typeof all, doc: any, off: number, shipping = 0) => {
     const data = part.map((l) => l.data);
     return editedItemsTotals(data, doc, { discount: off, shippingFee: shipping }, isTaxExempt);
   };
   // The discount this save adds goes with the goods, up to their subtotal; what was there stays on the pay-out.
-  const discount = intakeMoney(dto.discount, invoice.discount);
   const stays = Math.min(Number(invoice.discount ?? 0), half(paidOut, invoice, 0).subtotal);
   const extra = Math.max(discount - stays, 0);
   const off = roundMoney(Math.min(half(added, { createdAt }, 0).subtotal, extra));
@@ -227,6 +229,7 @@ export function splitPaidBack(
   const { subtotal, tax: taxAmount, total } = own;
   return {
     keep,
+    sameBill,
     sum: {
       discount,
       shipping: shippingFee,

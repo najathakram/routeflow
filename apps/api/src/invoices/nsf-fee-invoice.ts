@@ -5,7 +5,7 @@ import { roundMoney } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { AfterCommit } from "../common/after-commit";
 import { startOfCalendarDay } from "../common/calendar-date";
-import { isOpeningInvoice, isPaidBackCharge } from "../common/invoiced-sales";
+import { isPaidBackCharge } from "../common/invoiced-sales";
 import { stampDiscountMode } from "../common/discount-tax-mode"; // discount-source: exempt (builds a NEW document: no source to load, its own createdAt)
 import { sumInvoiceTotalsStrict } from "../common/money-invariants.util";
 import { CHECK_TRANSITIONS } from "../common/check-transitions";
@@ -41,13 +41,11 @@ import { writtenOffLocked } from "./written-off-rule";
  */
 
 /**
- * R1: the one placement predicate. A bank fee bills on its own invoice when the bounced invoice was written off, or is never
- * a sale (W-3415: the fee is one, and a line there would be left out of sales).
+ * R1: the one placement predicate. A bank fee bills on its own invoice when the bounced invoice was written off, or bills
+ * paid-out credit (W-3415: the fee is a sale, and a line there would be left out of sales).
  */
-export function feeBillsSeparately(
-  inv: Pick<Invoice, "status" | "legacyDocumentId" | "feeForPaymentId">,
-): boolean {
-  return inv.status === "WRITTEN_OFF" || isOpeningInvoice(inv) || isPaidBackCharge(inv);
+export function feeBillsSeparately(inv: Pick<Invoice, "status" | "feeForPaymentId">): boolean {
+  return inv.status === "WRITTEN_OFF" || isPaidBackCharge(inv);
 }
 
 /**

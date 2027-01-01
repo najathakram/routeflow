@@ -268,9 +268,10 @@ export async function previewInvoiceEdit(
             issueDate: editedIssueDate(dto.issueDate, invoice.issueDate),
             due: dueDateStamps(dto),
           },
-          change: figureFree
-            ? { money: false }
-            : { money: true, newTotal: figures.total, newTax: figures.tax, lines: editLines },
+          change:
+            figureFree || split?.sameBill
+              ? { money: false }
+              : { money: true, newTotal: figures.total, newTax: figures.tax, lines: editLines },
         });
   const filedPeriodKey = figureFree ? null : await lockedPeriodOf(db, tenantId, id);
   const zone = await tenantTimeZone(
@@ -287,9 +288,10 @@ export async function previewInvoiceEdit(
   // W-2600: the save keeps the part paid over the new total as customer credit, so nothing is left to memo.
   // W-3415: judged on what stays on this invoice; what goes on its own invoice is owed there.
   const own = split?.own?.total ?? figures.total;
+  const goods = split?.goods?.total ?? 0;
   const move =
     raw.route !== "dated_note" && !refused
-      ? await planOrderlessCut(db, invoice, payments, own, tenantId)
+      ? await planOrderlessCut(db, invoice, payments, own, tenantId, goods)
       : null;
   const route = move
     ? { ...raw, route: "in_place" as const, excess: 0, ...move.said }
@@ -324,7 +326,7 @@ export async function previewInvoiceEdit(
     subtotalAfter: figures.subtotal,
     taxAfter: figures.tax,
     taxDifference: roundMoney(figures.tax - taxBefore),
-    balanceAfter: roundMoney(Math.max(0, own - paid) + (split?.goods?.total ?? 0)),
+    balanceAfter: roundMoney(Math.max(0, own - paid) + goods - (move?.moved ?? 0)),
     resyncs: {
       commission: route.route === "in_place" && roundMoney(figures.total - totalBefore) !== 0,
       ledger:

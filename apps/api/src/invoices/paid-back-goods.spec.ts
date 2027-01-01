@@ -165,12 +165,12 @@ describe("a returned-check fee on it is its own invoice, and a sale", () => {
     s.pure();
   });
 
-  it("T20 an opening-balance invoice's fee is in sales too", async () => {
+  it("T20 an opening-balance invoice keeps its fee on it, as before", async () => {
     const s = await start();
     s.w.t.invoice.push({ ...s.w.t.invoice[0], id: "open", total: 80, legacyDocumentId: "doc-1" });
     await s.bounceWithFee("open", s.pay("open", 80).id);
-    expect(await s.sales()).toBe(325);
-    expect(s.w.t.invoice.find((i) => i.id === "open")!.total).toBe(80);
+    expect(await s.sales()).toBe(300);
+    expect(s.w.t.invoice.find((i) => i.id === "open")!.total).toBe(105);
   });
 });
 

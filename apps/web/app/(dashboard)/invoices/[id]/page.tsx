@@ -2417,7 +2417,7 @@ export default function InvoiceDetailPage() {
         writtenOffInvoiceNumber={status === "WRITTEN_OFF" ? invoice.invoiceNumber : undefined}
         invoiceId={id}
         paymentId={bouncingPayment?.id}
-        feeOnOwnInvoice={billsPaidOutCredit(invoice) || !!invoice.legacyDocumentId}
+        feeOnOwnInvoice={billsPaidOutCredit(invoice)}
       />
 
       <ConfirmDialog

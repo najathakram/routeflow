@@ -14,7 +14,6 @@ export const GROW_INVOICE_SELECT = {
   total: true,
   taxAmount: true,
   feeForPaymentId: true,
-  legacyDocumentId: true,
   payments: { select: { id: true, amount: true, status: true } },
 } as const;
 

@@ -2822,7 +2822,7 @@ export class InvoicesService {
         ); // B1030 / SA-651: not worse than stored, before any write
         await judgeCutAgainstPaid(tx, locked, total, mode, split?.own?.total); // B1046, W-2600
         await assertEditableUnderLock(tx, locked, edit, {
-          money: true,
+          money: !split?.sameBill,
           newTotal: total,
           newTax: taxTotal,
           lines: editLines,

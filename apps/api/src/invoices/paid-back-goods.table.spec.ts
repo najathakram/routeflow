@@ -158,6 +158,8 @@ const onX = (key: string, value: string) =>
 const priced = (unitPrice: number) => [items()[0], { ...items()[1], unitPrice }];
 const swapped = () => [items()[0], { ...GOODS, unitPrice: 80 }];
 
+const bothSwapped = () => [120, 80].map((unitPrice) => ({ ...GOODS, unitPrice }));
+
 /** Each door, and its letter's place in a cell. `null`: the mix has nothing for this door. */
 const DOORS: Record<string, () => Promise<unknown> | null> = {
   "a note alone": () => save({ notes: "acme" }),
@@ -590,16 +592,165 @@ describe("a pay-out line swapped for goods, by what is on the invoice", () => {
     }
   });
 
-  it("a memo whose invoice was deleted takes nothing back: the save still goes through, cash makes up for it", async () => {
-    const gone = { entityType: "CreditNote", entityId: "cn-1", action: "SOURCE_DELETED" };
-    start([memo(100), cash(100)]);
-    w.t.auditLog.push(gone);
+  it("the switch for paid invoices off: a check of 200.00 still clears after the swap", async () => {
+    start([check(200, { status: "DRAFT" })]);
+    x().status = "SENT";
+    w.t.systemConfig = [{ tenantId: "t-1", key: "invoices.correctIssued", value: "false" }];
     await save({ items: swapped() });
-    expect([says(), w.t.creditNote[0].amountUsed]).toEqual([DONE, 100]);
-    start([memo(200)]);
-    w.t.auditLog.push(gone);
-    await save({ items: swapped() });
-    expect([x().total, paidOn("x"), credit()]).toEqual([120, 200, 0]); // free once that memo is voided
+    const dto: any = { amount: 200, method: "CHECK", status: "PAID" };
+    await svc.updatePayment("x", "x-0", dto, { user: BY } as any);
+    expect(says()).toEqual(DONE);
+  });
+
+  describe("the switch for paid invoices off, as before", () => {
+    const off = (status: string, rows: Row[]) => {
+      start(rows);
+      x().status = status;
+      w.t.systemConfig = [{ tenantId: "t-1", key: "invoices.correctIssued", value: "false" }];
+    };
+
+    it.each<[string, string, Row[], any]>([
+      ["part paid", "OVERDUE", [cash(120)], [["PAID", 120, 120], [[80, 0]], 0]],
+      ["part paid", "SENT", [cash(120)], [["PAID", 120, 120], [[80, 0]], 0]],
+      ["paid", "OVERDUE", [cash(200)], DONE],
+      ["paid by credit", "SENT", [credited(200)], DONE],
+      [
+        "part paid, a check waiting",
+        "SENT",
+        [cash(120), check(80, { status: "DRAFT" })],
+        [["PAID", 120, 120], [[80, 0]], 0],
+      ],
+    ])("%s, marked %s: goods of the same amount save", async (_n, status, rows, after) => {
+      off(status, rows);
+      const said: any = await svc.previewEdit("x", body({ items: swapped() }), BY);
+      expect([said.wouldRefuse, said.balanceAfter]).toEqual([null, 80]);
+      await save({ items: swapped() });
+      expect(says()).toEqual(after);
+    });
+
+    it.each<[string, Row[]]>([
+      ["paid", [cash(200)]],
+      ["part paid, a check waiting", [cash(120), check(80, { status: "DRAFT" })]],
+    ])("%s: both lines swapped for goods of the same amounts save", async (_n, rows) => {
+      for (const value of ["false", "true"]) {
+        off("SENT", rows);
+        w.t.systemConfig[0].value = value;
+        const said: any = await svc.previewEdit("x", body({ items: bothSwapped() }), BY);
+        expect(said.wouldRefuse).toBeNull();
+        await save({ items: bothSwapped() });
+        expect([x().total, x().feeForPaymentId, paidOn("x"), credit()]).toEqual([
+          200,
+          null,
+          rows[0].amount,
+          0,
+        ]);
+      }
+    });
+
+    it("what lowers or raises the bill is refused, and so is any change of one marked paid", async () => {
+      const cheaper = () => [items()[0], { ...GOODS, unitPrice: 60 }];
+      const dearer = () => [items()[0], { ...GOODS, unitPrice: 90 }];
+      for (const [status, rows, change] of [
+        ["OVERDUE", [cash(120)], cheaper],
+        ["OVERDUE", [cash(120)], dearer],
+        ["PARTIAL", [cash(120)], swapped],
+        ["PAID", [cash(200)], swapped],
+      ] as Array<[string, Row[], () => Row[]]>) {
+        off(status, rows);
+        const stored = says();
+        const reason = { response: { code: "INVOICE_EDIT_REFUSED", reason: "PAID" } };
+        await expect(save({ items: change() })).rejects.toMatchObject(reason);
+        expect(says()).toEqual(stored);
+      }
+    });
+  });
+
+  it("the switch off: an ordinary paid invoice made smaller is refused, as before", async () => {
+    start([cash(200)]);
+    Object.assign(x(), { feeForPaymentId: null, status: "SENT" });
+    w.t.systemConfig = [{ tenantId: "t-1", key: "invoices.correctIssued", value: "false" }];
+    await expect(save({ items: priced(60) })).rejects.toMatchObject({
+      response: { code: "INVOICE_TOTAL_BELOW_PAID" },
+    });
+  });
+
+  /** A credit memo whose own invoice was deleted since: it may never be free credit again, so it can only pay the goods. */
+  describe("paid by a credit memo whose invoice was deleted", () => {
+    const gone = (rows: Row[], ids = ["cn-1"], split = false) => {
+      start(rows, split);
+      const mark = { entityType: "CreditNote", action: "SOURCE_DELETED" };
+      w.t.auditLog.push(...ids.map((entityId) => ({ ...mark, entityId })));
+    };
+    const used = () => w.t.creditNote.map((c) => [c.id, c.amountUsed, c.status]);
+
+    it.each<[string, Row[], string[], number, number[]]>([
+      // what is on it, the memos that are gone, what of it pays the goods, [given back, made into new credit]
+      ["the memo alone", [memo(200)], ["cn-1"], 80, [0, 0]],
+      ["two of them", [memo(150), memo(50, "cn-2")], ["cn-1", "cn-2"], 80, [0, 0]],
+      ["cash for a part", [memo(150), cash(50)], ["cn-1"], 30, [0, 50]],
+      ["cash for all of it", [memo(100), cash(100)], ["cn-1"], 0, [0, 80]],
+      ["credit for a part", [memo(150), credited(50)], ["cn-1"], 30, [50, 0]],
+      ["another memo for a part", [memo(150), memo(50, "cn-2")], ["cn-1"], 30, [50, 0]],
+      ["credit and cash", [memo(150), credited(30), cash(20)], ["cn-1"], 30, [30, 20]],
+    ])("%s, a line swapped for goods: as What changes said", async (_n, rows, ids, pays, back) => {
+      gone(rows, ids);
+      const said: any = await svc.previewEdit("x", body({ items: swapped() }), BY);
+      expect([said.wouldRefuse, said.statusAfter]).toEqual([null, "PAID"]);
+      expect([said.balanceAfter, moved(said)]).toEqual([80 - pays, back]);
+      const res: any = await save({ items: swapped() });
+      expect(says()).toEqual([["PAID", 120, 120], [[80, pays]], 80 - pays]);
+      expect([res.invoicesRestated.map(moved), res.paidAt]).toEqual([[back], DAY]);
+      const stored = JSON.stringify(w.t);
+      await save({ items: items() });
+      expect(JSON.stringify(w.t)).toBe(stored); // saved again unchanged
+    });
+
+    it("the goods are paid, by the same memo and the person who saved", async () => {
+      gone([memo(200)]);
+      await save({ items: swapped() });
+      expect(used()).toEqual([["cn-1", 200, "APPLIED"]]);
+      const made = w.t.invoice.at(-1)!;
+      expect(made.status).toBe("PAID");
+      expect(w.t.invoicePayment.at(-1)).toMatchObject({
+        ...{ invoiceId: made.id, creditNoteId: "cn-1", method: "CREDIT_NOTE", amount: 80 },
+        ...{ recordedVia: "STAFF", recordedById: BY.sub },
+      });
+    });
+
+    it("with cash beside it and cheaper goods: only what the cash leaves, nothing more of the memo", async () => {
+      gone([memo(150), cash(50)]);
+      w.t.creditNote[0].amount = 250; // 100.00 of it was never used
+      await save({ items: [items()[0], GOODS] });
+      expect(says()).toEqual([["PAID", 120, 120], [[50, 30]], 150]);
+      expect(w.t.creditNote[0].amountUsed).toBe(150);
+    });
+
+    it("made smaller twice, and the same save sent twice", async () => {
+      gone([memo(200)], ["cn-1"], true);
+      const sent = body({
+        items: [...items().filter((l) => l.id !== "l-1"), { ...GOODS, unitPrice: 80 }],
+      });
+      await svc.update("x", sent, BY);
+      await svc.update("x", sent, BY);
+      await swap("l-2", 40);
+      const goods = [
+        [80, 80],
+        [40, 40],
+      ];
+      expect(says()).toEqual([["PAID", 80, 80], goods, 0]);
+      expect(used()).toEqual([["cn-1", 200, "APPLIED"]]);
+    });
+
+    it.each<[string, () => Row[]]>([
+      ["a line taken off", () => items().slice(0, 1)],
+      ["goods of 50.00 for a line of 80.00", () => [items()[0], GOODS]],
+    ])("%s: refused, as the rest would be free credit", async (_n, left) => {
+      gone([memo(200)]);
+      const code = "INVOICE_TOTAL_BELOW_PAID";
+      const said: any = await svc.previewEdit("x", body({ items: left() }), BY);
+      expect(said.route).toBe("credit_note"); // how What changes shows this refusal on every invoice
+      await expect(save({ items: left() })).rejects.toMatchObject({ response: { code } });
+    });
   });
 });
 

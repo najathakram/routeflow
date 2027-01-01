@@ -260,7 +260,6 @@ export interface Invoice extends Pick<
   invoiceNumber: string;
   /** W-3415: staff reads: what this invoice bills, when it was made for a bounced check or for credit paid out. */
   feeForPaymentId?: string | null;
-  legacyDocumentId?: string | null; // an opening balance: its returned-check fee has its own invoice too
   /** W-1913 PR-B: read-only; the invoice's order sits on a delivery stop (its move asks for a reason, admins only). */
   routed?: boolean;
   /** W-3625, on a written-off invoice: credit that still counts as paid but whose own payment was returned or voided. */
