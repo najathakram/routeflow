@@ -210,7 +210,7 @@
 - `apps/api/src/orders/order-line-removal.ts`: `writeLineRemoval(tx, orderId, lineId, mode)`, `assertRemovalsNameALine(items)`, `writeLineUpdate(tx, orderId, lineId, data)`
 - `apps/api/src/orders/order-list.ts`: `findAllOrdersImpl(prisma, query, user, featureConfig?)`
 - `apps/api/src/orders/order-merge-fold.ts`: `mergeAllPendingForCustomerImpl(self, customerId, options, opts?)`, `forceConsolidateCustomerImpl(self, customerId, opts?)`
-- `apps/api/src/orders/order-number.ts`: `ORDER_NUMBER_PREFIX`, `ORDER_SEQ_PATTERN`, `parseOrderSeq(orderNumber)`, `nextOrderNumber(maxSeq)`, `nextOrderNumberFor(tx, tenantId)`
+- `apps/api/src/orders/order-number.ts`: `ORDER_NUMBER_PREFIX`, `ORDER_SEQ_PATTERN`, `parseOrderSeq(orderNumber)`, `nextOrderNumber(maxSeq)`, `nextOrderNumberFor(db, tenantId)`
 - `apps/api/src/orders/order-parsers.ts`: `parseCommissionRatePct(raw, role)`
 - `apps/api/src/orders/order-payment-credit-notes.ts`: `ORDER_CREDIT_PAYMENT_SELECT`, `ORDER_INVOICES_SELECT`, `attachPaymentCreditNotes(db, order)`
 - `apps/api/src/orders/order-pd-quantities.ts`: `interface OfficeDeliveryLine`, `PD_NEEDS_QUANTITIES_MESSAGE`, `type DeliveryQuantitiesAction`, `DELIVERY_QUANTITIES_MISSING_MESSAGES`, `DELIVERED_STATUSES`, `deliveryQuantitiesMissing(db, orderId)`, `cancelBlockedByMissingQuantities(db, order)`, `throwDeliveryQuantitiesMissing(action)`, `recordPartialDeliveryInTx(tx, orderId, deliveries)`, `leavePartialDeliveryInTx(tx, orderId, deliveries)`
