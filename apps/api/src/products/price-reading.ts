@@ -161,13 +161,9 @@ export async function linesSinceRead<
     productUpdatedAt?: string;
   },
 >(tx: any, tenantId: string | null, lines: L[]): Promise<L[]> {
-  await lockProductsForList(
-    tx,
-    tenantId as string,
-    lines.map((l) => l.productId),
-  );
   const ids = lines.flatMap((l) => (l.productId && l.productUpdatedAt ? [l.productId] : []));
   if (ids.length === 0) return lines;
+  await lockProductsForList(tx, tenantId as string, ids);
   const action = AUDIT_ACTIONS.PRODUCT_PRICES_PER_PIECE;
   const answers: any[] = await tx.auditLog.findMany({
     where: { tenantId, entityType: "Product", entityId: { in: ids }, action },
