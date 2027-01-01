@@ -7,6 +7,7 @@ import { useMarginConfig, floorForCategory } from "@/lib/api/margin";
 import { usePriceSummary } from "@/lib/api/price-history";
 import { useProductsByIds } from "@/lib/api/products";
 import { useLineStockViews } from "@/lib/api/stock-availability";
+import { useStaffAccess } from "@/lib/staff-access";
 import {
   InvoiceLineAids,
   InvoiceLineCost,
@@ -172,6 +173,7 @@ export function EditPriceAids({
 }) {
   const setPrice = (key: string, unitPrice: number) =>
     onPatch(key, { unitPrice, startedFrom: undefined });
+  const { limited } = useStaffAccess(); // no cost line for a ready-made access
   const product = item.productId ? aids.productOf.get(item.productId) : undefined;
   const from = item.startedFrom;
   const started: InvoiceStartedLine | null =
@@ -192,16 +194,18 @@ export function EditPriceAids({
           onPatch(key, { unitPrice: price, offeredPrice: price, startedFrom: undefined })
         }
       />
-      <InvoiceLineCost
-        item={{
-          ...item,
-          avgCost: product?.averageCost != null ? parseFloat(String(product.averageCost)) : null,
-        }}
-        floor={floorForCategory(aids.marginConfig, product?.category)}
-        acked={aids.floorAcked.has(item.key)}
-        onSetToFloor={setPrice}
-        onSellAnyway={(k) => aids.setFloorAcked((prev) => new Set(prev).add(k))}
-      />
+      {!limited && (
+        <InvoiceLineCost
+          item={{
+            ...item,
+            avgCost: product?.averageCost != null ? parseFloat(String(product.averageCost)) : null,
+          }}
+          floor={floorForCategory(aids.marginConfig, product?.category)}
+          acked={aids.floorAcked.has(item.key)}
+          onSetToFloor={setPrice}
+          onSellAnyway={(k) => aids.setFloorAcked((prev) => new Set(prev).add(k))}
+        />
+      )}
     </>
   );
 }

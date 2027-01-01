@@ -127,8 +127,8 @@ describeDb("W-3531: from the admin's choice to the payment", () => {
       },
     });
     const product = await prisma.product.create({
-      data: { tenantId, name: "Widget", unit: "ea", pricePerUnit: 20, currentStock: 100 },
-    });
+      data: { tenantId, name: "Widget", unit: "ea", pricePerUnit: 20, currentStock: 100, averageCost: 7.77 },
+    }); // prettier-ignore
 
     // Settings > Team > Add user
     const username = `clerk-${RUN}`;
@@ -178,6 +178,41 @@ describeDb("W-3531: from the admin's choice to the payment", () => {
     const shown = await call("get", `/invoices/${id}`, his);
     expect(shown.body).toMatchObject({ status: "SENT", balanceDue: 100 });
     expect(Number(shown.body.total)).toBe(100);
+
+    // W-3924: the last price this customer paid, and nothing made from the cost of 7.77
+    const summaryUrl = `/customers/${customer.id}/price-summary?productIds=${product.id}`;
+    const historyUrl = `/customers/${customer.id}/products/${product.id}/price-history`;
+    const last = await call("get", summaryUrl, his);
+    const any = expect.any(String);
+    const lastRow = { date: any, unitPrice: 20, unitLabel: any, unitsPerBox: null, salePack: 1 };
+    expect([last.status, last.body]).toEqual([200, { [product.id]: { last3: [lastRow] } }]);
+    const own = await call("get", `${summaryUrl}&excludeInvoiceId=${id}`, his);
+    expect(own.body).toEqual({ [product.id]: { last3: [] } });
+    for (const url of [historyUrl, `/orders/price-history?customerId=${customer.id}`])
+      // eslint-disable-next-line no-await-in-loop
+      expect((await call("get", url, his)).body.code).toBe("ACCESS_NOT_INCLUDED");
+    // A custom access without costs (the pricing group off): the same price in every list, each cost field empty.
+    const name = `nocost-${RUN}`;
+    await prisma.user.create({
+      data: {
+        tenantId, username: name, email: `${name}@example.invalid`, role: "OPERATOR", status: "ACTIVE",
+        password: await bcrypt.hash(PASSWORD, 4), deniedPermissionGroups: ["PRICING"],
+      },
+    }); // prettier-ignore
+    const noCost = await signIn(name, PASSWORD);
+    const all = await call("get", summaryUrl, noCost);
+    expect(all.body[product.id]).toMatchObject({ last3: [lastRow], low: 20, high: 20 });
+    const history = await call("get", `${historyUrl}?compare=all`, noCost);
+    expect(history.body).toMatchObject({
+      costVisible: false,
+      rows: [{ unitPrice: 20, avgCostAtSale: null }],
+      summaries: [{ last: 20, currentAvgCost: null }],
+    });
+    const memory = await call("get", `/orders/price-history?customerId=${customer.id}`, noCost);
+    expect(memory.status).toBe(200);
+    expect(JSON.stringify([last, all, history, memory])).not.toMatch(/7\.77|margin|floor/i);
+    const seen = await call("get", historyUrl, admin);
+    expect(seen.body.summaries[0].currentAvgCost).toBe(7.77); // control: the cost is there to leave out
 
     // W-3532: a word of the product on a line finds the invoice for him as for the admin
     for (const who of [admin, his]) {
