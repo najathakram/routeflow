@@ -321,6 +321,51 @@ describeDb("the invoice and its order agree after Adjust prices, real Postgres",
     T,
   );
 
+  it.each(WHEN)(
+    "W-3453: switches off, 480.00 off, B is taken off and A goes to 45.00, %s first: both are saved, 0.00, and it comes back",
+    async (how) => {
+      const w = await at("UNDELIVERED", { switchesOff: true, off: 480, taxRate: "8.25" });
+      expect(await atOnce(w, how, { B: { action: "CANCEL" } })).toEqual(["saved", "saved"]);
+      const names = async () =>
+        [(await w.inv()).items, (await w.order()).lineItems].map((rows: any[]) =>
+          rows.map(w.nameOf).join(),
+        );
+      for (const again of [async () => undefined, () => plain(w)]) {
+        await again();
+        expect(await seen(w)).toEqual(["0 / 450", "0 / 480"]);
+        expect(await names()).toEqual(["A", "A"]);
+      }
+      await w.adjust(50);
+      expect(await seen(w)).toEqual(both("21.65 / 480"));
+      await plain(w);
+      expect(await seen(w)).toEqual(both("21.65 / 480"));
+    },
+    T,
+  );
+
+  it.each(WHEN)(
+    "W-3453: switches off, 8.25 %, an older draft shows 5.00 of the order's 20.00, 4 of B, %s first: the tax is right",
+    async (how) => {
+      const w = await at("UNDELIVERED", { switchesOff: true, off: 20, taxRate: "8.25" });
+      const { id } = await w.inv();
+      const data = { discount: 5, taxAmount: 44.96, total: 589.96 };
+      await w.p.invoice.update({ where: { id }, data });
+      expect(await atOnce(w, how, { B: { qty: 4 } })).toEqual(["saved", "saved"]);
+      // after the prices the order's tax is read back from it as a rate, cents off, as before
+      expect((await seen(w))[0]).toBe(how === "prices" ? "525.02 / 5" : "525.01 / 5");
+      // and a plain save moves 525.01 by that cent, once, as before (525.01, then 525.02, without this change too)
+      for (let n = 0; n < 2; n++) {
+        await plain(w);
+        expect((await seen(w))[0]).toBe("525.02 / 5");
+      }
+      await w.adjust(50); // read back as a rate too, cents off
+      const [now, order] = (await seen(w)).map((s) => s.split(" / "));
+      expect(now[0]).toBe(order[0]);
+      expect(Math.abs(Number(now[0]) - 579.14)).toBeLessThan(0.015);
+    },
+    T,
+  );
+
   it(
     "the order's own 10.00 that an older invoice doesn't show stays on the order",
     async () => {

@@ -40,6 +40,17 @@ describe("orderPreviewTotalsRows", () => {
     expect(sum(rows)).toBe(47.3);
   });
 
+  it("W-3453: a discount above the goods counts up to them, with no Adjustment row", () => {
+    const rows = orderPreviewTotalsRows({
+      ...{ subtotal: 80, tax: 0, charges: [], discountAmount: 100, total: 0 },
+    });
+    expect(rows.map((r) => [r.key, r.amount])).toEqual([
+      ["subtotal", 80],
+      ["tax", 0],
+      ["discount", -80],
+    ]);
+  });
+
   it("any other gap between the parts and the header is one plain Adjustment row", () => {
     const rows = orderPreviewTotalsRows({ subtotal: 40, tax: 3.3, charges: [], total: 45 });
     expect(rows.find((r) => r.key === "adjustment")?.amount).toBe(1.7);

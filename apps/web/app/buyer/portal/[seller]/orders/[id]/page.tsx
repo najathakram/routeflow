@@ -39,6 +39,7 @@ import { figuresLine, useOrderEditTotal } from "@/lib/api/order-edit-total";
 import { Figure } from "@/app/(dashboard)/orders/[id]/_components/OrderEditTotalBox";
 import {
   billedChargeLines,
+  countedDiscount,
   editRowCount,
   editRowLimitLine,
   editRowMax,
@@ -879,7 +880,7 @@ export default function BuyerOrderDetailPage() {
     subtotal: Number(order.subtotal),
     tax: Number(order.tax),
     categoryTax: orderLevyOf(order),
-    discount: Number(order.discountAmount) || 0,
+    discount: countedDiscount(Number(order.discountAmount) || 0, Number(order.subtotal)),
     total: Number(order.total),
     shippingFee: Number(order.shippingFee) || 0,
     // the rows keep the counts Edit was opened with, so their amounts are from then too

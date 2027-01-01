@@ -1,7 +1,7 @@
 import { ServiceUnavailableException } from "@nestjs/common";
 import type { OrderEditTotal } from "@routeflow/types";
 import { UserRole } from "@prisma/client";
-import { sumSignedMoney } from "@routeflow/pricing";
+import { countedDiscount, sumSignedMoney } from "@routeflow/pricing";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { AfterCommit } from "../common/after-commit";
 import { LOCK_UNAVAILABLE_BODY } from "../common/lock-conflict.filter";
@@ -42,7 +42,7 @@ export function totalOf(order: StoredOrder): OrderEditTotal {
     tax: Number(order.tax),
     categoryTax: sumSignedMoney(live.map((l) => Number(l.categoryTaxAmount ?? 0))),
     shippingFee: Number(order.shippingFee ?? 0),
-    discount: Number(order.discountAmount ?? 0),
+    discount: countedDiscount(Number(order.discountAmount ?? 0), Number(order.subtotal)),
     total: Number(order.total),
     lines: live.map((l) => ({
       id: l.id,

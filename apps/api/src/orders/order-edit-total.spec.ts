@@ -57,6 +57,11 @@ describe("W-3683: the total of an order edit", () => {
     expect(totalOf(order)).toStrictEqual(ANSWER);
   });
 
+  it("W-3453: of a discount above the goods, what counts", () => {
+    const less = { ...order, subtotal: 80, discountAmount: 100 };
+    expect(totalOf(less).discount).toBe(80);
+  });
+
   it("the routes ask with askOnly, take no return and no other dry run", async () => {
     const orders = {
       updateOrderItems: jest.fn().mockRejectedValue(new EditDryRun(ANSWER)),

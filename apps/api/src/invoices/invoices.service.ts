@@ -2731,6 +2731,7 @@ export class InvoicesService {
         const items = gaveWay ? share.asSent(locked.storedRows) : dto.items!;
         if (gaveWay) catalog = await loadEditCatalog(tx, items, staff);
         const { productMap, categoryMap, unitsByProduct } = catalog;
+        ownLines.off = share.offTyped(dto, locked.invoice); // W-3453
         assertModeUnderLock(locked.invoice, mode, dto.expectedUpdatedAt); // r87: the mode re-checked under the lock
         assertSameOrderLink(locked.invoice, inv); // the pre-read order is the one we locked
         // SA-816: a NaN sibling refuses BEFORE any write; A's own surviving columns are guarded in buildEditedLines.
@@ -2881,6 +2882,7 @@ export class InvoicesService {
     const headerData = invoiceHeaderData(dto, due, issueDate); // SA-1508: one builder, shared with the issued gate
     // Totals untouched: nothing to lock. Totals touched: the SAME locks and locked reads as the items branch,
     // ONE update for the header fields + the totals (F4), the prior for the sanity guard from the LOCKED row.
+    const ownLines: LineDiscounts = { typed: false };
     const updated =
       !needsRecalc && mode === "DRAFT"
         ? await updateHeaderOnly(this.prisma, id, dto, headerData, include, warnNoToken)
@@ -2895,6 +2897,7 @@ export class InvoicesService {
             assertModeUnderLock(locked.invoice, mode, dto.expectedUpdatedAt); // r87
             assertSameOrderLink(locked.invoice, inv);
             await preflightOrderSiblings(tx, inv.orderId, null); // SA-816: A's stored rows persist, so judge A too
+            ownLines.off = share.offTyped(dto, locked.invoice); // W-3453
             const free = await writeIfFigureFree(tx, locked, null, edit); // SA-1508: figures equal, nothing to re-price
             if (free) return free;
             const plan = planHeaderOnlyTotals(locked, dto, mode);
@@ -2919,7 +2922,8 @@ export class InvoicesService {
             return afterIssuedEditInTx(goodsDeps, tx, locked, u, edit, { money: true }); // SA-1508
           });
     // Backward sync: discount/shipping changes alter the order total too (lines unchanged: no ledger resync).
-    if (inv.orderId && needsRecalc) await this.recomputeOrderFromInvoices(inv.orderId);
+    if (inv.orderId && needsRecalc)
+      await this.recomputeOrderFromInvoices(inv.orderId, undefined, undefined, ownLines);
     return updated;
   }
 

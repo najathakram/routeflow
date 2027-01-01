@@ -375,8 +375,22 @@ describe("InvoicesService.update() — B1043 the header-only PATCH on the one bu
       const resync = jest.spyOn(service as any, "resyncInvoiceLedger").mockResolvedValue(undefined);
       await service.update("inv-1", { shippingFee: 4 });
       expect(recompute).toHaveBeenCalledTimes(1);
-      expect(recompute).toHaveBeenCalledWith("ord-1");
+      // W-3453: the order sync is told that no discount was typed
+      const told = { typed: false, off: false };
+      expect(recompute).toHaveBeenCalledWith("ord-1", undefined, undefined, told);
       expect(resync).not.toHaveBeenCalled();
+    });
+
+    it("W-3453: a discount typed on a save without the lines is told to the order sync", async () => {
+      arrange({ orderId: "ord-1", subtotal: 100, taxAmount: 0, total: 100 }, [row()]);
+      jest.spyOn(service as any, "assertOrderInvoiceUnlocked").mockResolvedValue(undefined);
+      const recompute = jest
+        .spyOn(service as any, "recomputeOrderFromInvoices")
+        .mockResolvedValue(undefined);
+      await service.update("inv-1", { discount: 3 });
+      expect(recompute).toHaveBeenCalledTimes(1);
+      const told = { typed: false, off: true };
+      expect(recompute).toHaveBeenCalledWith("ord-1", undefined, undefined, told);
     });
 
     it("W-2537 PR-B1: a notes-only save asks the pre-delivery lock as header-only, writes no order sync", async () => {

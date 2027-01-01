@@ -126,6 +126,7 @@ import {
 } from "./_components/DeliveredLineRefusal";
 import { resolveRefusalToast, resolvedToastTitle } from "./_components/change-request-toasts";
 import { Figure, OrderEditTotalBox } from "./_components/OrderEditTotalBox";
+import { OrderDiscountLine } from "./_components/OrderDiscountLine";
 import { figuresLine, useOrderEditTotal } from "@/lib/api/order-edit-total";
 import { deleteUpdates, deliveredLockedLineIds, savedTitle } from "@/lib/order-line-lock";
 import { orderEditSavedToast } from "@/lib/order-edit-saved-toast";
@@ -148,7 +149,7 @@ import {
 } from "@routeflow/types";
 import { CreditLimitGuardDialog } from "@/components/CreditLimitGuardDialog";
 import { parseCreditLimitError, type CreditLimitInfo } from "@/lib/api/credit-limit";
-import { customerTierFor, roundMoney } from "@routeflow/pricing";
+import { countedDiscount, customerTierFor, roundMoney } from "@routeflow/pricing";
 import { useCustomer, useCustomerPrices } from "@/lib/api/customers";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { PriceLayerNotice, pricesUnconfirmed } from "@/components/PriceLayerNotice";
@@ -979,7 +980,7 @@ export default function OrderDetailPage() {
   // W-3683: the server's figures; the stored ones while there is nothing to save, none for what Save refuses
   const stored = {
     ...{ ...order, total, shippingFee, categoryTax: orderCategoryTax },
-    discount: Number(order.discountAmount ?? 0),
+    discount: countedDiscount(Number(order.discountAmount ?? 0), Number(order.subtotal)),
     lines: order.lineItems.map((li) => ({
       ...{ ...li, freeUnits: li.promoFreeUnits ?? 0, subtotal: Number(li.subtotal ?? 0) },
       unitPrice: Number(li.unitPrice),
@@ -1884,12 +1885,7 @@ export default function OrderDetailPage() {
                 <dt className="text-navy/70">Subtotal</dt>
                 <dd className="money text-navy">{formatMoney(order.subtotal)}</dd>
               </div>
-              {Number(order.discountAmount ?? 0) > 0 && (
-                <div className="flex items-center justify-between gap-3 text-success">
-                  <dt>Discount</dt>
-                  <dd className="money">-{formatMoney(order.discountAmount)}</dd>
-                </div>
-              )}
+              <OrderDiscountLine given={order.discountAmount} goods={order.subtotal} />
               <div className="flex items-center justify-between gap-3">
                 <dt className="text-navy/70">Tax</dt>
                 <dd className="money text-navy">{formatMoney(order.tax)}</dd>

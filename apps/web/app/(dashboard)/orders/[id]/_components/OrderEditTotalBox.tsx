@@ -3,6 +3,7 @@ import type { OrderEditTotal } from "@routeflow/types";
 import type { Order } from "@/lib/api/orders";
 import { formatMoney } from "@/lib/format";
 import { EditTaxLabel } from "./EditTaxLabel";
+import { OrderDiscountLine } from "./OrderDiscountLine";
 
 /** A figure the server gave: dimmed while a newer one is asked for, a dash when there is none. */
 export const Figure = ({ value, pending }: { value?: number; pending: boolean }) => (
@@ -30,7 +31,6 @@ export function OrderEditTotalBox({
   shippingFee: number;
   onShippingFee: (fee: number) => void;
 }) {
-  const discount = Number(figures?.discount ?? order.discountAmount ?? 0);
   const money = (value?: number) => (
     <span className="money">
       <Figure value={value} pending={pending} />
@@ -42,12 +42,12 @@ export function OrderEditTotalBox({
         <span>Subtotal</span>
         {money(figures?.subtotal)}
       </div>
-      {discount > 0 && (
-        <div className="mt-1 flex justify-between text-sm text-success">
-          <span>Discount</span>
-          <span className="money">-{formatMoney(discount)}</span>
-        </div>
-      )}
+      <dl className="mt-1 text-sm empty:hidden">
+        <OrderDiscountLine
+          given={order.discountAmount}
+          goods={figures?.subtotal ?? order.subtotal}
+        />
+      </dl>
       <div className={ROW}>
         <EditTaxLabel order={order} />
         {money(figures?.tax)}

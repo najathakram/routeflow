@@ -234,6 +234,7 @@ export async function recomputeOrderFromInvoices(
     subtotal,
     categoryTaxSum,
     invoices,
+    offTyped: !partly && lines?.off,
     touched,
   });
   const deps = { logger: host.logger, tenantId }; // B1530: the rewrite settles stock like an order edit

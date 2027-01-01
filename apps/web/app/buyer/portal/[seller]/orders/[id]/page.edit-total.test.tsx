@@ -420,6 +420,13 @@ it("the tiles show the answer; a discount of 0 reads $0.00", async () => {
   expect(tiles()).toEqual(["$300.00", "$5.00", "-$10.00", "$305.00"]);
 });
 
+it("W-3453: a discount above the goods shows what counts of it, so the tiles add up", () => {
+  const less = { ...order([line("A", "p-1", 8, 10)]), discountAmount: "100.00", total: 0 };
+  mockOrder = less;
+  renderWithProviders(<BuyerOrderDetailPage />);
+  expect(tiles()).toEqual(["$80.00", "$0.00", "-$80.00", "$0.00"]);
+});
+
 const summary = () => screen.getByTestId("order-summary");
 /** Every tile before Total, added up. */
 const sum = () =>

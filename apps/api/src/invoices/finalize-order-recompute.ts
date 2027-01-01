@@ -9,7 +9,7 @@ import {
   sumSignedMoney,
   taxRateBaseOf,
 } from "@routeflow/pricing";
-import { orderTotalsOfSums } from "../orders/order-totals";
+import { orderTotalsOfSums, summedDiscount } from "../orders/order-totals";
 import { effectiveTaxRateFromTotals } from "../common/tax-rate";
 import { discountModeOf, type DiscountModeDoc } from "../common/discount-tax-mode";
 import { withAdvisoryLock, LockTimeoutError, LockUnavailableError } from "../common/db-locks";
@@ -340,6 +340,7 @@ export async function finalizeOrderRecompute(params: {
   invoices: any[];
   /** W-3234: the order's own discount, where its invoices bill only part of it. */
   discount?: number;
+  offTyped?: boolean; // W-3453: a person typed a discount on an invoice; else the order keeps its own
   /** Out-param (row 372 MF2): set when an orphan line was written, so the caller bumps the revision. */
   touched?: { lines: boolean };
 }): Promise<OrderRecomputeTotals> {
@@ -394,7 +395,7 @@ export async function finalizeOrderRecompute(params: {
     params.discount ??
     roundMoney(invoices.reduce((s: number, inv: any) => s + Number(inv.discount ?? 0), 0));
   const base = taxRateBaseOf(subtotal, discountSum, discountBase);
-  const prevBase = taxRateBaseOf(prevSubtotal, Number(order.discountAmount ?? 0), discountBase);
+  const prevBase = taxRateBaseOf(prevSubtotal, summedDiscount(order), discountBase);
   const billed = invoices.reduce((s: number, inv: any) => s + Number(inv.taxAmount ?? 0), 0);
   // W-3647: a tax of 0.00 on goods worth less than a cent of tax states no rate: its invoices do
   const taxed = invoices.filter((i: any) => Number(i.taxAmount) > 0).flatMap((i: any) => i.items);
@@ -406,7 +407,7 @@ export async function finalizeOrderRecompute(params: {
     !Number(order.tax) && !roundMoney(Math.max(0, prevBase) * told)
       ? told
       : effectiveTaxRateFromTotals(order.tax, prevSubtotal, false, {
-          discount: order.discountAmount,
+          discount: summedDiscount(order),
           discountBase,
         });
   const own = orderTotalsOfSums(
@@ -420,16 +421,18 @@ export async function finalizeOrderRecompute(params: {
   const tax = roundMoney(own.regularTax + cents);
   const total = roundMoney(own.total + cents);
   // SA-235: the Order row is written only when a column it would write differs (an identical save moves no updatedAt).
+  const off = params.offTyped ? { discountAmount: discountSum } : {};
   const orderWrites: Array<[string, unknown]> = [
     ["subtotal", subtotal],
     ["tax", tax],
     ["total", total],
     ["shippingFee", shippingFeeSum],
+    ...Object.entries(off),
   ];
   if (!holdsValues(order, orderWrites)) {
     await db.order.update({
       where: { id: orderId },
-      data: { subtotal, tax, total, shippingFee: shippingFeeSum },
+      data: { subtotal, tax, total, shippingFee: shippingFeeSum, ...off },
     });
   }
   return { orderId, subtotal, tax, total, shippingFee: shippingFeeSum };

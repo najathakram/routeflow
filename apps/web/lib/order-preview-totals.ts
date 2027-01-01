@@ -1,4 +1,4 @@
-import { roundMoney } from "@routeflow/pricing";
+import { countedDiscount, roundMoney } from "@routeflow/pricing";
 
 /**
  * The staff order preview's money rows, so what is shown ADDS UP to the order's own total: Subtotal, Tax (the regular tax:
@@ -32,7 +32,7 @@ export function orderPreviewTotalsRows(o: OrderPreviewTotalsSource): OrderPrevie
   ];
   for (const c of o.charges)
     rows.push({ key: `charge-${c.key}`, label: c.label, amount: c.amount });
-  const discount = roundMoney(n(o.discountAmount));
+  const discount = countedDiscount(roundMoney(n(o.discountAmount)), n(o.subtotal));
   if (discount > 0) rows.push({ key: "discount", label: "Discount", amount: -discount });
   const shipping = roundMoney(n(o.shippingFee));
   if (shipping > 0) rows.push({ key: "shipping", label: "Shipping", amount: shipping });

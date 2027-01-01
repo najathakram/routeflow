@@ -2346,8 +2346,8 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     const left = paid.reduce((n: number, x: any) => n - Number(x.amount), Number(total));
     return { customer: cents(open.get(id) ?? 0), order: cents(left) + 0 }; // + 0: never -0
   };
-  /** Delivered without a pickup; the customer then owes what the order says, less a discount `typed` on a draft. */
-  const deliver = async (s: Seeded, typed = 0) => {
+  /** Delivered without a pickup; the customer then owes what the order says. */
+  const deliver = async (s: Seeded) => {
     await (h.prisma as any).order.update({
       where: { id: s.order.id },
       data: { status: "OUT_FOR_DELIVERY" },
@@ -2362,7 +2362,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       ),
     );
     const { customer, order } = await owed(s);
-    if (done === "saved") expect(customer).toBe(cents(order - typed));
+    if (done === "saved") expect(customer).toBe(order);
     return done;
   };
   const memoOnB = async (s: Seeded, noLine: boolean) => {
@@ -2580,7 +2580,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     });
   /**
    * The pickup paid as the window asks: what is asked, billed, sent and recorded is one sum, which is returned, and the
-   * customer owes nothing more. `typed`: money typed on a draft, which the order does not carry.
+   * customer owes nothing more. `typed`: a fee typed on a draft, which the order does not carry.
    */
   const handOver = async (s: Seeded, method = "CASH", typed = 0): Promise<number> => {
     await offRun(s);
@@ -3907,12 +3907,12 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     await p.orderItem.updateMany({ where, data: { deliveredQty: 0 } });
   };
   /**
-   * Nothing to review: a plain save goes through and the pickup asks, bills and records this. `typed`: a discount typed on
-   * a draft, which the order's own total leaves out until it is worked out again, as on master.
+   * Nothing to review: a plain save goes through and the pickup asks, bills and records this. A discount typed on a draft
+   * is in the order's own total too (W-3453).
    */
-  const goesOut = async (s: Seeded, asked: number, typed = 0) => {
+  const goesOut = async (s: Seeded, asked: number) => {
     expect([await outcome(anyNote(s) as never), await flagged(s)]).toEqual(["saved", false]);
-    expect(await handOver(s, "CASH", 0 - typed)).toBe(asked);
+    expect(await handOver(s)).toBe(asked);
   };
 
   it.each(
@@ -3930,7 +3930,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       if (listed) expect(await outcome(listWith(s, 10))).toBe("saved");
       expect(await outcome(off(s))).toBe("saved");
       expect(await totals(s)).toEqual([47, 0]);
-      await goesOut(s, 47, how === "its own" ? 3 : 0);
+      await goesOut(s, 47);
     },
     90_000,
   );
@@ -3964,7 +3964,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       if (listed) expect(await outcome(listWith(s, 10))).toBe("saved");
       expect(await outcome(cut(s))).toBe("saved");
       expect(await totals(s)).toEqual([0, 0]);
-      await goesOut(s, 0, 25);
+      await goesOut(s, 0);
     },
     90_000,
   );
@@ -4026,7 +4026,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     await discountOn(s, "its own", s.sibling!.id, 3);
     expect(await outcome(approveB(s))).toBe("saved"); // 409 ORDER_EDIT_EMPTIES_ONE_INVOICE
     expect(await totals(s)).toEqual([47, 0]);
-    await goesOut(s, 47, 3);
+    await goesOut(s, 47);
   }, 90_000);
 
   it.each(["OPERATOR", "CUSTOMER"] as Role[])(
@@ -4036,7 +4036,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       await discountOn(s, "its own", s.invoice.id, 30);
       expect(await outcome(listWith(s, 1, role))).toBe("saved");
       expect(await totals(s)).toEqual([0, 0]);
-      await goesOut(s, 0, 25);
+      await goesOut(s, 0);
     },
     90_000,
   );
@@ -4086,10 +4086,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
         "saved",
       );
       await offRun(s);
-      expect([await deliver(s, how === "its own" ? 3 : 0), await totals(s)]).toEqual([
-        "saved",
-        [61, 0],
-      ]);
+      expect([await deliver(s), await totals(s)]).toEqual(["saved", [61, 0]]);
       expect(await sendOf(s, s.invoice.id)).toBe("saved");
     },
     90_000,
@@ -4123,7 +4120,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     await discountOn(s, "its own", s.invoice.id, 30);
     expect(await outcome(CUT_TO_ONE[0][1](s))).toBe("saved");
     await offRun(s);
-    expect(await deliver(s, 25)).toBe("saved");
+    expect(await deliver(s)).toBe("saved");
     expect([await outcome(anyNote(s) as never), await totals(s)]).toEqual(["saved", [0, 0]]);
   }, 90_000);
 });

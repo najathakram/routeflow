@@ -386,17 +386,17 @@ describeDb(
       expect(live.reduce((s, i) => s + n(i.total), 0)).toBe(20);
     }, 120_000);
 
-    it("E3: an edit that shrinks the order below its discount is refused (B451) and writes nothing", async () => {
+    it("E3 (W-3453): an edit that shrinks the order below its discount is saved at 0.00, and the discount comes back", async () => {
       const id = await createOrder(20, 10);
       const [line] = await raw.orderItem.findMany({ where: { orderId: id } });
-      const err: any = await edit(id, {
-        replaceAll: false,
-        items: [{ id: line.id, qty: 5 }],
-      }).catch((e: unknown) => e);
-      expect(err?.getStatus?.()).toBe(400);
-      expect(err.getResponse()).toMatchObject({ code: "MONEY_INVARIANT" });
-      expect(n((await raw.orderItem.findUniqueOrThrow({ where: { id: line.id } })).qty)).toBe(20);
-      expect(n((await orderRow(id)).total)).toBe(10);
+      const figures = async () => {
+        const o = await orderRow(id);
+        return [n(o.subtotal), n(o.discountAmount), n(o.total)];
+      };
+      await edit(id, { replaceAll: false, items: [{ id: line.id, qty: 5 }] });
+      expect(await figures()).toEqual([5, 10, 0]);
+      await edit(id, { replaceAll: false, items: [{ id: line.id, qty: 20 }] });
+      expect(await figures()).toEqual([20, 10, 10]);
     }, 120_000);
 
     /** Put the order on an IN_PROGRESS run's stop, so a driver's change request can be approved at it. */
@@ -469,21 +469,15 @@ describeDb(
       expect(await liveInvoiceTotal(id)).toBe(15);
     }, 120_000);
 
-    it("E4 (SA-923): a change request that shrinks the order below its discount is refused (B451) and writes nothing", async () => {
+    it("E4 (SA-923): a change request that shrinks the order below its discount is approved at 0.00 (W-3453)", async () => {
       const id = await createOrder(20, 10);
       const stopId = await atStop(id);
       const [line] = await raw.orderItem.findMany({ where: { orderId: id } });
       const cr = await changeRequest(id, stopId, "CHANGE_QTY", { newQty: 5 }, line.id);
-      const err: any = await inTenant(() =>
-        orders.approveChangeRequestAtStop(cr.id, driver()),
-      ).catch((e: unknown) => e);
-      expect(err?.getStatus?.()).toBe(400);
-      expect(err.getResponse()).toMatchObject({ code: "MONEY_INVARIANT" });
-      expect(n((await raw.orderItem.findUniqueOrThrow({ where: { id: line.id } })).qty)).toBe(20);
-      expect(n((await orderRow(id)).total)).toBe(10);
-      expect((await raw.changeRequest.findUniqueOrThrow({ where: { id: cr.id } })).status).toBe(
-        "PENDING",
-      );
+      await inTenant(() => orders.approveChangeRequestAtStop(cr.id, driver()));
+      expect(n((await raw.orderItem.findUniqueOrThrow({ where: { id: line.id } })).qty)).toBe(5);
+      const o = await orderRow(id);
+      expect([n(o.subtotal), n(o.discountAmount), n(o.total)]).toEqual([5, 10, 0]);
     }, 120_000);
 
     it("S (SA-923): a staff create beside a discounted open order is created separately, and NOT opted out of future merges", async () => {

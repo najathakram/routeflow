@@ -149,6 +149,16 @@ async function movedOff(db: any, invoices: any[]): Promise<number[]> {
   });
 }
 
+/** The same for an invoice made while the goods were worth less than the order's discount: no History line has its rest. */
+async function neverGiven(db: any, live: any[], off: number[]): Promise<number[]> {
+  const at = live.findIndex((i) => num(i.discount) >= num(i.subtotal));
+  if (at < 0) return off;
+  const id = live[at].orderId;
+  const all = num((await db.order.findUnique({ where: { id } }))?.discountAmount);
+  const had = sum(live.map((i) => num(i.discount))) + sum(off) + (await unbilledDiscount(db, id));
+  return off.map((v, n) => (n === at ? roundMoney(v + Math.max(0, all - had)) : v));
+}
+
 /**
  * An invoice whose goods go up (`goods`: of each the save writes, after it) has back what a cut took from it, never more
  * than the rise: first from the open drafts that have it, then what was lost. A sent invoice keeps what it took.
@@ -156,7 +166,7 @@ async function movedOff(db: any, invoices: any[]): Promise<number[]> {
 export async function handBack(db: any, live: any[], goods: ReadonlyMap<string, number>) {
   const rise = (i: any) => (goods.get(i.id) ?? 0) - num(i.subtotal);
   if (!live.some((i) => rise(i) >= 0.005)) return new Map<string, number>();
-  const off = await movedOff(db, live);
+  const off = await neverGiven(db, live, await movedOff(db, live));
   const took: number[] = [];
   for (const [n, i] of live.entries()) {
     const has = off[n] < 0 && i.status === InvoiceStatus.DRAFT;
@@ -319,7 +329,7 @@ export function partTax(
 
 /**
  * The totals of a line edit. On an order's draft a discount the edit leaves alone fits the goods, or has back what was cut:
- * `cut` is what moves then. The order's only invoice, voided ones counted, is refused a cut: nothing can have moved onto it.
+ * `cut` is what moves then. The order's only invoice, voided ones counted, is refused a cut but by Adjust prices (`alone`).
  */
 export async function editedDraftTotals(
   tx: any,
@@ -327,6 +337,7 @@ export async function editedDraftTotals(
   invoice: any,
   dto: { discount?: number | null; shippingFee?: number | null },
   isTaxExempt: boolean,
+  alone = false,
 ): Promise<ReturnType<typeof editedItemsTotals> & { cut?: Shift }> {
   const totals = editedItemsTotals(itemsData, invoice, dto, isTaxExempt);
   const { discount, subtotal } = totals;
@@ -336,7 +347,7 @@ export async function editedDraftTotals(
   const all: any[] = await tx.invoice.findMany({ where: { orderId } });
   const live = all.filter((i) => i.status !== InvoiceStatus.VOID);
   const hand = await handBack(tx, live, new Map([[id, subtotal]]));
-  const cut = all.length > 1 ? Math.max(0, roundMoney(discount - subtotal)) : 0;
+  const cut = alone || all.length > 1 ? Math.max(0, roundMoney(discount - subtotal)) : 0;
   if (!cut && !hand.get(id)) return totals;
   const fitted = { ...dto, discount: roundMoney(discount + (hand.get(id) ?? 0) - cut) };
   return { ...editedItemsTotals(itemsData, invoice, fitted, isTaxExempt), cut: { cut, hand } };

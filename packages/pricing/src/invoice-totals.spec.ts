@@ -1,6 +1,7 @@
 import {
   computeInvoiceLineTotal,
   computeInvoiceTotals as computeInvoiceTotalsMode,
+  countedDiscount,
   type InvoiceTotalsOptions,
 } from "./invoice-totals";
 
@@ -151,4 +152,15 @@ describe("computeInvoiceTotals — discount, shipping, tax", () => {
     const t = computeInvoiceTotals([{ unitPrice: 0.3, qty: 1 }], { discount: 0.1, shipping: 0.2 });
     expect(t.total).toBe(0.4);
   });
+});
+
+it.each([
+  [100, 150, 100],
+  [100, 80, 80],
+  [100, 0, 0],
+  [100, -5, 0],
+  [0, 80, 0],
+  [80.3, 80.1 + 0.2, 80.3], // 80.29999999999998 in floats
+])("W-3453: of %d off, goods of %d count %d", (given, goods, counts) => {
+  expect(countedDiscount(given, goods)).toBe(counts);
 });

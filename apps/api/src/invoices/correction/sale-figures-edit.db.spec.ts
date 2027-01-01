@@ -836,7 +836,8 @@ describeDb("W-3150: discount and shipping on a sale's invoice, real Postgres", (
     "W-2913: a lower price below the order's discount goes through when the discount goes down with it",
     async () => {
       const w = await at("SENT", { lines: [LINES[0]], off: 50 });
-      expect(await refusal(w.save({ A: { unitPrice: 4 } }))).toBe("400 MONEY_INVARIANT");
+      // W-3453: no longer the order's refusal; a sent invoice's own page still doesn't go to 0.00
+      expect(await refusal(w.save({ A: { unitPrice: 4 } }))).toBe("409 INVOICE_EDIT_REFUSED");
       const now = await saves(w, { A: { unitPrice: 4 } }, { discount: 30 });
       expect([now.invoices, now.order]).toEqual([["10 / 30 / 0 / 0"], "10 / 30 / 0 / 0"]);
     },

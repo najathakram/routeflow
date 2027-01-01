@@ -100,6 +100,10 @@ export interface SummedInvoiceTotals {
   total: number;
 }
 
+/** W-3453: how much of an order's discount counts: up to what its goods are worth. The order keeps the rest. */
+export const countedDiscount = (discount: number, goods: number): number =>
+  Math.min(discount, Math.max(0, roundMoney(goods)));
+
 const finite = (n: MoneyLike | null | undefined): number => {
   const v = Number(n ?? 0);
   return Number.isFinite(v) ? v : 0;

@@ -11,7 +11,13 @@ import { recomputeLineCategoryTaxes } from "../orders/recompute-line-category-ta
 /** What an invoice save tells the back-sync: a person typed the discount of an order's line. */
 export interface LineDiscounts {
   typed: boolean;
+  /** W-3453: a person typed the invoice's own discount, so the order's becomes what its invoices carry. */
+  off?: boolean;
 }
+
+/** Whether a save types the invoice's own discount anew. */
+export const offTyped = (dto: { discount?: unknown }, inv: { discount?: unknown }): boolean =>
+  dto.discount != null && Number(dto.discount) !== Number(inv.discount);
 
 /**
  * The lines of an order's invoice for a save that sends its discount without them, where a line gave way to it: so each
@@ -20,10 +26,9 @@ export interface LineDiscounts {
 export async function gaveWayLines(
   db: any,
   inv: any,
-  { items, discount }: { items?: unknown; discount?: unknown },
+  dto: { items?: unknown; discount?: unknown },
 ): Promise<any[] | undefined> {
-  if (items || !inv.orderId || discount == null || Number(discount) === Number(inv.discount))
-    return;
+  if (dto.items || !inv.orderId || !offTyped(dto, inv)) return;
   const rows: any[] = await db.invoiceItem.findMany({ where: { invoiceId: inv.id } });
   if (!rows.some((r) => Number(r.lineDiscount ?? 0) > Number(r.discount ?? 0))) return;
   return asSent(rows);

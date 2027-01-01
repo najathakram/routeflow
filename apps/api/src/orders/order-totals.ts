@@ -1,4 +1,6 @@
 import {
+  countedDiscount,
+  sumSignedMoney,
   sumInvoiceTotals,
   taxRateBaseOf,
   type DiscountTaxBase,
@@ -30,17 +32,27 @@ export function orderTotalsOf(
     discountBase: DiscountTaxBase;
   },
 ): SummedInvoiceTotals {
+  const goods = sumSignedMoney(lines.map((l) => Number(l.subtotal)));
   return sumInvoiceTotals(
     // the spread carries each line's levy through untouched (sumInvoiceTotals reads it by name)
     lines.map((l) => ({ ...l, taxRate: opts.taxRate })),
     {
-      discount: opts.discount,
+      discount: countedDiscount(opts.discount, goods),
       shipping: opts.shipping,
       isTaxExempt: opts.isTaxExempt,
       discountBase: opts.discountBase,
       strict: true,
     },
   );
+}
+
+/** The discount a stored order's total counts: its invoices' own where they show less than it gives (W-3453). */
+export function summedDiscount(o: any): number {
+  const given = Number(o.discountAmount ?? 0);
+  if (!o.lineItems || o.total == null) return given;
+  const levies = o.lineItems.map((l: any) => (l.status === "CANCELLED" ? 0 : l[LEVY]));
+  const summed = sumSignedMoney([o.subtotal, o.tax, o.shippingFee, ...levies, -o.total]);
+  return summed >= 0 && summed < given ? summed : given;
 }
 
 /** The levy member's name, held as a string so the header sums below stay out of the categoryTaxAmount writer census. */
@@ -89,8 +101,7 @@ export async function customerIsTaxExempt(
 
 /**
  * W-762 / SA-918 §1: an EDIT's re-total (the item edit, the change-request apply). The one formula with the order's
- * STORED discount — the absolute `discountAmount` create() and invoice generation apply — then the B451 money guard,
- * which refuses an edit that shrinks the order below its discount (or to a negative total).
+ * STORED discount — the absolute `discountAmount` create() and invoice generation apply — then the B451 money guard.
  */
 export function editedOrderTotals(
   lines: readonly { subtotal?: MoneyLike | null; categoryTaxAmount?: MoneyLike | null }[],
@@ -107,7 +118,6 @@ export function editedOrderTotals(
   });
   assertMoneyInvariantsOrThrow({
     subtotal: o.subtotal,
-    discount,
     tax: totals.regularTax + totals.categoryTax,
     shipping: o.shipping,
     total: totals.total,

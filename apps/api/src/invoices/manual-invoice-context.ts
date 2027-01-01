@@ -7,6 +7,7 @@ import {
 } from "@routeflow/pricing";
 import { sumInvoiceTotalsStrict } from "../common/money-invariants.util";
 import { effectiveTaxRateFromTotals } from "../common/tax-rate";
+import { summedDiscount } from "../orders/order-totals";
 import { assertSellableLines } from "../products/sellable-lines";
 import type { CreateInvoiceDto } from "./dto/create-invoice.dto";
 import type { EntitlementsService } from "../billing/entitlements.service";
@@ -247,7 +248,7 @@ export function orderDerivedTaxRate(
 ): number {
   if (order?.statedTaxRate != null) return isTaxExempt ? 0 : order.statedTaxRate; // no goods to read it from
   return effectiveTaxRateFromTotals(order?.tax, order?.subtotal, isTaxExempt, {
-    discount: order?.discountAmount,
+    discount: order && summedDiscount(order),
     discountBase,
   });
 }

@@ -7,12 +7,14 @@ import {
 import { InvoiceStatus } from "@prisma/client";
 import {
   computeLineSubtotal,
+  countedDiscount,
   hasNullTrio,
   keptDiscounts,
   packFromOwnSplit,
   recomputeCategoryTax,
   regulatedUnitBasis,
   roundMoney,
+  sumSignedMoney,
   type DiscountTaxBase,
 } from "@routeflow/pricing";
 import type { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
@@ -32,6 +34,7 @@ import {
 } from "../common/money-invariants.util";
 import type { PriceAdjustmentCannotChange, PriceAdjustmentOverpaidInvoice } from "@routeflow/types";
 import { isNsfLine } from "./nsf-line";
+import { editedDraftTotals, moveCut } from "./order-discount-share";
 import { assertSalesNotLockedForEdit } from "../regulated/filing-lock";
 import { preflightOrderSiblings } from "./order-backsync-preflight";
 import {
@@ -369,6 +372,7 @@ type InvoiceTotalsFacts = DiscountModeDoc & {
   shippingFee?: unknown;
   subtotal?: unknown;
   total?: unknown;
+  status?: unknown;
 };
 
 /**
@@ -418,7 +422,10 @@ function projectedTotals(
       ? { ...line, taxRate: flatRate }
       : line;
   });
-  return totalsFromLines(lines, inv, isTaxExempt, discountModeOf(inv));
+  const discount = Number(inv.discount ?? 0);
+  const goods = sumSignedMoney(lines.map((l) => l.subtotal));
+  const fits = inv.orderId && inv.status === "DRAFT" ? countedDiscount(discount, goods) : discount; // W-3453
+  return totalsFromLines(lines, { ...inv, discount: fits }, isTaxExempt, discountModeOf(inv));
 }
 
 /**
@@ -1187,9 +1194,10 @@ export async function commitPriceAdjustment(args: {
 }): Promise<void> {
   const { inv, itemUpdates, auditLine, tx, recomputeStatus, isTaxExempt } = args;
   const updatedItems: any[] = await tx.invoiceItem.findMany({ where: { invoiceId: inv.id } });
+  const { discount, cut } = await editedDraftTotals(tx, updatedItems, inv, {}, isTaxExempt, true);
   const { subtotal, taxAmount, total, kept } = totalsFromLines(
     updatedItems,
-    inv,
+    { ...inv, discount },
     isTaxExempt,
     discountModeOf(inv),
   );
@@ -1200,10 +1208,11 @@ export async function commitPriceAdjustment(args: {
   if (inv.status !== InvoiceStatus.DRAFT)
     await assertIssuedRaiseCredit(tx, inv, args.creditCheck, total, false, true);
   const newStatus = recomputeStatus(confirmedPaid, total, inv.dueDate ?? null, inv.status);
-  await tx.invoice.update({
+  const now = await tx.invoice.update({
     where: { id: inv.id },
     data: {
       subtotal,
+      ...(cut && { discount }),
       taxAmount,
       total,
       status: newStatus,
@@ -1211,6 +1220,7 @@ export async function commitPriceAdjustment(args: {
       internalNotes: existingInternal ? `${existingInternal}\n${auditLine}` : auditLine,
     },
   });
+  await moveCut(tx, inv, { ...now, items: updatedItems }, cut);
   await syncLedgerAfterPriceChange(
     args,
     inv,

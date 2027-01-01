@@ -306,6 +306,26 @@ it.each(priceAlone.rows.map((r) => [r.name, r] as const))(
   },
 );
 
+it("W-3453: a discount above the goods counts up to them, before Save and after", async () => {
+  const line = { ...order.lineItems[0], unitPrice: 15, subtotal: 150 };
+  const given = { ...order, discountAmount: 100, subtotal: 150, tax: 4, total: 54 };
+  const says = "$100.00 given. It counts up to the goods.";
+  await reopen({ ...given, lineItems: [line] });
+  expect(within(box()).getByText("-$100.00")).toBeInTheDocument();
+  expect(screen.queryByText(says)).toBeNull();
+  qty("8");
+  await asked(1);
+  await reply(0, { ...answer(8, 80, 0), discount: 80, total: 0 });
+  expect(within(box()).getByText("-$80.00")).toBeInTheDocument();
+  expect(within(box()).getByText(says)).toBeInTheDocument();
+  expect(total()).toHaveTextContent("$0.00");
+  // the saved order: its Summary says the same
+  const less = { ...line, unitPrice: 8, subtotal: 80 };
+  await reopen({ ...given, subtotal: 80, tax: 0, total: 0, lineItems: [less] });
+  expect(screen.getAllByText("-$80.00")).toHaveLength(2);
+  expect(screen.getAllByText(says)).toHaveLength(2);
+});
+
 it("an amount off above the price, which Save refuses: a dash, and no word that Save works", async () => {
   await reopen({ ...order, lineItems: [{ ...order.lineItems[0], qty: 1, unitPrice: 40 }] });
   const off = screen.getByRole("textbox", { name: /off \/ unit/ });

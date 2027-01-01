@@ -24,7 +24,7 @@ const money = (v: unknown) => roundMoney(Number(v ?? 0));
 export function typedFiguresOf(
   inv: Record<string, any>,
   dto: UpdateInvoiceDto,
-  live: ReadonlyArray<{ id: string } & Figures>,
+  live: ReadonlyArray<{ id: string; subtotal?: unknown } & Figures>,
   was: OrderFigures = {},
 ): TypedFigures | undefined {
   const typed = (key: keyof Figures) =>
@@ -37,8 +37,10 @@ export function typedFiguresOf(
   if (discount === undefined && shippingFee === undefined) return undefined;
   // A figure nobody typed follows the invoices only when they have one; it never takes away the order's own. That is the
   // discount (a draft keeps its own to itself): the order page sets the shipping, and its invoice may still be behind.
+  // W-3453: invoices with nothing left to take off gave way to the goods; the order keeps its own, to come back with them.
+  const spent = discount === undefined && live.every((i) => money(i.discount) >= money(i.subtotal));
   const order = {
-    discountAmount: all("discount") || discount,
+    discountAmount: spent ? undefined : all("discount") || discount,
     shippingFee: shippingFee === undefined ? undefined : all("shippingFee"),
   };
   return { invoiceId: inv.id, discount, shippingFee, order, was };
