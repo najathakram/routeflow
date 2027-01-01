@@ -414,7 +414,7 @@ describe("ChangeCustomerDialog on a VOID invoice (W-1909)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
     fireEvent.click(await screen.findByRole("button", { name: "Unvoid now" }));
     expect(await screen.findByText(/The sale is open again/)).toHaveTextContent(
-      "The sale is open again. How it was before isn't on record, so it isn't marked delivered. $100.00 of credit memos didn't come back. Give the credit again if needed.",
+      "The sale is open again. How it was before isn't on record, so it isn't marked delivered. $100.00 of credit memos didn't come back. Send the invoice, then give the credit again if needed.",
     );
     expect(
       screen.getByText("Reopened as a draft for Acme New. Check it, then send."),

@@ -158,14 +158,16 @@ export async function voidInvoiceAndAuditInTx(
 }
 
 /**
- * W-3626: the core's memo loop undone, by the unvoid, once the sale is on the regulated ledger again. Each memo the
- * invoice's last void voided or capped is open again at the amount that void's row holds: `back`. Left as they are, with
- * what the void took from them in `notBack`: changed by hand since, another customer's, no row.
+ * W-3626: the core's memo loop undone, by the unvoid, once the sale is on the regulated ledger again. With `open` (the
+ * whole sale comes back) each memo the invoice's last void voided or capped is open again at the amount that void's row
+ * holds; `back` is the free credit this adds. Left as they are, with what the void took in `notBack`: every memo without
+ * `open`, and one changed by hand since, another customer's, or with no row.
  */
 export async function reopenSourcedNotesInTx(
   tx: any,
   ledger: Pick<RegulatedLedgerService, "reverseCreditNoteEntries">,
   inv: { id: string; customerId: string; tenantId: string | null },
+  open: boolean,
 ) {
   const lastVoid = await tx.auditLog.findFirst({
     where: { entityType: "invoice", entityId: inv.id, action: "invoice.voided" },
@@ -194,11 +196,12 @@ export async function reopenSourcedNotesInTx(
       Number(cn.amount) === was?.after.amount;
     // no row of this void's: named, unless a row says a person voided it before the invoice
     const taken = was ? was.before.remaining : isVoid && !rows.length ? Number(cn.amount) : 0;
-    if (!asLeft) credit.notBack += taken;
-    if (!asLeft || !(taken > 0)) continue;
+    const opens = open && asLeft;
+    const data = { status: CreditNoteStatus.ISSUED, amount: was?.before.amount };
+    const free = (n: any) => creditNoteRemaining(n, new Date());
+    credit[opens ? "back" : "notBack"] += asLeft ? free({ ...cn, ...data }) - free(cn) : taken;
+    if (!opens || !(taken > 0)) continue;
     const before = await snapshotCreditNoteInTx(tx, cn.id);
-    const data = { status: CreditNoteStatus.ISSUED, amount: was.before.amount };
-    credit.back += creditNoteRemaining({ ...cn, ...data }, new Date());
     await tx.creditNote.update({ where: { id: cn.id }, data });
     if (isVoid) await ledger.reverseCreditNoteEntries({ creditNoteId: cn.id, db: tx });
     const refs = [{ type: "Invoice", id: inv.id }];

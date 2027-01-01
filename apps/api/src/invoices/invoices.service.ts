@@ -3448,7 +3448,7 @@ export class InvoicesService {
       const { amendedPeriod } = await this.resyncInvoiceLedger(id, inv.orderId, items, tx, {
         restoresVoid: true,
       });
-      const credit = await voidTx.reopenSourcedNotesInTx(tx, this.ledger, restored); // W-3626
+      const credit = await voidTx.reopenSourcedNotesInTx(tx, this.ledger, restored, !!inTx); // W-3626
       return { ...restored, amendedPeriod, invoicesRestated, credit };
     });
   }

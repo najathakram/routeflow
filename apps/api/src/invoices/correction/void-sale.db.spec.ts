@@ -48,6 +48,7 @@ import { moveInvoiceExcessToCreditInTx } from "../excess-to-credit";
 import { lowerPaymentAmountInTx, recorderOf } from "../payment-row-writer";
 import { paymentAuditActor } from "../payment-audit";
 import { createAdvanceInTx } from "../../customers/advance-balance-write";
+import { unvoidedNote } from "@routeflow/types";
 import {
   cancelBlockers,
   lockOrderForCancel,
@@ -3117,7 +3118,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
               where: { id },
               data: { amountUsed: 0, status: "ISSUED" },
             }),
-          { back: 100, notBack: 0 },
+          { back: 60, notBack: 0 }, // at 4d42965406: 100, the 40.00 free again by itself counted too
           ["ISSUED", 100, 0],
         ],
       ])(
@@ -3133,6 +3134,95 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
         },
         120_000,
       );
+
+      it("an older memo used here (100.00), 70.00 of it spent since: the message says 30.00 is free, not that 30.00 was used", async () => {
+        const s = await seed({ priceA: 50 });
+        const cn = await give(s, 100);
+        await h.prisma.creditNote.update({ where: { id: cn.id }, data: { invoiceId: null } });
+        await spend(s, cn.id, s.invoice.id, 100);
+        await run(s, answer(s, "CAME_BACK"));
+        expect(await memoNow(cn.id)).toEqual(["ISSUED", 100, 0]);
+        await h.prisma.creditNote.update({ where: { id: cn.id }, data: { amountUsed: 70 } });
+        const out = await restore(s);
+        expect(out.saleRestored.otherCredit).toBe(30);
+        expect(unvoidedNote(out, (n) => `$${n.toFixed(2)}`)).toBe(
+          "The sale is back, delivered as before. $30.00 of the credit this invoice used can be applied again after you send it.",
+        );
+      }, 90_000);
+
+      describe("the plain Unvoid (an invoice without an order) leaves the memo void, as on master, and names it", () => {
+        /** A sent invoice of 10 x 50.00 with a 100.00 memo, voided and brought back to a draft. */
+        const plain = async (used = 0, expired = false) => {
+          const s = await seed({ priceA: 50 });
+          const invoice = await h.prisma.invoice.create({
+            data: {
+              tenantId: s.tenantId,
+              customerId: s.customerId,
+              invoiceNumber: `INV-P-${RUN}-${s.tenantId.slice(0, 6)}`,
+              status: "SENT",
+              subtotal: 500,
+              total: 500,
+              items: {
+                create: [
+                  {
+                    tenantId: s.tenantId,
+                    productId: s.pA.id,
+                    description: "A",
+                    qty: 10,
+                    unitPrice: 50,
+                    subtotal: 500,
+                  },
+                ],
+              } as any,
+            },
+          });
+          const cn = await give({ ...s, invoice }, used);
+          if (used) await spend(s, cn.id, s.invoice.id, used); // the order's invoice, not this one
+          if (expired)
+            await h.prisma.creditNote.update({
+              where: { id: cn.id },
+              data: { expiresAt: new Date(Date.now() - 86_400_000) },
+            });
+          const back: any = await as(s, async () => {
+            await h.invoicesService.voidInvoice(invoice.id, s.principal as any, { reason: "typo" });
+            return h.invoicesService.unvoidInvoice(invoice.id, s.principal);
+          });
+          expect(back.status).toBe("DRAFT");
+          return { s, id: invoice.id, cn, credit: back.credit };
+        };
+
+        it("then Delete: deleted", async () => {
+          const { s, id } = await plain();
+          await as(s, () => h.invoicesService.deleteInvoice(id, s.principal)); // at 4d42965406: 409 INVOICE_HAS_UNSPENT_CREDIT
+          expect(await h.prisma.invoice.findUnique({ where: { id } })).toBeNull();
+        }, 90_000);
+
+        it("then 10 down to 8: saved, 400.00", async () => {
+          const { s, id } = await plain();
+          const page: any = await as(s, () => h.invoicesService.findOne(id, s.principal));
+          const [line] = page.items;
+          const dto = {
+            items: [{ id: line.id, productId: s.pA.id, description: "A", qty: 8, unitPrice: 50 }],
+            expectedUpdatedAt: page.updatedAt.toISOString(),
+          };
+          await as(s, () => h.invoicesService.update(id, dto as any, s.principal)); // at 4d42965406: 409 INVOICE_EDIT_REFUSED
+          const { total } = await h.prisma.invoice.findUniqueOrThrow({ where: { id } });
+          expect(Number(total)).toBe(400);
+        }, 90_000);
+
+        it.each<[string, number, boolean, object, unknown[]]>([
+          ["unused", 0, false, { back: 0, notBack: 100 }, ["VOID", 100, 0]],
+          ["40.00 used elsewhere", 40, false, { back: 0, notBack: 60 }, ["APPLIED", 40, 40]],
+          ["expired: nothing usable was lost", 0, true, { back: 0, notBack: 0 }, ["VOID", 100, 0]],
+        ])(
+          "%s",
+          async (_n, used, expired, credit, memo) => {
+            const r = await plain(used, expired);
+            expect([r.credit, await memoNow(r.cn.id)]).toEqual([credit, memo]);
+          },
+          90_000,
+        );
+      });
 
       it("the customer changed while void: both come back with the new one; the memo stays with the old one, named", async () => {
         const s = await seed({ priceA: 50 });

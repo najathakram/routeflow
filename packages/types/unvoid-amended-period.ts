@@ -22,7 +22,7 @@ export interface SaleRestored {
   /** What the void made customer credit, and what is left of it. */
   creditMade: number;
   creditLeft: number;
-  /** Older credit and credit memos that were used on the sale. */
+  /** Of the older credit and credit memos used on the sale, what is free now. */
   otherCredit: number;
 }
 
@@ -31,7 +31,7 @@ export interface UnvoidInvoiceResult {
   amendedPeriod?: FiledPeriod | null;
   /** W-2938: the open drafts that gave the restored goods back. */
   invoicesRestated?: InvoiceRestated[];
-  /** W-3626: what the void took from the invoice's credit memos: open again, and what could not be given back. */
+  /** W-3626: the invoice's credit memos: free credit this unvoid added, and what the void took that it did not. */
   credit?: { back: number; notBack: number };
   saleRestored?: SaleRestored; // POST /invoices/:id/restore-sale only
 }
@@ -64,7 +64,7 @@ function saleRestoredNotes(
   const memos = [
     credit?.back ? `${money(credit.back)} credit is back.` : "",
     credit?.notBack
-      ? `${money(credit.notBack)} of credit memos didn't come back. Give the credit again if needed.`
+      ? `${money(credit.notBack)} of credit memos didn't come back. Send the invoice, then give the credit again if needed.`
       : "",
   ];
   if (!s) return memos;
@@ -82,7 +82,7 @@ function saleRestoredNotes(
     ...memos,
     s.creditMade > 0 ? `${money(s.creditMade)} paid stays as customer credit${left}.` : "",
     s.otherCredit > 0
-      ? `The invoice had used ${money(s.otherCredit)} of credit. Apply it again if needed.`
+      ? `${money(s.otherCredit)} of the credit this invoice used can be applied again after you send it.`
       : "",
   ];
 }
