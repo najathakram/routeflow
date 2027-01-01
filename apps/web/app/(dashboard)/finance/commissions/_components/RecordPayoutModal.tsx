@@ -4,7 +4,23 @@ import * as React from "react";
 import { Modal, Button, Select, Input, Textarea, useToast } from "@routeflow/ui/web";
 import { MoneyInput } from "@/components/MoneyInput";
 import { SELECTABLE_PAYMENT_METHODS, paymentMethodLabel } from "@/lib/payment-methods";
-import { useRecordCommissionPayout, type CommissionStatementDetail } from "@/lib/api/sales-agents";
+import { useQueryClient } from "@tanstack/react-query";
+import { SavedTryNotice } from "@/components/SavedTryNotice";
+import { apiClient } from "@/lib/api-client";
+import {
+  payoutKey,
+  useRecordCommissionPayout,
+  type CommissionStatementDetail,
+} from "@/lib/api/sales-agents";
+import {
+  anotherOne,
+  changedTry,
+  forgetKey,
+  keyIsOld,
+  readSoon,
+  useNoticeWait,
+  type SavedTry,
+} from "@/lib/create-key";
 import { fmt } from "@/lib/formatting";
 import { tenantTodayIso, useResyncOnZone, useTenantTimeZone } from "@/lib/tenant-timezone";
 
@@ -34,6 +50,35 @@ export function RecordPayoutModal({
   const zone = useTenantTimeZone(); // SA-943: the business's today, not the UTC day
   const [paidAt, setPaidAt] = React.useState(() => tenantTodayIso(zone));
   useResyncOnZone(zone, tenantTodayIso, paidAt, setPaidAt);
+  const [firstTry, setFirstTry] = React.useState<SavedTry | null>(null);
+  const { waiting, waitFor, pressed } = useNoticeWait(open);
+
+  // W-3715: a payout whose answer was lost over a day ago: its key no longer holds, so read what is paid and show it.
+  const qc = useQueryClient();
+  const readStatement = React.useCallback(
+    (): Promise<CommissionStatementDetail> =>
+      readSoon(apiClient.get(`/commission-statements/${statement.id}`)).then(({ data }) => {
+        qc.setQueryData(["commission-statements", statement.id], data); // the page shows what was just read
+        return data;
+      }),
+    [statement.id, qc],
+  );
+  const check = React.useCallback(async (): Promise<SavedTry | null> => {
+    if (!keyIsOld(payoutKey(statement.id))) return null;
+    const now = await readStatement().catch(() => null); // not read: the next check tries again
+    if (!now) return null;
+    forgetKey(payoutKey(statement.id));
+    const paid = `${fmt(Number(now.paidAmount))} of ${fmt(Number(now.totalAmount))} is paid`;
+    const notice = { text: `An earlier payout wasn't confirmed. ${paid} on this statement.` };
+    setFirstTry(notice);
+    return notice;
+  }, [statement.id, readStatement]);
+  React.useEffect(() => {
+    if (!open) return;
+    void check();
+    const timer = setInterval(check, 60_000);
+    return () => clearInterval(timer);
+  }, [open, check]);
 
   React.useEffect(() => {
     if (open) {
@@ -42,6 +87,7 @@ export function RecordPayoutModal({
       setReference("");
       setNotes("");
       setPaidAt(tenantTodayIso(zone));
+      setFirstTry(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -51,8 +97,10 @@ export function RecordPayoutModal({
     onClose();
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     if (amount == null || amount <= 0) return;
+    if (keyIsOld(payoutKey(statement.id)) && (await waitFor(check()))) return; // open for over a day
+    setFirstTry(null);
     recordPayout.mutate(
       {
         id: statement.id,
@@ -63,9 +111,31 @@ export function RecordPayoutModal({
         paidAt: paidAt || undefined,
       },
       {
-        onSuccess: () => {
-          toast({ title: "Payout recorded", variant: "success" });
+        onSuccess: (payout) => {
+          toast({
+            title: payout.replayed ? "Payout was already recorded" : "Payout recorded",
+            description: payout.replayed
+              ? `Your first try saved ${fmt(Number(payout.amount))}. Nothing new was recorded now. To pay more, record another payout.`
+              : undefined,
+            variant: "success",
+          });
           onClose();
+        },
+        onError: async (err) => {
+          setFirstTry(
+            await waitFor(
+              changedTry(
+                err,
+                amount,
+                () => ({
+                  href: `/finance/commissions/${statement.id}`,
+                  text: "Open the statement",
+                }),
+                async (id) =>
+                  Number((await readStatement()).payouts.find((p) => p.id === id)?.amount),
+              ),
+            ),
+          );
         },
         // Over-cap 400 carries the exact remaining in its message — the global
         // toast suffices; the statement flips to PAID at the cap server-side
@@ -73,6 +143,9 @@ export function RecordPayoutModal({
       },
     );
   };
+
+  // True only once the button is active again, and for an amount that is still left to pay.
+  const more = !waiting && firstTry?.read && !!amount && amount <= remaining + 0.004;
 
   return (
     <Modal
@@ -86,8 +159,11 @@ export function RecordPayoutModal({
             Cancel
           </Button>
           <Button
-            onClick={handleSubmit}
-            loading={recordPayout.isPending}
+            onClick={(e) => {
+              pressed.current = e.currentTarget;
+              void handleSubmit();
+            }}
+            loading={recordPayout.isPending || waiting}
             disabled={amount == null || amount <= 0}
           >
             Record payout
@@ -96,6 +172,11 @@ export function RecordPayoutModal({
       }
     >
       <div className="space-y-4">
+        {firstTry && (
+          <SavedTryNotice
+            saved={{ ...firstTry, text: firstTry.text + (more ? anotherOne("Record payout") : "") }}
+          />
+        )}
         <div className="flex flex-col gap-1">
           <label className="text-sm font-medium text-navy" htmlFor="payout-amount">
             Amount

@@ -206,7 +206,7 @@ import { NotificationsService } from "../notifications/notifications.service";
 import { InvoicesService } from "../invoices/invoices.service";
 import { dueStamp } from "../invoices/invoice-due-dates";
 import { assertSaleLinesNotReturnedCheck } from "../invoices/nsf-line-tax-guard";
-import { editRevertRules, sentRevertNeedsAck } from "../invoices/order-edit-revert-set"; // B1372 N2, W-3647
+import { editRevertRules, sentRevertNeedsAck } from "../invoices/order-edit-revert-set"; // B1372 N2, W-3671
 import { assertDoorReachesInvoices } from "../invoices/invoice-order-match"; // B1659
 import {
   decrementStockForSale,
@@ -1229,7 +1229,7 @@ export class OrdersService implements OnApplicationBootstrap {
     // RF-017 + RF-014: create the order inside a transaction so we can
     // (a) hold a pessimistic lock on product rows while checking/decrementing
     //     stock, preventing concurrent oversell, and
-    // (b) retry on P2002 if two requests race to the same order number.
+    // (b) retry on P2002 when the number taken is in use after all.
     const MAX_RETRIES = 3;
     const unitOrder = lineItemsData.some((li) => "unitLabel" in li); // units_v1: never auto-merged
     let order: any;
@@ -1242,17 +1242,14 @@ export class OrdersService implements OnApplicationBootstrap {
     if (twin) return twin;
     for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
       try {
+        // W-2959: each attempt takes a fresh number BEFORE the order tx opens: the scan runs under none of its
+        // locks and on no second connection beside it. A gap is accepted, a duplicate never (as the reserve above).
+        const orderNumber = await nextOrderNumberFor(this.prisma, this.prisma.getTenantId());
         order = await this.stockTx(
           "orders.create",
           async (tx) => {
             await inlineReturn.lockInlineReturnCustomer(tx, inlineRet, customerId); // advisory FIRST
             isDraft ||= await off.underHold(() => creditHold?.inTx(tx)); // C3: lock, judge
-            // RF-014: generate the order number inside the transaction so a P2002 on
-            // @@unique([tenantId, orderNumber]) is retried with a fresh value. B587: the NUMERIC
-            // maximum over conforming `ORD-<digits>` numbers only (see order-number.ts). Minted BEFORE the
-            // product-row locks below: the scan is O(tenant orders), so it must not run under them.
-            const orderNumber = await nextOrderNumberFor(tx, this.prisma.getTenantId());
-
             // RF-017: stock validation — only for non-draft orders that have items.
             // Lock product rows first so concurrent requests serialise here.
             // Operators (and TENANT_ADMINs) are explicitly allowed to oversell — they may

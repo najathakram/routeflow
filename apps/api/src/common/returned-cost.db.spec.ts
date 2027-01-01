@@ -7,14 +7,17 @@
 import { randomUUID } from "crypto";
 import { Test } from "@nestjs/testing";
 import { AnalyticsService } from "../analytics/analytics.service";
-import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { AuditService } from "../audit/audit.service";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { BookkeepingService } from "../bookkeeping/bookkeeping.service";
 import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { NumberingService } from "../import/numbering.service";
+import { InvoicesService } from "../invoices/invoices.service";
 import { PrismaService } from "../prisma/prisma.service";
+import type { PackReading } from "../products/pack-intro";
+import { applyPackIntroduction } from "../products/pack-intro-apply";
+import { ProductFamiliesService } from "../products/product-families.service";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { InlineReturnsQuoteService } from "../returns/inline-returns-quote.service";
 import { InlineReturnsService } from "../returns/inline-returns.service";
@@ -52,6 +55,8 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
   let inline: any;
   let books: BookkeepingService;
   let analytics: AnalyticsService;
+  let families: ProductFamiliesService;
+  let invoices: InvoicesService;
   let excludeTobacco = false;
   const tenantIds: string[] = [];
   let seq = 0;
@@ -103,6 +108,19 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
       { get: async () => "true" } as any,
       unused,
     );
+    const pages = await Test.createTestingModule({
+      providers: [
+        ProductFamiliesService,
+        InvoicesService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: NumberingService, useValue: numbering },
+        { provide: SystemConfigService, useValue: systemConfig },
+      ],
+    })
+      .useMocker(() => anyMethod)
+      .compile();
+    families = pages.get(ProductFamiliesService);
+    invoices = pages.get(InvoicesService);
   }, 120_000);
 
   afterAll(async () => {
@@ -361,19 +379,16 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
           effectiveAt: new Date(`${from}T00:00:00Z`),
         },
       });
-    /** What setting "12 per box" writes: the pack on the product and the answer in the audit trail. */
-    const answerPack = async (reading: "box" | "piece", to: number) => {
-      await db.product.update({ where: { id: productId }, data: { unitsPerBox: to } });
-      await db.auditLog.create({
-        data: {
-          tenantId,
-          action: AUDIT_ACTIONS.PRODUCT_PACK_INTRODUCED,
-          entityType: "Product",
-          entityId: productId,
-          meta: { reading, to },
-        },
-      });
-    };
+    /** Setting "12 per box" on the product: the app's own answer, with its own cost rows. */
+    const answerPack = (reading: PackReading, to: number, costAnswer?: PackReading) =>
+      run(() =>
+        prisma.$transaction(async (tx: any) => {
+          const data: Record<string, unknown> = { unitsPerBox: to };
+          const answer = { reading, costAnswer, mayPinCost: true, from: null, to, data };
+          await applyPackIntroduction(tx, { tenantId, productId, actorId: null, ...answer });
+          await tx.product.update({ where: { id: productId }, data });
+        }),
+      );
     return {
       db,
       tenantId,
@@ -529,6 +544,82 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
     60_000,
   );
 
+  const SPLIT = { qty: 24, unitPrice: 2, boxes: 2, pieces: 0, unitsPerBox: 12 };
+  it.each([
+    ["Boxes, old 12.00 a box", 12, ["box"], { qty: 2 }, 24, 24],
+    ["Boxes, cost for a piece", 2, ["box", "piece"], { qty: 10, unitPrice: 30 }, 120, 240],
+    ["Pieces, cost for a box", 12, ["piece", "box"], { qty: 24 }, 24, 24],
+  ] as const)(
+    "W-1999: %s: a line from before the answer, and 2 boxes sold the day after it",
+    async (_case, cost, [reading, costAnswer], line, back, charged) => {
+      const b = await business({ cost });
+      await b.costFrom("2026-01-01", cost);
+      const s = await b.sale("2026-03-05", line);
+      await b.answerPack(reading, 12, costAnswer);
+      expect((await b.profit()).cogs).toBe(charged);
+      // by pieces: the Returns screen parks the stock of an old line with no split, so it gives no cost back (W-2826)
+      await b.withProducts(s.orderId, back, { anySale: true });
+      expect(await b.profit()).toMatchObject({ cogs: 0, returned: charged });
+      expect(await b.margin()).toMatchObject({ cogs: 0, returned: charged });
+      const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+      await b.sale(tomorrow, SPLIT);
+      // the answer's own cost rows are the newest: 24 pieces at 1.00, or at the 2.00 a piece the person kept
+      expect((await b.profit([tomorrow, tomorrow])).cogs).toBe(costAnswer === "piece" ? 48 : 24);
+    },
+    60_000,
+  );
+
+  it("W-1999: 24 loose on an open order, pack 4 typed on the variants table, then billed: 24.00", async () => {
+    const b = await business({ cost: 1 });
+    const family = await b.db.product.create({
+      data: {
+        tenantId: b.tenantId,
+        name: `Family ${b.productId}`,
+        kind: "FAMILY",
+        unit: "each",
+        pricePerUnit: 3.5,
+      },
+    });
+    await b.db.product.update({
+      where: { id: b.productId },
+      data: { kind: "VARIANT", parentProductId: family.id, variantName: "Mint" },
+    });
+    const order = await b.db.order.create({
+      data: {
+        tenantId: b.tenantId,
+        customerId: b.customerId,
+        orderNumber: `ORD-W2565-${RUN}-${++seq}`,
+        subtotal: 84,
+        total: 84,
+        status: "CONFIRMED",
+      },
+    });
+    await b.db.orderItem.create({
+      data: {
+        tenantId: b.tenantId,
+        orderId: order.id,
+        productId: b.productId,
+        name: "Widget",
+        qty: 24,
+        unitPrice: 3.5,
+        subtotal: 84,
+      },
+    });
+    await b.run(() =>
+      families.updateVariants(
+        family.id,
+        { update: [{ id: b.productId, unitsPerBox: 4 }] } as any,
+        null,
+      ),
+    );
+    const [bill] = (await b.run(() => invoices.createInvoiceFromOrder(order.id))) as any[];
+    const line = await b.db.invoiceItem.findFirstOrThrow({ where: { invoiceId: bill.id } });
+    expect([Number(line.qty), line.unitsPerBox, line.boxes]).toEqual([24, 4, null]);
+    await b.db.invoice.update({ where: { id: bill.id }, data: { status: "SENT" } });
+    expect(await b.profit(THIS)).toEqual(figures(84, 24, 0, 60));
+    expect(await b.margin(THIS)).toEqual(figures(84, 24, 0, 60));
+  }, 60_000);
+
   it("goods sold over 90 days ago cost what their sale cost, not the newest order's: 6.00", async () => {
     const b = await business();
     await b.sale("2026-03-05");
@@ -608,6 +699,16 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
     await b.withProducts(s.orderId, 12);
     // the stock record holds one box of 12 pieces; the report charged the line 2 x 0.50
     expect((await b.profit()).returned).toBe(0.5);
+  }, 60_000);
+
+  it("boxed: 10 unsplit boxes of 12 at 2.00 a piece cost 240.00 in both reports, 0.00 when all came back", async () => {
+    const b = await business({ cost: 2, unitsPerBox: 12 });
+    const s = await b.sale("2026-03-05", { qty: 10, unitPrice: 30, unitsPerBox: 12 });
+    expect(await b.profit()).toEqual(figures(300, 240, 0, 60));
+    expect(await b.margin()).toEqual(figures(300, 240, 0, 60));
+    await b.withProducts(s.orderId, 120);
+    expect(await b.profit()).toMatchObject({ cogs: 0, returned: 240 });
+    expect(await b.margin()).toMatchObject({ cogs: 0, returned: 240 });
   }, 60_000);
 
   it("a taxed sale: cost and profit read as without tax", async () => {

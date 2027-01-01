@@ -42,6 +42,7 @@ describeDb("W-3672: a standing order saved with its answer lost is made once", (
   const run = randomUUID().slice(0, 8);
   const slug = assertTestTenant(`qa-w3672-${run}`, "order-templates.run-key.db.spec.ts");
   let tenantId = "";
+  let other: { tenantId: string; customerId: string; productId: string }; // W-2959: a second business
   let customerId = "";
   let productId = "";
   let operator: any;
@@ -98,16 +99,20 @@ describeDb("W-3672: a standing order saved with its answer lost is made once", (
     }
   }
 
+  const both = () => ({ where: { tenantId: { in: [tenantId, other.tenantId] } } });
   async function wipe() {
-    const where = { where: { tenantId } };
+    const where = both();
     await raw.orderRevision.deleteMany(where);
     await raw.auditLog.deleteMany(where);
-    await raw.stockMovement.deleteMany({ where: { productId } });
+    await raw.stockMovement.deleteMany({
+      where: { productId: { in: [productId, other.productId] } },
+    });
     await raw.orderItem.deleteMany(where);
     await raw.order.deleteMany(where);
     await raw.idempotencyKey.deleteMany({ where: { response: { contains: tenantId } } });
     await raw.orderTemplateItem.deleteMany(where);
     await raw.orderTemplate.deleteMany(where);
+    await raw.numberingSequence.deleteMany(where);
   }
 
   beforeAll(async () => {
@@ -155,6 +160,16 @@ describeDb("W-3672: a standing order saved with its answer lost is made once", (
     customerId = (await raw.customer.create({ data: customer })).id;
     const product = { tenantId, name: `p ${run}`, unit: "each", pricePerUnit: 12 };
     productId = (await raw.product.create({ data: product })).id;
+    const twin = `${slug}-b`;
+    const second = { tenantId: (await raw.tenant.create({ data: { slug: twin, name: twin } })).id };
+    const buyer = { email: `${twin}@example.test`, username: twin, role: UserRole.CUSTOMER };
+    const buyerId = (await raw.user.create({ data: { ...buyer, ...second } })).id;
+    other = {
+      ...second,
+      customerId: (await raw.customer.create({ data: { ...customer, ...second, userId: buyerId } }))
+        .id,
+      productId: (await raw.product.create({ data: { ...product, ...second } })).id,
+    };
   });
 
   beforeEach(async () => {
@@ -166,12 +181,14 @@ describeDb("W-3672: a standing order saved with its answer lost is made once", (
 
   afterAll(async () => {
     const swallow = () => undefined; // a failed cleanup must never mask a test's result
-    const where = { where: { tenantId } };
+    const where = both();
     await wipe().catch(swallow);
     await raw.product.deleteMany(where).catch(swallow);
     await raw.customer.deleteMany(where).catch(swallow);
     await raw.user.deleteMany(where).catch(swallow);
-    await raw.tenant.delete({ where: { id: tenantId } }).catch(swallow);
+    await raw.tenant
+      .deleteMany({ where: { id: { in: [tenantId, other.tenantId] } } })
+      .catch(swallow);
     await _resetLockPoolForTests();
     await prisma?.$disconnect();
     await raw?.$disconnect();
@@ -284,8 +301,11 @@ describeDb("W-3672: a standing order saved with its answer lost is made once", (
     expect(await cases()).toEqual([AUTO]);
   });
 
-  describe("W-3962: the clock stands still on one millisecond", () => {
+  // W-3962's rows, now in the one series typed orders use. The clock stands still: no number may come from it.
+  describe("W-2959: every order of a business takes its own next number", () => {
     const MS = Date.now();
+    const ORD = (from: number, count: number) =>
+      Array.from({ length: count }, (_row, i) => `ORD-${String(from + i).padStart(5, "0")}`);
     const press = async () =>
       Promise.allSettled(
         (await raw.orderTemplate.findMany({ where: { tenantId } })).map((t) =>
@@ -293,6 +313,23 @@ describeDb("W-3672: a standing order saved with its answer lost is made once", (
         ),
       );
     const scheduled = () => templates.generateDailyOrders();
+    const typed = (count: number) => () =>
+      Promise.allSettled(
+        Array.from({ length: count }, () =>
+          as(() =>
+            orders.create({ customerId, items: [{ productId, qty: 1 }] }, operator, {
+              skipAutoMerge: true,
+            }),
+          ),
+        ),
+      );
+    const have = (orderNumber: string) => () =>
+      raw.order.create({ data: { tenantId, customerId, orderNumber, status: "DELIVERED" } });
+    const inTurn =
+      (...steps: Array<() => Promise<unknown>>) =>
+      async () => {
+        for (const step of steps) await step();
+      };
 
     beforeEach(() => {
       jest.spyOn(Date, "now").mockReturnValue(MS);
@@ -301,38 +338,158 @@ describeDb("W-3672: a standing order saved with its answer lost is made once", (
     afterEach(() => jest.restoreAllMocks());
 
     // each standing order is another customer's, so nothing is folded together
-    it.each([
-      ["Generate now, one alone", press, 1],
-      ["Generate now, two at once", press, 2],
-      ["Generate now, four at once", press, 4],
-      ["the scheduled run, one alone", scheduled, 1],
-      ["the scheduled run, two due", scheduled, 2],
-      ["the scheduled run, three due", scheduled, 3],
-    ])("%s: one order each, stock down once, nobody told of a failure", async (_, make, count) => {
-      for (let i = 1; i < count; i++) {
-        const name = `acme-${randomUUID()}`;
-        const user = await raw.user.create({
-          data: { email: `${name}@example.test`, username: name, role: "CUSTOMER", tenantId },
+    it.each<[string, () => Promise<unknown>, number, number, string[]]>([
+      // what happens, the standing orders and the typed orders it makes, every number there afterwards
+      ["Generate now, one alone", press, 1, 0, ORD(1, 1)],
+      ["Generate now, two at once", press, 2, 0, ORD(1, 2)],
+      ["Generate now, four at once", press, 4, 0, ORD(1, 4)],
+      ["the scheduled run, one alone", scheduled, 1, 0, ORD(1, 1)],
+      ["the scheduled run, two due", scheduled, 2, 0, ORD(1, 2)],
+      ["the scheduled run, three due", scheduled, 3, 0, ORD(1, 3)],
+      ["typed, the first order of a business", typed(1), 0, 1, ORD(1, 1)],
+      ["typed, 4 at once", typed(4), 0, 4, ORD(1, 4)],
+      ["typed, 8 at once", typed(8), 0, 8, ORD(1, 8)],
+      ["typed, 12 at once", typed(12), 0, 12, ORD(1, 12)],
+      ["typed, 20 at once", typed(20), 0, 20, ORD(1, 20)],
+      ["typed, after an import", inTurn(have("ORD-00500"), typed(1)), 0, 1, ORD(500, 2)],
+      [
+        "typed, an import between two orders",
+        inTurn(typed(1), have("ORD-00500"), typed(1)),
+        0,
+        2,
+        [...ORD(1, 1), ...ORD(500, 2)],
+      ],
+      [
+        "typed, a 13-digit number present",
+        inTurn(have(`ORD-${MS}`), typed(1)),
+        0,
+        1,
+        [...ORD(1, 1), `ORD-${MS}`],
+      ],
+      ["Generate now, after a typed order", inTurn(typed(1), press), 1, 1, ORD(1, 2)],
+      [
+        "the scheduled run, while 8 are typed",
+        () => Promise.all([scheduled(), typed(8)()]),
+        3,
+        8,
+        ORD(1, 11),
+      ],
+    ])(
+      "%s: all made, no number twice, stock down once",
+      async (_, make, count, typedCount, numbers) => {
+        for (let i = 1; i < count; i++) {
+          const name = `acme-${randomUUID()}`;
+          const user = await raw.user.create({
+            data: { email: `${name}@example.test`, username: name, role: "CUSTOMER", tenantId },
+          });
+          const data = { userId: user.id, businessName: name, contactName: name, tenantId };
+          await makeTemplate(name, (await raw.customer.create({ data })).id);
+        }
+
+        await make(); // a refused press shows in the figures below
+
+        const made = await all();
+        expect({
+          orders: made.map((o) => o.orderNumber).sort(),
+          templates: new Set(made.flatMap((o) => o.templateId ?? [])).size,
+          stock: await stock(),
+          notices: sendToUser.mock.calls.map(([, note]) => note.body),
+        }).toEqual({
+          orders: numbers,
+          templates: count,
+          stock: 100 - count * AUTO - typedCount,
+          notices: [],
         });
-        const data = { userId: user.id, businessName: name, contactName: name, tenantId };
-        await makeTemplate(name, (await raw.customer.create({ data })).id);
-      }
+      },
+    );
 
-      await make(); // a refused press shows in the figures below
-
-      const made = await all();
+    it("two businesses save at the same moment: each goes on in its own series", async () => {
+      await have("ORD-00041")();
+      const { productId: theirs, ...b } = other;
+      await raw.order.create({ data: { ...b, orderNumber: "ORD-00900", status: "DELIVERED" } });
+      const save = () =>
+        tenantCtx.run(b.tenantId, () =>
+          orders.create(
+            { customerId: b.customerId, items: [{ productId: theirs, qty: 1 }] },
+            { ...operator, tenantId: b.tenantId },
+            { skipAutoMerge: true },
+          ),
+        );
+      await Promise.all([typed(5)(), ...Array.from({ length: 5 }, save)]);
+      const theirOrders = await raw.order.findMany({ where: { tenantId: b.tenantId } });
       expect({
-        orders: made.map((o) => o.orderNumber).sort(),
-        templates: new Set(made.map((o) => o.templateId)).size,
-        stock: await stock(),
-        notices: sendToUser.mock.calls.map(([, note]) => note.body),
-      }).toEqual({
-        orders: Array.from({ length: count }, (_row, i) => `ORD-${MS + i}`),
-        templates: count,
-        stock: 100 - count * AUTO,
-        notices: [],
+        ours: (await all()).map((o) => o.orderNumber).sort(),
+        theirs: theirOrders.map((o) => o.orderNumber).sort(),
+      }).toEqual({ ours: ORD(41, 6), theirs: ORD(900, 6) });
+    });
+
+    describe.each<[string, () => Promise<unknown>]>([
+      ["typed", typed(1)],
+      ["standing", press],
+    ])("the series is used up, %s", (_kind, make) => {
+      const LATER = MS + 600_000;
+      const again = async () => {
+        // ten minutes on: the first order is delivered, and a second press is no double click
+        const data = { status: "DELIVERED", createdAt: new Date(MS - 600_000) } as const;
+        await raw.order.updateMany({ where: { tenantId }, data });
+        jest.spyOn(Date, "now").mockReturnValue(LATER);
+        await make();
+      };
+      const numbers = async () => (await all()).map((o) => o.orderNumber).sort();
+      const counter = async () =>
+        (await raw.numberingSequence.findFirst({ where: { tenantId } }))?.nextNumber;
+
+      it.each([
+        ["with a counter row", 42],
+        ["without one", undefined],
+      ])("%s: the clock's number, and the series goes on after a delete", async (_, next) => {
+        await have("ORD-00041")();
+        if (next)
+          await raw.numberingSequence.create({
+            data: { tenantId, docType: "ORDER", prefix: "ORD-", padding: 5, nextNumber: next },
+          });
+        await have("ORD-999999999")();
+        await make();
+        expect(await numbers()).toEqual(["ORD-00041", `ORD-${MS}`, "ORD-999999999"]);
+        expect(await counter()).toBe(next);
+        await raw.order.deleteMany({ where: { tenantId, orderNumber: "ORD-999999999" } });
+        await again();
+        expect(await numbers()).toEqual(["ORD-00041", "ORD-00042", `ORD-${MS}`]);
+      });
+
+      it("the last number is given out, then the clock's", async () => {
+        await have("ORD-999999998")();
+        await make();
+        expect(await numbers()).toEqual(["ORD-999999998", "ORD-999999999"]);
+        await again();
+        expect(await numbers()).toEqual([`ORD-${LATER}`, "ORD-999999998", "ORD-999999999"]);
       });
     });
+
+    it.each([
+      [2, "made on the third try", "fulfilled", ORD(1, 3), 90],
+      [3, "refused after three tries", "rejected", ORD(1, 3), 100],
+    ])(
+      "a standing order whose number is taken meanwhile %i times: %s",
+      async (times, _, status, numbers, left) => {
+        const real = prisma.tenantTransaction.bind(prisma);
+        let taken = 0;
+        jest.spyOn(prisma, "tenantTransaction").mockImplementation((async (
+          ...args: Parameters<typeof real>
+        ) => {
+          const counter = await raw.numberingSequence.findFirst({ where: { tenantId } });
+          if (counter && taken < times) {
+            taken++;
+            await have(ORD(counter.nextNumber - 1, 1)[0])();
+          }
+          return real(...args);
+        }) as never);
+        expect(await press()).toMatchObject([{ status }]);
+        expect(taken).toBe(times);
+        expect((await all()).map((o) => o.orderNumber).sort()).toEqual(numbers);
+        expect(await stock()).toBe(left);
+      },
+    );
 
     it("another unique key that collides keeps its own answer: one try, nothing saved", async () => {
       const save = jest

@@ -9,7 +9,7 @@ import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry"
  * The invoice page's "Duplicate" action (B644). It asks the SERVER to duplicate — the web never rebuilds
  * a line — then opens the new DRAFT.
  *
- * No error handler here on purpose: the server refuses an order-linked invoice (400) and a unit line
+ * No error handler here on purpose (a lost answer is said by the hook, W-3715): the server refuses an order-linked invoice (400) and a unit line
  * (409 UNIT_AWARE_LINE), and the global MutationCache handler (app/providers.tsx) already shows the
  * server's own message once for any code it does not handle. A toast here would show it twice (B594).
  * A second click while one duplicate is in flight is ignored, so a double-click cannot make two copies.
@@ -26,7 +26,9 @@ export function useDuplicateInvoiceAction() {
       onSuccess: (copy) => {
         toast({
           title: "Invoice duplicated",
-          description: `New invoice ${copy.invoiceNumber} created as a draft.`,
+          description: copy.replayed
+            ? `Your first try was saved as invoice ${copy.invoiceNumber}.`
+            : `New invoice ${copy.invoiceNumber} created as a draft.`,
           variant: "success",
         });
         router.push(`/invoices/${copy.id}`);
