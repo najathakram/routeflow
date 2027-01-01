@@ -296,6 +296,9 @@ export async function previewInvoiceEdit(
   const route = move
     ? { ...raw, route: "in_place" as const, excess: 0, ...move.said }
     : { ...raw, excess: uncreditedExcess({ payments, total: figures.total, ownNotes }) };
+  // What this invoice becomes; the goods' own invoice is said beside it. A save sent another way is judged on both.
+  const two = route.route === "in_place" ? split?.own : undefined;
+  const shown = two ?? figures;
   const regulated = (r: any) => !!r?.trackedCategoryId;
   const moved = editLines.filter((l) => !l.untouched);
   const keptIds = new Set(editLines.flatMap((l) => (l.rowId ? [l.rowId] : [])));
@@ -322,11 +325,14 @@ export async function previewInvoiceEdit(
       zone,
       "NOT_PAID",
     ),
-    totalAfter: figures.total,
-    subtotalAfter: figures.subtotal,
-    taxAfter: figures.tax,
-    taxDifference: roundMoney(figures.tax - taxBefore),
-    balanceAfter: roundMoney(Math.max(0, own - paid) + goods - (move?.moved ?? 0)),
+    totalAfter: shown.total,
+    subtotalAfter: shown.subtotal,
+    taxAfter: shown.tax,
+    taxDifference: roundMoney(shown.tax - taxBefore),
+    balanceAfter: roundMoney(Math.max(0, own - paid) + (two ? 0 : goods)),
+    ...(two
+      ? { goodsInvoice: { total: goods, owed: roundMoney(goods - (move?.moved ?? 0)) } }
+      : {}),
     resyncs: {
       commission: route.route === "in_place" && roundMoney(figures.total - totalBefore) !== 0,
       ledger:

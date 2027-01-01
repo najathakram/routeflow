@@ -473,7 +473,8 @@ describe("a pay-out line swapped for goods, by what is on the invoice", () => {
   it.each(MIXES)("%s: 80.00 owed, 80.00 free, as What changes said", async (_n, rows, back) => {
     start(rows);
     const said: any = await svc.previewEdit("x", body({ items: swapped() }), BY);
-    expect([said.wouldRefuse, said.statusAfter, said.balanceAfter]).toEqual([null, "PAID", 80]);
+    expect([said.wouldRefuse, said.statusAfter, said.balanceAfter]).toEqual([null, "PAID", 0]);
+    expect([said.totalAfter, said.goodsInvoice]).toEqual([120, { total: 80, owed: 80 }]);
     const res: any = await save({ items: swapped() });
     expect(says()).toEqual(DONE);
     expect(moved(said)).toEqual(back);
@@ -623,7 +624,8 @@ describe("a pay-out line swapped for goods, by what is on the invoice", () => {
     ])("%s, marked %s: goods of the same amount save", async (_n, status, rows, after) => {
       off(status, rows);
       const said: any = await svc.previewEdit("x", body({ items: swapped() }), BY);
-      expect([said.wouldRefuse, said.balanceAfter]).toEqual([null, 80]);
+      expect([said.wouldRefuse, said.balanceAfter]).toEqual([null, 0]);
+      expect(said.goodsInvoice).toEqual({ total: 80, owed: 80 });
       await save({ items: swapped() });
       expect(says()).toEqual(after);
     });
@@ -696,7 +698,8 @@ describe("a pay-out line swapped for goods, by what is on the invoice", () => {
       gone(rows, ids);
       const said: any = await svc.previewEdit("x", body({ items: swapped() }), BY);
       expect([said.wouldRefuse, said.statusAfter]).toEqual([null, "PAID"]);
-      expect([said.balanceAfter, moved(said)]).toEqual([80 - pays, back]);
+      expect([said.balanceAfter, moved(said)]).toEqual([0, back]);
+      expect(said.goodsInvoice).toEqual({ total: 80, owed: 80 - pays });
       const res: any = await save({ items: swapped() });
       expect(says()).toEqual([["PAID", 120, 120], [[80, pays]], 80 - pays]);
       expect([res.invoicesRestated.map(moved), res.paidAt]).toEqual([[back], DAY]);

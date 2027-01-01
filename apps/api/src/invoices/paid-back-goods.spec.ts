@@ -291,10 +291,11 @@ describe("goods added to it move to an ordinary invoice", () => {
     const change = add({ ...GOODS, taxRate: 0.1 });
     const shown = await s.preview(change, { discount: 10 });
     expect(shown).toMatchObject({
-      totalAfter: 245,
-      taxAfter: 5,
+      totalAfter: 190,
+      taxAfter: 0,
       statusAfter: "SENT",
-      balanceAfter: 245,
+      balanceAfter: 190,
+      goodsInvoice: { total: 55, owed: 55 },
     });
     await s.save(change, { discount: 10 });
     expect(s.owes()).toBe(545);
@@ -370,9 +371,42 @@ describe("money already on it", () => {
       route: "in_place",
       creditCreated: 80,
       statusAfter: "PAID",
-      balanceAfter: 80,
-      totalAfter: 200,
+      balanceAfter: 0,
+      totalAfter: 120,
+      goodsInvoice: { total: 80, owed: 80 },
     });
+  });
+
+  it.each([50, 80, 100])(
+    "goods of %d.00: What changes says what this invoice and the new one become",
+    async (unitPrice) => {
+      const s = await paidTwo();
+      const change = (l: Row[]) => [l[0], { ...GOODS, unitPrice }];
+      const said: any = await s.preview(change);
+      const res = await s.save(change);
+      expect(said).toMatchObject({
+        ...{ route: "in_place", totalBefore: 200, totalAfter: 120, subtotalAfter: 120 },
+        ...{ balanceAfter: 0, statusAfter: "PAID", creditCreated: 80 },
+        goodsInvoice: { total: unitPrice, owed: unitPrice },
+      });
+      expect([said.totalAfter, said.goodsInvoice.total]).toEqual([
+        res.total,
+        res.goodsInvoice.total,
+      ]);
+      // edited once more without the goods: one invoice, so none is named
+      const again: any = await s.preview((l) => l);
+      expect(again).toMatchObject({ totalBefore: 120, totalAfter: 120, balanceAfter: 0 });
+      expect(again).not.toHaveProperty("goodsInvoice");
+    },
+  );
+
+  it("the credit limit still counts both invoices", async () => {
+    const s = await start();
+    const c = s.w.t.customer.find((x) => x.id === "c-1")!;
+    c.creditLimit = 549; // owes 500.00 now, 550.00 after
+    expect((await s.preview(add(GOODS))).wouldRefuse).not.toBeNull();
+    c.creditLimit = 550;
+    expect(await s.preview(add(GOODS))).toMatchObject({ wouldRefuse: null, totalAfter: 200 });
   });
 
   it("T8 saved: 120.00 paid, 80.00 kept as credit, the new invoice owes 80.00", async () => {

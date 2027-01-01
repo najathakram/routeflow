@@ -181,6 +181,7 @@ export const editPreview = only(
   `${FIGURES} orderId periodKey stockOwner statusBefore totalBefore taxBefore paid`,
   {
     refusal: only("reason"),
+    goodsInvoice: only("total owed"),
     resyncs: only("commission ledger"),
     stockEffect: only("productId description qtyBefore qtyAfter change applied"),
     reductionLines: only("sourceLineId productId description qty boxes pieces unitsPerBox"),

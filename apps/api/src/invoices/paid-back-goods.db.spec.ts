@@ -443,8 +443,9 @@ describeDb("W-3415 the invoice that bills paid-out credit — real Postgres", ()
       await s.save(same, { discount: 10 });
       const change = add({ ...GOODS, taxRate: 0.1 });
       expect(await s.preview(change, { discount: 10 })).toMatchObject({
-        totalAfter: 245,
-        taxAfter: 5,
+        totalAfter: 190,
+        taxAfter: 0,
+        goodsInvoice: { total: 55, owed: 55 },
       });
       await s.save(change, { discount: 10 });
       expect(await s.owes()).toBe(545);
@@ -726,7 +727,8 @@ describeDb("W-3415 the invoice that bills paid-out credit — real Postgres", ()
         const id = await goneMemo(s, amount);
         if (beside) await cash(s, beside);
         const said: any = await s.preview(swap);
-        expect(said).toMatchObject({ balanceAfter: 80 - pays, statusAfter: "PAID", ...moved });
+        expect(said).toMatchObject({ balanceAfter: 0, statusAfter: "PAID", ...moved });
+        expect(said.goodsInvoice).toEqual({ total: 80, owed: 80 - pays });
         const res = await s.save(swap);
         expect(res).toMatchObject({ status: "PAID", invoicesRestated: [moved] });
         expect([said.creditReturned, res.invoicesRestated[0].creditReturned]).toEqual([

@@ -249,6 +249,8 @@ export interface InvoiceEditPreview {
   /** Confirmed payments (and applied credit) on the invoice now. */
   paid: number;
   balanceAfter: number | null;
+  /** W-3415: the second invoice the save makes for what was added; the figures above are this invoice's alone. */
+  goodsInvoice?: { total: number; owed: number };
   /** How far the new total falls below what was paid (0 when it does not). */
   excess: number;
   /** W-2600: what the save would keep as customer credit on a paid invoice with no order; absent when none. */

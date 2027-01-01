@@ -501,6 +501,13 @@ export function IssuedEditReview({
           {formatMoney(preview.creditCreated)} becomes customer credit.
         </p>
       ) : null}
+      {canSave && preview.goodsInvoice && (
+        <p className="text-sm font-medium text-navy" data-testid="goods-invoice">
+          {fmt(preview.goodsInvoice.total)} goes on a new invoice.
+          {preview.goodsInvoice.owed > 0 &&
+            ` ${creditMemo?.customer.businessName ?? "The customer"} owes ${fmt(preview.goodsInvoice.owed)} on it.`}
+        </p>
+      )}
       {canSave && consent && (
         <p role="alert" className="text-sm text-navy">
           This invoice&apos;s total was set{" "}
