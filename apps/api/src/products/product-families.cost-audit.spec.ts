@@ -8,6 +8,11 @@ import { ACTOR, T, makeTx, product } from "./product-code-release.fake-tx";
 
 function build(seed: Parameters<typeof makeTx>[0]) {
   const tx = makeTx(seed);
+  // the fake hands out its live rows; Prisma hands out copies, so an old value survives the write
+  const live = tx.product.findMany.getMockImplementation()!;
+  tx.product.findMany.mockImplementation(async (q: any) =>
+    (await live(q)).map((row: any) => ({ ...row })),
+  );
   const prisma = {
     getTenantId: () => T,
     tenantTransaction: jest.fn((fn: (t: unknown) => unknown) => fn(tx)),
@@ -122,11 +127,6 @@ describe("updateVariants: price lines (W-2963)", () => {
     const { service, tx } = build({ products: [fam(), priced("k1"), priced("k2")] });
     const createMany = jest.fn().mockResolvedValue({ count: 3 });
     Object.assign(tx.auditLog, { createMany });
-    // the fake hands out its live rows; Prisma hands out copies, so the old price survives the write
-    const live = tx.product.findMany.getMockImplementation()!;
-    tx.product.findMany.mockImplementation(async (q: any) =>
-      (await live(q)).map((row: any) => ({ ...row })),
-    );
     await service.updateVariants(
       "fam",
       {
