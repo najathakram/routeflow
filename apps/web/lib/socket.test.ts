@@ -53,9 +53,9 @@ function fakeSocket(): FakeSock {
 type FakeSocket = ReturnType<typeof fakeSocket>;
 
 /** An unsigned JWT-shaped token with the given `exp` (seconds). Only the payload is read. */
-function jwtWithExp(expSec: number): string {
+function jwtWithExp(expSec: number, sub = "buyer-1"): string {
   const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
-  return `${b64({ alg: "HS256", typ: "JWT" })}.${b64({ sub: "buyer-1", exp: expSec })}.sig`;
+  return `${b64({ alg: "HS256", typ: "JWT" })}.${b64({ sub, exp: expSec })}.sig`;
 }
 const nowSec = () => Math.floor(Date.now() / 1000);
 /** Lets the refresh promise chain settle. */
@@ -181,6 +181,19 @@ describe("#2167 expiry recovery", () => {
     socket.emit("disconnect", "io server disconnect"); // kicked on the new token too: not an expiry
     await flush();
     expect(socket.connect).toHaveBeenCalledTimes(1);
+  });
+
+  it("W-3695: kicked after someone else signed in in another tab: never connects as them", async () => {
+    let token = jwtWithExp(nowSec() + 3600);
+    const recovery = { refresh: jest.fn(async () => true), onSessionExpired: jest.fn() };
+    const socket = connectSocket(() => token, recovery) as unknown as FakeSocket;
+    mockIo.mock.calls.at(-1)![1].auth(() => undefined);
+    token = jwtWithExp(nowSec() + 3600, "buyer-2");
+    socket.emit("disconnect", "io server disconnect");
+    await flush();
+    expect(socket.connect).not.toHaveBeenCalled();
+    expect(recovery.refresh).not.toHaveBeenCalled();
+    expect(recovery.onSessionExpired).not.toHaveBeenCalled();
   });
 
   it("a network drop is left to socket.io's own reconnection", async () => {

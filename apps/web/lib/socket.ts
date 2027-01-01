@@ -1,5 +1,6 @@
 import { io, Socket } from "socket.io-client";
 import { refreshUntilJudged } from "./refresh-until-judged";
+import { sameUser } from "./renew-once";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000/api/v1";
 
@@ -86,7 +87,8 @@ function attachRecovery(s: Socket, readToken: () => string | null, recovery: Soc
   const recover = async () => {
     if (!isCurrent()) return;
     if (!isJwtExpired(readToken())) {
-      if (sentToken && readToken() !== sentToken) s.connect(); // another tab renewed first (W-3695)
+      const other = sentToken && readToken() !== sentToken;
+      if (other && sameUser(sentToken, readToken())) s.connect(); // another tab renewed first (W-3695)
       return;
     }
     if (!inflight && recoveries >= MAX_RECOVERIES) {

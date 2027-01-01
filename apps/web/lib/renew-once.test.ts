@@ -682,10 +682,11 @@ describe("W-3695: the table of mixes", () => {
     theirs: jwt("u2", "theirs"),
   };
   // The server's answer and its seconds; an outage ends after 60 s. "lost": the token was used, the answer never came.
+  // 31.9: after the 30 s in which no answer is said, just before the page asks again at 32.
   const SERVERS = [
     ...["token 1", "empty 1", "401 1", "403 1", "429 1", "500 1", "network 1"],
-    ...["token 32", "401 32", "500 32", "silent 0", "lost 0"],
-    ...["empty 32", "403 32", "429 32", "network 32"],
+    ...["token 31.9", "401 31.9", "500 31.9", "silent 0", "lost 0"],
+    ...["empty 31.9", "403 31.9", "429 31.9", "network 31.9"],
   ];
   const tabs: Record<string, Tab> = {};
   const open = (c: (typeof CLIENTS)[number], n: number): Tab =>
@@ -710,7 +711,17 @@ describe("W-3695: the table of mixes", () => {
     server: string,
     usedAnswersIn?: number,
   ) {
-    const wait = (s: number) => jest.advanceTimersByTimeAsync(s * 1000);
+    // `advanceTimersByTimeAsync` does the same, but waits for a real timer at every step: minutes for this table on Windows.
+    const settle = async () => {
+      for (let i = 0; i < 40; i++) await Promise.resolve();
+    };
+    const wait = async (s: number) => {
+      let there = false;
+      setTimeout(() => (there = true), s * 1000);
+      for (await settle(); !there; await settle()) jest.advanceTimersToNextTimer();
+      jest.advanceTimersByTime(0);
+      await settle();
+    };
     const id = ++run;
     const start = Date.now();
     const [answer, seconds] = [server.split(" ")[0]!, Number(server.split(" ")[1])];
