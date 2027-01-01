@@ -162,6 +162,22 @@ export function lineFreeUnits(it: LineItemState): number {
   return Math.min(stored, earned, units - 1);
 }
 
+export function createEmptyItem(): LineItemState {
+  return {
+    key: Math.random().toString(36).slice(2),
+    description: "",
+    qty: 1,
+    unitPrice: 0,
+    taxRate: 0,
+    discount: 0,
+  };
+}
+
+/** The form's one blank row, as it was put there. */
+export const isUntouched = ([it, ...more]: readonly LineItemState[]): boolean =>
+  !more.length &&
+  JSON.stringify({ ...it, key: "" }) === JSON.stringify({ ...createEmptyItem(), key: "" });
+
 /** The invoice's own details as the form holds them. */
 export type EditHeader = Record<
   | "issueDate"

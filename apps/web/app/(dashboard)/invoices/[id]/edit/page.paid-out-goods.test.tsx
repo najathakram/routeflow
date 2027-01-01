@@ -133,6 +133,68 @@ describe("W-3415: editing an invoice that bills paid-out credit", () => {
     );
   });
 
+  describe("the invoice made for a shipping fee alone, which has no lines", () => {
+    const only = (more: Record<string, unknown> = {}) => {
+      mockInvoice = { ...invoice(), feeForPaymentId: null, shippingFee: 10, items: [], ...more };
+      saves();
+      renderWithProviders(<EditInvoicePage />);
+      return userEvent.setup();
+    };
+    const NO_WORDS = "All line items must have a description.";
+    const line = () => screen.getByRole("button", { name: "Remove line" });
+
+    it("a draft saves without lines", async () => {
+      const user = only({ status: "DRAFT" });
+      await user.click(screen.getByRole("button", { name: /save changes/i }));
+      expect(screen.queryByText(NO_WORDS)).toBeNull();
+      const [sent] = updateMutate.mock.calls[0];
+      expect(sent).toMatchObject({ id: "inv-1", shippingFee: 10 });
+      expect(sent.items).toBeUndefined();
+    });
+
+    it("an issued one is checked and saved without lines", async () => {
+      previewMutate.mockImplementation((_dto, o) => o.onSuccess(preview()));
+      const user = only();
+      await user.click(screen.getByRole("button", { name: /review changes/i }));
+      expect(previewMutate.mock.calls[0][0].items).toBeUndefined();
+      await user.click(screen.getByRole("button", { name: /save changes/i }));
+      expect(updateMutate.mock.calls[0][0].items).toBeUndefined();
+    });
+
+    it("a blank row somebody started on, or added, still asks for its description", async () => {
+      const user = only({ status: "DRAFT" });
+      await user.click(screen.getByRole("button", { name: /add line item/i }));
+      expect(screen.getAllByRole("button", { name: "Remove line" })).toHaveLength(2);
+      await user.click(screen.getByRole("button", { name: /save changes/i }));
+      expect(screen.getByText(NO_WORDS)).toBeInTheDocument();
+      expect(updateMutate).not.toHaveBeenCalled();
+    });
+
+    it("the only line swapped for a blank row still asks for its description", async () => {
+      const user = only({ status: "DRAFT", items: invoice().items });
+      await user.click(screen.getByRole("button", { name: /add line item/i }));
+      await user.click(screen.getAllByRole("button", { name: "Remove line" })[0]!);
+      await user.click(screen.getByRole("button", { name: /save changes/i }));
+      expect(screen.getByText(NO_WORDS)).toBeInTheDocument();
+      expect(updateMutate).not.toHaveBeenCalled();
+    });
+
+    it("a sent sale with no lines is not saved without them", async () => {
+      const user = only({ orderId: "o1", order: { status: "DELIVERED" } });
+      await user.click(screen.getByRole("button", { name: /save changes/i }));
+      expect(screen.getByText(/^Pick a product from the list/)).toBeInTheDocument();
+      expect(previewMutate).not.toHaveBeenCalled();
+      expect(updateMutate).not.toHaveBeenCalled();
+    });
+
+    it("an invoice with lines still sends them", async () => {
+      const user = only({ status: "DRAFT", items: invoice().items });
+      expect(line()).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: /save changes/i }));
+      expect(updateMutate.mock.calls[0][0].items).toHaveLength(1);
+    });
+  });
+
   it.each([null, "pay-1"])(
     "an ordinary invoice or a returned-check fee's (%s) says nothing",
     (mark) => {

@@ -91,6 +91,8 @@ import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
 import { EditSaveBar } from "./_components/EditSaveBar";
 import {
   editBody,
+  createEmptyItem,
+  isUntouched,
   servedOnly,
   lineFreeUnits,
   lineSplit,
@@ -447,17 +449,6 @@ const formWords = (it: LineItemState) => {
   const split = it.locked ? { boxes: it.storedBoxes, pieces: it.storedPieces } : lineSplit(it);
   return lineWords({ ...it, ...split }, lineTotal(it));
 };
-
-function createEmptyItem(): LineItemState {
-  return {
-    key: Math.random().toString(36).slice(2),
-    description: "",
-    qty: 1,
-    unitPrice: 0,
-    taxRate: 0,
-    discount: 0,
-  };
-}
 
 /** One stored row as the form edits it. */
 function hydrateLine(stored: NonNullable<Invoice["items"]>[number], sale: boolean): LineItemState {
@@ -966,6 +957,9 @@ export default function EditInvoicePage() {
     if (!typed) setDueDate(addDaysIso(v, days));
   }
 
+  // W-3415: an invoice with no lines (a shipping fee alone) shows a blank row; untouched, it is not a line to save.
+  const noLines = !orderLines && !invoice?.items?.length && isUntouched(items);
+
   // W-2583: a sent sale with only its fee line (or nothing) left has no goods to save.
   const noGoods = saleEdit && items.every((it) => isNsfLine(it));
   // W-2593: an empty list never reaches the server, so a pending mirror says its own way out and holds Save.
@@ -985,7 +979,7 @@ export default function EditInvoicePage() {
     // W-2583: a sent sale with no goods lines shows its own notice (LastLineNotice) instead.
     if (noGoods || emptied) return false;
     if (items.length === 0) errs.items = "Add at least one line item.";
-    for (const it of items) {
+    for (const it of noLines ? [] : items) {
       // W-2653: a new line of a sent sale with no product is a charge, or refused in New invoice's words. A blank row is
       // sent too, so it reads as a typed one.
       const unlisted =
@@ -1125,7 +1119,8 @@ export default function EditInvoicePage() {
       saleEdit,
       orderLines,
     };
-    const dto = limited ? servedOnly(input, short) : editBody(input);
+    const typed = limited ? servedOnly(input, short) : editBody(input);
+    const dto = noLines ? { ...typed, items: undefined } : typed;
 
     if (mirror) {
       // W-2672: issued since this page opened: reload, never save the sent invoice unreviewed

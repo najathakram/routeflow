@@ -171,8 +171,10 @@ export async function moveInvoiceExcessToCreditInTx(
     select: { ...MONEY_SELECT, invoiceNumber: true, order: { select: ORDER_SELECT } },
   });
   const rows = await outsideRows(tx, move.invoiceId);
-  const counted = opts.confirmedOnly ? rows.filter((r) => r.status === "PAID") : rows;
-  const paid = roundMoney(counted.reduce((sum, r) => sum + Number(r.amount), 0));
+  const counted = opts.confirmedOnly
+    ? await tx.invoicePayment.findMany({ where: { invoiceId: move.invoiceId, status: "PAID" } })
+    : rows;
+  const paid = roundMoney(counted.reduce((sum: number, r: any) => sum + Number(r.amount), 0));
   const planned = rows.find((r) => r.id === move.rowId);
   const expected = opts.wholePayment
     ? Number(planned?.amount ?? 0)

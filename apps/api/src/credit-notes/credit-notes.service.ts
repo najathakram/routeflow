@@ -2037,6 +2037,26 @@ export class CreditNotesService {
     return restore;
   }
 
+  /** W-3415: takes `amount` off these applied credits and memos, in their order, as the order settle does. */
+  async giveAppliedBackInTx(
+    tx: any,
+    { tenantId, timeZone: tz }: { tenantId: string | null; timeZone: string | null },
+    payments: any[],
+    amount: number,
+  ): Promise<void> {
+    const ids = payments.map((p) => p.creditNoteId);
+    await lockCreditNotes(tx, tenantId, ids);
+    let left = amount;
+    for (const p of payments) {
+      const back = p.creditNoteId
+        ? await this.restoreCreditFromPaymentInTx(tx, tz, p, { cause: "invoice-edit" }, left, {
+            door: "order-edit",
+          })
+        : await this.restoreAdvanceFromPaymentInTx(tx, tz, p, tenantId, left, "order-edit");
+      left = roundMoney(left - back);
+    }
+  }
+
   /**
    * B315 — the ADVANCE counterpart of restoreCreditFromPaymentInTx: gives (part of) an applied
    * advance back to the customer's wallet. Deletes (or shrinks) the ADVANCE InvoicePayment and

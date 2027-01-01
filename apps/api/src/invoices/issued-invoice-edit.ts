@@ -1,3 +1,4 @@
+import type { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { inPlacePatch, invoiceHeaderData, isNoOpEdit, type EditedLine } from "./invoice-edit-plan"; // discount-source: exempt (the figure-free edit path; recomputes nothing, reads no mode)
 import {
   assertEditableUnderLock,
@@ -73,6 +74,7 @@ export async function primeIssuedDisplay(
 
 export interface IssuedEditDeps {
   commissionEngine?: { syncInvoiceCommissionSafe(id: string, db?: any): Promise<void> };
+  creditNotes?: CreditNotesService;
 }
 
 /**
@@ -106,7 +108,7 @@ export async function afterIssuedEditInTx(
   );
   // W-2600: a cut with no order moves its excess first. The move restates the row as it still is, so a paid invoice
   // keeps its paid date, and the move's status is the one audited.
-  const moved = !!opts.money && (await moveOrderlessCutInTx(tx, locked, after, edit));
+  const moved = !!opts.money && (await moveOrderlessCutInTx(deps, tx, locked, after, edit));
   if (!moved && status !== before.status) {
     // IF-2a: the paid date follows the status, as the payment writers set it: into PAID now, out of PAID null.
     const paidAt =

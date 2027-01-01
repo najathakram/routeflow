@@ -16,6 +16,7 @@ import {
   assertPaymentFits,
   flagUnconfirmedOverReserved,
 } from "./confirmed-basis";
+import type { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { statusFromPayments } from "./invoice-status";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { givenPaidInstant, settledInstantOf } from "../common/paid-instant";
@@ -82,6 +83,7 @@ export interface InvoicePaymentsDeps {
   gateway: RouteFlowGateway;
   commissionEngine: CommissionEngineService;
   numbering: NumberingService;
+  creditNotes: CreditNotesService;
   svc: InvoicesService;
 }
 
@@ -339,7 +341,7 @@ export async function updatePayment(
     });
     const by: any = { actor: opts.user, tenantId: deps.prisma.getTenantId() };
     const locked: any = { invoice: updated, payments: updated.payments };
-    if (spare && !(await moveOrderlessCutInTx(tx, locked, updated, by))) assertEditFits(fits);
+    if (spare && !(await moveOrderlessCutInTx(deps, tx, locked, updated, by))) assertEditFits(fits);
     after.defer(deps.gateway).emitInvoiceUpdated(deps.prisma.getTenantId(), {
       invoiceId: updated.id,
       invoiceNumber: updated.invoiceNumber,

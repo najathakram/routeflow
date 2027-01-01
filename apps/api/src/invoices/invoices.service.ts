@@ -2714,6 +2714,7 @@ export class InvoicesService {
 
     const goodsDeps = {
       commissionEngine: this.commissionEngine,
+      creditNotes: this.creditNotes,
       ledger: (i: string, o: any, r: any[], tx: any) => this.fromOrderDeps().ledger(i, o, r, tx),
       number: (tx: any) => this.generateInvoiceNumber(undefined, tx),
     }; // W-3415
@@ -3721,6 +3722,7 @@ export class InvoicesService {
       gateway: this.gateway,
       commissionEngine: this.commissionEngine,
       numbering: this.numbering,
+      creditNotes: this.creditNotes,
       svc: this,
     };
   }

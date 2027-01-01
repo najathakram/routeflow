@@ -1,6 +1,8 @@
 import { CASH_METHOD_FILTER, roundMoney } from "@routeflow/pricing";
 import { isPaidBackCharge } from "../common/invoiced-sales";
 import { tenantTimeZone } from "../common/tenant-time-zone";
+import type { CreditNotesService } from "../credit-notes/credit-notes.service";
+import { hasSourceDeletedMarker } from "../credit-notes/sourced-credit-guard";
 import { moveInvoiceExcessToCreditInTx, planExcessMoveInTx } from "./excess-to-credit";
 import {
   EDITABLE_ISSUED_STATUSES,
@@ -46,29 +48,59 @@ function excessOf(invoice: Invoice, payments: readonly Payment[], newTotal: numb
   const { live, confirmed } = paymentCountsOf(payments);
   const applied = (p: Payment) =>
     p.status === "PAID" && CASH_METHOD_FILTER.notIn.includes(p.method as never);
-  if ((live > confirmed && !paidBack) || payments.some(applied)) return 0;
+  if (!paidBack && (live > confirmed || payments.some(applied))) return 0;
   return Math.max(0, roundMoney(sumConfirmed(payments as any) - roundMoney(newTotal)));
 }
 
-/** The move this cut would make, or null (today's answer). Reads only. */
+/** W-3415: the credit and memos a pay-out invoice can give back, newest first. A memo whose invoice was deleted takes none. */
+async function returnableOn(db: any, invoiceId: string): Promise<any[]> {
+  const rows: any[] = await db.invoicePayment.findMany({
+    where: {
+      invoiceId,
+      status: "PAID",
+      OR: [{ advancePaymentId: { not: null } }, { creditNoteId: { not: null } }],
+    },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+  });
+  const gone = await Promise.all(
+    rows.map((p) => p.creditNoteId && hasSourceDeletedMarker(db, p.creditNoteId)),
+  );
+  return rows.filter((_, i) => !gone[i]);
+}
+
+/**
+ * The move this cut would make, or null (today's answer). Reads only. What was paid with credit goes back to it first
+ * (`from`); the rest of the excess becomes new credit, out of `rowId`'s payment. `said`: both, in the answers' own words.
+ */
 export async function planOrderlessCut(
   db: any,
   invoice: Invoice,
   payments: readonly Payment[],
   newTotal: number,
   tenantId: string | null | undefined,
-): Promise<{ rowId: string; excess: number } | null> {
-  const excess = excessOf(invoice, payments, newTotal);
-  if (!(excess > 0) || !(await readCorrectIssued(db, tenantId))) return null;
+): Promise<{
+  rowId?: string;
+  from: any[];
+  said: { creditCreated?: number; creditReturned?: number };
+} | null> {
+  const over = excessOf(invoice, payments, newTotal);
+  if (!(over > 0) || !(await readCorrectIssued(db, tenantId))) return null;
+  const paidBack = isPaidBackCharge(invoice);
   // a memo of an amount names the invoice (a memo made with products names none)
-  if (await db.creditNote.count({ where: { invoiceId: invoice.id, status: { not: "VOID" } } }))
-    return null;
+  const named = { invoiceId: invoice.id, status: { not: "VOID" } };
+  if (!paidBack && (await db.creditNote.count({ where: named }))) return null;
+  const from = paidBack ? await returnableOn(db, invoice.id) : [];
+  const creditReturned = Math.min(over, sumConfirmed(from));
+  const excess = roundMoney(over - creditReturned);
+  if (!excess) return { from, said: { creditReturned } };
   const plan = await planExcessMoveInTx(db, {
     invoiceId: invoice.id,
     paid: roundMoney(Number(newTotal) + excess),
     projectedTotal: roundMoney(newTotal),
   });
-  return plan && "rowId" in plan ? { rowId: plan.rowId, excess } : null;
+  if (!plan || "heldBy" in plan) return null;
+  const said = { creditCreated: excess, ...(creditReturned && { creditReturned }) };
+  return { rowId: plan.rowId, from, said };
 }
 
 /**
@@ -91,6 +123,7 @@ export async function judgeCutAgainstPaid(
 
 /** After the invoice is rewritten: moves the excess, and puts the new status, token and payments on `after`. False: none. */
 export async function moveOrderlessCutInTx(
+  deps: { creditNotes?: CreditNotesService },
   tx: any,
   locked: LockedInvoiceForEdit,
   after: any,
@@ -110,12 +143,17 @@ export async function moveOrderlessCutInTx(
     { tenantConfig: tx.tenantConfig, getTenantId: () => tenantId },
     { tenantId },
   );
-  const { credit } = await moveInvoiceExcessToCreditInTx(
-    tx,
-    { user: edit.actor as NonNullable<IssuedEditCtx["actor"]>, tenantId, timeZone },
-    { invoiceId: before.id, rowId: plan.rowId, excess: plan.excess, body: {} },
-    { confirmedOnly: true },
-  );
+  const ctx = { user: edit.actor as NonNullable<IssuedEditCtx["actor"]>, tenantId, timeZone };
+  const { rowId, from, said } = plan;
+  if (said.creditReturned) {
+    await deps.creditNotes!.giveAppliedBackInTx(tx, ctx, from, said.creditReturned);
+    const paidAt = before.paidAt ?? undefined; // over its total in between, yet paid since the same day
+    await tx.invoice.update({ where: { id: before.id }, data: { paidAt } });
+  }
+  if (rowId) {
+    const move = { invoiceId: before.id, rowId, excess: said.creditCreated!, body: {} };
+    await moveInvoiceExcessToCreditInTx(tx, ctx, move, { confirmedOnly: true });
+  }
   const now = await tx.invoice.findUnique({
     where: { id: before.id },
     select: { status: true, paidAt: true, updatedAt: true, payments: true },
@@ -129,7 +167,7 @@ export async function moveOrderlessCutInTx(
       toStatus: now.status,
       totalBefore: roundMoney(Number(before.total)),
       totalAfter: total,
-      creditCreated: credit,
+      ...said,
     },
   ];
   return true;

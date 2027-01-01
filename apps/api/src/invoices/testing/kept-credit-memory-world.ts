@@ -163,6 +163,8 @@ export function world(seed: Seed) {
       refundedAt: r.at ?? DAY,
       ...r,
     })),
+    creditNote: [],
+    creditNoteItem: [],
     auditLog: [],
   };
   const rel = (row: Row, key: string) =>
@@ -177,10 +179,18 @@ export function world(seed: Seed) {
       estimate: null,
       customer: t.customer.find((c) => c.id === row.customerId) ?? null,
     }),
+    ...(name === "creditNote" && {
+      items: t.creditNoteItem.filter((l) => l.creditNoteId === row.id),
+    }),
     ...(name === "invoiceItem" && {
       product: (t.product ?? []).find((p) => p.id === row.productId) ?? null,
     }),
   });
+  /** Only the columns a read asks for, as Postgres answers: a column nobody selected is not there. */
+  const asked = (row: Row | null, select?: Row): any =>
+    row && select
+      ? Object.fromEntries(Object.keys(select).flatMap((k) => (k in row ? [[k, row[k]]] : [])))
+      : row;
   let clock = DAY.getTime();
   const addLines = (invoiceId: string, lines: Row[] = []) => {
     for (const l of lines)
@@ -209,17 +219,27 @@ export function world(seed: Seed) {
     return {
       findMany: async (q: Row = {}) => {
         const hit = pick(q.where).map((r) => joined(name, r));
+        for (const by of [q.orderBy ?? []].flat().reverse())
+          for (const [k, way] of Object.entries(by))
+            if (way === "asc" || way === "desc")
+              hit.sort((a, b) => {
+                const [x, y] = way === "asc" ? [cmp(a[k]), cmp(b[k])] : [cmp(b[k]), cmp(a[k])];
+                return x < y ? -1 : x > y ? 1 : 0;
+              });
         // the one nested filter the bounce reads: `payments: { where: CONFIRMED_PAYMENT }`
         const p = q.include?.payments?.where;
         return p
           ? hit.map((r) => ({ ...r, payments: r.payments.filter((x: Row) => matches(x, p, rel)) }))
-          : hit;
+          : hit.map((r) => asked(r, q.select));
       },
-      findFirst: async (q: Row) => pick(q.where).map((r) => joined(name, r))[0] ?? null,
+      findFirst: async (q: Row) =>
+        asked(pick(q.where).map((r) => joined(name, r))[0] ?? null, q.select),
       findUnique: async (q: Row) => {
         const r = pick(q.where).map((x) => joined(name, x))[0] ?? null;
         const p = q.include?.payments?.where;
-        return r && p ? { ...r, payments: r.payments.filter((x: Row) => matches(x, p, rel)) } : r;
+        return r && p
+          ? { ...r, payments: r.payments.filter((x: Row) => matches(x, p, rel)) }
+          : asked(r, q.select);
       },
       count: async (q: Row = {}) => pick(q.where).length,
       aggregate: async (q: Row) => ({
@@ -264,11 +284,28 @@ export function world(seed: Seed) {
       },
     };
   };
+  const advance = (id: unknown) => t.advancePayment.find((a) => a.id === id);
+  /** The raw statements that say something: a memo's figures, a credit's locked balance, its capped give-back. The rest lock. */
+  const raw = (sql: TemplateStringsArray, values: unknown[]) => {
+    const said = sql.join("?");
+    if (/^SELECT.* FROM "CreditNote" WHERE id = /.test(said))
+      return t.creditNote.filter((c) => c.id === values[0]);
+    if (/^SELECT.* FROM "AdvancePayment" WHERE id = /.test(said)) {
+      const { tenantId, balance } = advance(values[0])!;
+      return [{ tenantId, balance }];
+    }
+    if (!said.includes("SET balance = LEAST(amount, balance + ")) return [];
+    const row = advance(values[1]);
+    if (!row || /:REVERSED$/.test(row.reference ?? "")) return [];
+    row.balance = Math.min(row.amount, roundMoney(row.balance + Number(values[0])));
+    return [row];
+  };
   const models = new Map<string, any>();
   const db: any = new Proxy(
     {
-      $executeRaw: async () => 1,
-      $queryRaw: async () => [{ tenantId: "t-1", balance: t.advancePayment[0].balance }],
+      $executeRaw: async (sql: TemplateStringsArray, ...values: unknown[]) =>
+        /^UPDATE/.test(sql[0]) ? raw(sql, values).length : 1,
+      $queryRaw: async (sql: TemplateStringsArray, ...values: unknown[]) => raw(sql, values),
       getTenantId: () => "t-1",
       forTenant: () => db,
       tenantTransaction: async (fn: (tx: any) => unknown) => fn(db),

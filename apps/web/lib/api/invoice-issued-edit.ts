@@ -14,7 +14,7 @@ export function useInvoiceEditPreview(local: (err: unknown) => boolean = isIssue
     Error,
     { id: string } & Partial<Omit<CreateInvoiceDto, "items" | "dueDate">> & {
         dueDate?: string | null;
-        items: UpdateInvoiceItem[];
+        items?: UpdateInvoiceItem[];
         /** W-2592: as on the save, for an undelivered order's draft. */
         expectedOrderRevisionNumber?: number;
       }

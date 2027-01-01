@@ -262,7 +262,7 @@ export function IssuedEditReview({
     (!!recheck || serverPreview.creditedBefore > 0) &&
     [planRefusal, saleRefusal].some((r) => r?.door === "memo");
   const credit = canSave ? chosen?.creditCreated : undefined;
-  const returned = canSave ? chosen?.creditReturned : undefined; // W-2591
+  const returned = canSave ? (sale ? chosen : preview)?.creditReturned : undefined; // W-2591, W-3415
   const out = chosen?.stock.filter((r) => r.pieces < 0) ?? [];
   const goesOut = out.length > 0;
   // W-2602: no shelf question while no answer to it could be saved.

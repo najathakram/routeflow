@@ -252,6 +252,8 @@ export interface InvoiceEditPreview {
   excess: number;
   /** W-2600: what the save would keep as customer credit on a paid invoice with no order; absent when none. */
   creditCreated?: number;
+  /** W-3415: what of the credit and memos on a pay-out invoice the save would give back; absent when none. */
+  creditReturned?: number;
   /** W-1884: the sum of the live (non-void) credit memos already made from this invoice; `excess` is net of it. */
   creditedBefore: number;
   /**

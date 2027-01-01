@@ -1,6 +1,6 @@
 /**
  * W-3415 on real Postgres: the invoice that bills paid-out credit after a returned check (T0 to T21), the same save sent
- * twice, and a payment on it that hasn't cleared. The same cases over an in-memory world: paid-back-goods.spec.ts and
+ * twice, a payment on it that hasn't cleared, and credit or a credit memo on it that goes back when it is made smaller. The same cases over an in-memory world: paid-back-goods.spec.ts and
  * kept-credit-paid-out.spec.ts. Run with `npm run local:test:db` or `RUN_DB_SPECS=1` on an `rf_dbspec_*` database.
  *
  * The start of a row: invoice 300.00 paid by a check of 500.00, 200.00 kept as credit and paid out in cash, check returned.
@@ -13,6 +13,8 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import { _resetLockPoolForTests } from "../common/db-locks";
 import { fetchAccrualNetSales } from "../common/invoiced-sales";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { buildDbPaymentServices } from "../common/testing/payment-db-harness";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { PrismaService } from "../prisma/prisma.service";
 import { recordRefund } from "../refunds/refund-writer";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
@@ -25,6 +27,7 @@ import {
   buildInvoicesService,
   cleanupTenant,
   n,
+  realCreditNotes,
   RUN_SUFFIX,
 } from "./testing/kept-credit-db-fixture";
 
@@ -112,8 +115,10 @@ describeDb("W-3415 the invoice that bills paid-out credit — real Postgres", ()
           ...more,
         } as any,
       });
-    const seedRow = (model: "invoicePayment" | "advancePayment", data: Row): Promise<Row> =>
-      (prisma as any)[model].create({ data: { tenantId, ...data } });
+    const seedRow = (
+      model: "invoicePayment" | "advancePayment" | "creditNote" | "creditNoteItem",
+      data: Row,
+    ): Promise<Row> => (prisma as any)[model].create({ data: { tenantId, ...data } });
     /** A check on an invoice; `more` turns it into cash, or into one still to clear. */
     const pay = async (invoiceId: string, amount: number, more: Row = {}) => {
       const row = await seedRow("invoicePayment", {
@@ -215,6 +220,7 @@ describeDb("W-3415 the invoice that bills paid-out credit — real Postgres", ()
       paidOut,
       run,
       invoice,
+      seedRow,
       pay,
       keepAndPayOut,
       bounce,
@@ -566,5 +572,161 @@ describeDb("W-3415 the invoice that bills paid-out credit — real Postgres", ()
       },
       60_000,
     );
+  });
+
+  describe("paid with the customer's own credit, then made smaller", () => {
+    let stub: unknown;
+    beforeAll(() => {
+      stub = (invoices as any).creditNotes;
+      Object.assign(invoices as any, { creditNotes: realCreditNotes(prisma) });
+    });
+    afterAll(() => Object.assign(invoices as any, { creditNotes: stub }));
+
+    type Start = Awaited<ReturnType<typeof start>>;
+    /** `used` of a credit of `amount` is on the invoice. */
+    const credited = async (s: Start, used: number, amount = used) => {
+      const money = { customerId: s.customer.id, amount, balance: roundMoney(amount - used) };
+      const row = await s.seedRow("advancePayment", { ...money, method: "CASH", receivedAt: DAY });
+      const on = { method: "ADVANCE", checkStatus: null, advancePaymentId: row.id };
+      await s.pay(s.paidOut.id, used, on);
+      return row.id as string;
+    };
+    /** `used` of a credit memo of `amount` is on the invoice. */
+    const memo = async (s: Start, used: number, amount = used) => {
+      const row = await s.seedRow("creditNote", {
+        customerId: s.customer.id,
+        creditNoteNumber: `CN-W3415-${randomUUID().slice(0, 8)}`,
+        amount,
+        amountUsed: used,
+        status: used < amount ? "ISSUED" : "APPLIED",
+        appliedToInvoiceId: s.paidOut.id,
+        appliedAt: DAY,
+      });
+      const on = { method: "CREDIT_NOTE", checkStatus: null, creditNoteId: row.id };
+      await s.pay(s.paidOut.id, used, on);
+      return row.id as string;
+    };
+    const cash = (s: Start, amount: number) =>
+      s.pay(s.paidOut.id, amount, { method: "CASH", checkStatus: null });
+    /** Credit and credit memos still free. */
+    const free = async (s: Start) =>
+      (await prisma.creditNote.findMany({ where: { tenantId: s.tenantId } })).reduce(
+        (x, c) => roundMoney(x + n(c.amount) - n(c.amountUsed)),
+        await s.credit(),
+      );
+    const DONE = [[0, 80], 80];
+
+    it.each<[string, (s: Start) => Promise<unknown>, Row]>([
+      ["credit", (s) => credited(s, 200), { creditReturned: 80 }],
+      ["a credit memo", (s) => memo(s, 200), { creditReturned: 80 }],
+      [
+        "credit and a credit memo",
+        async (s) => [await credited(s, 150), await memo(s, 50)],
+        { creditReturned: 80 },
+      ],
+      [
+        "credit 50.00 and cash 150.00",
+        async (s) => [await credited(s, 50), await cash(s, 150)],
+        { creditReturned: 50, creditCreated: 30 },
+      ],
+      [
+        "a credit memo of 50.00 and cash 150.00",
+        async (s) => [await memo(s, 50), await cash(s, 150)],
+        { creditReturned: 50, creditCreated: 30 },
+      ],
+    ])(
+      "%s: 80.00 owed and 80.00 free, as previewed; saved again, nothing moves",
+      async (_name, put, moved) => {
+        const s = await start("credit", TWO);
+        await put(s);
+        expect(await s.preview(swap)).toMatchObject({ ...moved, statusAfter: "PAID" });
+        const res = await s.save(swap);
+        expect(res).toMatchObject({ status: "PAID", invoicesRestated: [moved] });
+        expect(await s.read(s.paidOut.id)).toMatchObject({ status: "PAID", paidAt: DAY });
+        expect([await s.due(), await free(s)]).toEqual(DONE);
+        await s.save(same);
+        expect([await s.due(), await free(s)]).toEqual(DONE);
+        await s.pure();
+      },
+      60_000,
+    );
+
+    row("credit 120.00 and a check of 80.00 that clears after the save", async () => {
+      const s = await start("credit-check", TWO);
+      await credited(s, 120);
+      const check = await s.pay(s.paidOut.id, 80, { status: "DRAFT" });
+      await s.save(swap);
+      expect([await s.due(), await free(s)]).toEqual([[0, 80], 0]);
+      const dto: any = { amount: 80, method: "CHECK", status: "PAID" };
+      const by: any = { user: TILL_ADMIN };
+      await s.run(() => invoices.updatePayment(s.paidOut.id, check.id, dto, by));
+      expect([await s.due(), await free(s)]).toEqual(DONE);
+    });
+
+    row("cash, beside a credit memo made from it for the line that stays", async () => {
+      const s = await start("own-memo", TWO);
+      await cash(s, 200);
+      const { items } = await prisma.invoice.findUniqueOrThrow({
+        where: { id: s.paidOut.id },
+        include: { items: { orderBy: { position: "asc" } } },
+      });
+      const note = await s.seedRow("creditNote", {
+        customerId: s.customer.id,
+        creditNoteNumber: `CN-W3415-${randomUUID().slice(0, 8)}`,
+        amount: 20,
+        invoiceId: s.paidOut.id,
+      });
+      const of = { creditNoteId: note.id, invoiceItemId: items[0].id, qty: 0.1, amount: 20 };
+      await s.seedRow("creditNoteItem", of);
+      await s.save(swap);
+      expect([await s.due(), await free(s)]).toEqual([[0, 80], 100]);
+    });
+
+    row("two people make it smaller at once: 80.00 is given back once", async () => {
+      for (const put of [credited, memo]) {
+        const s = await start("credit-two", TWO);
+        await put(s, 200);
+        const sent = await s.body(swap);
+        const done = await Promise.allSettled([
+          s.send(sent),
+          s.send(sent, { ...TILL_ADMIN, sub: "spec-admin-2" }),
+        ]);
+        const lost = done.filter((d) => d.status === "rejected");
+        expect(lost).toHaveLength(1);
+        expect(lost[0].reason).toMatchObject({ response: { code: API_ERROR_CODES.INVOICE_STALE } });
+        expect([await s.due(), await free(s)]).toEqual(DONE);
+      }
+    });
+
+    row("made smaller while the same credit, or memo, pays 30.00 of another invoice", async () => {
+      const { customers } = buildDbPaymentServices(prisma);
+      const notes = realCreditNotes(prisma);
+      const ways: Array<[typeof credited, (s: Start, id: string, to: string) => Promise<unknown>]> =
+        [
+          [
+            credited,
+            (s, id, invoiceId) =>
+              customers.applyAdvancePaymentToInvoice(
+                id,
+                { invoiceId, amount: 30 },
+                s.customer.id,
+                TEST_RECORDER,
+              ),
+          ],
+          [memo, (_s, id, invoiceId) => notes.applyToInvoice(id, invoiceId, TEST_RECORDER, 30)],
+        ];
+      for (const [put, use] of ways) {
+        const s = await start("credit-used", TWO);
+        const id = await put(s, 200, 230); // 30.00 of it is free
+        const other = await s.invoice(30, { status: "SENT", paidAt: null });
+        const sent = await s.body(swap);
+        await Promise.all([s.send(sent), s.run(() => use(s, id, other.id))]);
+        expect((await s.read(other.id)).status).toBe("PAID");
+        const made = (await s.goods()).find((i) => i.id !== other.id)!;
+        expect([(await s.read(s.paidOut.id)).status, n(made.total)]).toEqual(["PAID", 80]);
+        // 300.00 and the goods of 80.00 are owed, 80.00 is free: 230.00 less the 120.00 and the 30.00 used
+        expect([await s.owes(), await free(s)]).toEqual([380, 80]);
+      }
+    });
   });
 });

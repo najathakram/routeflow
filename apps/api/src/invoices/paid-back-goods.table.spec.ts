@@ -17,7 +17,7 @@ import { withDiscountCutover } from "../common/testing/discount-cutover"; // fir
 import { roundMoney } from "@routeflow/pricing";
 import { counterPay } from "./counter-payment-guard";
 import type { InvoicesService } from "./invoices.service";
-import { buildInvoicesService } from "./testing/kept-credit-db-fixture";
+import { buildInvoicesService, realCreditNotes } from "./testing/kept-credit-db-fixture";
 import { BY, DAY, world, type Row } from "./testing/kept-credit-memory-world";
 
 /** What the invoice is. A copy of a pay-out invoice carries the same mark, so it is the `paidOut` draft. */
@@ -35,6 +35,17 @@ const check = (amount: number, more: Row = {}): Row => ({
   checkStatus: "RECORDED",
   ...more,
 });
+const cash = (amount: number): Row => ({ amount, method: "CASH" });
+const credited = (amount: number, id = "ap-2"): Row => ({
+  amount,
+  method: "ADVANCE",
+  advancePaymentId: id,
+});
+const memo = (amount: number, id = "cn-1"): Row => ({
+  amount,
+  method: "CREDIT_NOTE",
+  creditNoteId: id,
+});
 const MONEY: Record<string, Row[]> = {
   none: [],
   cash: [{ amount: 200, method: "CASH" }],
@@ -43,8 +54,13 @@ const MONEY: Record<string, Row[]> = {
   bounced: [check(200, { status: "VOID", checkStatus: "BOUNCED" })],
   waiting: [check(200, { status: "DRAFT" })],
   cashWaiting: [{ amount: 120, method: "CASH" }, check(80, { status: "DRAFT" })],
-  credit: [{ amount: 200, method: "ADVANCE", advancePaymentId: "ap-1" }],
-  memo: [{ amount: 200, method: "CREDIT_NOTE" }],
+  credit: [credited(200)],
+  memo: [memo(200)],
+  creditMemo: [credited(100), memo(100)],
+  creditCash: [credited(100), cash(100)],
+  memoCash: [memo(100), cash(100)],
+  creditWaiting: [credited(120), check(80, { status: "DRAFT" })],
+  cashOwnMemo: [cash(200)], // and a credit memo of 20.00 for its first line, not used yet
 };
 const GOODS = { description: "acme case", productId: null, qty: 1, unitPrice: 50, taxRate: 0 };
 
@@ -56,6 +72,7 @@ beforeAll(async () => {
   Object.assign(svc as any, {
     numbering: { reserveNext: () => w.reserveNext() },
     ledger: { settleRegulatedLedger: async () => ({ written: 0, amendedPeriod: null }) },
+    creditNotes: realCreditNotes(now),
   });
 });
 withDiscountCutover();
@@ -63,6 +80,16 @@ beforeEach(() => {
   jest.spyOn(counterPay, "voidScope").mockResolvedValue(null as any);
 });
 afterEach(() => jest.restoreAllMocks());
+
+/** A credit memo of 20.00 made from the invoice, for its first line; `uncited`: for no line. */
+function ownMemo(uncited = false) {
+  w.t.creditNote.push({
+    ...{ id: "cn-9", tenantId: "t-1", customerId: "c-1", creditNoteNumber: "cn-9", amount: 20 },
+    ...{ amountUsed: 0, status: "ISSUED", appliedToInvoiceId: null, invoiceId: "x" },
+  });
+  if (!uncited)
+    w.t.creditNoteItem.push({ creditNoteId: "cn-9", invoiceItemId: "l-0", qty: 0.1, amount: 20 });
+}
 
 function seed(kind: string, status: string, money: string) {
   w = world({ check: 500, invoiceA: 300, refunds: [{ amount: 200 }] });
@@ -86,7 +113,16 @@ function seed(kind: string, status: string, money: string) {
       discount: 0,
       position: i,
     });
-  for (const [i, p] of MONEY[money].entries())
+  if (money === "cashOwnMemo") ownMemo();
+  for (const [i, p] of MONEY[money].entries()) {
+    const spent = { tenantId: "t-1", customerId: "c-1", amount: p.amount, reference: null };
+    if (p.advancePaymentId)
+      w.t.advancePayment.push({ ...spent, id: p.advancePaymentId, balance: 0, method: "CASH" });
+    if (p.creditNoteId)
+      w.t.creditNote.push({
+        ...{ ...spent, id: p.creditNoteId, creditNoteNumber: p.creditNoteId, amountUsed: p.amount },
+        ...{ status: "APPLIED", appliedToInvoiceId: "x", invoiceId: null, expiresAt: null },
+      });
     w.t.invoicePayment.push({
       id: `x-${i}`,
       tenantId: "t-1",
@@ -99,6 +135,7 @@ function seed(kind: string, status: string, money: string) {
       reference: "2042",
       ...p,
     });
+  }
 }
 
 const items = () =>
@@ -118,6 +155,7 @@ const shown = async (more: Row) => {
 };
 const onX = (key: string, value: string) =>
   w.t.invoicePayment.filter((p) => p.invoiceId === "x").find((p) => p[key] === value);
+const priced = (unitPrice: number) => [items()[0], { ...items()[1], unitPrice }];
 const swapped = () => [items()[0], { ...GOODS, unitPrice: 80 }];
 
 /** Each door, and its letter's place in a cell. `null`: the mix has nothing for this door. */
@@ -145,6 +183,8 @@ const DOORS: Record<string, () => Promise<unknown> | null> = {
   "a payment removed": () =>
     onX("status", "PAID") ? svc.deletePayment("x", onX("status", "PAID")!.id, BY) : null,
   "a copy": () => svc.duplicate("x", BY),
+  "a line lowered": () => save({ items: priced(30) }),
+  "a line raised": () => save({ items: priced(100) }),
 };
 
 /** Each answer's letter: `s` it saves or shows, `-` nothing for this door. */
@@ -160,24 +200,35 @@ const LETTER: Record<string, string> = {
   WRITTEN_OFF: "W",
   INVOICE_WRITTEN_OFF_LOCKED: "L",
   KEPT_CREDIT_UNRECONCILED: "U",
+  CREDIT: "C",
 };
 /** Money down, one group for each of STATES across, one letter for each of DOORS. Every kind had the same answers. */
 const BEFORE: Record<string, string> = {
-  none: "sssssssss---s sssssssss---s sssssssss---s sssssssss---s sssssssss---s VVVVVVVVV---s WWWWWWWWW---s",
-  cash: "sssssBBss--ss sssssssss--ss sssssssss--ss sssssssss--ss sssssssss--ss VVVVVVVVV--4s WWWWWWWWW--Ls",
+  none: "sssssssss---sss sssssssss---sss sssssssss---sss sssssssss---sss sssssssss---sss VVVVVVVVV---sVV WWWWWWWWW---sWW",
+  cash: "sssssBBss--ssBs sssssssss--ssss sssssssss--ssss sssssssss--ssss sssssssss--ssss VVVVVVVVV--4sVV WWWWWWWWW--LsWW",
   someCash:
-    "ssssssBss--ss sssssssss--ss sssssssss--ss sssssssss--ss sssssssss--ss VVVVVVVVV--4s WWWWWWWWW--Ls",
+    "ssssssBss--ssss sssssssss--ssss sssssssss--ssss sssssssss--ssss sssssssss--ssss VVVVVVVVV--4sVV WWWWWWWWW--LsWW",
   check:
-    "sssssBBsss-ss ssssssssss-ss ssssssssss-ss ssssssssss-ss ssssssssss-ss VVVVVVVVVs-4s WWWWWWWWWL-Ls",
+    "sssssBBsss-ssBs ssssssssss-ssss ssssssssss-ssss ssssssssss-ssss ssssssssss-ssss VVVVVVVVVs-4sVV WWWWWWWWWL-LsWW",
   bounced:
-    "sssssssss4--s sssssssss4--s sssssssss4--s sssssssss4--s sssssssss4--s VVVVVVVVV4--s WWWWWWWWW4--s",
+    "sssssssss4--sss sssssssss4--sss sssssssss4--sss sssssssss4--sss sssssssss4--sss VVVVVVVVV4--sVV WWWWWWWWW4--sWW",
   waiting:
-    "sssssssssss-s sPsPsPPPsss-s sPsPsPPPsss-s sPsPsPPPsss-s sPsPsPPPsss-s VVVVVVVVVs4-s WWWWWWWWWLL-s",
+    "sssssssssss-sss sPsPsPPPsss-sPP sPsPsPPPsss-sPP sPsPsPPPsss-sPP sPsPsPPPsss-sPP VVVVVVVVVs4-sVV WWWWWWWWWLL-sWW",
   cashWaiting:
-    "ssssssBssssss sPsPsPBPsssss sPsPsPBPsssss sPsPsPBPsssss sPsPsPBPsssss VVVVVVVVVs44s WWWWWWWWWLLLs",
+    "ssssssBssssssss sPsPsPBPsssssPP sPsPsPBPsssssPP sPsPsPBPsssssPP sPsPsPBPsssssPP VVVVVVVVVs44sVV WWWWWWWWWLLLsWW",
   credit:
-    "sssssBBss--ss sssssBBss--ss sssssBBss--ss sssssBBss--ss sssssBBss--ss VVVVVVVVV--4s WWWWWWWWW--Ls",
-  memo: "sssssBBss--4s sssssBBss--4s sssssBBss--4s sssssBBss--4s sssssBBss--4s VVVVVVVVV--4s WWWWWWWWW--Ls",
+    "sssssBBss--ssBs sssssBBss--ssBs sssssBBss--ssBs sssssBBss--ssBs sssssBBss--ssBs VVVVVVVVV--4sVV WWWWWWWWW--LsWW",
+  memo: "sssssBBss--4sBs sssssBBss--4sBs sssssBBss--4sBs sssssBBss--4sBs sssssBBss--4sBs VVVVVVVVV--4sVV WWWWWWWWW--LsWW",
+  creditMemo:
+    "sssssBBss--ssBs sssssBBss--ssBs sssssBBss--ssBs sssssBBss--ssBs sssssBBss--ssBs VVVVVVVVV--4sVV WWWWWWWWW--LsWW",
+  creditCash:
+    "sssssBBss--ssBs sssssBBss--ssBs sssssBBss--ssBs sssssBBss--ssBs sssssBBss--ssBs VVVVVVVVV--4sVV WWWWWWWWW--LsWW",
+  memoCash:
+    "sssssBBss--4sBs sssssBBss--4sBs sssssBBss--4sBs sssssBBss--4sBs sssssBBss--4sBs VVVVVVVVV--4sVV WWWWWWWWW--LsWW",
+  creditWaiting:
+    "ssssssBssssssss sPsPsPBPsssssPP sPsPsPBPsssssPP sPsPsPBPsssssPP sPsPsPBPsssssPP VVVVVVVVVs44sVV WWWWWWWWWLLLsWW",
+  cashOwnMemo:
+    "sssssBBss--ssBs sssssBBss--ssBs sssssBBss--ssBs sssssBBss--ssBs sssssBBss--ssBs VVVVVVVVV--4sVV WWWWWWWWW--LsWW",
 };
 /** Credit down; invoice PAID, then WRITTEN_OFF; one letter for each of UNDO. Every customer had the same answers. */
 const UNDO_BEFORE: Record<string, string> = {
@@ -238,7 +289,11 @@ const UNDO: Record<string, () => Promise<unknown>> = {
   "the kept check returned": () => w.bounceKept(),
 };
 
-const credit = () => w.t.advancePayment.reduce((s, a) => roundMoney(s + a.balance), 0);
+const credit = () =>
+  w.t.creditNote.reduce(
+    (s, c) => roundMoney(s + c.amount - c.amountUsed),
+    w.t.advancePayment.reduce((s, a) => roundMoney(s + a.balance), 0),
+  );
 const live = (i: Row) => ["SENT", "PARTIAL", "PAID", "OVERDUE"].includes(i.status);
 /** Issued invoices of the pay-out kind holding more confirmed money than their total. */
 const overPaid = () =>
@@ -283,25 +338,43 @@ describe("each door on each mix of kind, status and money", () => {
               over: overPaid().length,
             });
           }
-  }, 120_000);
+  }, 240_000);
 
   it("what saved or showed before still does", () => {
-    expect(cells).toHaveLength(5 * 7 * 9 * 13);
+    expect(cells).toHaveLength(5 * 7 * 14 * 15);
     expect(cells.filter((c) => c.before === "s" && c.now !== "s")).toEqual([]);
   });
 
-  it("the only other answers are the pay-out's own: a payment still to clear stops no save", () => {
+  it("the only other answers are the pay-out's own: a payment to clear stops no save, credit follows as cash does", () => {
     const changed = cells.filter((c) => c.before !== c.now);
     expect(changed.filter((c) => !isPaidOut(c))).toEqual([]);
-    expect(changed.filter((c) => !/aiting$/.test(c.at))).toEqual([]);
-    expect(
-      [...new Set(changed.map((c) => c.door + ": " + c.before + " to " + c.now))].sort(),
-    ).toEqual([
+    const said = (waiting: boolean) => {
+      const of = changed.filter((c) => /aiting$/.test(c.at) === waiting);
+      return [...new Set(of.map((c) => c.door + ": " + c.before + " to " + c.now))].sort();
+    };
+    expect(said(true)).toEqual([
       "What changes, goods added: P to s",
+      "a line lowered: P to s",
+      "a line raised: P to s",
       "a line removed: P to s",
       "a shipping fee alone: P to s",
       "every line replaced: B to P", // refused both ways; now for the reason that holds
       "goods added: P to s",
+    ]);
+    expect(said(false)).toEqual([
+      "a line lowered: B to s",
+      "a line removed: B to s",
+      "every line replaced: B to C", // a credit memo made from the invoice stands on one of its lines
+      "every line replaced: B to s",
+    ]);
+    const before = changed.filter((c) => !/aiting$/.test(c.at)).map((c) => c.at.split(" ")[1]);
+    expect([...new Set(before)].sort()).toEqual([
+      "cashOwnMemo",
+      "credit",
+      "creditCash",
+      "creditMemo",
+      "memo",
+      "memoCash",
     ]);
   });
 
@@ -351,9 +424,8 @@ describe("each way the check that kept the credit is undone", () => {
   }, 60_000);
 });
 
-/** RED until applied credit follows cash: what the smaller pay-out invoice no longer needs is free again. */
-describe("a pay-out line swapped for goods while customer credit is on the invoice", () => {
-  const CREDIT_ROW = { method: "ADVANCE", advancePaymentId: "ap-1" };
+/** What the smaller pay-out invoice no longer needs is free again, where it came from; what it needs stays on it. */
+describe("a pay-out line swapped for goods, by what is on the invoice", () => {
   const start = (rows: Row[], split = false) => {
     MONEY.mixed = rows;
     seed("paidOut", "PAID", "mixed");
@@ -368,58 +440,166 @@ describe("a pay-out line swapped for goods while customer credit is on the invoi
     w.t.invoicePayment
       .filter((p) => p.invoiceId === id && p.status === "PAID")
       .reduce((s, p) => roundMoney(s + p.amount), 0);
+  const x = () => w.t.invoice.find((i) => i.id === "x")!;
   /** [status, total, paid] of the pay-out invoice; [total, paid] of each goods invoice; the credit free. */
   const says = () => {
-    const x = w.t.invoice.find((i) => i.id === "x")!;
     const goods = w.t.invoice.filter((i) => i.id !== "x" && i.id !== "inv-a");
-    return [[x.status, x.total, paidOn("x")], goods.map((i) => [i.total, paidOn(i.id)]), credit()];
+    const of = [x().status, x().total, paidOn("x")];
+    return [of, goods.map((i) => [i.total, paidOn(i.id)]), credit()];
   };
   const DONE = [["PAID", 120, 120], [[80, 0]], 80];
+  /** What the pages say: what the answer says became, or went back to, credit. */
+  const moved = (r: any) => [r.creditReturned ?? 0, r.creditCreated ?? 0];
+  const swap = (id: string, unitPrice: number) =>
+    save({ items: [...items().filter((l) => l.id !== id), { ...GOODS, unitPrice }] });
 
-  it.each([
-    ["credit only", [{ amount: 200, ...CREDIT_ROW }]],
-    [
-      "credit 100.00 and cash 100.00",
-      [
-        { amount: 100, ...CREDIT_ROW },
-        { amount: 100, method: "CASH" },
-      ],
-    ],
-    [
-      "credit 150.00, more than the smaller invoice, and cash 50.00",
-      [
-        { amount: 150, ...CREDIT_ROW },
-        { amount: 50, method: "CASH" },
-      ],
-    ],
-  ])("%s", async (_n, rows) => {
+  const MIXES: Array<[string, Row[], number[]]> = [
+    // what is on it, [given back, made into new credit] by a cut of 80.00
+    ["cash", [cash(200)], [0, 80]],
+    ["credit", [credited(200)], [80, 0]],
+    ["a credit memo", [memo(200)], [80, 0]],
+    ["two credits", [credited(150), credited(50, "ap-3")], [80, 0]],
+    ["two credit memos", [memo(150), memo(50, "cn-2")], [80, 0]],
+    ["credit and a credit memo", [credited(150), memo(50)], [80, 0]],
+    ["credit and cash", [credited(100), cash(100)], [80, 0]],
+    ["credit 150.00 and cash 50.00", [credited(150), cash(50)], [80, 0]],
+    ["credit 50.00 and cash 150.00", [credited(50), cash(150)], [50, 30]],
+    ["a credit memo and cash", [memo(50), cash(150)], [50, 30]],
+    ["credit, a credit memo and cash", [credited(30), memo(30), cash(140)], [60, 20]],
+  ];
+
+  it.each(MIXES)("%s: 80.00 owed, 80.00 free, as What changes said", async (_n, rows, back) => {
+    start(rows);
+    const said: any = await svc.previewEdit("x", body({ items: swapped() }), BY);
+    expect([said.wouldRefuse, said.statusAfter, said.balanceAfter]).toEqual([null, "PAID", 80]);
+    const res: any = await save({ items: swapped() });
+    expect(says()).toEqual(DONE);
+    expect(moved(said)).toEqual(back);
+    expect(res.invoicesRestated.map(moved)).toEqual([back]);
+    expect([res.status, res.paidAt, x().paidAt]).toEqual(["PAID", DAY, DAY]); // paid since the same day
+  });
+
+  it.each(MIXES)("%s: saved again unchanged, nothing moves", async (_n, rows) => {
     start(rows);
     await save({ items: swapped() });
-    expect(says()).toEqual(DONE);
+    const stored = JSON.stringify(w.t);
+    await save({ items: items() });
+    expect(JSON.stringify(w.t)).toBe(stored);
   });
 
-  it("the swap done twice", async () => {
-    start([{ amount: 200, ...CREDIT_ROW }], true);
-    const swap = (id: string, unitPrice: number) =>
-      save({ items: [...items().filter((l) => l.id !== id), { ...GOODS, unitPrice }] });
+  it.each(MIXES)("%s: made smaller twice", async (_n, rows) => {
+    start(rows, true);
     await swap("l-1", 80);
     await swap("l-2", 40);
-    expect(says()).toEqual([
-      ["PAID", 80, 80],
-      [
-        [80, 0],
-        [40, 0],
-      ],
-      120,
-    ]);
+    const goods = [
+      [80, 0],
+      [40, 0],
+    ];
+    expect(says()).toEqual([["PAID", 80, 80], goods, 120]);
   });
 
-  it("the same save sent twice", async () => {
-    start([{ amount: 200, ...CREDIT_ROW }]);
+  it.each(MIXES)("%s: the same save sent twice", async (_n, rows) => {
+    start(rows);
     const sent = body({ items: swapped() });
     await svc.update("x", sent, BY);
     await svc.update("x", sent, BY);
     expect(says()).toEqual(DONE);
+  });
+
+  it.each(MIXES)("%s: a pay-out line taken off, nothing added", async (_n, rows, back) => {
+    start(rows);
+    const said: any = await svc.previewEdit("x", body({ items: items().slice(0, 1) }), BY);
+    const res: any = await save({ items: items().slice(0, 1) });
+    expect(says()).toEqual([["PAID", 120, 120], [], 80]);
+    expect([moved(said), res.invoicesRestated.map(moved)]).toEqual([back, [back]]);
+  });
+
+  it("each part goes back to the credit or memo it came from", async () => {
+    start([credited(100), memo(60), cash(40)]);
+    await save({ items: swapped() });
+    expect(w.t.creditNote).toMatchObject([{ amountUsed: 0, status: "ISSUED", appliedAt: null }]);
+    expect(w.t.advancePayment).toMatchObject([{ id: "ap-1" }, { id: "ap-2", balance: 20 }]);
+    const why = w.t.auditLog.filter((l) => l.action === "credit-note.unapplied");
+    expect(why.map((l) => l.meta.extra)).toEqual([{ cause: "invoice-edit" }]);
+  });
+
+  it("the credit used last goes back first", async () => {
+    const later = new Date(DAY.getTime() + 60_000);
+    start([{ ...credited(100), createdAt: later }, credited(100, "ap-3")]);
+    await save({ items: swapped() });
+    expect(w.t.advancePayment.map((a) => [a.id, a.balance])).toEqual([
+      ["ap-1", 0],
+      ["ap-2", 80],
+      ["ap-3", 0],
+    ]);
+  });
+
+  it("credit already taken off the invoice doesn't go back a second time", async () => {
+    const later = new Date(DAY.getTime() + 60_000);
+    start([credited(200), { ...credited(200, "ap-3"), status: "VOID", createdAt: later }]);
+    await save({ items: swapped() });
+    expect(paidOn("x")).toBe(120);
+    expect(w.t.advancePayment.find((a) => a.id === "ap-2")!.balance).toBe(80);
+  });
+
+  it("credit with no record of where it came from can't go back, and stops no save", async () => {
+    start([{ amount: 200, method: "ADVANCE" }]);
+    await save({ items: swapped() });
+    expect([x().total, paidOn("x"), credit()]).toEqual([120, 200, 0]);
+  });
+
+  it.each([
+    ["credit", [credited(120)]],
+    ["a credit memo", [memo(120)]],
+    ["cash", [cash(120)]],
+  ])("%s 120.00 and a check of 80.00 that clears after the swap", async (_n, rows) => {
+    start([...rows, check(80, { status: "DRAFT" })]);
+    x().status = "PARTIAL";
+    await save({ items: swapped() });
+    expect(says()).toEqual([["PAID", 120, 120], [[80, 0]], 0]);
+    const dto: any = { amount: 80, method: "CHECK", status: "PAID" };
+    const done: any = await svc.updatePayment("x", "x-1", dto, { user: BY } as any);
+    expect(done.status).toBe("PAID");
+    expect(says()).toEqual(DONE);
+  });
+
+  /** Cash 200.00, and a credit memo of 20.00 made from the invoice: for a line of it, or for none. */
+  const beside = (line: string | null) => {
+    start([cash(200)]);
+    ownMemo(!line);
+    for (const i of w.t.creditNoteItem) i.invoiceItemId = line;
+  };
+
+  it.each(["l-0", "l-1", null])("beside a credit memo made from it, for line %s", async (line) => {
+    beside(line);
+    const said: any = await svc.previewEdit("x", body({ items: swapped() }), BY);
+    expect([said.wouldRefuse, moved(said)]).toEqual([null, [0, 80]]);
+    await save({ items: swapped() });
+    expect(says()).toEqual([["PAID", 120, 120], [[80, 0]], 100]);
+  });
+
+  it("beside one, a line taken off: refused when the memo may be for it, as on any invoice", async () => {
+    beside("l-0");
+    await save({ items: items().slice(0, 1) });
+    expect(says()).toEqual([["PAID", 120, 120], [], 100]);
+    for (const line of ["l-1", null]) {
+      beside(line);
+      const off = save({ items: items().slice(0, 1) });
+      await expect(off).rejects.toMatchObject({ response: { reason: "CREDIT" } });
+      expect(says()).toEqual([["PAID", 200, 200], [], 20]);
+    }
+  });
+
+  it("a memo whose invoice was deleted takes nothing back: the save still goes through, cash makes up for it", async () => {
+    const gone = { entityType: "CreditNote", entityId: "cn-1", action: "SOURCE_DELETED" };
+    start([memo(100), cash(100)]);
+    w.t.auditLog.push(gone);
+    await save({ items: swapped() });
+    expect([says(), w.t.creditNote[0].amountUsed]).toEqual([DONE, 100]);
+    start([memo(200)]);
+    w.t.auditLog.push(gone);
+    await save({ items: swapped() });
+    expect([x().total, paidOn("x"), credit()]).toEqual([120, 200, 0]); // free once that memo is voided
   });
 });
 

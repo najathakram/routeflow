@@ -83,9 +83,7 @@ export async function previewInvoiceEdit(
   dto: UpdateInvoiceDto,
   actor: { sub?: string; role?: string | null; tenantId?: string | null } | undefined,
 ): Promise<InvoiceEditPreview> {
-  const items = dto.items;
-  if (!items?.length)
-    throw new BadRequestException("Send the invoice's lines to see what the edit changes.");
+  const items = dto.items ?? [];
   // The save's refusals, from the save's own checks and in its order: the preview is a dry run of the save, so the same
   // body gets the same answer (only the save's below-paid 409 becomes the credit-note route, by design).
   assertFiniteInvoiceInput(dto); // N4
@@ -97,7 +95,8 @@ export async function previewInvoiceEdit(
   assertNoCustomerChangeInEdit(invoice, dto); // W-1850 F4: the save's own 400
   // IF-1S.4 PR 4a: an invoice-led sale edit is priced by the order engine's own dry run (rolled back), never planned here.
   // Asked first, as the save does (W-2580): the sale edit asks who may edit itself and takes a line by its own unit.
-  const sale = invoice.orderId ? await deps.saleEditor?.preview(invoice, dto, actor) : null;
+  const sale =
+    invoice.orderId && items.length ? await deps.saleEditor?.preview(invoice, dto, actor) : null;
   if (!sale) assertNoUnitLineOnIssuedEdit(items, invoice); // units_v1 (VU-4a, D3)
   // IF-2c: the preview states edit consequences (the filed period, the ledger resync, credit and stock), so it answers
   // only a caller the save would let edit this issued invoice, asked once before any line, payment or catalog read. The
@@ -112,6 +111,9 @@ export async function previewInvoiceEdit(
       ...(invoice.orderId ? { orderId: invoice.orderId, orderNumber: null } : {}),
     });
   const storedRows: any[] = await db.invoiceItem.findMany({ where: { invoiceId: id } });
+  // W-3415: only an invoice that has none (a shipping fee alone) is checked without lines
+  if (!items.length && (invoice.orderId || storedRows.length))
+    throw new BadRequestException("Send the invoice's lines to see what the edit changes.");
   const payments = await db.invoicePayment.findMany({
     where: { invoiceId: id },
     select: { amount: true, status: true, method: true },
@@ -290,7 +292,7 @@ export async function previewInvoiceEdit(
       ? await planOrderlessCut(db, invoice, payments, own, tenantId)
       : null;
   const route = move
-    ? { ...raw, route: "in_place" as const, excess: 0, creditCreated: move.excess }
+    ? { ...raw, route: "in_place" as const, excess: 0, ...move.said }
     : { ...raw, excess: uncreditedExcess({ payments, total: figures.total, ownNotes }) };
   const regulated = (r: any) => !!r?.trackedCategoryId;
   const moved = editLines.filter((l) => !l.untouched);
@@ -311,7 +313,7 @@ export async function previewInvoiceEdit(
     periodKey: filedPeriodKey,
     // W-2707: after a move the payments are lower by what became credit.
     statusAfter: statusFromPayments(
-      move ? roundMoney(paid - move.excess) : paid,
+      move ? own : paid,
       own,
       dueDate,
       invoice.status,

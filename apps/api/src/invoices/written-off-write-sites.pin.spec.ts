@@ -106,6 +106,12 @@ const SITES: Record<string, { pay: number; invStatus: number; tag: Tag }> = {
     invStatus: 1,
     tag: "exempt:WRITTEN_OFF is outside the revert set (B1607)",
   },
+  // W-3415: a pay-out invoice that gave credit back keeps the day it was paid
+  "invoices/orderless-cut.ts": {
+    pay: 0,
+    invStatus: 1,
+    tag: "exempt:sets paidAt only, no status; a WRITTEN_OFF invoice is refused first, by invoice-edit-policy (the edit) and assertNotWrittenOff (the payment edit)",
+  },
   "invoices/payment-image.ts": {
     pay: 4,
     invStatus: 0,

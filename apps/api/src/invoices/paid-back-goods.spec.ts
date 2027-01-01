@@ -18,7 +18,7 @@ import { roundMoney } from "@routeflow/pricing";
 import { counterPay } from "./counter-payment-guard";
 import { classifyInvoiceBalance } from "./invoice-balance-classify";
 import type { InvoicesService } from "./invoices.service";
-import { buildInvoicesService } from "./testing/kept-credit-db-fixture";
+import { buildInvoicesService, realCreditNotes } from "./testing/kept-credit-db-fixture";
 import { BY, DAY, world, type Row } from "./testing/kept-credit-memory-world";
 
 const GOODS = { description: "acme case", productId: null, qty: 1, unitPrice: 50, taxRate: 0 };
@@ -31,7 +31,8 @@ async function start(seed: Partial<Parameters<typeof world>[0]> = {}) {
     settleRegulatedLedger: jest.fn().mockResolvedValue({ written: 0, amendedPeriod: null }),
     writeSaleEntries: jest.fn(),
   };
-  Object.assign(svc as any, { numbering: { reserveNext: w.reserveNext }, ledger });
+  const creditNotes = realCreditNotes(w.db);
+  Object.assign(svc as any, { numbering: { reserveNext: w.reserveNext }, ledger, creditNotes });
   await w.bounce();
   commission.mockClear();
   const paidOut = w.charges()[0];
@@ -300,6 +301,28 @@ describe("goods added to it move to an ordinary invoice", () => {
     expect([s.paidOut.total, s.w.t.invoice.at(-1)!.taxAmount]).toEqual([190, 5]);
   });
 
+  it("the invoice made for a shipping fee alone is saved again without lines", async () => {
+    const s = await start();
+    const { goodsInvoice } = await s.save((l) => l, { shippingFee: 10 });
+    const alone = (shippingFee: number): any => {
+      const { items: _none, ...header } = s.body(goodsInvoice.id, (l) => l, { shippingFee });
+      return header;
+    };
+    expect(await s.svc.previewEdit(goodsInvoice.id, alone(12), BY)).toMatchObject({
+      wouldRefuse: null,
+      totalAfter: 12,
+    });
+    expect(await s.svc.update(goodsInvoice.id, alone(12), BY)).toMatchObject({ total: 12 });
+    expect([s.owes(), s.linesOf(goodsInvoice.id)]).toEqual([512, []]);
+    const { items: _some, ...bare } = s.body(s.paidOut.id, (l) => l);
+    await expect(s.svc.previewEdit(s.paidOut.id, bare, BY)).rejects.toMatchObject({ status: 400 });
+    s.w.t.invoice.find((i) => i.id === goodsInvoice.id)!.orderId = "o-1"; // an order's invoice always has lines to send
+    const sent = alone(12);
+    await expect(s.svc.previewEdit(goodsInvoice.id, sent, BY)).rejects.toMatchObject({
+      status: 400,
+    });
+  });
+
   it("T12 the pay-out line replaced by goods: an ordinary invoice, the mark gone", async () => {
     const s = await start();
     const count = s.w.t.invoice.length;
@@ -361,10 +384,15 @@ describe("money already on it", () => {
     s.pure();
   });
 
-  it("a payment that can't become credit never refuses a save that works today", async () => {
-    const s = await paidTwo({ method: "ADVANCE" });
-    await expect(s.save(swap)).resolves.toMatchObject({ total: 120, goodsInvoice: { total: 80 } });
-    expect(s.owes()).toBe(300);
+  it("paid with the customer's credit: 80.00 of it is free again, the new invoice owes 80.00", async () => {
+    const s = await paidTwo({ method: "ADVANCE", advancePaymentId: "ap-2" });
+    const used: Row = { id: "ap-2", tenantId: "t-1", customerId: "c-1", amount: 200, balance: 0 };
+    s.w.t.advancePayment.push(used);
+    expect(await s.preview(swap)).toMatchObject({ creditReturned: 80, statusAfter: "PAID" });
+    const res = await s.save(swap);
+    expect(res).toMatchObject({ total: 120, status: "PAID", goodsInvoice: { total: 80 } });
+    expect(res.invoicesRestated).toMatchObject([{ creditReturned: 80 }]);
+    expect([s.owes(), used.balance]).toEqual([380, 80]);
   });
 });
 

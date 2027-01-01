@@ -81,6 +81,17 @@ describe("IssuedEditReview paid cut (W-2600)", () => {
     show(preview());
     expect(screen.queryByTestId("paid-cut-credit")).toBeNull();
   });
+
+  it("W-3415 says what of the applied credit goes back, beside what is new", () => {
+    const { unmount } = show(preview({ creditReturned: 50, creditCreated: 30 }));
+    expect(screen.getByTestId("credit-returned")).toHaveTextContent(
+      "$50.00 of applied credit goes back to the customer",
+    );
+    expect(screen.getByTestId("paid-cut-credit")).toBeInTheDocument();
+    unmount();
+    show(preview());
+    expect(screen.queryByTestId("credit-returned")).toBeNull();
+  });
 });
 
 describe("IssuedEditReview optional reason (W-1721)", () => {
