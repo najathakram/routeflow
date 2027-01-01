@@ -200,33 +200,39 @@ export function auditIssuedInvoiceEdit(
   });
 }
 
-/** SA-1050 rule 3: a write-off. `amount` is the confirmed balance written off, `preTax` its pre-tax share (the event's figures). */
-export function auditInvoiceWrittenOff(
+/**
+ * SA-1050 rule 3: a write-off. `amount` is the confirmed balance written off, `preTax` its pre-tax share (the event's figures).
+ * W-3625: with `takenBack`, the same row the other way round.
+ */
+export function auditInvoiceWriteOff(
   tx: Parameters<typeof writeAuditEvent>[0],
   p: {
     invoiceId: string;
     tenantId: string;
-    /** The status read under the write-off's row lock (B884): what the invoice was, not what the pre-read saw. */
-    fromStatus: string;
+    /** Its status while open: read under the write-off's row lock (B884), or what the take-back made it. */
+    openStatus: string;
+    takenBack?: boolean;
     actor: string | null;
     amount: number;
     preTax: number;
     reason: string;
   },
 ) {
+  const open = { status: p.openStatus, balanceDue: p.amount };
+  const off = { status: "WRITTEN_OFF", writtenOff: p.amount };
   // W-1504 PR-2c (R5): the v1 envelope. The old flat keys survive under `meta.extra`; the history reader branches on
   // `meta.v === 1`, so rows written before this stay on the legacy adapter.
   return writeAuditEvent(tx, {
     tenantId: p.tenantId,
-    action: "invoice.written_off",
+    action: p.takenBack ? "invoice.reinstated" : "invoice.written_off",
     entity: { type: "invoice", id: p.invoiceId },
     actor: {
       userId: p.actor,
       impersonatedBy: currentImpersonatedBy(),
       via: p.actor ? "STAFF" : "SYSTEM",
     },
-    before: { status: p.fromStatus, balanceDue: p.amount },
-    after: { status: "WRITTEN_OFF", writtenOff: p.amount },
+    before: p.takenBack ? off : open,
+    after: p.takenBack ? open : off,
     reason: p.reason,
     refs: [],
     extra: { amount: p.amount, preTax: p.preTax, reason: p.reason },

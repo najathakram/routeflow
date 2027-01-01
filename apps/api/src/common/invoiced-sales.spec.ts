@@ -61,7 +61,10 @@ const stubDb = (
     groupBy: jest.fn().mockResolvedValue(opts.returnGroupBy ?? []),
   },
   invoiceWriteOffEvent: {
-    aggregate: jest.fn().mockResolvedValue({ _sum: { preTax: opts.eventPreTax ?? null } }),
+    // `at: null` = the undated rows: none here
+    aggregate: jest.fn(async (args: any) => ({
+      _sum: { preTax: args.where.at === null ? null : (opts.eventPreTax ?? null) },
+    })),
   },
 });
 
@@ -730,10 +733,17 @@ describe("fetchBadDebtTotals (662 S1)", () => {
   const win = { gte: new Date("2026-03-01"), lte: new Date("2026-03-31") };
 
   /** A ledger stub that answers each aggregate by its `kind` filter, like the real table would. */
-  const ledgerDb = (rows: { writeOff?: any; reinstate?: any; preTax?: any; invoices?: any[] }) => {
+  const ledgerDb = (rows: {
+    writeOff?: any;
+    reinstate?: any;
+    preTax?: any;
+    undated?: any;
+    invoices?: any[];
+  }) => {
     const db = stubDb({ invoices: rows.invoices ?? [] });
     db.invoiceWriteOffEvent.aggregate = jest.fn().mockImplementation(async (args: any) => {
       const kind = args?.where?.kind;
+      if (args?.where?.at === null) return { _sum: rows.undated ?? {} };
       if (args?._sum?.preTax) return { _sum: { preTax: rows.preTax ?? null } };
       if (kind === "WRITE_OFF") return { _sum: { amount: rows.writeOff ?? null } };
       if (kind === "REINSTATE") return { _sum: { amount: rows.reinstate ?? null } };
@@ -765,6 +775,22 @@ describe("fetchBadDebtTotals (662 S1)", () => {
       salesTax: -3.5,
     });
     expect(await fetchBadDebtExpense(db, "tenant-1", win)).toBe(-50);
+  });
+
+  it("T2b W-3625: the undated part of a take-back is left out: no month carried its expense", async () => {
+    const db = ledgerDb({
+      reinstate: D("-107.00"),
+      preTax: D("-100.00"),
+      undated: { amount: D("67.00"), preTax: D("62.62") },
+    });
+
+    expect(await fetchBadDebtTotals(db, "tenant-1", win)).toEqual({
+      writtenOff: 0,
+      reinstated: 40,
+      net: -40,
+      preTax: -37.38,
+      salesTax: -2.62,
+    });
   });
 
   it("T3 an un-evented legacy write-off counts its tax", async () => {

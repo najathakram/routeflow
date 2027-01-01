@@ -15,6 +15,7 @@ import {
   type PaymentRecorder,
 } from "../invoices/payment-row-writer";
 import type {
+  FamilyJoinDto,
   ImportCostRow,
   ImportFamilyRowInfo,
   ImportFamilySummary,
@@ -27,6 +28,7 @@ import { tenantTimeZone } from "../common/tenant-time-zone";
 import { calendarStampFromInput, startOfCalendarDay, undatedDay } from "../common/calendar-date";
 import { VendorBillsService } from "../vendor-bills/vendor-bills.service";
 import { CustomersService } from "../customers/customers.service";
+import { nextCustomerNumber } from "../customers/customer-number";
 import { customerNameViolation } from "../customers/customer-name-guard";
 import { excludeWalkIn } from "../customers/walk-in-protected";
 import {
@@ -39,6 +41,7 @@ import {
 import { NumberingService } from "./numbering.service";
 import { ExternalRefService } from "./external-ref.service";
 import { onePriceLine, ProductsService } from "../products/products.service";
+import { FamilyJoinService } from "../products/family-join.service";
 import {
   IMPORT_FAMILY_TOBACCO_HINT,
   ProductFamilyImportService,
@@ -155,7 +158,7 @@ import {
 } from "./invoice-import-preconditions";
 import { withImportPackReading } from "./import-pack-reading";
 import * as IN from "./import-notes";
-import { ensureWriteOffEvent } from "../invoices/invoice-write-off";
+import { ensureWriteOffEvent, writeOffTakenBack } from "../invoices/invoice-write-off";
 import { IMPORT_OUT_OF_STEP_REASON, importSyncOutOfStep } from "../invoices/invoice-order-match";
 import { lockInvoiceRow } from "../invoices/invoice-send-guard";
 import { hasOpenReviewBlock } from "../orders/offline/order-review-gate";
@@ -243,6 +246,7 @@ export class ImportService {
     @Optional() private readonly productImportJobs?: ProductImportJobService,
     // SA-1193 A1-2: the billing page's names for what a skipped column needs (absent in specs where no gate denies).
     @Optional() private readonly requirementLabels?: ImportRequirementLabelService,
+    @Optional() private readonly familyJoin?: FamilyJoinService,
   ) {}
 
   private parseCsv(buffer: Buffer): any[] {
@@ -605,6 +609,7 @@ export class ImportService {
       .customer.findFirst({ where: { isWalkIn: true, deletedAt: null } });
     const claimedCustomerIds = new Map<string, number>();
     let rowNumber = 0;
+    let lastNumber: string | null = null; // W-3827: the number the previous new customer got
 
     for (const row of rows) {
       rowNumber++;
@@ -1057,9 +1062,11 @@ export class ImportService {
                 currency,
                 notes: notes || null,
                 zohoContactId: zohoContactId || null,
+                customerNumber: await nextCustomerNumber(tx, this.prisma.getTenantId(), lastNumber),
               },
             });
             newCustomerId = customer.id;
+            lastNumber = customer.customerNumber;
 
             // Billing address
             if (hasBilling) {
@@ -1246,6 +1253,7 @@ export class ImportService {
     // No pre-check here — the soft cap blocks only a deliberate new-customer create,
     // never a finance import.
     let autoCreatedCustomers = false;
+    let lastNumber: string | null = null; // W-3827: the number the previous new customer got
     const errors: string[] = [];
 
     // Group by Invoice ID
@@ -1396,8 +1404,10 @@ export class ImportService {
                 businessName: customerName,
                 contactName: customerName,
                 phone: phone || null,
+                customerNumber: await nextCustomerNumber(tx, this.prisma.getTenantId(), lastNumber),
               },
             });
+            lastNumber = customer!.customerNumber;
             if (street || city) {
               await tx.customerAddress.create({
                 data: {
@@ -1559,6 +1569,9 @@ export class ImportService {
               if (!needsUpdate) return false;
               const refused = locked ? importPaymentRefusal(locked.status) : null;
               if (refused) throw new ImportRowRefused(`${refused} — re-import skipped`);
+              // W-3625: the file is older than the take-back of this write-off: a silent skip, as when it stood.
+              if (status === InvoiceStatus.WRITTEN_OFF && (await writeOffTakenBack(tx, cur.id)))
+                return false;
               // SA-1130: an order-linked invoice with an open price review is not moved past it by a file.
               if (
                 locked?.orderId &&
@@ -1654,6 +1667,9 @@ export class ImportService {
               if (!needsUpdate) return false;
               const refused = locked ? importPaymentRefusal(locked.status) : null;
               if (refused) throw new ImportRowRefused(`${refused} — re-import skipped`);
+              // W-3625: the file is older than the take-back of this write-off: a silent skip, as when it stood.
+              if (status === InvoiceStatus.WRITTEN_OFF && (await writeOffTakenBack(tx, cur.id)))
+                return false;
               // SA-1130: as the source-number branch above (this one also writes the synthetic payment below).
               if (
                 locked?.orderId &&
@@ -2462,7 +2478,7 @@ export class ImportService {
     const ids = toMark.map((c) => c.id);
     await this.prisma.forTenant().customer.updateMany({
       where: { id: { in: ids } },
-      data: { supplierOnly: true },
+      data: { supplierOnly: true, customerNumber: null }, // W-3827: a contact in no list holds no number
     });
 
     return { marked: toMark.length, alreadyMarked: 0 };
@@ -2500,6 +2516,8 @@ export class ImportService {
     dryRun: boolean;
     /** SA-823: the family header block, present only when the file has a Family column. */
     families?: ImportFamilySummary;
+    /** W-3743: the new products that joined a family by their names, and those a person decides on. */
+    familyJoin?: FamilyJoinDto;
     /** SA-823 section 5: set INSTEAD of a result when the apply was queued; poll GET /import/products/jobs/:id. */
     queued?: { jobId: string; rows: number };
     /** W-3297: the products whose Cost looks like the cost of a whole box. */
@@ -2729,6 +2747,7 @@ export class ImportService {
       return summary;
     };
     let completed = false;
+    const aloneIds: string[] = [];
     try {
       for (let i = 0; i < rawRows.length; i++) {
         opts?.onProgress?.(i, rawRows.length, { created, updated, unchanged, skipped });
@@ -3161,7 +3180,8 @@ export class ImportService {
             this.familyImport!.markAssigned(famPlan!, fam.target);
             anyWrite = true;
           } else {
-            await this.productsService.create(dto as any, { suppressEmit: true });
+            const made = await this.productsService.create(dto as any, { suppressEmit: true });
+            aloneIds.push(made.id);
             anyWrite = true;
           }
           created++;
@@ -3186,6 +3206,8 @@ export class ImportService {
     }
     opts?.onProgress?.(rawRows.length, rawRows.length, { created, updated, unchanged, skipped });
     const families = await finishRun(true);
+    // W-3743: the new products without a Family cell, all at once
+    const familyJoin = await this.familyJoin?.join(aloneIds, { actorId: userId });
 
     // One bulk catalog-changed emission per file, never per row (SA-284 / cause-ruling.md §2.B).
     if (!dryRun && anyWrite) this.productsService.emitCatalogBulkChanged();
@@ -3208,6 +3230,7 @@ export class ImportService {
       skippedColumns,
       dryRun,
       ...(families ? { families } : {}),
+      ...(familyJoin ? { familyJoin } : {}),
       ...boxCosts.result(rowPlans),
     };
   }

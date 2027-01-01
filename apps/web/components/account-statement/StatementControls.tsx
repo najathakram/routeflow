@@ -178,6 +178,9 @@ export function StatementViewBody({
             minus
           />
         )}
+        {view.ledger && view.ledger.adjustments.writeOffsTakenBack > 0 && (
+          <Line label="Write-offs taken back" value={view.ledger.adjustments.writeOffsTakenBack} />
+        )}
         {view.ledger && view.ledger.adjustments.overpaid > 0 && (
           <Line label="Overpaid" value={view.ledger.adjustments.overpaid} />
         )}

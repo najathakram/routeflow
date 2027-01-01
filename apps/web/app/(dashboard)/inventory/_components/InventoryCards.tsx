@@ -6,6 +6,7 @@ import { Select } from "@routeflow/ui/web";
 import { RecordCard, RecordCardList } from "@/components/RecordCard";
 import { formatMoney } from "@/lib/format";
 import { CostPerBox } from "@/components/CostPerBox";
+import { Cost } from "@/components/cost/CostDisplay";
 import { HiddenCost } from "@/components/HiddenCost";
 import { useMaySeeCost } from "@/lib/api/my-permissions";
 import { unitsLabel } from "@/lib/stock-label";
@@ -118,7 +119,9 @@ export function InventoryCards({
                   <span className="flex items-baseline gap-1 text-xs text-navy/60">
                     Avg cost
                     {item.averageCost != null ? (
-                      <CostPerBox averageCost={item.averageCost} unitsPerBox={item.unitsPerBox} />
+                      <Cost>
+                        <CostPerBox averageCost={item.averageCost} unitsPerBox={item.unitsPerBox} />
+                      </Cost>
                     ) : (
                       <HiddenCost />
                     )}
@@ -129,7 +132,8 @@ export function InventoryCards({
                   </span>
                 )}
                 <span className="text-xs text-navy/60">
-                  Total value {item.totalValue != null ? formatMoney(item.totalValue) : "—"}
+                  Total value{" "}
+                  {item.totalValue != null ? <Cost>{formatMoney(item.totalValue)}</Cost> : "—"}
                 </span>
               </>
             }

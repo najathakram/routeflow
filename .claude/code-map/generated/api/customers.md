@@ -26,6 +26,7 @@
 - `apps/api/src/customers/customer-identity-fields.ts`: `CUSTOMER_IDENTITY_OMIT`, `last4(value)`, `maskedIdentity(value)`, `interface CustomerIdentityReader`, `CUSTOMER_IDENTITY_READERS`
 - `apps/api/src/customers/customer-identity.ts`: `withTaxIdLast4(prisma, customer)`
 - `apps/api/src/customers/customer-name-guard.ts`: `CUSTOMER_NAME_FIELDS`, `assertSafeCustomerNames(next, stored?)`, `refusedCustomerNameField(next, stored?)`, `customerNameViolation(next, stored?)`, `assertSafeCustomerUpdate(dto, existing, compliance)`
+- `apps/api/src/customers/customer-number.ts`: `CUSTOMER_NUMBER_MAX`, `toCustomerNumber({…})`, `nextCustomerNumber(tx, tenantId, after?)`, `withFreeCustomerNumber(prisma, {…}, customerNumber, write)`
 - `apps/api/src/customers/customer-order-suggestions.controller.ts`: `CustomerOrderSuggestionsController{getSuggestions(customerId, orderId?, user?)}`
   - routes: `GET /customers/:customerId/order-suggestions getSuggestions`
 - `apps/api/src/customers/customer-order-suggestions.service.ts`: `USUALLY_BUYS_DAYS`, `USUALLY_BUYS_LIMIT`, `USUALLY_BUYS_CANDIDATES`, `ORDER_AGAIN_COUNT`, `CustomerOrderSuggestionsService{getSuggestions(customerId, orderId?)}`
@@ -69,7 +70,7 @@
 - `apps/api/src/customers/restore-username.ts`: `restoredUsernameFor(id, currentUsername, overrideUsername?)`
 - `apps/api/src/customers/self-service-audit.ts`: `type SelfServiceSource`, `SELF_SERVICE_PROFILE_AUDIT_ACTION`, `auditSelfServiceProfileChange(prisma, args)`, `interface SelfServiceWriteArgs`, `writeSelfServiceProfile(prisma, update, args)`
 - `apps/api/src/customers/self-service-fields.ts`: `SELF_SERVICE_FIELDS`, `type SelfServiceField`, `pickSelfServiceFields(body)`, `STAFF_ONLY_CUSTOMER_FIELDS`, `omitStaffOnlyCustomerFields(customer)`
-- `apps/api/src/customers/statement-activity.ts`: `interface ActivityPaymentInput`, `interface ActivityInvoiceInput`, `interface ActivityEvent`, `interface ActivityInvoiceEnd`, `activityEvents(invoices, opts)`
+- `apps/api/src/customers/statement-activity.ts`: `interface ActivityPaymentInput`, `interface ActivityInvoiceInput`, `interface ActivityEvent`, `interface ActivityInvoiceEnd`, `interface WriteOffFacts`, `writtenOffAtEndOf(inv, day, zone)`, `activityEvents(invoices, opts)`
 - `apps/api/src/customers/statement-due-soon.ts`: `DUE_SOON_WINDOW_DAYS`, `statementDueSoon(open, timeZone, now)`
 - `apps/api/src/customers/statement-ledger.ts`: `buildStatementLedger(input)`
 - `apps/api/src/customers/statement-view.ts`: `interface StatementViewRow`, `type StatementViewSection`, `interface StatementOpenView`, `type ActivityLedger`, `interface StatementActivityView`, `type StatementView`, `statementGroupingOf(policies, tenantId)`, `type ActivityInvoiceSource`, `buildStatementView(deps, input)`, `StatementViewService{forCustomer(customerId, opts, now)}`

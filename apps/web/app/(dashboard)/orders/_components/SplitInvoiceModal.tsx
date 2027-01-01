@@ -7,6 +7,7 @@ import { previewSplitLineTotal, type SplitInvoiceLine } from "@/lib/split-invoic
 import { useCreatePartialInvoiceFromOrder } from "@/lib/api/invoices";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { formatMoney } from "@/lib/format";
+import { useKeepTyped } from "@/lib/hooks/useKeepTyped";
 import { KEPT_DRAFT_TOAST, keptDraftInvoiceId } from "@/lib/kept-draft-invoice";
 import { WriteButton } from "@/lib/read-only-gate";
 import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
@@ -31,10 +32,13 @@ export function SplitInvoiceModal({
   const { toast } = useToast();
   const createPartial = useCreatePartialInvoiceFromOrder({ localErrorToast: true });
 
-  // Per-row qty to invoice (defaults to remaining for each row).
-  const [qtyById, setQtyById] = React.useState<Record<string, number>>({});
-  // F04: rows whose typed quantity went past what is left (the box still clamps; the row says how much is left).
-  const [overById, setOverById] = React.useState<Record<string, boolean>>({});
+  // Per-row qty to invoice as typed (defaults to remaining for each row).
+  const [typedById, changeQty] = useKeepTyped<Record<string, number>>(
+    isOpen,
+    Object.fromEntries(items.map((it) => [it.id, Math.max(0, it.open)])),
+  );
+  // F04: never more than is left, whether too much was typed or less is left since; the row then says how much is left.
+  const qtyOf = (it: SplitInvoiceLine) => Math.min(typedById[it.id] ?? 0, it.open);
   // R-345 F6: the custom days box shows an error, so create waits (mobile parity).
   const [termsInvalid, setTermsInvalid] = React.useState(false);
   // W-1790 (lead ruling): the web computes no default terms and no due date. "Customer's default terms" posts nothing and
@@ -46,24 +50,16 @@ export function SplitInvoiceModal({
   const dueDateId = React.useId();
   const [send, setSend] = React.useState(false);
 
-  // When items change (e.g. modal reopens after a previous split), reset defaults to remaining.
   React.useEffect(() => {
     if (!isOpen) return;
-    const next: Record<string, number> = {};
-    items.forEach((it) => {
-      const remaining = Math.max(0, it.open);
-      next[it.id] = remaining;
-    });
-    setQtyById(next);
-    setOverById({});
     setTerms("");
     setTypedDueDate("");
     setSend(false);
-  }, [isOpen, items]);
+  }, [isOpen]);
 
   const billable = items.filter((it) => it.open > 0.001);
   const selectedTotal = roundMoney(
-    billable.reduce((s, it) => s + previewSplitLineTotal(it, qtyById[it.id] ?? 0), 0),
+    billable.reduce((s, it) => s + previewSplitLineTotal(it, qtyOf(it)), 0),
   );
 
   const onTermsChange = (newTerms: string) => {
@@ -74,7 +70,7 @@ export function SplitInvoiceModal({
   const submit = () => {
     if (termsInvalid) return; // R-345 F6: the custom days box shows an error
     const chosen = billable
-      .map((it) => ({ orderItemId: it.id, qty: qtyById[it.id] ?? 0 }))
+      .map((it) => ({ orderItemId: it.id, qty: qtyOf(it) }))
       .filter((row) => row.qty > 0);
     if (chosen.length === 0) {
       toast({ title: "Pick at least one item to invoice", variant: "error" });
@@ -166,7 +162,8 @@ export function SplitInvoiceModal({
               <tbody>
                 {billable.map((it) => {
                   const remaining = it.open;
-                  const q = qtyById[it.id] ?? 0;
+                  const q = qtyOf(it);
+                  const over = (typedById[it.id] ?? 0) > remaining;
                   const leftId = `split-left-${it.id}`;
                   return (
                     <tr key={it.id} className="border-t border-surface-border">
@@ -183,18 +180,14 @@ export function SplitInvoiceModal({
                           max={remaining}
                           step="any"
                           value={q}
-                          aria-describedby={overById[it.id] ? leftId : undefined}
+                          aria-describedby={over ? leftId : undefined}
                           onChange={(e) => {
                             const v = Number(e.target.value);
-                            setOverById((prev) => ({ ...prev, [it.id]: v > remaining }));
-                            setQtyById((prev) => ({
-                              ...prev,
-                              [it.id]: Number.isNaN(v) ? 0 : Math.min(Math.max(0, v), remaining),
-                            }));
+                            changeQty({ [it.id]: Number.isNaN(v) ? 0 : Math.max(0, v) });
                           }}
                           className="w-24 rounded border border-surface-border px-2 py-1 text-right text-base focus:outline-none sm:text-sm focus:ring-1 focus:ring-brand-500"
                         />
-                        {overById[it.id] && (
+                        {over && (
                           <p id={leftId} role="status" className="mt-1 text-xs text-amber-700">
                             {`Only ${remaining} ${
                               it.boxes != null

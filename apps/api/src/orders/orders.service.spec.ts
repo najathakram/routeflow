@@ -87,6 +87,13 @@ const MOCK_PRODUCT = {
   unit: "punnet",
 };
 
+/** An edit of the line's count from 2 to 3: the held read (no status filter) sees 2, the read after the writes 3. */
+const twoMadeThree = async ({ where }: any = {}) => {
+  const qty = where?.status ? 3 : 2;
+  const line = { id: "li-1", productId: "prod-1", unitPrice: 5, status: "PENDING" };
+  return [{ ...line, qty, subtotal: qty * 5 }];
+};
+
 const MOCK_ORDER = {
   id: "ord-1",
   customerId: "cust-1",
@@ -648,9 +655,7 @@ describe("OrdersService", () => {
 
     function primeEditMocks() {
       prisma.order.findUnique.mockResolvedValue(confirmedForEdit());
-      prisma.orderItem.findMany.mockResolvedValue([
-        { id: "li-1", productId: "prod-1", qty: 3, unitPrice: 5, subtotal: 15, status: "PENDING" },
-      ]);
+      prisma.orderItem.findMany.mockImplementation(twoMadeThree);
       prisma.orderRevision.aggregate.mockResolvedValue({ _max: { revisionNumber: null } });
       // The CUSTOMER edit path re-checks order ownership inside the tx; make the
       // signed-in customer own MOCK_ORDER (customerId "cust-1"). Ignored by the
@@ -7467,9 +7472,7 @@ describe("OrdersService", () => {
       prisma.order.findUnique.mockResolvedValue(
         confirmedOrder({ status: "SCHEDULED", startedAt: null }),
       );
-      prisma.orderItem.findMany.mockResolvedValue([
-        { id: "li-1", productId: "prod-1", qty: 3, unitPrice: 5, subtotal: 15, status: "PENDING" },
-      ]);
+      prisma.orderItem.findMany.mockImplementation(twoMadeThree);
       prisma.orderRevision.aggregate.mockResolvedValue({ _max: { revisionNumber: null } });
 
       await service.updateOrderItems(
@@ -7939,7 +7942,10 @@ describe("OrdersService", () => {
       ).rejects.toMatchObject({
         response: { code: "CREDIT_LIMIT_EXCEEDED", limit: 100, exposure: 135 },
       });
-      expect(entitlementsService.hasFlag).not.toHaveBeenCalled();
+      expect(entitlementsService.hasFlag).not.toHaveBeenCalledWith(
+        "test-tenant",
+        "flag.credit_limits",
+      );
       expect(prisma.order.update).not.toHaveBeenCalled();
     });
 

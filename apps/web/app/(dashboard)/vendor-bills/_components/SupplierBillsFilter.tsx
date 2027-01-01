@@ -51,14 +51,34 @@ export function useSupplierBills(params: Parameters<typeof useVendorBills>[0]) {
   return useVendorBills({ ...params, supplierId: supplierId || undefined });
 }
 
-/** W-3665: every supplier's old drafts, for a person who may see bills. "Show them" clears the supplier too. */
-export function OldBillDraftsLine({ dateTo, onShow }: { dateTo: string; onShow: () => void }) {
+/**
+ * W-3665: every supplier's old drafts, for a person who may see bills. "Show them" clears the supplier too.
+ * The row is always there, so the list stays put when the count arrives, and it takes the focus when the button goes.
+ */
+export function OldBillDraftsLine(props: { dateTo: string; shown: boolean; onShow: () => void }) {
+  const { dateTo, shown, onShow } = props;
+  const row = React.useRef<HTMLDivElement>(null);
   const role = useOptionalAuth()?.user?.role;
   const { denied, pending } = useDeniedGroupsState();
   const maySee =
     role !== "CUSTOMER" && role !== "DRIVER" && !pending && !denied.includes("FINANCE");
-  const read = useVendorBills({ status: "DRAFT", dateTo, limit: 1 }, { enabled: maySee });
-  return <OldDraftsCount read={read} onShow={onShow} />;
+  const enabled = maySee && !!dateTo && !shown;
+  const read = useVendorBills({ status: "DRAFT", dateTo, limit: 1 }, { enabled });
+  const show = () => {
+    row.current?.focus({ preventScroll: true });
+    onShow();
+  };
+  return (
+    <div
+      ref={row}
+      role="group"
+      aria-label="Old drafts"
+      tabIndex={-1}
+      className="flex min-h-[44px] items-center gap-x-3 md:min-h-7"
+    >
+      {enabled && <OldDraftsCount read={read} onShow={show} />}
+    </div>
+  );
 }
 
 export function SupplierFilterSelect() {

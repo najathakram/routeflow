@@ -49,6 +49,10 @@ const GUARDED: Record<string, { calls: number; why: string }> = {
     calls: 7,
     why: "createFamily (the grid's variants), updateVariants add rows and update (rename) rows; variantNameWrite then gives an added row its complete name and a renamed row its name, flavor and mark (the grid's cell is the flavor); stripParentPrefix only orders the name locks",
   },
+  "products/family-rename.ts": {
+    calls: 5,
+    why: "W-3743: planFamilyRename (the lock pass, and the write pass before and after it reads who has the new names outside the family) asks followFamily, which changes the beginning of a flavor's complete name with its family's; stripParentPrefix only words the name locks",
+  },
   "inventory/inventory.service.ts": {
     calls: 3,
     why: "the stock split's new variant: the collision check and the created row both use the bare label, and variantNameWrite makes the complete name of it",
@@ -86,6 +90,10 @@ const ALLOWED: Record<string, string> = {
     "W-2424: a product select for the requested line; the label is only read",
   "product-labels/product-labels.service.ts": "a select of variantName (read)",
   "products/dto/bulk-assign-parent.dto.ts": "the request DTO (validated, then handed to update())",
+  "products/product-family-links.service.ts":
+    "W-3743: links through bulkAssignParent and undoes through ProductsService.update(), with the names update() stored; its own writes are the heading (createFamilyContainer), an audit row, and joinNew: the names variantNameSave decides",
+  "products/family-join.service.ts":
+    "W-3743 N6: hands a new product's flavor to ProductFamilyLinksService.joinNew; writes no product row of its own",
   "products/product-parent.ts":
     "writeFamilyAssigned: variantName is AUDIT META on product.family_assigned (SA-823b); writes no product row",
   "import/product-family-import.service.ts":
@@ -205,6 +213,14 @@ const BLOCKS: Record<string, BlockPin> = {
       "updateVariants:update+": 1,
     },
     why: "the grid's variants (createFamily) and added and renamed rows (updateVariants); the variants this editor creates, in createFamily and as updateVariants' added rows, each write a product.family_assigned row (via family_editor, SA-823b) through writeFamilyAssigned: bareRowNames runs before each function builds its rows, and variantNameWrite gives name, flavor and mark (W-3743). createFamilyContainer is the ONE FAMILY writer: a bare container name, parentProductId null, never a variant label; its callers ran assertSafeProductNames and reserveFamilyName",
+  },
+  "src/products/product-family-links.service.ts": {
+    blocks: { "joinNew:updateMany+": 1 },
+    why: "W-3743 N6, joinNew: new products join a family: name, flavor and mark from variantNameSave, only for rows in no family",
+  },
+  "src/products/family-rename.ts": {
+    blocks: { "renameFlavors:updateMany+": 1 },
+    why: "W-3743: inside the family's own save; each name comes from planFamilyRename, which asks followFamily; flavor and mark stay as they are",
   },
   "src/inventory/inventory.service.ts": {
     blocks: {

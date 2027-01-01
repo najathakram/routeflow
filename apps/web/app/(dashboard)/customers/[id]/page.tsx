@@ -41,7 +41,6 @@ import {
   UserCheck,
 } from "lucide-react";
 import {
-  Avatar,
   Badge,
   Button,
   Card,
@@ -79,15 +78,10 @@ import {
 import { fmt, fmtCalendarDate, fmtDate, displayEmail } from "@/lib/formatting";
 import { orderDateColumn, orderStatusColumn } from "@/lib/order-list-columns";
 import { statementMoney } from "@/lib/customer-statement-display";
-import {
-  isSpecialTier,
-  getTierPrice,
-  customerLinePrice,
-  computeMarginFraction,
-  classifyMargin,
-} from "@routeflow/pricing";
+import { isSpecialTier, getTierPrice, customerLinePrice } from "@routeflow/pricing";
 import { paymentSourceLabel, type SelectablePaymentMethod } from "@/lib/payment-methods";
-import { useMarginConfig } from "@/lib/api/margin";
+import { CostEye } from "@/components/cost/CostDisplay";
+import { TierMargin } from "./tier-margin";
 import { useTierLabels } from "@/lib/api/tier-labels";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { tierLabel } from "@/lib/tier-label";
@@ -174,7 +168,7 @@ import { CustomerInvoiceHistory } from "./_components/CustomerInvoiceHistory";
 import { OpenBalanceButton } from "@/components/account-statement/OpenBalanceButton";
 import { CustomerMoneyOverview } from "./_components/CustomerMoneyOverview";
 import { STATEMENT_COPY } from "@/lib/account-statement-display";
-import { CustomerToCollectChip } from "./_components/CustomerToCollectChip";
+import { CustomerHeading } from "./_components/CustomerHeading";
 import { CreditLimitPanel } from "./credit-limit-panel";
 import { GenerateOrderNowButton } from "./generate-order-button";
 import { useGenerateTemplateOrderAction } from "@/lib/use-generate-template-order-action";
@@ -188,6 +182,7 @@ import { fetchPdfBlob } from "@/lib/fetch-pdf-blob";
 import { CustomerRecordPaymentModal } from "@/components/CustomerRecordPaymentModal";
 import { LastMethodSelect } from "@/components/LastMethodSelect";
 import { AddressAutocomplete } from "@/components/AddressAutocomplete";
+import { closeListFirst, keepScreenFillingWindow } from "@/lib/keep-screen-filling-window";
 import { focusRefusedContactField } from "@/lib/refused-text-field";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { paymentKeyScope, usePaymentSubmitKey } from "@/lib/payment-submit-key";
@@ -397,7 +392,9 @@ function AddressFormModal({
 
   return (
     <Modal
-      scroll={false} // B1444: CLIP
+      onInteractOutside={keepScreenFillingWindow}
+      onEscapeKeyDown={closeListFirst}
+      className="supports-[height:100dvh]:max-h-[92dvh]"
       open={isOpen}
       onClose={onClose}
       title={mode === "add" ? "Add Address" : "Edit Address"}
@@ -912,9 +909,6 @@ function SpecialPricesTab({ customerId }: { customerId: string }) {
   const deletePrice = useDeleteCustomerPrice();
   const hasMsrpAddon = useHasAddon(MSRP_ADDON);
   const { data: tierLabels } = useTierLabels();
-  // Their price vs cost now — the Price Memory margin column (pos-cost-roles §1).
-  const { data: marginConfig } = useMarginConfig();
-  const marginFloor = marginConfig?.defaultMarginFloor ?? 0.15;
 
   const [isModalOpen, setIsModalOpen] = React.useState(false);
   const [editingPrice, setEditingPrice] = React.useState<CustomerPrice | null>(null);
@@ -1150,9 +1144,12 @@ function SpecialPricesTab({ customerId }: { customerId: string }) {
                 : "Pick a different pricing tier for specific products. These take precedence over the customer's default tier."}
             </p>
           </div>
-          <Button size="sm" leftIcon={<Plus className="h-4 w-4" />} onClick={openAdd}>
-            Add tier override
-          </Button>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {priceList.some((cp) => cp.product?.averageCost != null) && <CostEye />}
+            <Button size="sm" leftIcon={<Plus className="h-4 w-4" />} onClick={openAdd}>
+              Add tier override
+            </Button>
+          </div>
         </div>
 
         {isLoading ? (
@@ -1272,23 +1269,10 @@ function SpecialPricesTab({ customerId }: { customerId: string }) {
                           )}
                       </td>
                       <td className="px-4 py-3 text-right font-mono text-xs">
-                        {(() => {
-                          const margin = computeMarginFraction(
-                            tierPrice,
-                            cp.product?.averageCost != null ? Number(cp.product.averageCost) : null,
-                            cp.product?.unitsPerBox,
-                          );
-                          if (margin == null || priceUnconfirmed)
-                            return <span className="text-navy/30">{"\u2014"}</span>;
-                          const cls = classifyMargin(margin, marginFloor);
-                          const color =
-                            cls === "belowFloor" || cls === "belowCost"
-                              ? "text-danger"
-                              : cls === "warn"
-                                ? "text-amber-600"
-                                : "text-success";
-                          return <span className={color}>{(margin * 100).toFixed(1)}%</span>;
-                        })()}
+                        <TierMargin
+                          price={priceUnconfirmed ? null : tierPrice}
+                          product={cp.product}
+                        />
                       </td>
                       <td className="px-4 py-3 text-sm text-navy/70">{cp.notes ?? "\u2014"}</td>
                       <td className="px-6 py-3 text-right">
@@ -2293,37 +2277,14 @@ function CustomerDetailPageInner({ id }: { id: string }) {
       )}
 
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex items-center gap-3.5">
-          <Avatar name={customer.businessName} size="lg" className="h-[42px] w-[42px] text-sm" />
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-2xl font-bold text-navy">{customer.businessName}</h1>
-              {isRemoved ? (
-                <Badge variant="danger" label="Removed" />
-              ) : (
-                <Badge status={currentStatus} />
-              )}
-              <Badge
-                variant="neutral"
-                label={`${tierLabel(tierLabels, customer.pricingTier ?? 1)} pricing`}
-              />
-              <Badge
-                variant="neutral"
-                label={customer.customerType === "individual" ? "Individual" : "Business"}
-              />
-              <CustomerToCollectChip customerId={id} summary={statement?.toCollect} />
-            </div>
-            <p className="mt-1 text-sm text-navy/70">
-              {[
-                customer.contactName,
-                `Customer since ${fmtDate(customer.createdAt)}`,
-                (customerRoutes ?? [])[0]?.name,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </p>
-          </div>
-        </div>
+        <CustomerHeading
+          customer={customer}
+          isRemoved={isRemoved}
+          status={currentStatus}
+          tierLabel={tierLabel(tierLabels, customer.pricingTier ?? 1)}
+          routeName={customerRoutes?.[0]?.name}
+          toCollect={statement?.toCollect}
+        />
         <CustomerHeaderActions
           customerId={id}
           customerName={customer.businessName}

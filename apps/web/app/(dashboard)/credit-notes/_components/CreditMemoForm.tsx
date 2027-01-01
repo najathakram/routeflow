@@ -28,11 +28,13 @@ import {
   type CreditMemoQuote,
 } from "@/lib/api/credit-memos";
 import { openCreditBalance, useCreditNote } from "@/lib/api/credit-notes";
+import { SearchPickList } from "@/components/SearchPickList";
 import { useCustomer, useCustomers } from "@/lib/api/customers";
 import { useInvoice, useInvoiceSettings, useInvoices } from "@/lib/api/invoices";
 import type { useInlineReturnQuote } from "@/lib/api/inline-returns";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { fmt } from "@/lib/formatting";
+import { closeListFirst, keepScreenFillingWindow } from "@/lib/keep-screen-filling-window";
 import {
   InlineReturnSection,
   type InlineReturnSectionState,
@@ -457,7 +459,9 @@ export function CreditMemoForm({
       onClose={onClose}
       title="New credit memo"
       footer={footer}
-      scroll={false} // B1444: CLIP
+      onInteractOutside={keepScreenFillingWindow}
+      onEscapeKeyDown={closeListFirst}
+      className="supports-[height:100dvh]:max-h-[92dvh]"
     >
       {!modes.products && !modes.amount ? (
         <p className="text-sm text-navy">Credit memos need Finance access. Ask your manager.</p>
@@ -574,45 +578,35 @@ export function CreditMemoForm({
               )}
             </div>
           ) : (
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-navy/30" />
-              <input
-                type="search"
-                placeholder="Search by business name…"
-                value={term}
-                onChange={(e) => setTerm(e.target.value)}
-                className="h-10 w-full rounded-lg border border-surface-border bg-white pl-9 pr-3 text-sm text-navy"
-              />
-              {term && debounced && (
-                <ul className="absolute left-0 right-0 top-full z-10 mt-1 max-h-56 overflow-y-auto rounded-lg border border-surface-border bg-white shadow-dropdown">
-                  {shown.length === 0 && (
-                    <li className="px-3 py-2 text-sm text-navy/70">No customers found.</li>
-                  )}
-                  {shown.slice(0, 8).map((c: MemoCustomer) => (
-                    <li key={c.id}>
-                      <button
-                        type="button"
-                        className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-navy hover:bg-surface-raised"
-                        onClick={() => {
-                          setPicked(c);
-                          setTerm("");
-                          setDebounced("");
-                        }}
-                      >
-                        <span className="font-medium">{c.businessName}</span>
-                        {c.contactName && (
-                          <span className="text-xs text-navy/70">{c.contactName}</span>
-                        )}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+            <SearchPickList<MemoCustomer>
+              label="Customers"
+              icon={
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-navy/30" />
+              }
+              placeholder="Search by business name…"
+              value={term}
+              onValueChange={setTerm}
+              items={shown.slice(0, 8)}
+              ready={!!term && !!debounced}
+              empty="No customers found."
+              onPick={(c) => {
+                setPicked(c);
+                setTerm("");
+                setDebounced("");
+              }}
+              className="h-10 w-full rounded-lg border border-surface-border bg-white pl-9 pr-3 text-sm text-navy"
+              rowClassName="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-navy hover:bg-surface-raised"
+              renderRow={(c) => (
+                <>
+                  <span className="font-medium">{c.businessName}</span>
+                  {c.contactName && <span className="text-xs text-navy/70">{c.contactName}</span>}
+                </>
               )}
-            </div>
+            />
           )}
 
           {picked && (
-            <div className="max-h-[65vh] space-y-4 overflow-y-auto pr-1">
+            <div className="space-y-4">
               <div>
                 <label htmlFor="memo-for-invoice" className="mb-1 block text-sm text-navy">
                   For invoice

@@ -24,7 +24,10 @@ import { UpdateCustomerDto } from "./dto/update-customer.dto";
 import { withAdvisoryLock as mockedWithAdvisoryLock } from "../common/db-locks";
 import { RECEIVED_METHOD_FILTER } from "../invoices/payment-predicates";
 import { BRAND } from "../common/brand";
-
+jest.mock("./customer-number", () => ({
+  ...jest.requireActual("./customer-number"),
+  nextCustomerNumber: async () => "1001",
+}));
 // B310: a real advisory lock serializes concurrent callers sharing a key on a dedicated
 // Postgres connection (see db-locks.db.spec.ts for that primitive's own coverage). A plain
 // unit test has no live DB, so this stand-in reproduces the one property the fix depends on —

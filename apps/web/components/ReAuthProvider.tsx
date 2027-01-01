@@ -180,7 +180,7 @@ export function ReAuthProvider({ children }: { children: React.ReactNode }) {
                   </Dialog.Title>
                 </div>
 
-                <form onSubmit={submit}>
+                <form method="post" onSubmit={submit}>
                   <div className="flex flex-col gap-3 px-5 py-4">
                     <p className="text-[13px] leading-relaxed text-ink-500">{t("reauth.body")}</p>
                     <div className="flex flex-col gap-1.5">

@@ -100,6 +100,14 @@ describe("OrdersService.findOne — customer-facing fields only", () => {
     expect(out).toHaveProperty("editWindow");
   });
 
+  it("customer: the order carries its shipping fee, which the total holds (W-3878)", async () => {
+    const h = await buildOrdersService();
+    h.prisma.order.findUnique.mockResolvedValue({ ...orderRow(), shippingFee: 5 });
+    h.prisma.customer.findFirst.mockResolvedValue({ id: "cust-1" });
+    const out = await h.service.findOne("ord-1", customerPayload as never);
+    expect(out).toHaveProperty("shippingFee", 5);
+  });
+
   it("staff and customer differ ONLY by what the allowlist drops", async () => {
     const staff = await buildOrdersService();
     staff.prisma.order.findUnique.mockResolvedValue(orderRow());

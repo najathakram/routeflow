@@ -227,6 +227,15 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
     saleShow(salePreview(se));
     expect(screen.getByText("1 piece goes back on the shelf")).toBeInTheDocument();
   });
+  it("W-3773: does not ask when no piece would go back, and still sends the answer", async () => {
+    const se = saleEdit({}, { stock: [] });
+    Object.assign(se.shippedCuts[0], { delivered: 4, qtyBefore: 5, qtyAfter: 4 });
+    const onSave = saleShow(salePreview(se));
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.getByText("Stock doesn't change.")).toBeInTheDocument();
+    await userEvent.setup().click(saveButton());
+    expect(onSave).toHaveBeenCalledWith(undefined, [{ orderItemId: "oi-1", answer: "CAME_BACK" }]);
+  });
   it("does not ask when no shipped line is cut", () => {
     saleShow(salePreview({ shippedCuts: [], byAnswer: saleEdit().byAnswer }));
     expect(screen.queryByRole("radio")).toBeNull();

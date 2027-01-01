@@ -30,6 +30,7 @@ import {
   validateEditLines,
   type EditLine,
 } from "./purchase-orders-edit";
+import { CostEye } from "@/components/cost/CostDisplay";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useRecordLeaveGuard } from "@/components/record-kit/record-leave-guard";
 import { useRevealOnOpen } from "../../products/[id]/units-v2/units/usePanelDisclosure";
@@ -262,6 +263,8 @@ function EditModalBody({
       <>
         <div className="flex items-center justify-between border-b border-surface-border px-6 py-4">
           <h2 className="text-base font-semibold text-navy">Edit {po.poNumber}</h2>
+          {/* Over the list the page's own eye is covered; on the order page it is in reach */}
+          {!inline && !hidden && <CostEye className="ml-auto mr-2" />}
           <button
             type="button"
             onClick={requestClose}

@@ -92,7 +92,12 @@ function ResetPasswordInner() {
           </Link>
         </div>
       ) : (
-        <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-4" noValidate>
+        <form
+          method="post"
+          onSubmit={handleSubmit(onSubmit)}
+          className="flex flex-col gap-4"
+          noValidate
+        >
           {apiError && (
             <p className="rounded-lg bg-danger-bg px-3 py-2 text-sm text-danger">
               {apiError}{" "}

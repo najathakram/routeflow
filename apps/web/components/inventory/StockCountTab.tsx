@@ -20,6 +20,7 @@ import {
 
 import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { InlineCreateProductModal } from "@/components/InlineCreateProductModal";
+import { isFamilyProduct, sellableOnly } from "@/lib/product-search-groups";
 import { archivedMessage, resolveProductByCode } from "@/lib/barcode-resolve";
 import { DidYouMeanPicker } from "@/components/scan/DidYouMeanPicker";
 import { useAuth } from "@/lib/auth-context";
@@ -56,12 +57,7 @@ import { StockCountReviewModal } from "./StockCountReviewModal";
  *  the two interact with an in-flight request for the same product. */
 type PendingWrite =
   | { kind: "increment"; delta: number; mode: StockCountMode }
-  | {
-      kind: "absolute";
-      countedQty: number;
-      mode: StockCountMode;
-      unitCostOverride?: number | null;
-    };
+  | { kind: "absolute"; countedQty: number; mode: StockCountMode };
 
 interface SessionMeta {
   id: string;
@@ -153,6 +149,8 @@ export function StockCountTab() {
 
   // ─── Autosave queue: pending writes not yet confirmed saved ────────────────
   const pendingRef = React.useRef<Map<string, PendingWrite>>(new Map());
+  /** W-3821: a cost typed here (null = emptied) that the server has not confirmed. Only this puts a cost on a write. */
+  const typedCostRef = React.useRef<Map<string, number | null>>(new Map());
   const inFlightRef = React.useRef<Set<string>>(new Set());
   const flushTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const retryTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -188,18 +186,16 @@ export function StockCountTab() {
 
     const results = await Promise.all(
       candidates.map(async ([productId, entry]) => {
+        const cost = typedCostRef.current.get(productId);
         try {
           const dto: UpsertStockCountLineInput =
             entry.kind === "increment"
               ? { productId, increment: true, countedQty: entry.delta, mode: entry.mode }
-              : {
-                  productId,
-                  countedQty: entry.countedQty,
-                  mode: entry.mode,
-                  unitCostOverride: entry.unitCostOverride,
-                };
+              : { productId, countedQty: entry.countedQty, mode: entry.mode };
+          if (cost !== undefined) dto.unitCostOverride = cost;
+          if (cost === null) dto.clearUnitCost = true;
           const saved = await upsertLine.mutateAsync({ sessionId: sid, ...dto });
-          return { ok: true as const, productId, entry, saved };
+          return { ok: true as const, productId, entry, saved, cost };
         } catch (err) {
           return { ok: false as const, productId, entry, err };
         }
@@ -246,12 +242,20 @@ export function StockCountTab() {
             res.saved.product.averageCost != null
               ? Number(res.saved.product.averageCost)
               : r.averageCost,
+          unitCostSet: res.saved.unitCostSet,
         };
       }),
     );
 
     for (const res of results) {
       inFlightRef.current.delete(res.productId);
+      // A cost typed again meanwhile stays queued
+      if (
+        refusedIds.has(res.productId) ||
+        (res.ok && typedCostRef.current.get(res.productId) === res.cost)
+      ) {
+        typedCostRef.current.delete(res.productId);
+      }
       // Reference equality: only clear the entry we just sent — if a newer
       // write replaced it while this request was in flight, leave the newer
       // one queued so it flushes next (see `queueIncrement`/`queueAbsolute`).
@@ -324,7 +328,7 @@ export function StockCountTab() {
    *  what's on screen right now is always correct. */
   const queueAbsolute = (
     productId: string,
-    patch: Partial<{ countedQty: number; mode: StockCountMode; unitCostOverride: number | null }>,
+    patch: Partial<{ countedQty: number; mode: StockCountMode }>,
   ) => {
     const inFlight = inFlightRef.current.has(productId);
     const existing = inFlight ? undefined : pendingRef.current.get(productId);
@@ -336,7 +340,6 @@ export function StockCountTab() {
             kind: "absolute",
             countedQty: row?.countedQty ?? 0,
             mode: row?.mode ?? "REPLACE",
-            unitCostOverride: row?.unitCostOverride ?? null,
           };
     pendingRef.current.set(productId, { ...base, ...patch });
     updateUnsavedCount();
@@ -349,6 +352,7 @@ export function StockCountTab() {
   const resetLocalSession = () => {
     hydratedSessionRef.current = null;
     pendingRef.current.clear();
+    typedCostRef.current.clear();
     inFlightRef.current.clear();
     lastActionRef.current = null;
     setCanUndo(false);
@@ -430,6 +434,7 @@ export function StockCountTab() {
         countedQty: Number(l.countedQty),
         mode: l.mode,
         unitCostOverride: l.unitCostOverride != null ? Number(l.unitCostOverride) : null,
+        unitCostSet: l.unitCostSet,
         averageCost: l.product.averageCost != null ? Number(l.product.averageCost) : null,
         countedById: l.countedById,
         updatedAt: l.updatedAt,
@@ -475,13 +480,14 @@ export function StockCountTab() {
       category?: string | null;
       averageCost?: number | null;
       isActive?: boolean;
+      kind?: string | null;
     }>;
     const skuExact: typeof items = [];
     const skuPrefix: typeof items = [];
     const nameMatch: typeof items = [];
     const other: typeof items = [];
     for (const p of items) {
-      if (p.isActive === false) continue;
+      if (p.isActive === false || isFamilyProduct(p)) continue;
       const sku = (p.sku ?? "").toLowerCase();
       const name = p.name.toLowerCase();
       const cat = (p.category ?? "").toLowerCase();
@@ -505,8 +511,8 @@ export function StockCountTab() {
   }, [suggestOpen]);
 
   const totalActiveProducts = React.useMemo(() => {
-    const items = (stockOverview ?? []) as Array<{ isActive?: boolean }>;
-    return items.filter((p) => p.isActive !== false).length;
+    const items = (stockOverview ?? []) as Array<{ isActive?: boolean; kind?: string | null }>;
+    return sellableOnly(items).filter((p) => p.isActive !== false).length;
   }, [stockOverview]);
   const uncountedCount = Math.max(0, totalActiveProducts - rows.length);
 
@@ -671,6 +677,7 @@ export function StockCountTab() {
     if (last.wasNew) {
       setRows((prev) => prev.filter((r) => r.productId !== last.productId));
       pendingRef.current.delete(last.productId);
+      typedCostRef.current.delete(last.productId);
       if (sessionId) {
         try {
           await removeLine.mutateAsync({ sessionId, productId: last.productId });
@@ -704,13 +711,17 @@ export function StockCountTab() {
 
   const onChangeUnitCost = (productId: string, unitCost: number | null) => {
     setRows((prev) =>
-      prev.map((r) => (r.productId === productId ? { ...r, unitCostOverride: unitCost } : r)),
+      prev.map((r) =>
+        r.productId === productId ? { ...r, unitCostOverride: unitCost, unitCostSet: false } : r,
+      ),
     );
-    queueAbsolute(productId, { unitCostOverride: unitCost });
+    typedCostRef.current.set(productId, unitCost);
+    queueAbsolute(productId, {});
   };
 
   const removeRowEverywhere = async (productId: string) => {
     pendingRef.current.delete(productId);
+    typedCostRef.current.delete(productId);
     setRows((prev) => prev.filter((r) => r.productId !== productId));
     setSelected((prev) => {
       if (!prev.has(productId)) return prev;

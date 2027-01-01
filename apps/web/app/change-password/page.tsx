@@ -72,7 +72,12 @@ export default function ChangePasswordPage() {
       title="Choose a new password"
       lead="You must set a new password before continuing."
     >
-      <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-4" noValidate>
+      <form
+        method="post"
+        onSubmit={handleSubmit(onSubmit)}
+        className="flex flex-col gap-4"
+        noValidate
+      >
         {apiError && (
           <p className="rounded-lg bg-danger-bg px-3 py-2 text-sm text-danger">{apiError}</p>
         )}

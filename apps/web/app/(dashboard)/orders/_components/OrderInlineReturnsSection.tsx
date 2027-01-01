@@ -69,6 +69,8 @@ export interface OrderInlineReturnsSectionProps {
   reasonContext?: "counter" | "delivery";
   /** W-863: the quoted return's total as the draft changes (0 with no quote), so a host that tenders can net it. */
   onQuoteTotalChange?: (total: number) => void;
+  /** W-3683: whether the save would carry a return: a quantity is typed and the section is open. */
+  onTypedChange?: (typed: boolean) => void;
 }
 
 export const OrderInlineReturnsSection = React.forwardRef<
@@ -83,6 +85,7 @@ export const OrderInlineReturnsSection = React.forwardRef<
     refusalReturn,
     reasonContext,
     onQuoteTotalChange,
+    onTypedChange,
   },
   ref,
 ) {
@@ -91,6 +94,11 @@ export const OrderInlineReturnsSection = React.forwardRef<
   const [confirmDiscard, setConfirmDiscard] = React.useState(false);
   const [resetToken, setResetToken] = React.useState(0);
   const [askedAgain, setAskedAgain] = React.useState(false);
+  const [typed, setTyped] = React.useState(false);
+  React.useEffect(() => {
+    onTypedChange?.(typed && expanded);
+    return () => onTypedChange?.(false);
+  }, [typed, expanded, onTypedChange]);
   const stateRef = React.useRef<InlineReturnSectionState | null>(null);
   // #2406 (lead fold): SAVE captures only what the operator can SEE — a collapsed section never
   // contributes a draft, and collapsing one with lines entered asks to discard them first.
@@ -134,6 +142,11 @@ export const OrderInlineReturnsSection = React.forwardRef<
     }),
     [],
   );
+
+  // a discarded return (or another customer's section) stops counting in the host's total at once
+  const totalRef = React.useRef(onQuoteTotalChange);
+  totalRef.current = onQuoteTotalChange;
+  React.useEffect(() => (expanded ? () => totalRef.current?.(0) : undefined), [expanded]);
 
   if (!hasInlineReturns) return null;
 
@@ -188,6 +201,7 @@ export const OrderInlineReturnsSection = React.forwardRef<
           reasonContext={reasonContext}
           onStateChange={(state) => {
             stateRef.current = state;
+            setTyped(hasAnyQtyEntered(state.lines));
             onQuoteTotalChange?.(state.quote?.total ?? 0);
           }}
         />

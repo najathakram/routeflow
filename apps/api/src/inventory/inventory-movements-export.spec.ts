@@ -163,6 +163,27 @@ describe("movements export.csv follows the shared cost rule", () => {
       expect(rows(hidden.out)[1].split(",")[6]).toBe("");
     }
   });
+
+  it("a note that spells out a cost reads Cost hidden without the right; every other note stays (W-3821)", async () => {
+    const ref = "Stock count STOCK_COUNT-3f2b8c1e-5d47-4a90-9c6e-7b1d2e8f4a05";
+    const notes = ["5.23 → 4.1", ref, "supplier told us", null];
+    const file = () =>
+      build({
+        movements: [
+          ...notes.map((n, i) => mv({ id: `z${9 - i}`, type: "COST_BASIS", notes: n })),
+          mv({ id: "a", notes: "3 on the dock" }),
+        ],
+        cap: 100,
+        batch: 10,
+      }).exporter;
+    const last = (out: string) =>
+      rows(out)
+        .slice(1)
+        .map((r) => r.split(",").pop());
+    const rest = [ref, "supplier told us", "", "3 on the dock"];
+    expect(last((await run(file(), {}, true)).out)).toEqual(["5.23 → 4.1", ...rest]);
+    expect(last((await run(file(), {}, false)).out)).toEqual(["Cost hidden", ...rest]);
+  });
 });
 
 describe("movements export.csv", () => {

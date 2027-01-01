@@ -1,6 +1,7 @@
 import type {
   ChangeInvoiceCustomerRequest,
   InvoiceAccountRow,
+  InvoiceAddressSnapshot,
   InvoiceDisplayUnitView,
   InvoiceItemSystemKind,
   InvoiceRestated,
@@ -244,7 +245,12 @@ export interface InvoicePayment {
 
 export interface Invoice extends Pick<
   InvoiceEditFields,
-  "issueSaleOffered" | "orderRevisionNumber" | "deliverLater" | "voidCancelsSale" | "goodsStillOut"
+  | "issueSaleOffered"
+  | "orderRevisionNumber"
+  | "deliverLater"
+  | "voidCancelsSale"
+  | "goodsStillOut"
+  | "addressesEditable"
 > {
   id: string;
   invoiceNumber: string;
@@ -290,10 +296,16 @@ export interface Invoice extends Pick<
     phone?: string;
     mobile?: string;
     email?: string;
-    address?: string;
+    /** The customer's saved addresses, to pick from (staff only). */
+    addresses?: Array<
+      { id: string; label?: string | null; addressType?: string | null } & InvoiceAddressSnapshot
+    >;
     /** The shared Walk-in customer (a counter sale); the invoice read selects it. */
     isWalkIn?: boolean;
   };
+  /** W-3703, staff only: billed to the address stored on it, else the customer's; shipped to a stored one, else null. */
+  billTo?: InvoiceAddressSnapshot | null;
+  shipTo?: InvoiceAddressSnapshot | null;
   status: InvoiceStatus;
   dueDate?: string;
   issueDate?: string;
@@ -334,6 +346,8 @@ export interface Invoice extends Pick<
   /** Null for a legacy write-off with no timestamp (the column is nullable and the detail endpoint returns it as is). */
   writtenOffAt?: string | null;
   orderId?: string;
+  /** Shared by the invoices one order was split into; null on a single one. */
+  invoiceGroupId?: string | null;
   /** Set on per-batch delivery invoices; null/absent on the order-level "pending mirror" draft. */
   deliveryBatchId?: string | null;
   /** Linked order summary (present on the detail endpoint) — used to gate the pending-mirror draft. */
@@ -675,7 +689,7 @@ export function useUpdateInvoice({
 export function useChangeInvoiceCustomer() {
   const qc = useQueryClient();
   return useMutation<
-    Invoice & { customerMoveId?: string | null },
+    Invoice & { customerMoveId?: string | null; needsStop?: boolean },
     Error,
     { id: string } & ChangeInvoiceCustomerRequest
   >({
@@ -752,6 +766,24 @@ export function useSaveInvoiceNote() {
       qc.invalidateQueries({ queryKey: auditHistoryKey("invoice", id) });
     },
     onError: () => qc.invalidateQueries({ queryKey: ["invoices"] }), // someone else's note: the list shows it too
+  });
+}
+
+/** W-3703: one of this invoice's two addresses, on any status. It moves no figure. */
+export function useSaveInvoiceAddress() {
+  const qc = useQueryClient();
+  return useMutation<
+    unknown,
+    Error,
+    { id: string } & Partial<Record<"billTo" | "shipTo", InvoiceAddressSnapshot | null>>
+  >({
+    networkMode: "always", // offline it fails at once, never a save later by itself
+    meta: { localErrorToast: true }, // the address dialog words the error
+    mutationFn: ({ id, ...dto }) => apiClient.patch(`/invoices/${id}/addresses`, dto),
+    onSuccess: (_, { id }) => {
+      qc.invalidateQueries({ queryKey: ["invoices"] });
+      qc.invalidateQueries({ queryKey: auditHistoryKey("invoice", id) });
+    },
   });
 }
 

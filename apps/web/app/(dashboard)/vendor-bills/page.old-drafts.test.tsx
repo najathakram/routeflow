@@ -236,6 +236,40 @@ describe("W-3665 bills list: drafts older than a week", () => {
     expect(line()).toBe("2 drafts older than a week");
   });
 
+  // jsdom has no layout: this pins the classes that hold the height; the pixels are measured in a browser.
+  it.each([
+    ["waits", 2, ""],
+    ["answers", 2, "2 drafts older than a weekShow them"],
+    ["answers", 0, ""],
+    ["fails", 2, ""],
+  ] as const)("the rows stay put: count %s, %i old", async (count, n, want) => {
+    mockRows = [...many(n), draft("new", SEVEN)];
+    mockCount = count;
+    open();
+    await settle();
+    const row = screen.getByRole("group", { name: "Old drafts" });
+    expect(row).toHaveClass("min-h-[44px]", "md:min-h-7");
+    expect(row).not.toHaveClass("flex-wrap");
+    expect(row.textContent).toBe(want);
+    const first = screen.getAllByText(/^BILL-/)[0];
+    expect(row.compareDocumentPosition(first)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("after Show them the row stays and has the focus, without a scroll", async () => {
+    mockRows = many(2);
+    open();
+    await settle();
+    const row = screen.getByRole("group", { name: "Old drafts" });
+    const focus = jest.spyOn(row, "focus");
+    const show = screen.getByRole("button", { name: "Show them" });
+    show.focus();
+    fireEvent.click(show);
+    await settle();
+    expect(line()).toBeNull();
+    expect(row).toHaveFocus();
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+  });
+
   it("a draft deleted from the list lowers the number", async () => {
     mockRows = many(2);
     open();

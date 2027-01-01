@@ -65,6 +65,8 @@ export interface StockCountLocalRow {
   /** Optional per-line cost correction (4dp). Set ⇒ commit also writes the
    *  audited COST_BASIS movement for this product. */
   unitCostOverride?: number | null;
+  /** W-3821: a cost is stored on the line but this person may not see it. */
+  unitCostSet?: boolean;
   /** Live average cost — the $ variance basis ("at current avg cost"). */
   averageCost?: number | null;
   countedById: string;
@@ -108,8 +110,9 @@ export interface StockCountSessionSummary {
    *  `lines`, so this is the ONLY source for it there) — same delta rule as
    *  commit (REPLACE = counted − expected, ADD = counted) valued at each
    *  product's current `averageCost` via the server's `roundMoney`. Always
-   *  prefer this over any client recomputation so web/mobile never drift. */
-  netVarianceMoney: number;
+   *  prefer this over any client recomputation so web/mobile never drift.
+   *  Null for a person without cost rights. */
+  netVarianceMoney: number | null;
 }
 
 export interface StockCountLineProduct {
@@ -135,6 +138,8 @@ export interface StockCountLine {
   pieces?: number | null;
   expectedQty: number | string;
   unitCostOverride?: number | string | null;
+  /** Sent only when the figure is withheld: is a cost stored on this line? */
+  unitCostSet?: boolean;
   countedById: string;
   updatedAt: string;
   product: StockCountLineProduct;
@@ -142,6 +147,8 @@ export interface StockCountLine {
 
 export interface StockCountSessionDetail extends StockCountSessionSummary {
   lines: StockCountLine[];
+  /** False when the costs are withheld from this person (`costHidden`). */
+  costVisible?: boolean;
   /** SA-767 L-2.4 D: how far an UNFINISHED commit got (some movement exists, not COMMITTED); null otherwise. */
   commit?: StockCountCommitProgress | null;
 }
@@ -220,7 +227,9 @@ export interface UpsertStockCountLineInput {
    *  (review-screen edits). Increment is deliberately NOT idempotent. */
   increment?: boolean;
   mode?: StockCountMode;
+  /** Only when this person typed in the cost field; `null` goes with `clearUnitCost`. */
   unitCostOverride?: number | null;
+  clearUnitCost?: boolean;
 }
 
 /** Autosave one counted line. Deliberately does NOT invalidate the session
@@ -299,3 +308,11 @@ export function computeQtyVariance(row: {
 }): number {
   return computeCountedAfter(row) - row.expectedQty;
 }
+
+/** Biggest amount first; without the costs every amount is 0, so the size of the quantity change decides. */
+export const byVarianceSize = (
+  a: { dollarVariance: number; qtyVariance: number },
+  b: { dollarVariance: number; qtyVariance: number },
+): number =>
+  Math.abs(b.dollarVariance) - Math.abs(a.dollarVariance) ||
+  Math.abs(b.qtyVariance) - Math.abs(a.qtyVariance);

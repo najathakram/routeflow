@@ -76,6 +76,10 @@ export const AUDIT_ACTIONS = {
   SELLING_RESTRICTION_OVERRIDDEN: "selling_restriction.overridden",
   /** SA-823 R11: a product moved under (or out of) a family; meta {productId, fromParentId, toParentId, variantName, via}. Written in the reparent's own transaction. */
   PRODUCT_FAMILY_ASSIGNED: "product.family_assigned",
+  /** W-3743: one request of a bulk family link; entityType ProductLink, entityId = the link id of the whole press; meta {familyId, made, productIds}. The products' own values are on their PRODUCT_FAMILY_ASSIGNED rows. */
+  PRODUCT_FAMILY_LINKED: "product.family-linked",
+  /** W-3743: a family's rename that changed flavor names: one row for the press (entityType ProductRename, entityId = its link id, meta {familyId, made, productIds}) and one per product (meta {linkId, labelIds, before, after}). */
+  PRODUCT_FAMILY_RENAMED: "product.family-renamed",
   /** SA-823 (row 655 PR-2): one summary row per apply of a product import that carried Family columns; meta {fileName, created, updated, unchanged, skipped, familiesCreated, grouped, moves, familiesDeactivated, actor}. */
   IMPORT_PRODUCTS_APPLIED: "import.products.applied",
   /** SA-823 (row 655 PR-2): the product import created an empty family container; the mark a re-run reads to reuse it if every row failed; entityId = the family, meta {name}. */

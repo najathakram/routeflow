@@ -64,7 +64,7 @@
 - `apps/web/components/NumberWheelGuard.tsx`: `isFocusedNumberInput(target)`, `NumberWheelGuard()`
 - `apps/web/components/OrderLineUnitPicker.tsx`: `interface OrderLineUnitPickerLine`, `OrderLineUnitPicker(props)`
 - `apps/web/components/OrderStatusBadge.tsx`: `{useFulfilmentCaps, useOrderStatusLabel}`, `OrderStatusBadge({…})`
-- `apps/web/components/PackReadingAsk.tsx`: `type PackReading`, `type PackHeld`, `packHeld(p)`, `packReadingCopy(stock, n, cost, hideCost)`, `type PackAnswer`, `usePackReadingSave(mutation)`
+- `apps/web/components/PackReadingAsk.tsx`: `type PackReading`, `type PackHeld`, `packHeld(p)`, `packReadingCopy(stock, n, cost, hideCost)`, `boxSizeCopy(stock, old, n, cost)`, `type PackAnswer`, `usePackReadingSave(mutation)`
 - `apps/web/components/PackSizePrompt.tsx`: `interface PackSizePromptProps`, `PackSizePrompt({…})`
 - `apps/web/components/PackSizeUnknownModal.tsx`: `LOOSE_PIECES_CONSEQUENCE`, `PackSizeUnknownModal({…})`
 - `apps/web/components/PackingSlipButton.tsx`: `PackingSlipButton({…})`
@@ -108,9 +108,11 @@
 - `apps/web/components/SavedAlready.tsx`: `change`, `useRepeat(data, sent, entry)`, `savedAlready(answer, […], stock)`, `AgainButton({…})`
 - `apps/web/components/SavedTryNotice.tsx`: `SavedTryNotice({…})`, `ScanSavedTry({…})`, `SecondBillLine({…})`
 - `apps/web/components/ScanCreateModeSelector.tsx`: `ScanCreateModeSelector({…})`
-- `apps/web/components/ScanInvoiceModal.tsx`: `interface ReviewItem`, `interface InvoiceGroup`, `ScanInvoiceModal({…})`
+- `apps/web/components/ScanInvoiceModal.tsx`: `interface ReviewItem`, `interface InvoiceGroup`, `ScanInvoiceModal(props)`
 - `apps/web/components/ScanInvoiceSameLines.tsx`: `canonicalizeLine(qty, unitCost, packSize)`, `sameLinesBillOf(inv)`, `skippedNote(invoices)`, `dotLabel(inv, label)`, `BillActions({…})`, `SameLinesBanner({…})`
+- `apps/web/components/ScanLineTotal.tsx`: `ScanLineTotal({…})`
 - `apps/web/components/ScanLineUnitToggle.tsx`: `ScanLineUnitToggle({…})`
+- `apps/web/components/SearchPickList.tsx`: `SearchPickList({…})`
 - `apps/web/components/SearchableProductPicker.tsx`: `SearchableProductPicker({…})`
 - `apps/web/components/SelectionBar.tsx`: `SelectionBar({…})`, `SelectionBarSpacer({…})`
 - `apps/web/components/SellerUnavailableLine.tsx`: `{sellerUnavailableCopy}`, `useSellerAcceptingOrders()`, `SellerUnavailableLine({…})`

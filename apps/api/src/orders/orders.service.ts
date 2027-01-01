@@ -319,6 +319,7 @@ import {
   lockInvoicesForOrderDelete,
   teardownOrderInvoicesInTx,
 } from "./order-delete-invoices";
+import { bookPromotedSale } from "./promoted-sale-ledger";
 import { sumInlineReturnCredit } from "../returns/inline-return-credit.util";
 
 @Injectable()
@@ -1699,6 +1700,7 @@ export class OrdersService implements OnApplicationBootstrap {
             });
             await stamped?.stamp(tx, id);
             await flags.resolveGateFlagsAtPromotion(tx, order, user.sub); // SA-1124: passed at promotion
+            await bookPromotedSale(tx, this.ledger, order); // W-3776
             return tx.order.findUniqueOrThrow({ where: { id } });
           },
           { isolationLevel: "Serializable", timeout: 15_000 },
@@ -2093,7 +2095,7 @@ export class OrdersService implements OnApplicationBootstrap {
     // order's lines onto that sent mirror. Re-judged under the row lock (order-edit-restrictions.ts).
     let restrictionPlan: rGate.EditPlan | null = null;
     const judgeEdit = await rGate.editIsJudged(this.prisma, order, orderId);
-    if (judgeEdit && !inlineRet?.preview) {
+    if (judgeEdit && !inlineRet?.preview && !opts?.askOnly) {
       const tenant = rGate.tenantId(this.prisma, user, order.tenantId);
       restrictionPlan = await rGate.editPlan(
         { restrictions: this.sellingRestrictions, prisma: this.prisma },
@@ -2133,7 +2135,7 @@ export class OrdersService implements OnApplicationBootstrap {
     // mutation so a block can't leave a half-edited order. Categories resolve from
     // the incoming products — the same snapshot the created/substituted lines now
     // persist below. orderId is passed so ORDER-scoped §8 overrides apply.
-    if (order.status !== "DRAFT" && !inlineRet?.preview) {
+    if (order.status !== "DRAFT" && !inlineRet?.preview && !opts?.askOnly) {
       const pids = (dto.items ?? []).map((i) => i.productId).filter(Boolean) as string[];
       const products = pids.length
         ? await this.prisma.forTenant().product.findMany({
@@ -2212,8 +2214,8 @@ export class OrdersService implements OnApplicationBootstrap {
         // inventory error, not just a lost update. The row lock makes the
         // second writer wait; heldItems is then read post-lock and BEFORE any
         // orderItem write below, so it is the true pre-edit state.
-        await dl.lockFirst(tx, inlineRet, order.customerId, () =>
-          lockCreditInTx(tx, "order.edit", creditMode, order),
+        await dl.lockFirst(tx, inlineRet, order.customerId, async () =>
+          opts?.askOnly ? false : lockCreditInTx(tx, "order.edit", creditMode, order),
         ); // advisory FIRST (SA-1506 M5: + the returns lock for the lock class; W-1963 C3: then customer-credit)
         const priorOrderTotal = await lockEditedOrder(tx, orderId, this.prisma.getTenantId()); // Order row (+ invoices: walk-in); SA-944 recheck; SA-956 total
         await assertStatusUnchanged(tx, orderId, order.status); // W-2627: promoted or cancelled meanwhile
@@ -3041,6 +3043,7 @@ export class OrdersService implements OnApplicationBootstrap {
                   pieces: split?.pieces ?? null,
                   // Re-snapshot the substitute's box size on box-split lines.
                   unitsPerBox: split ? upb : null,
+                  unitLabel: null, // W-3829: the replaced product's Case is not this product's
                   // The product changed — a BOGO discount computed for the REPLACED
                   // product doesn't carry to a different one (this branch never
                   // re-runs applyBestPromotion; B13 non-staff-price posture above).
@@ -3268,7 +3271,7 @@ export class OrdersService implements OnApplicationBootstrap {
         }
 
         if (!(user?.role === UserRole.CUSTOMER && !isDiffPayload))
-          await settleSplitFreeUnits(tx, orderId, heldItems, settlePromos);
+          await settleSplitFreeUnits(tx, orderId, [...heldById.values()], settlePromos);
         await this.syncCompositions(tx, orderId);
         // Recalculate order totals from all non-cancelled items
         const activeItems = await tx.orderItem.findMany({
@@ -3332,7 +3335,7 @@ export class OrdersService implements OnApplicationBootstrap {
         // create()'s decrement at order time.
         const corrected = await dl.applyCorrections(tx, modes, heldItems, lineIdentity); // SA-1506: after the line writes, before the settle
         let creditGate: (() => Promise<unknown>) | null = null; // re-run after an inline return (SA-221)
-        if (order.status !== "DRAFT") {
+        if (order.status !== "DRAFT" && !opts?.askOnly) {
           const settleHeld = heldFloored; // SA-763r: input only; the same read as the per-line floor (SA-1149 F1)
           await this.settleStockForEdit(tx, order, settleHeld, activeItems, user, undefined, {
             allowOversell,
@@ -3352,9 +3355,10 @@ export class OrdersService implements OnApplicationBootstrap {
                 // computeLineSubtotal results + regular tax + category tax, cents-
                 // rounded, less the order's discount (W-762).
                 projectedTotal: total,
-                storedTotal: priorOrderTotal,
+                written: !!opts?.sale, // W-3802
+                storedTotal: () => dl.totalBefore(tx, priorOrderTotal, total),
                 refusalTotal: () =>
-                  unitEdit.totalWithoutKeptPieces(tx, activeItems, heldItems, order, {
+                  unitEdit.totalWithoutKeptPieces(tx, activeItems, [...heldById.values()], order, {
                     taxRate,
                     isTaxExempt,
                     shipping: shippingFee,
@@ -3366,20 +3370,20 @@ export class OrdersService implements OnApplicationBootstrap {
                 principal: user,
               },
             );
-          if (!inlineRet?.preview) await creditGate();
+          if (!inlineRet?.preview && !opts?.sale) await creditGate();
         }
 
         await restrictionPlan?.stamp(tx, orderId); // row 510: stamps after every line write
         await stampDeliveredAfterEdit(tx, orderId, heldItems, lineIdentity, corrected); // SA-763r: DELIVERED only
-        // Revert a CONFIRMED order back to PENDING when items are edited so the office
-        // must re-confirm the updated pick list before dispatch. R1: scope this to a
+        // Revert a CONFIRMED order back to PENDING when an edit changes its goods or prices (W-3877), so the
+        // office must re-confirm the updated pick list before dispatch. R1: scope this to a
         // CONFIRMED order whose run has NOT dispatched — once the run is out (dispatched
         // / OUT_FOR_DELIVERY / DELIVERED) the edit is an in-place correction and a
         // revert to PENDING would rewind the delivery lifecycle. F10-002: a CUSTOMER
         // editing their own (pre-dispatch) CONFIRMED order still forces re-confirmation.
         // DRIVER edits never revert (drivers don't own the pick list).
-        const runDispatched = order.routeRun != null && order.routeRun.status !== "SCHEDULED";
-        const shouldRevert = confirmedEditReverts(order, runDispatched, user, postDeliveryEdit);
+        const goods = [heldItems, activeItems] as const;
+        const shouldRevert = confirmedEditReverts(order, user, postDeliveryEdit, goods);
         const revertNote = shouldRevert ? revertedLine() : undefined;
 
         await tx.order.update({
@@ -3414,15 +3418,17 @@ export class OrdersService implements OnApplicationBootstrap {
             role: user?.role,
             priorOrderTotal,
             invoiceUpdate: invoiceUpdateOf(dto, this.fromOrder, user), // B1659 C1b
-            ...dl.judgeFlags(heldItems, order.status, carrier),
+            ...dl.judgeFlags(heldItems, order.status, carrier, !!opts?.askOnly),
           },
         );
-        await dl.restateInvoices(tx, corrected, postDeliveryEdit && !skipInPlaceResync, inlineRet); // SA-1536 (ab): a correction restates in this tx; SA-1544 (aq) no catch
+        const follows = postDeliveryEdit && !skipInPlaceResync;
+        await dl.restateInvoices(tx, corrected, follows, inlineRet, opts?.sale && creditGate); // SA-1536 (ab): a correction restates in this tx; SA-1544 (aq) no catch
         // B215: the merge's replay key commits in THIS transaction, atomically with the fold —
         // never a second, later commit that a crash or a post-commit throw can split off.
         if (opts?.idempotency) {
           await this.recordMergeIdempotencyKey(tx, orderId, opts.idempotency);
         }
+        await opts?.askOnly?.stop(tx, { postDeliveryEdit, skipInPlaceResync, ...dl.restatement() });
         // #2094: the return lands in THIS tx after the new total; the gate re-reads (SA-221 c3).
         inlineMinted = await applyReturn(tx, inlineRet, {
           customerId: order.customerId,
@@ -3442,9 +3448,8 @@ export class OrdersService implements OnApplicationBootstrap {
         );
         return { subtotal, tax, total, shouldRevert, shippingFee };
       },
-      // Headroom over Prisma's 5s default: the merge branch issues per-line
-      // queries inside the transaction (same shape as create()'s in-tx per-line work).
-      dl.txOptions(), // SA-1544 (as): 20 s for the correction lock class, 15 s otherwise
+      opts?.askOnly ?? dl.txOptions(), // SA-1544 (as): 20 s for the correction lock class, 15 s otherwise
+      this,
     );
     dl.flushAfterCommit(); // SA-1536 (ab): the in-tx invoice rebuild's emits
     inlineReturn.emitInlineReturnCredit(inlineRet, this.prisma.getTenantId(), inlineMinted);

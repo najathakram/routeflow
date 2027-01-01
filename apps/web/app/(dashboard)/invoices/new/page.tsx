@@ -6,7 +6,7 @@ import { PriceReason } from "@/components/PriceReason";
 import { avgCostText } from "@/components/CostPerBox";
 import { CostEye, useCostDisplay } from "@/components/cost/CostDisplay";
 import { useBarHeightWithInset, useToastInset } from "./use-bar-height";
-import { ArrowLeft, Plus, Pencil, Trash2, Search, Eye, Download } from "lucide-react";
+import { Plus, Pencil, Trash2, Search, Eye, Download } from "lucide-react";
 import { Button, Card, useToast, cn } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
 import { safeTextErrorCopy } from "@/lib/safe-text-error-copy";
@@ -51,6 +51,7 @@ import { apiClient } from "@/lib/api-client";
 import { useSaleAttemptKey } from "@/lib/use-sale-attempt-key";
 import { invoiceCreateKeyCopy, type UnknownSale } from "@routeflow/types/sale-attempt";
 import { InvoiceNoteCards } from "./_components/InvoiceNoteCards";
+import { DRAFT_WITH_RETURN_COPY, SaleReturnSection, SaleTotal } from "./_components/SaleReturn";
 import { SaleUnknownPanel } from "./_components/SaleUnknownPanel";
 import { removeBlockedLines, useInvoiceLicenseGuard } from "./_components/InvoiceLicenseGuard";
 import { keptDraftInvoiceId, keptDraftToast } from "@/lib/kept-draft-invoice";
@@ -63,6 +64,7 @@ import { InlineCreateProductModal } from "@/components/InlineCreateProductModal"
 import { fmt } from "@/lib/formatting";
 import { useTenantToday } from "@/lib/tenant-timezone";
 import {
+  ChangeBasisButton,
   InvoiceBasisChooser,
   useHandedOverOnly,
   useInvoiceStartBasis,
@@ -663,6 +665,7 @@ export default function NewInvoicePage() {
   // Inputs only (never a total): the footer totals below are recomputed from the lines on every render, including
   // right after a restore. Offered, never applied silently; this page has no URL prefill to collide with.
   const draftKey = invoiceDraftKey(authUser?.tenantSlug ?? getTenantCookie(), authUser?.id);
+  const [returnTyped, setReturnTyped] = React.useState(false);
   const depositCleared = depositPayload().depositPercent === null;
   const notesCleared = notesWire() === "";
   const termsCleared = termsWire() === "";
@@ -696,6 +699,7 @@ export default function NewInvoicePage() {
             notesCleared,
             termsCleared,
             adjustment,
+            returnTyped,
             lines: draftLines(items, unpriced.current),
           }
         : null,
@@ -719,6 +723,7 @@ export default function NewInvoicePage() {
       notesCleared,
       termsCleared,
       adjustment,
+      returnTyped,
       items,
     ],
   );
@@ -782,8 +787,8 @@ export default function NewInvoicePage() {
         return;
       }
       setDraftNotice(null);
-      fillForm(r.snapshot);
       seenProducts.current = r.products;
+      saleReturn.keep(() => fillForm(r.snapshot), r.snapshot.returnTyped);
       setDraftNotice(
         draftNoticeCopy(
           r.droppedLines,
@@ -861,7 +866,7 @@ export default function NewInvoicePage() {
   // W-3531: an answer without the customer's own terms: the server works the due date out, unless one was picked here.
   const termsUnknown =
     limited && customer?.defaultPaymentTerms === undefined && termsSourceRef.current !== "manual";
-  const { saleBodyOf, handleSubmitSale, tryAgain, startNew } = useSaleSubmit({
+  const { saleBodyOf, handleSubmitSale, tryAgain, startNew, saleReturn } = useSaleSubmit({
     items,
     customer,
     saleLocked,
@@ -880,6 +885,7 @@ export default function NewInvoicePage() {
     deliveredOn,
     setErrors,
     setSaleUnknown,
+    setReturnTyped,
     heldKey: draftKey,
     formRef: draftFormRef,
     fillForm,
@@ -967,7 +973,7 @@ export default function NewInvoicePage() {
   });
 
   function pickCustomer(c: Customer | null) {
-    setCustomer(c);
+    saleReturn.keep(() => setCustomer(c));
     if (c && items[0]) focusRowInputNextFrame(rowRefs, items[0].key);
     else if (!c) focusSkipTargetNextFrame(); // Remove customer: focus the search
   }
@@ -1660,7 +1666,9 @@ export default function NewInvoicePage() {
   // W-2627: an invoice-first business can save today's sale as a draft invoice and issue it later.
   const offersSaleDraft = isSale && invoiceFirst && deliveredNow;
   const draftBlocked = offersSaleDraft
-    ? saleDraftBlocked(items, categoryOfPicked, deliveredOn, saleToday)
+    ? saleReturn.credit > 0
+      ? DRAFT_WITH_RETURN_COPY
+      : saleDraftBlocked(deliveredOn, saleToday)
     : null;
   const saveSaleDraft = () => withResolvedItems((l) => handleSubmitSale(false, l, true));
   const barActions = newSaleBarActions(isSale, {
@@ -1715,19 +1723,12 @@ export default function NewInvoicePage() {
       >
         {draftBanner}
         {sellAgain}
-        {/* Back to the basis chooser (IF-1b: in sale start mode it names the other two ways in) */}
         {!limited && (
-          <button
-            onClick={() => setBasis(null)}
-            className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            {!(saleStart && isSale)
-              ? "Change"
-              : invoiceFirst
-                ? "Fee or correction"
-                : "Bill an order / Fee or correction"}
-          </button>
+          <ChangeBasisButton
+            onClick={() => saleReturn.keep(() => setBasis(null))}
+            startsOnSale={saleStart && isSale}
+            invoiceFirst={invoiceFirst}
+          />
         )}
 
         <h1 tabIndex={-1} data-page-heading className="text-2xl font-bold text-navy outline-none">
@@ -2577,6 +2578,7 @@ export default function NewInvoicePage() {
               </div>
             </Card>
 
+            {isSale && <SaleReturnSection ret={saleReturn} />}
             <InvoiceNoteCards
               notes={{ value: notes, onChange: setNotes }}
               privateNote={{ value: router.note, onChange: router.setNote }}
@@ -2612,10 +2614,7 @@ export default function NewInvoicePage() {
                     </dd>
                   </div>
                 )}
-                <div className="flex justify-between border-t border-surface-border pt-2">
-                  <dt className="font-semibold text-navy">Total</dt>
-                  <dd className="text-base font-bold text-navy">{fmt(total)}</dd>
-                </div>
+                <SaleTotal total={total} ret={isSale ? saleReturn : undefined} />
               </dl>
             </Card>
           </div>
@@ -2772,10 +2771,7 @@ export default function NewInvoicePage() {
             <NewSaleBarMore actions={barActions} menuRef={moreMenuRef} />
           </div>
           {/* From xl the summary card beside the lines shows the Total, so the bar does not repeat it. */}
-          <div className="shrink-0 text-right xl:hidden">
-            <p className="text-xs text-navy/70 max-[480px]:sr-only">Total amount</p>
-            <p className="text-lg font-bold text-navy max-[480px]:text-base">{fmt(total)}</p>
-          </div>
+          <SaleTotal bar total={total} ret={isSale ? saleReturn : undefined} />
         </div>
       </div>
 

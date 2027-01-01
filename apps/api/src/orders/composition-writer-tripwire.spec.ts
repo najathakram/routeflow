@@ -142,6 +142,11 @@ const REGISTRY: Record<string, Entry> = {
     reason:
       "SA-1506: writes only OrderItem.deliveredQty (an admin's correction of a delivered line lowers it to the new quantity); the edit writes the quantity, split and price",
   },
+  "invoices/correction/follow-invoice-lines.ts::followInvoiceLines": {
+    kind: "exempt",
+    reason:
+      "W-3802: the first step of updateOrderItems for a sale's edit, under its Order lock; the same transaction's syncCompositions runs after it",
+  },
   "orders/office-evidence-completion.ts::completeOfficeEvidencedLines": {
     kind: "exempt",
     reason:

@@ -334,6 +334,56 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
     expect(await s.stock()).toBe(88);
   }, 120_000);
 
+  it("W-3832: 40 pieces stored as 3 Cases: a note alone moves nothing, then 4 Cases is 48 pieces", async () => {
+    const s = await sell();
+    const prisma: any = h.prisma;
+    await s.save(await s.bodyOf([s.CASES(3)]));
+    // the stored row as older saves left it: 40 pieces, 80.00, and a split that says 3 Cases, 0 pieces
+    const mine = { where: { tenantId: s.tenantId, productId: s.cased.id } };
+    await prisma.orderItem.updateMany({
+      ...mine,
+      data: { qty: 40, deliveredQty: 40, invoicedQty: 40, subtotal: 80 },
+    });
+    await prisma.invoiceItem.updateMany({ ...mine, data: { qty: 40, subtotal: 80 } });
+    await prisma.stockMovement.updateMany({ ...mine, data: { quantity: -40, stockAfter: 60 } });
+    await prisma.product.update({ where: { id: s.cased.id }, data: { currentStock: 60 } });
+    for (const model of ["order", "invoice"])
+      await prisma[model].updateMany({
+        where: { tenantId: s.tenantId },
+        data: { subtotal: 180, total: 180 },
+      });
+    await pay(s, 100);
+    const figures = async () => {
+      const { total, items } = await s.invoice();
+      const paid = await prisma.invoicePayment.aggregate({
+        where: { invoiceId: s.first.id, status: "PAID" },
+        _sum: { amount: true },
+      });
+      const { qty, unitPrice, subtotal, notes } = items.find((r: any) => r.unitLabel);
+      return {
+        ...{ qty: Number(qty), price: Number(unitPrice), amount: Number(subtotal), notes },
+        ...{ total: Number(total), balance: Number(total) - Number(paid._sum.amount) },
+        ...{ orderTotal: Number((await s.order()).total), stock: await s.stock() },
+      };
+    };
+    const before = { qty: 40, price: 24, amount: 80, notes: null, total: 180, balance: 80 };
+    const held = { ...before, orderTotal: 180, stock: 60 };
+    expect(await figures()).toEqual(held);
+    const onCase = (more: object) => ({
+      change: (r: any) => (r.unitLabel ? { ...r, ...more } : r),
+    });
+
+    const note = await s.bodyOf([], onCase({ notes: "Top shelf" }));
+    const asked: any = await s.preview(note);
+    expect([asked.saleEdit.shippedCuts, asked.stockEffect]).toEqual([[], []]);
+    await s.save(note);
+    expect(await figures()).toEqual({ ...held, notes: "Top shelf" });
+
+    await s.save(await s.bodyOf([], onCase({ notes: "Top shelf", qty: 4 })));
+    const after = { qty: 48, amount: 96, notes: "Top shelf", total: 196, balance: 96 };
+    expect(await figures()).toEqual({ ...held, ...after, orderTotal: 196, stock: 52 });
+  }, 120_000);
+
   it("5 pieces (no unit name): 10.00 on, 5 pieces leave", async () => {
     const s = await sell();
     await s.save(
@@ -944,13 +994,11 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
     expect(await s.stock()).toBe(88);
   }, 120_000);
 
-  it("switch off: refused as it always was, nothing written", async () => {
+  it("W-3773: switch off, the admin's 1 Case to 2 Boxes: the same bill and stock as with it on", async () => {
     const s = await caseSale();
     h.switchOn.delete(s.tenantId);
-    const before = await s.invoice();
-    await expect(s.save(await sold(s, "Box", 2, 13))).rejects.toMatchObject({ status: 400 });
-    expect(await s.invoice()).toEqual(before);
-    expect(await s.stock()).toBe(88);
+    const line = { qty: 12, boxes: 2, unitLabel: "Box", unitsPerBox: 6 };
+    await saves(s, await sold(s, "Box", 2, 13), { total: 126, stock: 88, line });
   }, 120_000);
 
   // R-4757 1: a typed price is the new unit's price even when it equals the old unit's.

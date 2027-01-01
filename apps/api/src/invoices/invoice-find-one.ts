@@ -18,6 +18,7 @@ import * as acct from "../customers/invoice-account-balance"; // SA-1197: the in
 import { withNoLongerFits } from "./confirmed-basis";
 import * as du from "./invoice-display-unit"; // SA-827 display units
 import { linesOffered } from "./correction/mirror-door";
+import { BILL_TO_ADDRESS_ORDER, invoiceAddresses } from "./invoice-bill-to";
 import { deriveInvoiceDetailFields } from "./invoice-detail-read";
 import { creditedLineIdsOf, invoiceStaffDetailFields } from "./invoice-edit-policy";
 import { readInvoiceLayout } from "./invoice-layout";
@@ -60,6 +61,10 @@ export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?
           phone: true,
           mobile: true,
           email: true,
+          addresses: {
+            orderBy: BILL_TO_ADDRESS_ORDER,
+            select: { id: true, label: true, line1: true, line2: true, city: true, state: true, zip: true, isDefault: true, addressType: true }, // prettier-ignore
+          },
         },
       },
       items: {
@@ -135,6 +140,7 @@ export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?
   );
   return invoiceDetailFor(user, {
     ...inv,
+    ...invoiceAddresses(inv), // W-3703
     discountTaxBase: discountModeOf(inv), // SA-1141 R7: the footers read the mode, never the clock
     ...deriveInvoiceDetailFields(
       inv,

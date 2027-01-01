@@ -23,6 +23,8 @@ import { CustomersService } from "../customers/customers.service";
 import { NumberingService } from "./numbering.service";
 import { ExternalRefService } from "./external-ref.service";
 import { ProductsService } from "../products/products.service";
+import { FamilyJoinService } from "../products/family-join.service";
+import { ProductFamilyLinksService } from "../products/product-family-links.service";
 import { ProductFamiliesService } from "../products/product-families.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { EntitlementAuthority } from "../billing/entitlement-authority.service";
@@ -50,6 +52,7 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
   let prisma: PrismaService;
   let tenantCtx: TenantContextService;
   let importService: ImportService;
+  let links: ProductFamilyLinksService;
   let tenantId: string;
   let pricingMode = "off";
 
@@ -66,6 +69,8 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
         ImportService,
         ProductFamilyImportService,
         ProductFamiliesService,
+        ProductFamilyLinksService,
+        FamilyJoinService,
         NumberingService,
         ExternalRefService,
         ProductsService,
@@ -113,6 +118,7 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
       ],
     }).compile();
     importService = module.get(ImportService);
+    links = module.get(ProductFamilyLinksService);
   });
 
   afterAll(async () => {
@@ -255,6 +261,49 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
         ]);
       },
     );
+
+    it("N6: 5 new rows without a Family cell, 3 fit a family: 3 join under one Undo, the box size of one is asked", async () => {
+      const F = "Acme Join 15K 5CT";
+      const { fam } = await familyOf(F);
+      for (const l of ["Mint", "Lime"]) {
+        const over = {
+          parentProductId: fam.id,
+          kind: "VARIANT",
+          variantName: l,
+          nameIsWhole: true,
+        };
+        // eslint-disable-next-line no-await-in-loop
+        await seed(`${F}-${l}`, `${F} - ${l}`, { ...over, unitsPerBox: 5 });
+      }
+      const csv =
+        "Item Name,Rate,Units per box\n" +
+        `${F} - Grape,41,5\n${F} - Plum,42,5\n${F} China - Melon,43,5\n` +
+        `${F} - Date,44,10\nAcme Broom,9,5\n`;
+      expect((await run(csv, true)).familyJoin).toBeUndefined();
+      const out = await run(csv);
+      expect([out.created, out.skippedRows]).toEqual([5, []]);
+      expect((await shown(fam.id)).slice(2).sort()).toEqual([
+        [`${F} - Grape`, "Grape", true],
+        [`${F} - Plum`, "Plum", true],
+        [`${F} China - Melon`, "Melon", true],
+      ]);
+      expect(Number((await named(`${F} - Plum`)).pricePerUnit)).toBe(42);
+      expect(out.familyJoin?.joined).toHaveLength(3);
+      expect(out.familyJoin?.unsure).toMatchObject([{ name: `${F} - Date`, why: "pack" }]);
+      const presses = await prisma.auditLog.findMany({
+        where: { tenantId, entityType: "ProductLink" },
+      });
+      expect(presses.map((p) => p.entityId)).toEqual([out.familyJoin!.linkId]);
+      // the page was left: the settings card offers the same Undo
+      const { linkId } = out.familyJoin!;
+      const { last } = await tenantCtx.run(tenantId, () => links.last());
+      expect(last).toMatchObject({ linkId, products: 3, families: 1 });
+      const back = await tenantCtx.run(tenantId, () =>
+        links.undo({ linkId }, { actorId: null, actorName: null }),
+      );
+      expect([back.done.length, back.kept]).toEqual([3, []]);
+      expect(await shown(fam.id)).toHaveLength(2);
+    });
 
     it("one row named as its family keeps its flavor in the name", async () => {
       const F = `${RUN} New One`;

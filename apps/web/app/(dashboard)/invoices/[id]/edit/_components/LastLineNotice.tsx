@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { isNsfLine } from "@routeflow/pricing";
-import type { VoidInvoiceResult } from "@routeflow/types";
+import { isPostDeliveryOrderStatus, type VoidInvoiceResult } from "@routeflow/types";
 import { Button, useToast } from "@routeflow/ui/web";
 import { useReadOnlyGate, WriteButton } from "@/lib/read-only-gate";
 import { useVoidInvoice, type Invoice } from "@/lib/api/invoices";
@@ -15,6 +15,7 @@ import { useInvoiceFirstBusiness } from "@/lib/invoice-first-business";
 import { GiveCreditAction } from "../../GiveCreditAction";
 import { STAFF_ACCESS_COPY, useStaffAccess } from "@/lib/staff-access";
 import { useVoidSaleMenu } from "../../VoidSaleDialog";
+import { EditOnOrderLink, useTakenOnOrder } from "../../_components/EditOnOrder";
 
 /**
  * W-2583: a sent sale can't be saved with no lines. ONE home for that message and its way out (M3+W3 replaces it):
@@ -61,6 +62,11 @@ export function LastLineNotice({ invoice, onDone }: { invoice: Invoice; onDone: 
           onGiven={onDone}
         />
       )}
+      {!isPostDeliveryOrderStatus(invoice.order?.status) && (
+        <p>
+          <EditOnOrderLink invoice={invoice} />
+        </p>
+      )}
       {voidSale.dialog}
     </div>
   );
@@ -76,6 +82,7 @@ const focusOnMount = (el: HTMLElement | null) => el?.focus();
 export function EmptyDraftNotice({ invoice, onDone }: { invoice: Invoice; onDone: () => void }) {
   const [open, setOpen] = React.useState(false);
   const { limited } = useStaffAccess();
+  const orderWay = useTakenOnOrder(invoice);
   const mayVoid = !useDeniedGroups().includes("FINANCE") && !limited;
   const voidInvoice = useVoidInvoice({ localErrorToast: true });
   const { toast } = useToast();
@@ -97,9 +104,12 @@ export function EmptyDraftNotice({ invoice, onDone }: { invoice: Invoice; onDone
           : `${only} on this invoice. ${
               invoice.voidCancelsSale
                 ? "To cancel the sale, void this invoice: the goods go back in stock."
-                : `Void this invoice, then take ${them} off on the order.`
+                : orderWay
+                  ? `Take ${them} off on the order.`
+                  : `Void this invoice, then take ${them} off on the order.`
             }`}
       </p>
+      <EditOnOrderLink invoice={invoice} />
       {mayVoid && (
         <WriteButton size="sm" variant="secondary" onClick={() => setOpen(true)}>
           Void invoice

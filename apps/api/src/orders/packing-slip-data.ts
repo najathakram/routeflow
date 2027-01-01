@@ -4,7 +4,13 @@
  * (a packing slip travels in the parcel; prices stay on the invoice). The PDF template only lays this
  * out, so the decisions are unit-testable (the template is mocked under Jest, like the invoice one).
  */
-import { invoiceLineQtyText, type FamilyRow, type ProductLine } from "@routeflow/pricing";
+import {
+  addressLines,
+  addressText,
+  invoiceLineQtyText,
+  type FamilyRow,
+  type ProductLine,
+} from "@routeflow/pricing";
 import { FulfillPath, OrderStatus } from "@prisma/client";
 import { carrierLabel } from "../common/shipping";
 import type { BatchShipOutcome } from "./order-batch-ship";
@@ -17,6 +23,7 @@ import {
   lineDisplayName,
   type LooseLineProduct,
 } from "../invoices/invoice-line-name";
+import { storedAddress } from "../invoices/invoice-bill-to";
 import { invoiceLinesInOrder } from "../invoices/invoice-line-position";
 import { paperProductTotals, type PaperLine } from "../invoices/paper-product-totals";
 import type { InvoiceLineOrderFacts } from "../invoices/invoice-line-order";
@@ -40,6 +47,8 @@ export interface PackingSlipOrderLike {
   shippingCarrier: string | null;
   shippingTrackingNumber: string | null;
   notes?: string | null;
+  /** W-3703: the ship-to stored on each live invoice of the order. */
+  invoices?: { shipTo: unknown }[];
   customer: {
     businessName: string;
     contactName: string;
@@ -110,6 +119,8 @@ export interface PackingSlipInvoiceLike {
   status: string;
   shippingCarrier: string | null;
   shippingTrackingNumber: string | null;
+  /** W-3703: the ship-to stored on this invoice, before the customer's. */
+  shipTo?: unknown;
   customer: PackingSlipOrderLike["customer"];
   /** The linked order's path decides SHIP-only; an order-less invoice has no path and always prints. */
   order: { fulfillPath: FulfillPath; status?: OrderStatus; notes?: string | null } | null;
@@ -302,25 +313,25 @@ export function packLinesFor(
     }));
 }
 
-function shipToLines(customer: PackingSlipOrderLike["customer"]): string[] {
-  // Ship-to: the customer's SHIPPING/DELIVERY address first (a billing default must not win), then
-  // the default, then the first one.
+function shipToLines({
+  customer,
+  ...src
+}: Pick<PackingSlipInvoiceLike & PackingSlipOrderLike, "shipTo" | "customer" | "invoices">) {
+  // Ship-to: the one stored on the invoice, for an order the one all its live invoices share (W-3703), else the customer's SHIPPING/DELIVERY address first (a billing
+  // default must not win), then the default, then the first one.
   const isShipping = (a: { addressType?: string | null }) =>
     ["SHIPPING", "DELIVERY"].includes((a.addressType ?? "").trim().toUpperCase());
-  const addr = [...customer.addresses].sort(
+  const [own] = [...customer.addresses].sort(
     (a, b) =>
       Number(isShipping(b)) - Number(isShipping(a)) ||
       Number(!!b.isDefault) - Number(!!a.isDefault),
-  )[0];
-  return [
-    customer.businessName,
-    customer.contactName,
-    addr?.line1,
-    addr?.line2,
-    addr
-      ? [addr.city, [addr.state, addr.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ")
-      : null,
-  ].filter((s): s is string => !!s && s.trim() !== "");
+  );
+  const [first, ...rest] = (src.invoices ?? [src]).map((i) => storedAddress(i.shipTo));
+  const shared = rest.every((a) => addressText(a) === addressText(first)) && first;
+  const where = addressLines(shared || own);
+  return [customer.businessName, customer.contactName, ...where].filter(
+    (s): s is string => !!s && s.trim() !== "",
+  );
 }
 
 /** One page per document, in the order given. */
@@ -357,7 +368,7 @@ export function buildSlipPages(
       orderId: src.id,
       orderNumber: number,
       seller,
-      shipTo: shipToLines(src.customer),
+      shipTo: shipToLines(src),
       carrier: src.shippingCarrier
         ? carrierLabel(src.shippingCarrier) || src.shippingCarrier
         : null,
