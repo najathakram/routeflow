@@ -252,9 +252,9 @@ export class InventoryController {
   setCostBasis(
     @Param("id") id: string,
     @Body() dto: SetCostBasisDto,
-    @CurrentUser() user: { id: string; impersonatedBy?: string | null },
+    @CurrentUser() user: JwtPayload & { id: string },
   ) {
-    return this.inventoryService.setCostBasis(id, dto, user.id, user.impersonatedBy ?? null);
+    return this.inventoryService.setCostBasis(id, dto, user.id, user.impersonatedBy ?? null, user);
   }
 
   @RequirePermission("PRICING")

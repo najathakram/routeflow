@@ -25,23 +25,33 @@ export interface PackIntroRow {
   at: Date;
   reading: unknown;
   to: unknown;
+  productId?: string | null;
+  /** W-3902: what the cost was entered for, when asked; and whether that save marks the cost line it writes. */
+  costAnswer?: unknown;
+  marksCost?: unknown;
 }
 
 /**
  * Every pack-introduction answer of a product, oldest first, every reading. The one read of the audit row: callers that
- * need only the Boxes answers go through `boxIntrosOf`. One query on `(entityType, entityId)`.
+ * need only the Boxes answers go through `boxIntrosOf`. One query on `(entityType, entityId)`, for one id or a where.
  */
-export async function packIntrosOf(tx: IntroTx, productId: string): Promise<PackIntroRow[]> {
+export async function packIntrosOf(
+  tx: IntroTx,
+  product: string | Prisma.AuditLogWhereInput,
+): Promise<PackIntroRow[]> {
   const rows = (await tx.auditLog.findMany({
     where: {
+      ...(typeof product === "string" ? { entityId: product } : product),
       entityType: "Product",
-      entityId: productId,
       action: AUDIT_ACTIONS.PRODUCT_PACK_INTRODUCED,
     },
     orderBy: { createdAt: "asc" },
-    select: { id: true, createdAt: true, meta: true },
-  })) as { id: string; createdAt: Date; meta: { reading?: unknown; to?: unknown } | null }[];
-  return rows.map((r) => ({ id: r.id, at: r.createdAt, reading: r.meta?.reading, to: r.meta?.to }));
+    select: { id: true, entityId: true, createdAt: true, meta: true },
+  })) as { id: string; entityId: string; createdAt: Date; meta: Partial<PackIntroRow> | null }[];
+  return rows.map(({ id, entityId, createdAt, meta }) => {
+    const { reading, to, costAnswer, marksCost } = meta ?? {};
+    return { id, productId: entityId, at: createdAt, reading, to, costAnswer, marksCost };
+  });
 }
 
 /** The Boxes answers among `packIntrosOf`'s rows. An unreadable `to` throws: it never falls back to 1. */

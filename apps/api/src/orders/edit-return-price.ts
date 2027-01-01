@@ -1,5 +1,6 @@
 import { roundMoney } from "@routeflow/pricing";
 import { piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
+import { fullDiscount, LINE_DISCOUNT_INCLUDE, takenDiscount } from "./line-discounts";
 
 type Line = {
   id: string;
@@ -7,11 +8,14 @@ type Line = {
   qty?: unknown;
   subtotal?: unknown;
   product?: { unitsPerBox?: number | null } | null;
+  lineDiscount?: unknown;
+  invoiceItems?: any; // eslint-disable-line @typescript-eslint/no-explicit-any -- an old line's discount is read from them
 };
 
 /**
  * W-3747: does this edit change what a held line's goods are worth by the piece? Asked of the money the lines store, before
- * and after the writes, never of a list of fields: a new price, unit, box size, free units or line discount all show here.
+ * and after the writes, never of a list of fields: a new price, unit, box size, free units or line discount all show here. A line's
+ * discount is a fixed amount, so it is taken off that comparison: a new quantity alone moves no price (W-3647).
  */
 export async function pricesMoved(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a transaction client
@@ -21,15 +25,17 @@ export async function pricesMoved(
 ): Promise<boolean> {
   const now: Line[] = await tx.orderItem.findMany({
     where: { orderId },
-    include: { product: { select: { unitsPerBox: true } } },
+    include: LINE_DISCOUNT_INCLUDE,
   });
   const pieces = (l: Line) => Number(l.qty) * (piecesPerQtyOf(l as never) || 1);
   return (before as Line[]).some((was) => {
     const is = now.find((l) => l.id === was.id);
     if (!is || is.status === "CANCELLED") return false;
-    const had = pieces({ ...was, product: is.product }); // the locked read has no product: both sides use the same pack
+    const old = { ...was, product: is.product, invoiceItems: is.invoiceItems } as any; // eslint-disable-line @typescript-eslint/no-explicit-any -- the locked read has neither: both sides use the same pack and bills
+    const had = pieces(old);
     if (!(had > 0) || !(pieces(is) > 0)) return false;
-    const same = (Number(was.subtotal) * pieces(is)) / had;
-    return Math.abs(roundMoney(same) - Number(is.subtotal)) > 0.011;
+    if (roundMoney(fullDiscount(old) - fullDiscount(is as never))) return true;
+    const worth = (l: Line) => Number(l.subtotal) + takenDiscount(l as never);
+    return Math.abs(roundMoney((worth(old) * pieces(is)) / had) - worth(is)) > 0.011;
   });
 }

@@ -30,7 +30,11 @@ type CasePatch = Pick<CaseRow, "packTapped" | "casesWas" | "suspectCost"> & {
   unitCost?: string;
 };
 
-type OrderItems = ReadonlyArray<{ productId: string; qtyOrdered: number | string }>;
+type OrderItems = ReadonlyArray<{
+  productId: string;
+  qtyOrdered: number | string;
+  qtyReceived?: number | string;
+}>;
 
 /** Rows filled from a purchase order carry its price. */
 export const ofOrder = <T,>(rows: T[]) => rows.map((r) => ({ ...r, orderCost: true }));
@@ -185,7 +189,7 @@ function PackLine({
       // As the server's gate counts (assertBillWithinPo): pieces per product, over every line of both.
       const allowed = orderItems
         .filter((i) => i.productId === row.productId)
-        .reduce((sum, i) => sum + Number(i.qtyOrdered), 0);
+        .reduce((sum, i) => sum + Math.max(Number(i.qtyOrdered), Number(i.qtyReceived ?? 0)), 0);
       const others = rows
         .filter((r) => r !== row && r.productId === row.productId)
         .reduce((sum, r) => {

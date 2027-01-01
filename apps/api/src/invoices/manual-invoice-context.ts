@@ -240,11 +240,12 @@ export function derivedBaseAsPackItems<T extends { productId?: string | null }>(
  * though the invoice was issued with the correct total.
  */
 export function orderDerivedTaxRate(
-  order: { tax?: unknown; subtotal?: unknown; discountAmount?: unknown },
+  order: { tax?: unknown; subtotal?: unknown; discountAmount?: unknown; statedTaxRate?: number },
   isTaxExempt: boolean,
   // SA-1141 R5: the ORDER's mode (`discountModeOf(order)`), REQUIRED: the stored tax was levied on subtotal - discount in PRE_TAX.
   discountBase: DiscountTaxBase,
 ): number {
+  if (order?.statedTaxRate != null) return isTaxExempt ? 0 : order.statedTaxRate; // no goods to read it from
   return effectiveTaxRateFromTotals(order?.tax, order?.subtotal, isTaxExempt, {
     discount: order?.discountAmount,
     discountBase,
@@ -254,7 +255,7 @@ export function orderDerivedTaxRate(
 /** Stamps `orderDerivedTaxRate` onto every built line in place (mirrors foldCategoryTax's shape). */
 export function applyOrderDerivedTaxRate(
   itemsData: Array<{ taxRate?: number }>,
-  order: { tax?: unknown; subtotal?: unknown; discountAmount?: unknown },
+  order: Parameters<typeof orderDerivedTaxRate>[0],
   isTaxExempt: boolean,
   discountBase: DiscountTaxBase,
 ): void {

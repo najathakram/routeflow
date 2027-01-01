@@ -44,6 +44,8 @@ export interface ExcessMoves {
   pending: PlannedExcessMove[];
   /** invoiceId -> what this attempt moved. */
   moved: Map<string, MovedMoney>;
+  /** An undelivered order's draft: its save moves no money (W-3647). */
+  draft?: boolean;
 }
 
 export const newExcessMoves = (user: RecorderUser): ExcessMoves => ({

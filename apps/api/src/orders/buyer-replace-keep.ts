@@ -106,11 +106,11 @@ const saleOf = (l: HeldPriceLine) =>
  * and its lock re-created the lines under new ids; an entry whose line is gone means the live line that is the SAME sale.
  * Each live line stands for one entry at most, never for one another entry names itself.
  */
-export function heldByName(
-  held: ReadonlyMap<string, HeldPriceLine>,
+export function heldByName<L extends HeldPriceLine>(
+  held: ReadonlyMap<string, L>,
   read: ReadonlyArray<HeldPriceLine & { id: string }>,
   items: ReadonlyArray<PairedItem>,
-): ReadonlyMap<string, HeldPriceLine> {
+): ReadonlyMap<string, L> {
   const out = new Map(held);
   const named = new Set(items.map((i) => i.sourceLineId));
   const gone = read.filter((l) => named.has(l.id) && !held.has(l.id));
@@ -130,7 +130,7 @@ export function heldByName(
 }
 
 /** The live stored PACK line this entry re-lists, or adds to (same product, no unit label), if any. */
-function ownLineOf(item: PairedItem, held: ReadonlyMap<string, HeldPriceLine>) {
+export function ownLineOf<L extends HeldPriceLine>(item: PairedItem, held: ReadonlyMap<string, L>) {
   const own = held.get(item.sourceLineId ?? item.packLineId ?? "");
   if (!own || own.status === "CANCELLED" || own.unitPrice == null) return null;
   if (own.productId !== item.productId) return null; // a changed product is a new sale

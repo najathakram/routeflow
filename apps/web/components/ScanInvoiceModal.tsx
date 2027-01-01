@@ -2524,7 +2524,7 @@ function ScanInvoiceWindow({
                                         <td className="px-2 py-3 text-center">
                                           <button
                                             onClick={() => removeItem(i)}
-                                            className="rounded-lg p-1.5 text-navy/30 opacity-0 transition-all group-hover:opacity-100 hover:bg-red-50 hover:text-red-500"
+                                            className="touch-reveal rounded-lg p-1.5 text-navy/30 opacity-0 transition-all group-hover:opacity-100 hover:bg-red-50 hover:text-red-500"
                                             title="Remove line"
                                           >
                                             <Trash2 className="h-4 w-4" />

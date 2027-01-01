@@ -567,7 +567,7 @@ describe("bulk re-price: the overpay judgment is a PRE-FLIGHT check (B1058)", ()
           false,
           "LEGACY_POST_TAX",
         ),
-      ).toEqual({ subtotal: 83.7, taxAmount: 12.56, total: 96.26, discount: 0 });
+      ).toEqual({ subtotal: 83.7, taxAmount: 12.56, total: 96.26, discount: 0, kept: 0 });
     });
 
     it("(y) a discount and a shipping fee enter the total, not the tax", () => {
@@ -581,7 +581,7 @@ describe("bulk re-price: the overpay judgment is a PRE-FLIGHT check (B1058)", ()
           false,
           "LEGACY_POST_TAX",
         ),
-      ).toEqual({ subtotal: 100, taxAmount: 10, total: 107.5, discount: 5 });
+      ).toEqual({ subtotal: 100, taxAmount: 10, total: 107.5, discount: 5, kept: 0 });
     });
   });
 

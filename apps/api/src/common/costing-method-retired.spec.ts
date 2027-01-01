@@ -79,6 +79,8 @@ const READ_ONLY: Record<string, string> = {
     "reads the locked product row's costing method to pick the average fold; writes only the counter and average",
   "inventory/stock-position.ts":
     "passes a product row's costing method, just read, into effectiveUnitCost to pick the unit cost; writes nothing",
+  "products/cost-put-back.ts":
+    "reads the locked product row's costing method to pick which old cost to read; returns a figure, writes nothing",
 };
 
 describe("retired costing methods FIFO / LIFO (SA-804 (1), B1232)", () => {
