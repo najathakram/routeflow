@@ -103,7 +103,9 @@ export async function splitDraftPairs(
       deliveryBatchId: true,
       discount: true,
       shippingFee: true,
-      items: { select: { orderItemId: true, trackedCategoryId: true, unitsPerBox: true } },
+      items: {
+        select: { orderItemId: true, productId: true, trackedCategoryId: true, unitsPerBox: true },
+      },
     },
   });
   const drafts = invoices.filter(

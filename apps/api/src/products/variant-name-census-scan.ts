@@ -12,7 +12,7 @@ import { balancedGeneric, callBlocks, WRITE_METHODS } from "./tripwire-scan";
  * earlier in that function, so a census can pin "this many name writes, this many through the normaliser" per file.
  */
 export const NORMALISER_CALL =
-  /\b(?:stripParentPrefix|bareVariantLabel|bareVariantNames|bareRowNames)\s*\(/g;
+  /\b(?:stripParentPrefix|bareVariantLabel|bareVariantNames|bareRowNames|followFamily|planFamilyRename|variantName(?:Write|Save))\s*\(/g;
 
 export interface NameWriteBlock {
   kind: "prisma" | "raw";

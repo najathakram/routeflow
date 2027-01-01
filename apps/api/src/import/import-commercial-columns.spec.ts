@@ -44,6 +44,12 @@ import { categoryFromSubcategoryNote, noteLine, planNotes } from "./import-notes
 import { ImportRequirementLabelService, requirementLabels } from "./import-requirement-labels";
 import { V11_ADDON_SEEDS } from "../../prisma/plan-catalog-v11.definitions";
 
+// W-3827: the number itself is proved on a real database (customers/customer-number.db.spec.ts)
+jest.mock("../customers/customer-number", () => ({
+  ...jest.requireActual("../customers/customer-number"),
+  nextCustomerNumber: async () => "1001",
+}));
+
 describe("ImportService — commercial columns (B858/B859)", () => {
   let service: ImportService;
   // SA-1193 A1-2: the label source, over the real v11 catalog (the fixture catalog)
@@ -1136,7 +1142,13 @@ describe("ImportService — commercial columns (B858/B859)", () => {
       const preview = await service.importProducts(Buffer.from(csv), "user-1", { dryRun: true });
 
       expect(productsService.assertIdentityAvailable).toHaveBeenCalledWith(
-        { name: "Taken", parentProductId: null, sku: undefined, barcode: undefined },
+        {
+          name: "Taken",
+          parentProductId: null,
+          sku: undefined,
+          barcode: undefined,
+          renames: expect.objectContaining({ id: "prod-1", name: "Old Name" }), // W-3743: judged as update() would
+        },
         "prod-1",
       );
       expect(preview.rows[0]).toMatchObject({

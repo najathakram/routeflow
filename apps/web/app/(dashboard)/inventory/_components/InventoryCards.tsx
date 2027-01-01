@@ -6,6 +6,9 @@ import { Select } from "@routeflow/ui/web";
 import { RecordCard, RecordCardList } from "@/components/RecordCard";
 import { formatMoney } from "@/lib/format";
 import { CostPerBox } from "@/components/CostPerBox";
+import { Cost } from "@/components/cost/CostDisplay";
+import { HiddenCost } from "@/components/HiddenCost";
+import { useMaySeeCost } from "@/lib/api/my-permissions";
 import { unitsLabel } from "@/lib/stock-label";
 import { stockState, type StockState } from "@/lib/stock-status";
 import {
@@ -68,6 +71,7 @@ export function InventoryCards({
   onAdjust: (id: string) => void;
   onAssignToVariants: (item: InventoryCardItem) => void;
 }) {
+  const seesCost = useMaySeeCost();
   return (
     <RecordCardList>
       {items.map((item) => {
@@ -111,10 +115,16 @@ export function InventoryCards({
                     {sectionNameById.get(item.trackedCategoryId) ?? "Type"}
                   </span>
                 )}
-                {item.averageCost != null ? (
+                {item.averageCost != null || !seesCost ? (
                   <span className="flex items-baseline gap-1 text-xs text-navy/60">
                     Avg cost
-                    <CostPerBox averageCost={item.averageCost} unitsPerBox={item.unitsPerBox} />
+                    {item.averageCost != null ? (
+                      <Cost>
+                        <CostPerBox averageCost={item.averageCost} unitsPerBox={item.unitsPerBox} />
+                      </Cost>
+                    ) : (
+                      <HiddenCost />
+                    )}
                   </span>
                 ) : (
                   <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
@@ -122,7 +132,8 @@ export function InventoryCards({
                   </span>
                 )}
                 <span className="text-xs text-navy/60">
-                  Total value {item.totalValue != null ? formatMoney(item.totalValue) : "—"}
+                  Total value{" "}
+                  {item.totalValue != null ? <Cost>{formatMoney(item.totalValue)}</Cost> : "—"}
                 </span>
               </>
             }

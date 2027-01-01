@@ -1,12 +1,12 @@
 import * as React from "react";
-import { useToast } from "@routeflow/ui/web";
+import { useToast, type ToastAction } from "@routeflow/ui/web";
 import { SCAN_LOOKUP_TIMEOUT_MS } from "@/lib/barcode-resolve";
 import type { resolveBillScan } from "./bill-scan";
 import type { ProductOption } from "./ProductCombobox";
 
 type Found = Awaited<ReturnType<typeof resolveBillScan>>;
 /** `title`: why it is not on the bill. `quiet`: no end key, so no Save is taken back (W-3592). */
-type Scan = { title: string; said?: boolean; quiet?: Quiet };
+type Scan = { title: string; said?: boolean; quiet?: Quiet; action?: ToastAction };
 /** `calm`: no scan is being typed now. `left`: its text is still in the box, so there is something to name. */
 type Quiet = { calm: () => Promise<void>; left: () => boolean };
 
@@ -32,6 +32,8 @@ export function useBillScans(holds: boolean) {
   const box = React.useRef<HTMLInputElement>(null);
   /** Asks now about a scan still resting in the box, unless `late`; returns the text left in the box (W-3592). */
   const ask = React.useRef<(late?: boolean) => string>(() => "");
+  /** The scan being typed in a line's field (W-3584): `now` ends it, `calm` waits for its last key. */
+  const lines = React.useRef<{ now: () => void; calm: () => Promise<void> }>(undefined);
 
   /** Says a code that is not on the bill, once. A waiting Save on a saved bill is taken back. */
   function miss(scan: Scan, waits: boolean) {
@@ -43,7 +45,8 @@ export function useBillScans(holds: boolean) {
     if (back) setPressed(null);
     else if (waits) left.current.push(scan);
     const description = "The bill isn't saved yet. Save again to save it without this item.";
-    toast({ title: scan.title, variant: "error", ...(back && { description }) });
+    const more = scan.action && { action: scan.action, duration: 8000 };
+    toast({ title: scan.title, variant: "error", ...(back && { description }), ...more });
   }
 
   React.useEffect(() => () => void (scans.current = []), []); // the page is left
@@ -84,12 +87,13 @@ export function useBillScans(holds: boolean) {
     find: Promise<Omit<Found, "product"> & { product?: P }>,
     add: (product: P) => string | void,
     quiet?: Quiet,
+    action?: ToastAction,
   ) {
-    const scan: Scan = { title: `${code.trim()} was not added in time.`, quiet };
+    const scan: Scan = { title: `${code.trim()} was not added in time.`, quiet, action };
     const before = turn.current;
     const late = new Promise((end) => setTimeout(end, SCAN_LOOKUP_TIMEOUT_MS));
     const ready = Promise.all([find, before]).then(async ([answer]) => {
-      await quiet?.calm();
+      await Promise.all([quiet?.calm(), lines.current?.calm()]);
       return answer;
     });
     turn.current = Promise.race([ready, late]);
@@ -117,12 +121,14 @@ export function useBillScans(holds: boolean) {
     run,
     box,
     ask,
+    lines,
     restart,
     place,
     /** True when the press waits for a lookup; `run` is called when the last one has answered. */
     waits(allowDuplicate: boolean) {
       // A new press, not the waiting one that runs now.
       if (now.current === null) [left.current, gaveUp.current] = [[], false];
+      if (!gaveUp.current) lines.current?.now();
       const text = ask.current(gaveUp.current);
       // `out`: an answer that came in a moment ago is on the bill only after the next redraw.
       const wait = (out.length > 0 || scans.current.length > 0) && !gaveUp.current;

@@ -7,6 +7,12 @@ export { displayProductName, PRODUCT_NAME_SEPARATOR };
 export type { DisplayProductLike };
 
 /**
+ * W-3743: a product's name in a list of its own family: its complete name, else (an old short product) its flavor alone.
+ */
+export const nameInFamily = (product: DisplayProductLike): string =>
+  displayProductName({ ...product, parentProductId: "family", parent: null });
+
+/**
  * The name to show for an order line on any READ surface (order detail, split-invoice picker…).
  * A catalog variant stores only its own flavor in `Product.name`, and the composed
  * "<Parent> - <Variant>" the operator saw while building the order is never persisted (the create

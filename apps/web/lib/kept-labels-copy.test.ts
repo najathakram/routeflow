@@ -1,4 +1,4 @@
-import { keptLabelsNote, keptLabelsNoteForBulk } from "./kept-labels-copy";
+import { groupNote, keptLabelsNote, keptLabelsNoteForBulk } from "./kept-labels-copy";
 
 describe("keptLabelsNote (H2: a reparent keeps the labels the variant carried)", () => {
   it("is null when nothing was kept (absent, undefined or empty)", () => {
@@ -25,4 +25,12 @@ describe("keptLabelsNote (H2: a reparent keeps the labels the variant carried)",
       ]),
     ).toBe("2 products kept labels they had through their old parent.");
   });
+});
+
+it("says after grouping how many products have a new name (W-3743)", () => {
+  expect(groupNote({ keptShortNames: [] })).toBeNull();
+  expect(groupNote({ keptShortNames: ["a"] })).toBe("1 product has a new name.");
+  expect(
+    groupNote({ keptShortNames: ["a", "b"], keptLabels: [{ id: "a", labels: ["CA ban"] }] }),
+  ).toBe("2 products have a new name. 1 product kept a label it had through its old parent.");
 });

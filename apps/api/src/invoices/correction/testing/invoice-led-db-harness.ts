@@ -155,6 +155,7 @@ export async function buildInvoiceLedHarness() {
     },
     messaging: { notifyEvent: jest.fn().mockResolvedValue(undefined) },
     oversellReader: { read: async () => false },
+    ledger: module.get(RegulatedLedgerService), // the real one: a draft's promote books through it (W-3776)
     featureConfig,
   });
   (invoicesService as any).featureConfig = featureConfig; // both services read the one switch, as in the app

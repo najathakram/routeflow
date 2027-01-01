@@ -9,6 +9,7 @@ import {
   type PurchaseOrderChargeBasisValue,
 } from "@routeflow/types";
 import { Button, useToast } from "@routeflow/ui/web";
+import { Cost, CostEye, useCostDisplay } from "@/components/cost/CostDisplay";
 import type { ChargeRow } from "@routeflow/types";
 import { useAddPoCharge, usePoChargeAction } from "@/lib/api/inventory";
 import { getStoredUser, isAccountAdmin } from "@/lib/auth";
@@ -95,6 +96,7 @@ export function LandedCharges({ po }: { po: PurchaseOrder }) {
   // Bills are an AP feature: a plan without flag.ap_bills sends nothing (GET /vendor-bills would 403 with an upgrade
   // toast), the same rule PoReconciliation follows. Nothing is shown or sent until the flag resolves.
   const billsFlag = usePlanFlag("flag.ap_bills");
+  const { shown: costShown } = useCostDisplay();
   const shown = on && billsFlag.resolved && billsFlag.enabled && !costHidden(po);
   const debouncedSearch = useDebounce(search.trim(), 300);
   // The bills are read only while the form is open on a card that shows at all.
@@ -276,7 +278,9 @@ export function LandedCharges({ po }: { po: PurchaseOrder }) {
                   Expected
                 </span>
               )}
-              <span className="font-medium">{formatMoney(c.amount)}</span>
+              <span className="font-medium">
+                <Cost>{formatMoney(c.amount)}</Cost>
+              </span>
             </li>
           ))}
         </ul>
@@ -291,10 +295,12 @@ export function LandedCharges({ po }: { po: PurchaseOrder }) {
         onClose={() => setPosting(null)}
         onConfirm={confirmPost}
         title="Post this charge?"
-        description={`Add ${formatMoney(posting?.amount ?? 0)} from bill ${posting?.vendorBillNumber ?? "this bill"} to the cost of the stock it covers. Stock cost changes now. Invoices dated today use the new cost.`}
+        description={`Add ${costShown ? formatMoney(posting?.amount ?? 0) : "this charge"} from bill ${posting?.vendorBillNumber ?? "this bill"} to the cost of the stock it covers. Stock cost changes now. Invoices dated today use the new cost.`}
         confirmLabel="Post charge"
         variant="warning"
-      />
+      >
+        <CostEye />
+      </ConfirmDialog>
       <ConfirmDialog
         open={voiding !== null}
         onClose={() => setVoiding(null)}
@@ -344,7 +350,8 @@ export function LandedCharges({ po }: { po: PurchaseOrder }) {
               <option value="">Choose a bill</option>
               {bills.map((b) => (
                 <option key={b.id} value={b.id}>
-                  {b.billNumber} ({formatMoney(b.totalOwed)})
+                  {b.billNumber}
+                  {costShown && ` (${formatMoney(b.totalOwed)})`}
                 </option>
               ))}
             </select>
@@ -407,9 +414,11 @@ export function LandedCharges({ po }: { po: PurchaseOrder }) {
               ))}
               {shortfall !== 0 && (
                 <p id={`${uid}-short`} role="status" className="text-xs font-medium text-navy">
-                  {shortfall > 0
-                    ? `${formatMoney(shortfall)} left to split.`
-                    : `${formatMoney(-shortfall)} over the charge.`}
+                  {!costShown
+                    ? "The amounts don't add up to the charge."
+                    : shortfall > 0
+                      ? `${formatMoney(shortfall)} left to split.`
+                      : `${formatMoney(-shortfall)} over the charge.`}
                 </p>
               )}
             </div>

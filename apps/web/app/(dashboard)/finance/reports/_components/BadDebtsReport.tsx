@@ -27,7 +27,7 @@ export function BadDebtsReport({ ui }: { ui: Ui }) {
   const footnote = [
     rows.length > 0 && "Total Bad Debts is what's still unpaid on written-off invoices.",
     totals?.reinstated !== 0
-      ? "The figures below add up every dated write-off and reinstatement."
+      ? "The figures below add up every dated write-off and each one taken back."
       : "The figures below add up every dated write-off.",
     rows.some((r) => !r.writtenOffAt) && UNDATED_NOTE,
   ]
@@ -114,7 +114,7 @@ export function BadDebtsReport({ ui }: { ui: Ui }) {
                   <dd>{fmt(totals.writtenOff)}</dd>
                 </div>
                 <div className="flex justify-between text-navy/70">
-                  <dt>Reinstated</dt>
+                  <dt>Write-off taken back</dt>
                   <dd>{fmt(totals.reinstated)}</dd>
                 </div>
                 <div className="flex justify-between font-semibold text-navy">

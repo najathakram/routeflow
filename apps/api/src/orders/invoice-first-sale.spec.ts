@@ -306,6 +306,10 @@ describe("finalizeInvoiceFirstSale", () => {
     });
 
     it("a due date the clerk typed (no label) is kept as typed", async () => {
+      jest.useFakeTimers({
+        now: new Date("2026-12-06T15:00:00Z"), // before the typed date: one before the issue day moves to it
+        doNotFake: ["nextTick", "setImmediate", "setTimeout", "clearTimeout", "queueMicrotask"],
+      });
       const o = fake({
         own: [
           { status: "DRAFT", dueDate: new Date("2026-12-30T00:00:00Z"), createdAt: new Date(1) },

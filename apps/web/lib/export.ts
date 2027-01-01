@@ -9,7 +9,7 @@ const CSV_BOM = "\uFEFF";
 
 /** Text a spreadsheet may run as a formula: = + - @ tab CR LF and the full-width forms
  *  (OWASP CSV injection). Same set as the server's `csvCell`. */
-const FORMULA_LEAD = /^[=+\-@\t\r\n＝＋－＠]/;
+export const FORMULA_LEAD = /^[=+\-@\t\r\n＝＋－＠]/;
 /** A plain number written as a string (`toFixed(2)` money): safe, and must stay numeric. */
 const PLAIN_NUMBER = /^[+-]?\d+(\.\d+)?$/;
 

@@ -95,7 +95,7 @@
     "app/(dashboard)/orders/_components/SplitInvoiceModal.tsx": 2,
     "app/(dashboard)/orders/page.tsx": 4,
     "app/(dashboard)/products/[id]/ProductUnitsCard.tsx": 1,
-    "app/(dashboard)/products/[id]/page.tsx": 20,
+    "app/(dashboard)/products/[id]/page.tsx": 19,
     "app/(dashboard)/products/[id]/useDeleteProductFlow.tsx": 1,
     "app/(dashboard)/products/page.tsx": 3,
     "app/(dashboard)/promotions/page.tsx": 2,

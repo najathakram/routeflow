@@ -27,7 +27,7 @@ describe("family page with units v2 on: parity", () => {
 
   it("the family variants editor is gated only on kind === FAMILY", () => {
     expect(src).toMatch(
-      /^\s*\{product\.kind === "FAMILY" && \(\s*<FamilyVariantsEditor familyId=\{product\.id\}/m,
+      /^\s*\{product\.kind === "FAMILY" && \(\s*<FamilyVariantsEditor\s+familyId=\{product\.id\}/m,
     );
   });
 

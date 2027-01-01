@@ -15,6 +15,7 @@ let mockChildren: Array<{
   variantName: string;
   currentStock: number;
   isActive?: boolean;
+  nameIsWhole?: boolean;
 }> = [];
 jest.mock("@/lib/api/products", () => ({
   useProduct: () => ({ data: { variants: mockChildren }, isLoading: false }),
@@ -44,6 +45,20 @@ beforeEach(() => {
   mutateAsync.mockReset();
   mockToast.mockReset();
   mockChildren = [];
+});
+
+it("a split whose costs the server withheld shows a dash, never $0.0000 (W-3821)", async () => {
+  mutateAsync.mockResolvedValue({
+    assignments: [{ productId: "v1", variantName: "Red", qty: 10, unitCost: null, created: true }],
+    parentRemaining: 90,
+    reference: "r",
+  });
+  const user = userEvent.setup();
+  renderWithProviders(<VariantSplitModal parent={parent} onClose={() => {}} />);
+  await fill(user, 0, "Red", "10");
+  await user.click(screen.getByRole("button", { name: /^Assign 10/ }));
+  expect(await screen.findByText("Cost hidden")).toBeInTheDocument();
+  expect(screen.queryByText("$0.0000")).toBeNull();
 });
 
 describe("W-2482 several new variant names in one split", () => {
@@ -135,7 +150,8 @@ describe("W-2482 several new variant names in one split", () => {
     expect(screen.queryByRole("button", { name: "Add another name" })).toBeNull();
   });
 
-  it("tells the way out when the name belongs to a turned-off variant", async () => {
+  it("takes a name that only a turned-off variant has, as the server does (W-3743)", async () => {
+    mutateAsync.mockResolvedValue({ assignments: [], parentRemaining: 0, reference: "r" });
     mockChildren = [
       { id: "c1", name: "Blue", variantName: "Blue", currentStock: 0, isActive: false },
     ];
@@ -143,12 +159,37 @@ describe("W-2482 several new variant names in one split", () => {
     renderWithProviders(<VariantSplitModal parent={parent} onClose={() => {}} />);
     await fill(user, 0, "blue", "5");
     await user.click(screen.getByRole("button", { name: /^Assign 5/ }));
-    expect(mutateAsync).not.toHaveBeenCalled();
-    expect(
-      screen.getByText(
-        "A turned-off variant already has this name. Turn it back on from the product page, or use another name.",
-      ),
-    ).toBeInTheDocument();
+    expect(mutateAsync.mock.calls[0][0].assignments).toEqual([
+      { newVariant: { name: "blue" }, qty: 5 },
+    ]);
+  });
+
+  it("shows complete names, takes a flavor whose complete name is free, and says the new name (W-3743)", async () => {
+    const mint = { variantName: "Mint", currentStock: 0, nameIsWhole: true };
+    mockChildren = [
+      { id: "c1", name: "Acme Old - China - Mint", ...mint },
+      { id: "c2", name: "Acme Old - Mint", ...mint },
+    ];
+    mutateAsync.mockResolvedValue({
+      assignments: [
+        { productId: "c1", variantName: "Mint", qty: 1, unitCost: 0, created: false },
+        { productId: "c9", variantName: "Mint", qty: 5, unitCost: 0, created: true },
+      ],
+      parentRemaining: 0,
+      reference: "r",
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<VariantSplitModal parent={parent} onClose={() => {}} />);
+    expect(screen.getByText("Acme Old - China - Mint")).toBeInTheDocument();
+    expect(screen.getByText("Acme Old - Mint")).toBeInTheDocument();
+    await fill(user, 0, "Mint", "5");
+    expect(screen.getByTestId("name-after-save")).toHaveTextContent(
+      "Name will be: Acme Blank - Mint",
+    );
+    await user.click(screen.getByRole("button", { name: /^Assign 5/ }));
+    expect(mutateAsync).toHaveBeenCalled();
+    expect(await screen.findByText("Acme Blank - Mint")).toBeInTheDocument();
+    expect(screen.getByText("Acme Old - China - Mint")).toBeInTheDocument();
   });
 
   it("refuses more than 100 rows at submit and says how many to remove", async () => {

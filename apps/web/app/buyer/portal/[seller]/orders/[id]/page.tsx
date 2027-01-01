@@ -43,6 +43,7 @@ import {
   invoiceLineQtyText,
   normalizeBoxesPieces,
   packFromOwnSplit,
+  pricedPerLabel,
   roundMoney,
   seedEditRowUnit,
   setEditRowCount,
@@ -143,6 +144,15 @@ function unitLineRow(
   };
 }
 
+/** W-3066: what a price is per ("per box", "per case", "each"), by the shop tiles' own rule. */
+function pricePer(i: Pick<BuyerEditLine, "unitsPerBox" | "unitLine"> & { unit: string }): string {
+  return pricedPerLabel({
+    unit: i.unitLine?.label.toLowerCase() ?? i.unit,
+    unitsPerBox: i.unitsPerBox,
+    packLabel: i.unitLine?.label,
+  }).per;
+}
+
 /** A row's identity: its stored line, else (a row added in this session) its product. */
 function editRowKey(i: { orderItemId?: string; productId: string }): string {
   return i.orderItemId ?? i.productId;
@@ -241,11 +251,17 @@ function getStatusVariant(s: string): "success" | "warning" | "danger" | "neutra
   return "neutral";
 }
 
-/** The regulated levy this order bills: its live lines' own stored amounts (never re-derived). 0 for none. */
+/**
+ * The regulated levy this order bills: its live lines' own stored amounts (never re-derived). 0 for none. Cancelling
+ * the order marks every line CANCELLED but keeps its total, so there a line counts unless it was taken off (qty 0).
+ */
 function orderLevyOf(order: {
-  lineItems: ReadonlyArray<{ status?: string; categoryTaxAmount?: unknown }>;
+  status: string;
+  lineItems: ReadonlyArray<{ status?: string; qty: unknown; categoryTaxAmount?: unknown }>;
 }): number {
-  const live = order.lineItems.filter((l) => l.status !== "CANCELLED");
+  const live = order.lineItems.filter(
+    (l) => l.status !== "CANCELLED" || (order.status === "CANCELLED" && Number(l.qty) > 0),
+  );
   return roundMoney(billedChargeLines(live).reduce((n, c) => n + c.amount, 0));
 }
 
@@ -1016,6 +1032,9 @@ export default function BuyerOrderDetailPage() {
             value:
               Number(order.discountAmount) > 0 ? `-${fmt(Number(order.discountAmount))}` : fmt(0),
           },
+          ...(Number(order.shippingFee) > 0
+            ? [{ label: "Shipping", value: fmt(Number(order.shippingFee)) }]
+            : []),
           { label: "Total", value: fmt(Number(order.total)), bold: true },
         ].map((c) => (
           <div key={c.label}>
@@ -1140,7 +1159,10 @@ export default function BuyerOrderDetailPage() {
           enabled={lineOrder.canMove}
         >
           <div className="overflow-x-auto">
-            <table className="w-full sm:min-w-[640px]">
+            {/* W-3066: at 390 px the edit row's subtotal must fit beside its 44 px steppers. */}
+            <table
+              className={`w-full sm:min-w-[640px] ${editMode ? "max-sm:[&_td]:px-2 max-sm:[&_th]:w-auto max-sm:[&_th]:px-2" : ""}`}
+            >
               <thead>
                 <tr className="border-b border-surface-border text-xs text-navy/70 uppercase tracking-wider">
                   <th className="px-4 py-2.5 text-left">Product</th>
@@ -1178,17 +1200,24 @@ export default function BuyerOrderDetailPage() {
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
-                            <span className="text-sm font-medium text-navy">{item.name}</span>
-                            {/* BUY_N_GET_M: the preview subtotal already nets these off. */}
-                            {buyerLineAmountFreeUnits(item) > 0 && (
-                              <span className="inline-flex items-center rounded-full bg-buyer-50 px-1.5 py-0.5 text-[10px] font-semibold text-buyer-700">
-                                {buyerLineAmountFreeUnits(item)} free
-                              </span>
-                            )}
+                            <div className="max-sm:[overflow-wrap:anywhere]">
+                              <span className="text-sm font-medium text-navy">{item.name}</span>
+                              {/* BUY_N_GET_M: the preview subtotal already nets these off. */}
+                              {buyerLineAmountFreeUnits(item) > 0 && (
+                                <span className="ml-2 inline-flex items-center rounded-full bg-buyer-50 px-1.5 py-0.5 text-[10px] font-semibold text-buyer-700">
+                                  {buyerLineAmountFreeUnits(item)} free
+                                </span>
+                              )}
+                              {!!item.unitPrice && (
+                                <p className="text-xs text-navy/70 sm:hidden">
+                                  {fmt(item.unitPrice)} {pricePer(item)}
+                                </p>
+                              )}
+                            </div>
                           </div>
                         </td>
                         <td className="px-4 py-3">
-                          <div className="flex items-center justify-end gap-1">
+                          <div className="flex items-center justify-end gap-1 max-sm:gap-0">
                             <button
                               onClick={() => setRowCount(item, editRowCount(editRowOf(item)) - 1)}
                               disabled={stale}
@@ -1204,7 +1233,7 @@ export default function BuyerOrderDetailPage() {
                               value={editRowCount(editRowOf(item))}
                               onChange={(e) => setRowCount(item, Number(e.target.value))}
                               disabled={stale}
-                              className="w-14 rounded border border-surface-border bg-white px-2 py-1 text-center text-sm text-navy max-lg:h-11 disabled:opacity-40"
+                              className="w-14 rounded border border-surface-border bg-white px-2 py-1 text-center text-sm text-navy max-lg:h-11 max-sm:w-12 max-sm:px-1 disabled:opacity-40"
                             />
                             <button
                               onClick={() => setRowCount(item, editRowCount(editRowOf(item)) + 1)}
@@ -1249,7 +1278,15 @@ export default function BuyerOrderDetailPage() {
                           <p className="text-sm font-medium text-navy">{lineLabel(li)}</p>
                           <p className="text-xs text-navy/70">
                             {li.product?.unit}
-                            <span className="sm:hidden"> · {fmt(Number(li.unitPrice))} each</span>
+                            <span className="sm:hidden">
+                              {" "}
+                              · {fmt(Number(li.unitPrice))}{" "}
+                              {pricePer({
+                                unit: li.product?.unit ?? "each",
+                                unitsPerBox: rowPack(li),
+                                ...(li.unitLabel ? unitLineRow(li) : {}),
+                              })}
+                            </span>
                             {li.product && li.priceType !== "STANDARD" && (
                               <span
                                 className={`ml-1.5 inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium ${

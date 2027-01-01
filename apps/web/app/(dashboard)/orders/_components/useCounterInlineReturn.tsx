@@ -6,31 +6,13 @@
 // return writer, no second quote path. This file is only the counter glue: the quoted credit nets against the sale for what
 // the till shows and asks for (the server nets again, authoritatively, in its own transaction).
 import * as React from "react";
-import { roundMoney } from "@routeflow/pricing";
 import type { InlineReturnLinesRequest } from "@routeflow/types";
 import {
   OrderInlineReturnsSection,
   type OrderInlineReturnsSectionHandle,
 } from "./OrderInlineReturnsSection";
+import { netOfReturn } from "./net-of-return";
 import { RETURN_SAVE_BLOCKED, useOrderInlineReturnSave } from "./use-order-inline-return-save";
-
-/**
- * What the customer pays and what they keep: a return worth more than the sale leaves credit, never a negative due.
- * SA-1211 A1.1: `returned` is the return's own figure (the quote, as the till shows "Return −$x"), so the screen never
- * subtracts: Total, Return and Amount due are all read from here.
- */
-export function netOfReturn(
-  saleTotal: number,
-  credit: number,
-): { payTotal: number; storeCredit: number; returned: number } {
-  const sale = roundMoney(saleTotal);
-  const back = roundMoney(Math.max(0, credit));
-  return {
-    payTotal: roundMoney(Math.max(0, sale - back)),
-    storeCredit: roundMoney(Math.max(0, back - sale)),
-    returned: back,
-  };
-}
 
 export function useCounterInlineReturn(
   saleTotal: number,

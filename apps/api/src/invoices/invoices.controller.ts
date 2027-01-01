@@ -58,7 +58,9 @@ import { ListInvoicesDto } from "./dto/list-invoices.dto";
 import { KpiSummaryDto } from "./dto/kpi-summary.dto";
 import { PriceAdjustmentDto } from "./dto/price-adjustment.dto";
 import { UpdateInvoiceTermsDto } from "./dto/update-invoice-terms.dto";
+import { SaveInvoiceAddressesDto } from "./dto/save-invoice-addresses.dto";
 import { SaveInvoiceNoteDto } from "./dto/save-invoice-note.dto";
+import { saveInvoiceAddresses } from "./invoice-addresses";
 import { saveInvoiceStaffNote } from "./invoice-staff-note";
 import { UpdateShipmentDto } from "../orders/dto/update-shipment.dto";
 import { MB, uploadLimits } from "../common/upload-limits";
@@ -293,6 +295,16 @@ export class InvoicesController {
     return saveInvoiceStaffNote(this.prisma, id, dto, user);
   }
 
+  /** W-3703: this invoice's bill-to and ship-to address, on any status; no figure moves. */
+  @Patch(":id/addresses")
+  saveAddresses(
+    @Param("id") id: string,
+    @Body() dto: SaveInvoiceAddressesDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return saveInvoiceAddresses(this.prisma, id, dto, user);
+  }
+
   /**
    * WP3: narrow post-issue correction — dueDate/paymentTermsLabel/
    * referenceNumber/subject only, never money. Allowed on any status except
@@ -453,6 +465,12 @@ export class InvoicesController {
   @Post(":id/write-off")
   writeOff(@Param("id") id: string, @Body() dto: WriteOffDto, @CurrentUser() user: JwtPayload) {
     return this.invoicesService.writeOff(id, dto, user.sub);
+  }
+
+  /** W-3625: takes a write-off back; the late payment is then recorded as usual. */
+  @Post(":id/reinstate")
+  reinstate(@Param("id") id: string, @Body() dto: WriteOffDto, @CurrentUser() user: JwtPayload) {
+    return this.invoicesService.reinstate(id, dto, user.sub);
   }
 
   @Post(":id/payments")

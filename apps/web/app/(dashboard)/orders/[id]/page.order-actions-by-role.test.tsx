@@ -305,6 +305,16 @@ describe("B1134: invoice, fulfillment and shipment controls", () => {
     expect(generate()).toBeNull();
   });
 
+  it("W-3788: a CUSTOMER beside a void invoice is told nothing new (their draft is not listed)", async () => {
+    await open("CUSTOMER", "CONFIRMED", {
+      fulfillPath: "ROUTE",
+      lineItems: [LINE],
+      invoices: [{ id: "inv-1", invoiceNumber: "INV-1", status: "VOID", total: 20, amountPaid: 0 }],
+    });
+    expect(screen.queryByText(/no live invoice|No invoice has been generated/)).toBeNull();
+    expect(generate()).toBeNull();
+  });
+
   describe.each<[string, Role]>([
     ["OPERATOR", "OPERATOR"],
     ["TENANT_ADMIN", "TENANT_ADMIN"],

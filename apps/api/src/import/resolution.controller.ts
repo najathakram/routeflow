@@ -3,6 +3,7 @@ import { UserRole } from "@prisma/client";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { Roles } from "../auth/decorators/roles.decorator";
+import { CostRead, redactProductRow, redactProductRows } from "../common/cost-fields";
 import { VariantResolutionService } from "./variant-resolution.service";
 import {
   CompleteSetupDto,
@@ -24,11 +25,13 @@ import { RequirePermission } from "../auth/permissions/permission.decorators";
 export class ResolutionController {
   constructor(private readonly resolution: VariantResolutionService) {}
 
+  @CostRead(redactProductRow)
   @Post("variant")
   createVariant(@Body() dto: CreateVariantDto) {
     return this.resolution.createVariant(dto);
   }
 
+  @CostRead(redactProductRow)
   @Post("brand-new")
   createBrandNew(@Body() dto: CreateBrandNewDto) {
     return this.resolution.createBrandNew(dto);
@@ -40,11 +43,13 @@ export class ResolutionController {
   }
 
   /** Products still needing setup (brand-new, unconfirmed). */
+  @CostRead(redactProductRows)
   @Get("incomplete")
   listIncomplete() {
     return this.resolution.listIncomplete();
   }
 
+  @CostRead(redactProductRow)
   @Patch(":id/complete")
   complete(@Param("id") id: string, @Body() dto: CompleteSetupDto) {
     return this.resolution.completeSetup(id, dto);

@@ -50,7 +50,13 @@ export interface DeliveredLockLine {
   unitLabel?: string | null;
   unitPrice?: unknown;
   deliveredQty?: unknown;
+  /** W-3802: the count and pack its invoice stores, where the order's differ (`followInvoiceLines`). */
+  billed?: object;
 }
+
+/** W-3802: the line as the person saw it and as it is stored now. The held line itself keeps what stock was booked at. */
+export const asBilled = <T extends object>(l: T): T =>
+  "billed" in l ? { ...l, ...(l.billed as object) } : l;
 
 /** The slice of one payload entry the guard reads (the DTO's `UpdateOrderItemDto`). */
 export interface DeliveredLockEntry {

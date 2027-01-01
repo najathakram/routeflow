@@ -1753,6 +1753,67 @@ async function ensureFlavorOrderFixture(tenantId) {
   });
 }
 
+// W-3828: a parcel shipped three weeks ago and still with the carrier (seed key order.parcel). Every run puts it back there.
+const PARCEL_ORDER = { number: "E2E-FIX-ORD-PARCEL", qty: 2, unitCents: WIDGET_A_CENTS };
+
+async function ensureParcelFixture(tenantId) {
+  const customer = await prisma.customer.findFirstOrThrow({
+    where: { tenantId, businessName: FIXTURE_CUSTOMERS[1].businessName, deletedAt: null },
+  });
+  const product = await prisma.product.findFirstOrThrow({
+    where: { tenantId, sku: "E2E-FIX-001" },
+  });
+  await ensureDeliveredOrder(tenantId, customer.id, product, PARCEL_ORDER, "E2E-FIX-INV-PARCEL");
+  await prisma.order.update({
+    where: {
+      tenantId_idempotencyKey: { tenantId, idempotencyKey: `e2e-fixture-${PARCEL_ORDER.number}` },
+    },
+    data: {
+      status: "OUT_FOR_DELIVERY",
+      fulfillPath: "SHIP",
+      shippedAt: utcDaysAgo(21),
+      deliveredAt: null,
+      lineItems: { updateMany: { where: {}, data: { status: "PENDING", deliveredQty: 0 } } },
+    },
+  });
+}
+
+// W-3665: one draft no order holds, dated 30 days before the run, for the invoice list's "older than a week" line. A re-run
+// writes the date back, so it is always old. Its one line names no product, so no stock, price or rule fixture sees it.
+const OLD_DRAFT_INVOICE_NUMBER = "E2E-FIX-INV-OLDDRAFT";
+
+async function ensureOldDraftFixture(tenantId) {
+  const customer = await prisma.customer.findFirstOrThrow({
+    where: { tenantId, businessName: FIXTURE_CUSTOMERS[1].businessName, deletedAt: null },
+  });
+  const total = cents(WIDGET_A_CENTS);
+  const keep = { status: "DRAFT", issueDate: utcDaysAgo(30) };
+  await prisma.invoice.upsert({
+    where: { tenantId_invoiceNumber: { tenantId, invoiceNumber: OLD_DRAFT_INVOICE_NUMBER } },
+    create: {
+      tenantId,
+      customerId: customer.id,
+      invoiceNumber: OLD_DRAFT_INVOICE_NUMBER,
+      ...keep,
+      subtotal: total,
+      total,
+      items: {
+        create: [
+          {
+            tenantId,
+            position: 0,
+            description: "E2E Fixture old draft line",
+            qty: 1,
+            unitPrice: total,
+            subtotal: total,
+          },
+        ],
+      },
+    },
+    update: keep,
+  });
+}
+
 // W-2423: the second set of beta fixtures, local database only. The seed also runs against production, and these money and stock
 // rows are needed only by betas, which run on the local stack. Both gates print the same plan as `--print-target`.
 async function ensureBetaStateFixtures2IfLocal(tenantId) {
@@ -1763,6 +1824,8 @@ async function ensureBetaStateFixtures2IfLocal(tenantId) {
   await ensureBetaStateFixtures2(tenantId);
   await ensurePendingMirrorFixture(tenantId);
   await ensureFlavorOrderFixture(tenantId);
+  await ensureParcelFixture(tenantId);
+  await ensureOldDraftFixture(tenantId);
   console.log(
     "  ✓ W-2423 fixtures: used credit, online card payment, posted freight, discounted sale",
   );

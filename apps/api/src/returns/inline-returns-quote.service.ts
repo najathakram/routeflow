@@ -170,6 +170,41 @@ export function creditOverridesOf(
   return out;
 }
 
+/** W-3747: the invoice lines a return was typed against, as they stood before the save that carries it. */
+export type SaleAsTyped = readonly CandidateInvoiceLine[];
+type PricedReturn = QuoteBreakdown & { productBreakdown: Record<string, QuoteBreakdown> };
+
+const sameLine = (a: CandidateInvoiceLine, b: CandidateInvoiceLine) =>
+  a.sourceInvoiceItemId === b.sourceInvoiceItemId ||
+  (a.sourceOrderItemId != null &&
+    a.sourceOrderItemId === b.sourceOrderItemId &&
+    a.invoiceId === b.invoiceId);
+
+/**
+ * The same goods at what the invoice says now, taken in the order they had: a rewritten row is a new row, and a line this save
+ * added was not sold yet. `given`: the money really given back earlier, which the invoice's new price must not re-count.
+ */
+const sameGoods = (now: CandidateInvoiceLine[], sale: SaleAsTyped): CandidateInvoiceLine[] => {
+  const left = new Set(now);
+  return sale.flatMap((was) => {
+    const mine = [...left].filter((l) => sameLine(l, was));
+    const line = mine.find((l) => l.sourceInvoiceItemId === was.sourceInvoiceItemId) ?? mine[0];
+    if (!line) return [];
+    left.delete(line);
+    // a row this save did not reprice (a sent part bill) is credited exactly as without the save
+    if (!was.given || line.sourceInvoiceItemId === was.sourceInvoiceItemId) return [line];
+    const whole = { ...line, priorPieces: 0, priorAmounts: undefined, invoiceTaken: undefined };
+    const full = priceMatchedChunk(whole, line.piecesQty, false);
+    const part = was.given / (full.subtotal + full.taxAmount + full.categoryTax || 1);
+    const priorAmounts = {
+      net: roundMoney(full.subtotal * part),
+      tax: roundMoney(full.taxAmount * part),
+      categoryTax: roundMoney(full.categoryTax * part),
+    };
+    return [{ ...line, priorAmounts }];
+  });
+};
+
 @Injectable()
 export class InlineReturnsQuoteService {
   constructor(
@@ -181,11 +216,45 @@ export class InlineReturnsQuoteService {
     @Optional() private readonly featureConfig?: FeatureConfigService,
   ) {}
 
+  /** W-3747: the sale before this save's new prices reach its invoice, with what each line has already given back. */
+  async saleAsTyped(
+    db: any,
+    dto: Parameters<InlineReturnsQuoteService["priceInlineReturn"]>[0] & { orderId: string },
+    user: JwtPayload,
+  ): Promise<SaleAsTyped> {
+    const lines = (await this.priceInlineReturn(dto, user, db, {
+      defaultSourceOrderId: dto.orderId,
+      only: "sale",
+    })) as unknown as CandidateInvoiceLine[];
+    for (const invoiceId of new Set(lines.map((l) => l.invoiceId!))) {
+      const rows = await db.invoiceItem.findMany({
+        where: { invoiceId },
+        include: { product: { select: { unitsPerBox: true } } },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      });
+      const given = await loadLineCredits(db, invoiceId, rows.map(toHeadroomLine));
+      for (const l of lines) {
+        const row = rows.find((r: any) => r.id === l.sourceInvoiceItemId);
+        const had = given.get(l.sourceInvoiceItemId);
+        if (!row || !had) continue;
+        // a return refunded before the invoice is counted there at the line's price before the order's discount
+        const whole = { ...l, priorPieces: 0, priorAmounts: undefined, invoiceTaken: undefined };
+        const full = priceMatchedChunk(whole, l.piecesQty, false);
+        const net = full.subtotal;
+        const share = Number(had.qty) / (Number(row.qty) || 1);
+        const over = had.amount > share * net + 0.01 ? share * (Number(row.subtotal) - net) : 0;
+        const withTax = 1 + (full.taxAmount + full.categoryTax) / (net || 1);
+        l.given = roundMoney((had.amount - over) * withTax);
+      }
+    }
+    return lines;
+  }
+
   async quote(
     dto: QuoteInlineReturnDto,
     user: JwtPayload,
     // B1660 PR-3a: the Credit memo door asks for the five form fields; the gated order-entry and driver quote does not, so it pays no extra reads.
-    opts: { memoFields?: boolean } = {},
+    opts: { memoFields?: boolean; inTx?: { db: any; priced: PricedReturn } } = {},
   ): Promise<
     QuoteBreakdown & {
       productBreakdown: Record<string, QuoteBreakdown>;
@@ -199,12 +268,14 @@ export class InlineReturnsQuoteService {
       invoiceLines?: InlineReturnInvoiceLine[];
     }
   > {
-    const db = this.prisma.forTenant();
+    const db = opts.inTx?.db ?? this.prisma.forTenant();
     // SA-1060 A-4 (M1): on an order edit the screen prices the same post-revert matching set the edit's dry run and capture do.
     // `priceInlineReturn` resolves `editingOrderId` itself, after its buyer and driver checks (check order: those run first).
-    const priced = await this.priceInlineReturn(dto, user, db, {
-      editingOrderId: dto.editingOrderId,
-    });
+    const priced =
+      opts.inTx?.priced ??
+      (await this.priceInlineReturn(dto, user, db, {
+        editingOrderId: dto.editingOrderId,
+      }));
     // SA-727 (additive): what the counter dialog needs to offer a cash/card/check refund. Read-only and unlocked: a hint
     // only; POST /returns/inline/:id/refund re-checks everything under its locks.
     const [customer, source] = await Promise.all([
@@ -380,6 +451,8 @@ export class InlineReturnsQuoteService {
       defaultSourceOrderId?: string | null;
       editingOrderId?: string;
       lockGapOrders?: readonly string[];
+      sale?: SaleAsTyped;
+      only?: "sale"; // W-3747: stop at the matching set
     } = {},
   ): Promise<QuoteBreakdown & { productBreakdown: Record<string, QuoteBreakdown> }> {
     // Q5/§7: buyers keep the post-delivery request flow — never captured at order-entry
@@ -505,13 +578,15 @@ export class InlineReturnsQuoteService {
     // F8: every order whose invoice the matching read saw (newest first), a product line or not: a sale that delivered the
     // product but dropped it from the bill still holds its never-billed pieces (B1531)
     const seenOrderIds: string[] = [];
-    const matchingSet = await this.fetchMatchingSet(db, dto.customerId, productIds, productUpbMap, {
+    const fresh = await this.fetchMatchingSet(db, dto.customerId, productIds, productUpbMap, {
       excludeInvoiceIds,
       sourceOrderId,
       withPriorCredits: true, // B905: the pricing set telescopes over what each line already had credited
       seenOrderIds,
     });
     const gapOrderIds = [...new Set([...seenOrderIds, ...(sourceOrderId ? [sourceOrderId] : [])])];
+    const matchingSet = opts.sale ? sameGoods(fresh, opts.sale) : fresh;
+    if (opts.only === "sale") return matchingSet as never;
 
     // S19: flag.units_prices_v2 only: the customer layer (null otherwise: master's tier below, byte for byte).
     const pc = await customerPricing(
@@ -719,7 +794,9 @@ export class InlineReturnsQuoteService {
       // pricing set below (it includes lines already exhausted or at 0 remaining pieces),
       // so the interim can over-refuse a line that pricing itself would never have touched
       // — the safe direction, accepted for this interim guard.
-      const candidatePacksForProduct = matchingSet
+      // W-3747: boxes were counted in the box the person saw, before this save changed it
+      const asked = opts.sale ?? matchingSet;
+      const candidatePacksForProduct = asked
         .filter((l) => l.productId === item.productId)
         .map((l) => l.unitsPerBox);
       const { factor: resolvedUnitsPerBox, conflictingPacks } = resolveReturnPackFactor(
@@ -750,7 +827,7 @@ export class InlineReturnsQuoteService {
         });
       }
       // B786: a matched line whose sold pack cannot be known (fetchMatchingSet) refuses rather than count at the live pack
-      if (matchingSet.some((l) => l.productId === item.productId && l.packUnknown)) {
+      if (asked.some((l) => l.productId === item.productId && l.packUnknown)) {
         throw new ConflictException({
           code: API_ERROR_CODES.INLINE_RETURN_PACK_UNKNOWN,
           message:
@@ -932,21 +1009,32 @@ export class InlineReturnsQuoteService {
         // #2695 (SA-557): lower-only, against THIS chunk's default, at the basis that priced it —
         // a matched chunk's pack and InvoiceItem.taxRate snapshot (m-7: exempt when the invoice
         // charged no tax), an unreferenced chunk's product pack and quote rate.
-        const result = applyCreditOverride(
-          priced,
-          override,
-          chunk.line
-            ? {
-                unitsPerBox: chunk.line.unitsPerBox,
-                taxRate: chunk.line.taxRate,
-                taxExempt: chunk.line.invoiceTaxAmount === 0 || customer.isTaxExempt,
-              }
-            : {
-                unitsPerBox: unreferencedUpb,
-                taxRate: fallbackTaxRate,
-                taxExempt: customer.isTaxExempt,
-              },
-        );
+        const was = chunk.line && opts.sale?.find((l) => sameLine(l, chunk.line!));
+        const basis = chunk.line
+          ? {
+              unitsPerBox: (was ?? chunk.line).unitsPerBox,
+              taxRate: chunk.line.taxRate,
+              taxExempt: chunk.line.invoiceTaxAmount === 0 || customer.isTaxExempt,
+            }
+          : {
+              unitsPerBox: unreferencedUpb,
+              taxRate: fallbackTaxRate,
+              taxExempt: customer.isTaxExempt,
+            };
+        let result = applyCreditOverride(priced, override, basis);
+        // W-3747: typed under the old price and above the new one: the new price is the most the goods are worth
+        if (result.overCap && was) {
+          const old = applyCreditOverride(
+            priceMatchedChunk(
+              { ...was, invoiceTaken: undefined },
+              chunk.pieces,
+              customer.isTaxExempt,
+            ),
+            override,
+            basis,
+          );
+          if (!old.overCap) result = { overCap: false, chunk: priced };
+        }
         if (result.overCap) {
           throw new BadRequestException({
             code: RETURN_CREDIT_OVERRIDE_ERROR_CODES.OVER_CAP,
@@ -1198,6 +1286,7 @@ export class InlineReturnsQuoteService {
       // W-2663: definite, so two sales on one day are never the database's pick
       orderBy: [{ issueDate: "desc" }, { createdAt: "desc" }, { id: "desc" }],
       select: {
+        id: true,
         orderId: true,
         subtotal: true,
         discount: true,
@@ -1286,6 +1375,7 @@ export class InlineReturnsQuoteService {
           sourceOrderId: inv.orderId,
           sourceInvoiceItemId: item.id,
           sourceOrderItemId: item.orderItemId ?? null,
+          invoiceId: inv.id,
           productId: item.productId,
           qty,
           piecesQty,

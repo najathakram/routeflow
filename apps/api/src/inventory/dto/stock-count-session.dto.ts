@@ -73,7 +73,9 @@ export class UpsertStockCountLineDto {
   /**
    * Optional per-line cost correction (4dp). Setting it makes the commit ALSO
    * write the audited COST_BASIS movement for this product — it is not just a
-   * count. Send `null` to clear a previously-entered override.
+   * count. Send `null` with `clearUnitCost: true` to clear a previously-entered override. W-3821: a
+   * bare `null` clears it only for a caller who may see costs; for anyone else the stored cost stays,
+   * because their page was given no cost to send back.
    */
   @IsOptional()
   @IsNumber()
@@ -81,6 +83,11 @@ export class UpsertStockCountLineDto {
   @Min(0)
   @Max(1_000_000)
   unitCostOverride?: number | null;
+
+  /** W-3821: this person emptied the cost field; goes with `unitCostOverride: null`. */
+  @IsOptional()
+  @IsBoolean()
+  clearUnitCost?: boolean;
 }
 
 export class CommitStockCountSessionDto {

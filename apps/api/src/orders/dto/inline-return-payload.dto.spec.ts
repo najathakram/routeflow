@@ -2,6 +2,7 @@ import "reflect-metadata";
 import { plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
 import { CreateOrderDto } from "./create-order.dto";
+import { CreateSaleDto } from "./create-sale.dto";
 import { UpdateOrderItemsDto } from "./update-order-items.dto";
 import { InlineReturnLinesDto } from "../../returns/dto/capture-inline-return.dto";
 
@@ -29,6 +30,13 @@ const create = (extra: Record<string, unknown>) => ({
   items: [{ productId: "prod-1", qty: 1 }],
   ...extra,
 });
+const ID = "6f1c2b9e-3a4d-4c5e-9f00-1a2b3c4d5e6f";
+const sale = (extra: Record<string, unknown>) => ({
+  customerId: ID,
+  items: [{ productId: ID, qty: 1 }],
+  deliveredNow: true,
+  ...extra,
+});
 const edit = (extra: Record<string, unknown>) => ({
   items: [{ productId: "prod-1", qty: 1 }],
   ...extra,
@@ -37,6 +45,7 @@ const edit = (extra: Record<string, unknown>) => ({
 describe.each([
   ["CreateOrderDto", CreateOrderDto, create],
   ["UpdateOrderItemsDto", UpdateOrderItemsDto, edit],
+  ["CreateSaleDto (W-3736)", CreateSaleDto, sale],
 ] as const)("%s.inlineReturn (#2094)", (_name, cls, build) => {
   it("accepts a well-formed inlineReturn", async () => {
     expect(await errorsOf(cls, build({ inlineReturn: lines() }))).toHaveLength(0);

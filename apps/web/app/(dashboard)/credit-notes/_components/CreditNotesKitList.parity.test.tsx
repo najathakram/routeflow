@@ -19,6 +19,9 @@ const mockReplace = jest.fn((url: string) => {
   window.history.replaceState(null, "", url);
   mockListeners.forEach((f) => f());
 });
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("next/navigation", () => {
   const R = jest.requireActual<typeof import("react")>("react");
   return {

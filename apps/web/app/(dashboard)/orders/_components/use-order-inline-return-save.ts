@@ -5,7 +5,7 @@ import {
   keyReusedReturnOf,
   mintReturnKey,
 } from "@routeflow/returns";
-import type { InlineReturnLinesRequest } from "@routeflow/types";
+import { API_ERROR_CODES, type InlineReturnLinesRequest } from "@routeflow/types";
 import type { OrderInlineReturnsSectionHandle } from "./OrderInlineReturnsSection";
 import { parseRegulatedAuthError } from "@/lib/api/authorizations";
 import { parseSellingRestricted } from "@/lib/api/selling-restricted";
@@ -142,6 +142,9 @@ export function useOrderInlineReturnSave(
         keyRef.current = "";
         idemRef.current = "";
         setRefusalMessage(extractRefusalMessage(err));
+        const { code } = (err as { response: { data?: { code?: string } } }).response.data ?? {};
+        if (code === API_ERROR_CODES.INLINE_RETURN_ALREADY_RETURNED_REASON_REQUIRED)
+          returnsRef.current?.askAgainReason();
         // #2647: the earlier capture WAS recorded: point at it, and clear the draft so the same
         // goods are not re-entered as a "new" return (and credited twice).
         const recorded = keyReusedReturnOf(err);

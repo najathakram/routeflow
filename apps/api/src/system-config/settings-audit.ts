@@ -3,6 +3,7 @@ import { writeAuditEvent, type AuditTx } from "../audit/audit-event";
 import type { AuditActor } from "../audit/request-actor";
 import {
   ACCOUNT_BALANCE_MODE_KEY,
+  ACCOUNT_BALANCE_PLACE_KEY,
   INVOICE_LAYOUT_KEYS,
   LINE_GROUPING_SEED_KEY,
   PRODUCT_LINES_KEY,
@@ -31,6 +32,8 @@ export const SETTINGS_AUDIT_VALUE_KEYS: readonly string[] = [
   "settings.listColumns.invoices",
   "settings.listColumns.customers",
   "settings.listColumns.products",
+  "settings.listColumns.suppliers",
+  "settings.listColumns.creditNotes",
   "lists.defaultPageSize",
   "invoices.startMode",
   "invoice.ccRecipients",
@@ -53,6 +56,7 @@ export const SETTINGS_AUDIT_VALUE_KEYS: readonly string[] = [
   "invoice.footerText", // W-1486
   ...Object.values(INVOICE_LAYOUT_KEYS),
   ACCOUNT_BALANCE_MODE_KEY, // IF-4b
+  ACCOUNT_BALANCE_PLACE_KEY, // W-3739
   LINE_GROUPING_SEED_KEY, // W-1485 PR-4
   PRODUCT_TOTALS_PLACES_KEY, // W-2719
   PRODUCT_LINES_KEY,

@@ -1,4 +1,5 @@
 import { cn } from "@routeflow/ui/web";
+import { Cost } from "./cost/CostDisplay";
 import type { ScanLineUnit } from "@/lib/scan-line-units";
 import type { PieceSnapshot, BillLineDenomination } from "@/lib/scan-line-units";
 
@@ -91,7 +92,12 @@ export function ScanLineUnitToggle({
       )}
       {unit === "boxes" && item.preConvert && (
         <span className="text-[10px] text-navy/50">
-          from {item.preConvert.qtyPieces} pcs @ {fmt(item.preConvert.costPerPiece)}
+          from {item.preConvert.qtyPieces} pcs @{" "}
+          {item.preConvert.costPerPiece ? (
+            <Cost>{fmt(item.preConvert.costPerPiece)}</Cost>
+          ) : (
+            fmt(item.preConvert.costPerPiece)
+          )}
         </span>
       )}
       {item.unitWarning === "NOT_DIVISIBLE" && (

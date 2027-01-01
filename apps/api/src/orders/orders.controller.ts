@@ -21,14 +21,16 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { ApiTags, ApiBearerAuth, ApiHeader } from "@nestjs/swagger";
+import { Throttle } from "@nestjs/throttler";
 import { notesOnly } from "./note-alone";
 import { OrdersService } from "./orders.service";
 import { draftInvoiceFirstSale, finalizeInvoiceFirstSale } from "./invoice-first-sale";
 import { requireIdempotencyKey } from "./counter-sale/required-idempotency-key";
 import { assertInvoiceFirstSaleDoor, plainSaleOptions } from "./invoice-first-sale-gate";
-import { assertSaleDraftNotRegulated } from "./invoice-draft-regulated";
+import { assertCreditCustomerNotWalkIn } from "../credit-notes/walk-in-credit-guard";
 import { RestrictionAckDto } from "../selling-restrictions/dto/restriction-ack.dto";
-import { EditDryRun } from "./edit-overpay-judge"; // B1659 C1b
+import { EditDryRun } from "./edit-dry-run"; // B1659 C1b
+import { ASK_THROTTLE, askEditTotal } from "./order-edit-total";
 import { fulfilCaller } from "./fulfil-path-resolver";
 import { posModeDeniedGroups } from "./counter-sale/till-permission.guard";
 import { ChangeRequestsService } from "./change-requests.service";
@@ -583,13 +585,13 @@ export class OrdersController {
     const sale = idempotencyKey ? Object.assign(dto, { idempotencyKey }) : dto;
     // IF-1S.7 7a: `asDraft` saves an invoice-led business's sale as a draft (no stock); any other sale rings as before.
     return assertInvoiceFirstSaleDoor(this.saleDoor(), user).then(async () => {
+      await this.assertMayTakeBack(dto, user);
       if (!dto.asDraft)
         return this.ordersService.createSale(
           sale,
           user,
           ...(await plainSaleOptions(this.ordersService.featureConfig, user, sale)),
         );
-      await assertSaleDraftNotRegulated(this.ordersService.prisma, dto.items); // W-2627: before any write
       return draftInvoiceFirstSale(this.ordersService, sale, user);
     });
   }
@@ -613,6 +615,21 @@ export class OrdersController {
     return finalizeInvoiceFirstSale(this.ordersService, user, key, ack);
   }
 
+  /**
+   * W-3736: a return typed in New sale, checked before any write. It needs ORDERS, as New order's return does (billing alone
+   * may sell, not take back). A draft would restock and credit goods for a sale not issued yet, so it carries none.
+   */
+  private async assertMayTakeBack(dto: CreateSaleDto, user: JwtPayload): Promise<void> {
+    if (!dto.inlineReturn) return;
+    await this.requireGroups(user, ["ORDERS"], "sell return");
+    if (dto.asDraft)
+      throw new BadRequestException({
+        code: API_ERROR_CODES.SALE_DRAFT_HAS_RETURN,
+        message: "Save the sale to record the return.",
+      });
+    await assertCreditCustomerNotWalkIn(this.ordersService.prisma.forTenant(), dto.customerId);
+  }
+
   private saleDoor() {
     const { featureConfig, prisma } = this.ordersService;
     return { permissions: this.permissions, featureConfig, prisma };
@@ -634,15 +651,15 @@ export class OrdersController {
     );
   }
 
-  /** Mirrors RolesGuard.checkGroups for one document kind; a bare unit build (no permissions service) skips it. */
-  private async slipGroups(
+  /** Mirrors RolesGuard.checkGroups for one part of a request; a bare unit build (no permissions service) skips it. */
+  private async requireGroups(
     user: JwtPayload,
     groups: OperatorPermissionGroup[],
-    doc: "order" | "invoice",
+    part: string,
   ): Promise<void> {
     const permissions = this.permissions;
     if (!permissions) return;
-    const where = `handler=OrdersController.packingSlips doc=${doc} tenant=${user.tenantId ?? "-"}`;
+    const where = `handler=OrdersController.${part} tenant=${user.tenantId ?? "-"}`;
     let mode: ReturnType<OperatorPermissionsService["mode"]> | undefined;
     let allowed: boolean;
     try {
@@ -673,9 +690,10 @@ export class OrdersController {
   @Roles(UserRole.OPERATOR, UserRole.TENANT_ADMIN)
   async packingSlips(@Body() dto: PackingSlipsDto, @CurrentUser() user: JwtPayload) {
     // The per-document rule, run through the guard's own mode rule (roles.guard.ts checkGroups): shadow logs, live refuses.
-    if (dto.orderIds?.length) await this.slipGroups(user, ORDER_SLIP_GROUPS, "order");
+    if (dto.orderIds?.length)
+      await this.requireGroups(user, ORDER_SLIP_GROUPS, "packingSlips doc=order");
     if (dto.invoiceIds?.length)
-      await this.slipGroups(user, [...ORDER_SLIP_GROUPS, "FINANCE"], "invoice");
+      await this.requireGroups(user, [...ORDER_SLIP_GROUPS, "FINANCE"], "packingSlips doc=invoice");
     return this.packingSlipService.generate(dto.orderIds, dto.invoiceIds);
   }
 
@@ -862,6 +880,20 @@ export class OrdersController {
     }
     if (user.role === UserRole.CUSTOMER) void this.staffOrderEmail?.notifyBuyerOrderEdited(id); // SA-1063
     return this.forCaller(user, edited);
+  }
+
+  /** W-3683: the total the Save above would store for this body. Nothing is saved or sent. */
+  @Post(":id/items/total")
+  @HttpCode(200)
+  @Throttle(ASK_THROTTLE)
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.OPERATOR, UserRole.CUSTOMER, UserRole.DRIVER)
+  updateOrderItemsTotal(
+    @Param("id") id: string,
+    @Body() dto: UpdateOrderItemsDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return askEditTotal(this.ordersService, id, dto, user, notesOnly(dto));
   }
 
   /**

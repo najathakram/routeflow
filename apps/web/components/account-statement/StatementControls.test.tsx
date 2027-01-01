@@ -45,7 +45,7 @@ const activity: AccountStatement = {
       charges: 60,
       payments: 20,
       credits: 0,
-      adjustments: { returnedPayments: 0, writtenOff: 0, overpaid: 0 },
+      adjustments: { returnedPayments: 0, writtenOff: 0, writeOffsTakenBack: 0, overpaid: 0 },
     },
     sections: [
       {
@@ -96,6 +96,16 @@ describe("statement controls", () => {
     await openSheet();
     expect(mockGet).toHaveBeenCalledWith("/customers/c1/account-statement");
     expect(screen.queryByTestId("statement-reset")).toBeNull();
+  });
+
+  it("W-3827: a period's statement names the customer with the number", async () => {
+    const customer = { ...activity.customer, customerNumber: "1001" };
+    shownActivity = { ...activity, customer };
+    const user = await openSheet();
+    await user.click(screen.getByRole("button", { name: "Activity" }));
+    expect(await screen.findByTestId("account-statement-view")).toHaveTextContent(
+      `${customer.businessName} · #1001 · `,
+    );
   });
 
   it("Activity reads with its kind, shows the server's totals, and Email and Print send the same options", async () => {
@@ -174,7 +184,7 @@ describe("statement controls: the Activity summary adds up", () => {
         charges: 0,
         payments: 0,
         closing: 70,
-        adjustments: { returnedPayments: 0, writtenOff: 30, overpaid: 0 },
+        adjustments: { returnedPayments: 0, writtenOff: 30, writeOffsTakenBack: 0, overpaid: 0 },
       },
       { totalDue: 70, sections: [] },
     );
@@ -186,13 +196,30 @@ describe("statement controls: the Activity summary adds up", () => {
     expect(within(view).queryByText("Returned payments")).toBeNull();
   });
 
+  it("W-3625: a write-off taken back has its own line, beside the written-off one", async () => {
+    shownActivity = withLedger({
+      opening: 0,
+      charges: 0,
+      payments: 53.5,
+      closing: 0,
+      adjustments: { returnedPayments: 0, writtenOff: 53.5, writeOffsTakenBack: 107, overpaid: 0 },
+    });
+    const view = await go();
+    expect(within(view).getByText("Write-offs taken back").parentElement).toHaveTextContent(
+      "$107.00",
+    );
+    expect(within(view).getByText("Written off or marked paid").parentElement).toHaveTextContent(
+      "-$53.50",
+    );
+  });
+
   it("shows a returned payment line", async () => {
     shownActivity = withLedger({
       opening: 0,
       charges: 0,
       payments: 0,
       closing: 100,
-      adjustments: { returnedPayments: 100, writtenOff: 0, overpaid: 0 },
+      adjustments: { returnedPayments: 100, writtenOff: 0, writeOffsTakenBack: 0, overpaid: 0 },
     });
     const view = await go();
     expect(within(view).getByText("Returned payments").parentElement).toHaveTextContent("$100.00");
@@ -200,7 +227,7 @@ describe("statement controls: the Activity summary adds up", () => {
 
   it("shows Overdue and the credit on account beside the balance, and an aging period's section words", async () => {
     shownActivity = withLedger(
-      { adjustments: { returnedPayments: 0, writtenOff: 0, overpaid: 20 } },
+      { adjustments: { returnedPayments: 0, writtenOff: 0, writeOffsTakenBack: 0, overpaid: 20 } },
       {
         overdue: 25,
         overpaid: 20,

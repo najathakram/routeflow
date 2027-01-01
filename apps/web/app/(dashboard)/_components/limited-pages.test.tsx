@@ -270,6 +270,18 @@ describe("records: a page of facts", () => {
     expect(document.body.textContent).not.toMatch(/private note|slow payer/i);
     expect(screen.queryByRole("textbox", { name: /note/i })).toBeNull();
   });
+  it("an invoice shows where it is billed and where it ships; the button only when it may be changed (W-3703)", async () => {
+    const places = { billTo: { line1: "1 Main St" }, shipTo: { line1: "9 Dock Rd" } };
+    mockAnswers[`/invoices/${ID}`] = { ...invoice, ...places };
+    const { unmount } = record(`/invoices/${ID}`);
+    expect(await screen.findByText("1 Main St")).toBeInTheDocument();
+    expect(screen.getByText("9 Dock Rd")).toBeInTheDocument();
+    expect(button(/-to address/)).toBeNull();
+    unmount();
+    mockAnswers[`/invoices/${ID}`] = { ...invoice, ...places, addressesEditable: true };
+    record(`/invoices/${ID}`);
+    expect(await screen.findByRole("button", { name: "Change ship-to address" })).toBeVisible();
+  });
   it("past its due day: the page says overdue, and no amount", async () => {
     mockAnswers[`/invoices/${ID}`] = { ...invoice, dueDate: "2026-12-02", isOverdue: true };
     record(`/invoices/${ID}`);

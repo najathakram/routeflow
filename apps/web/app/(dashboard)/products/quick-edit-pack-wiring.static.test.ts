@@ -20,6 +20,15 @@ describe("Quick Edit pieces-per-box goes through quickPackEdit on save, undo and
     expect(list).toMatch(/oldValue: pack\.undo,\s*newValue: pack\.redo/);
   });
 
+  it("W-3740: Undo and Redo call the plain save, so only the cell's own save can ask", () => {
+    const replay = list.slice(
+      list.indexOf("const replayEdit ="),
+      list.indexOf("const handleUndo ="),
+    );
+    expect(replay).toMatch(/updateProduct\.mutateAsync\(/);
+    expect(list.match(/packSave\.mutate(Async)?\(/g)).toEqual(["packSave.mutateAsync("]);
+  });
+
   it("an invalid size sends NO PATCH: the error toast and `return false` come before mutateAsync, the cell is type=number min 1 step 1", () => {
     const block = list.slice(list.indexOf('if (field === "unitsPerBox") {'));
     const invalid = block.indexOf("if (!pack.ok) {");

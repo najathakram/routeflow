@@ -31,6 +31,7 @@ import type { MemoHold } from "./_components/CreditMemoForDifference";
 import { InvoiceNotEditable } from "./_components/InvoiceNotEditable";
 import { EmptyDraftNotice, LastLineNotice } from "./_components/LastLineNotice";
 import { DOOR_LINK } from "./_components/RefusalNotice";
+import { EditOnOrderLink } from "../_components/EditOnOrder";
 import { useStartCarry } from "./_components/useStartCarry";
 import { lineChangesOf, lineWords } from "./_components/line-changes";
 import { ChargeNameField } from "./_components/ChargeNameField";
@@ -123,6 +124,7 @@ import {
   unitWords,
   roundMoney,
   storedUnitSplit,
+  unitLineCount,
   TAX_PERCENT_DECIMALS,
   taxFractionToPercent,
   taxPercentToFraction,
@@ -403,6 +405,19 @@ function ProductSearchInput({
   );
 }
 
+/** W-3832: a unit line nobody changed keeps its row's quantity and amount, whatever its split says: `sentPieces` on the server. */
+function unchangedLine({ storedLine: row, ...it }: LineItemState) {
+  if (row?.subtotal == null || it.unitLabel !== row.unitLabel?.trim()) return null;
+  // the count the form opened with: with no size stored, the row's own
+  const count = row.unitsPerBox == null ? Number(row.boxes ?? row.qty) : (unitLineCount(row) ?? 0);
+  if (Number(it.qty) !== count || it.discount !== Number(row.discount ?? 0)) return null;
+  if (roundMoney(Number(it.unitPrice)) !== roundMoney(Number(row.unitPrice))) return null;
+  const unitsPerBox = Number(row.unitsPerBox) || null;
+  const line = { qty: Number(row.qty), boxes: row.boxes, pieces: row.pieces, unitsPerBox };
+  const priced = computeInvoiceLineTotal({ ...line, unitPrice: it.unitPrice });
+  return { ...line, freeUnits: 0, discount: roundMoney(priced - Number(row.subtotal)) };
+}
+
 /** The pricing-helper view of a line: boxed split, BUY_N_GET_M free units, discount, tax rate. */
 function toTotalsLine(it: LineItemState): InvoiceTotalsLine {
   // W-2801: 3 Cases + 8 pcs is priced on its 44 pieces while its count stays, as the server stores it.
@@ -416,6 +431,7 @@ function toTotalsLine(it: LineItemState): InvoiceTotalsLine {
     discount: Number(it.discount),
     taxRate: Number(it.taxRate),
     isNsf: isNsfLine(it), // SA-1141 R1: a fee line is not goods
+    ...unchangedLine(it),
   };
 }
 
@@ -1583,6 +1599,7 @@ export default function EditInvoicePage() {
     const reviewStep = (
       <IssuedEditReview
         preview={review.preview}
+        orderWay={<EditOnOrderLink invoice={invoice} />}
         emailed={emailedOf(invoice.sendState)}
         body={review.dto}
         orderNumber={orderNo}

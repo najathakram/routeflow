@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { formatMoney } from "@/lib/format";
+import { useCostDisplay } from "@/components/cost/CostDisplay";
 import { HiddenCost } from "@/components/HiddenCost";
 import { unitsLabel } from "@/lib/stock-label";
 import {
@@ -22,7 +23,7 @@ export function PurchaseOrderReadOnlyLines({
   items,
   catalogById,
   status,
-  costHidden = false,
+  costHidden: withheld = false,
 }: {
   items: POItem[];
   /** On PARTIAL each line also says what is still to come. */
@@ -40,6 +41,7 @@ export function PurchaseOrderReadOnlyLines({
   >;
 }) {
   const showToCome = status === "PARTIAL";
+  const costHidden = !useCostDisplay().shown || withheld;
   return (
     <div className="rounded-lg border border-surface-border overflow-x-auto bg-white">
       <table className="w-full text-xs">

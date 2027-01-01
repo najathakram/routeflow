@@ -187,6 +187,7 @@ const NOT_MONEY: Record<string, string> = {
   useDuplicateInvoice: "creates a new DRAFT copy: no existing order badge changes",
   useUpdateInvoiceShipment: "shipment fields only: status and balance are untouched",
   useSaveInvoiceNote: "the staff's private note only: status and balance are untouched",
+  useSaveInvoiceAddress: "the printed addresses only: status and balance are untouched",
   useUploadPaymentImage: "attaches an image to a payment: amount and status unchanged",
   useDeletePaymentImage: "removes an image from a payment: amount and status unchanged",
   useRunRecurringInvoice: "creates a new invoice from a template: no order is linked",
