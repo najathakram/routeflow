@@ -91,15 +91,16 @@ export class ProductCategoryPressService {
       rows.flatMap((r) => (labelNameKey(r.category) === labelNameKey(typed) ? [r.category!] : []));
     const onlyOne = (names: string[]) => (new Set(names).size === 1 ? names[0] : undefined);
     const now = new Date();
-    const live = (await this.promotions.findAll(tx)).filter(
-      (d) => d.scope === "CATEGORY" && d.isActive && d.endsAt >= now,
+    const notEnded = (await this.promotions.findAll(tx)).filter(
+      (d) => d.scope === "CATEGORY" && d.endsAt >= now,
     );
+    const live = notEnded.filter((d) => d.isActive);
     const deals = same(live);
     const running = same(live.filter((d) => d.startsAt <= now)); // as a sale does (activeForCatalog)
     const orderBy = [{ _count: { category: "desc" } }, { category: "asc" }];
     const used = same(await tx.product.groupBy({ by: ["category"], where: { tenantId }, orderBy }));
     const to =
-      (deals.includes(typed) && typed) || // running or coming
+      (same(notEnded).includes(typed) && typed) || // running, coming or paused
       onlyOne(running) ||
       (!running.length && onlyOne(deals)) || // coming
       (used.includes(typed) && typed) ||

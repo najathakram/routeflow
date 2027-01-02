@@ -561,6 +561,13 @@ describeDb("W-4027: no category, and one category for many products (real Postgr
           "SNACKS",
         ],
         [
+          "the typed one of a paused deal that can be resumed, also while another runs",
+          "SNACKS",
+          ["Snacks"],
+          [["Snacks"], ["SNACKS", -1, 9, false]],
+          "SNACKS",
+        ],
+        [
           "the typed one of a running deal, also while another runs",
           "SNACKS",
           ["Snacks", "snacks"],
