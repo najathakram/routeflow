@@ -113,6 +113,7 @@ import {
 import { auditTrackedCategoryWrite } from "../tracked-categories/tracked-category-audit";
 import { txConflictState } from "../common/tx-retry";
 import {
+  effectiveCategoryIdsUnder,
   keepLabelsOnReparent,
   planReparentLabels,
 } from "../product-labels/keep-labels-on-reparent";
@@ -1213,6 +1214,10 @@ export class ProductsService {
         actor: { id: options?.actorId ?? null, name: options?.actorName ?? null },
       });
       if (dto.parentProductId && options?.reparentVia) {
+        const { linkId } = options;
+        const after = linkState(row);
+        const own = { variantName: null, nameIsWhole: false, parentProductId: null };
+        const before = { ...after, ...own, kind: "STANDARD" as const };
         // SA-823 R11: a product born under a parent is an assignment too (fromParentId null), in this same tx.
         await writeFamilyAssigned(tx, {
           tenantId,
@@ -1222,20 +1227,7 @@ export class ProductsService {
           toParentId: dto.parentProductId,
           variantName: row.variantName ?? null,
           via: options.reparentVia,
-          link: options.linkId
-            ? {
-                linkId: options.linkId,
-                labelIds: [],
-                before: {
-                  name: row.name,
-                  variantName: null,
-                  nameIsWhole: false,
-                  kind: "STANDARD",
-                  parentProductId: null,
-                },
-                after: linkState(row),
-              }
-            : undefined,
+          link: linkId ? { linkId, labelIds: [], before, after } : undefined,
         });
       }
       return row;
@@ -2067,6 +2059,12 @@ export class ProductsService {
       // effective before and is not after becomes its own INCLUDE, in this tx (rolls the parent write back on failure).
       const fromParentId = before?.parentProductId ?? null;
       if (dto.parentProductId !== undefined && dto.parentProductId !== fromParentId) {
+        const { back, labelIds, category } = options.link ?? {};
+        // W-4027: the category was changed by the import or since, so the label it names is no longer the family's alone
+        const named =
+          back && category !== undefined && labelNameKey(category) !== labelNameKey(row.category)
+            ? await labelIdForText(tx, tenantId, row.category)
+            : null;
         keptLabels = (
           await keepLabelsOnReparent(tx, {
             tenantId,
@@ -2077,7 +2075,7 @@ export class ProductsService {
             // An echo of a parent that moved concurrently took no locks up front: an empty set, so anything to keep is the
             // retryable 409 rather than a label lock after the row lock.
             lockedCategoryIds: reparentLocks ?? new Set<string>(),
-            dropCategoryIds: options.link?.back && options.link.labelIds,
+            dropCategoryIds: back && labelIds?.filter((label) => label !== named),
           })
         ).keptLabels;
         // SA-823 R11: the assignment is audited in THIS transaction (rolls back with the reparent); an echo never gets here.
@@ -2113,7 +2111,15 @@ export class ProductsService {
               ? { undoOf: options.link.linkId }
               : {
                   linkId: options.link.linkId,
-                  labelIds: options.link.labelIds,
+                  labelIds: labelIds ?? [
+                    ...((await effectiveCategoryIdsUnder(
+                      tx,
+                      tenantId,
+                      row.parentProductId,
+                      null,
+                    )) ?? []),
+                  ],
+                  category,
                   before: linkState(before),
                   after: linkState(row),
                 }),

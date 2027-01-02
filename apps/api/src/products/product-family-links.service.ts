@@ -36,6 +36,7 @@ type Press = { familyId: string; made: boolean; productIds: string[]; via?: "aut
 type Linked = {
   id: string;
   labelIds: string[];
+  category?: string | null;
   before: LinkState;
   after: HeldState;
   isUndone: boolean;
@@ -206,7 +207,7 @@ export class ProductFamilyLinksService {
     const part = rest.slice(0, MAX_ROWS);
     const done: string[] = [];
     const kept: { id: string; name: string; reason: string }[] = [];
-    for (const { id, labelIds, before, after, isUndone } of part) {
+    for (const { id, labelIds, category, before, after, isUndone } of part) {
       try {
         if (!isUndone) {
           // eslint-disable-next-line no-await-in-loop -- one at a time, each in its own transaction, as the link
@@ -216,7 +217,7 @@ export class ProductFamilyLinksService {
             reparentVia: "undo",
             suppressEmit: true,
             names: before,
-            link: { linkId: dto.linkId, labelIds, back: { before, after } },
+            link: { linkId: dto.linkId, labelIds, category, back: { before, after } },
           });
         }
         done.push(id);

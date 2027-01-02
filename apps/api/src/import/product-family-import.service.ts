@@ -827,34 +827,35 @@ export class ProductFamilyImportService {
     return family.id;
   }
 
-  /** A row was written under `target`: the family this run created is not empty. */
-  markAssigned(
-    plan: FamilyPlan,
-    { key, name }: FamilyTarget,
-    familyId: string,
-    product: { id: string; name: string; from?: string | null },
-  ): void {
-    const made = plan.created.get(key);
+  /** A row was written under its family: one this run created is not empty. */
+  markAssigned(plan: FamilyPlan, fam: Extract<FamilyDecision, { shown: string }>, id: string) {
+    const made = plan.created.get(fam.target.key);
     if (made) made.assigned++;
-    const { from, ...joined } = product;
-    if (from !== familyId) plan.joined.push({ ...joined, family: { id: familyId, name } });
+    const family = { id: made?.id ?? (fam.target.id as string), name: fam.target.name };
+    if (fam.existing?.parentProductId === family.id) return; // renamed in its own family
+    plan.joined.push({ id, name: fam.shown, family });
   }
 
-  /** W-4027: one press row a family, as "Find product families" writes them: `undo` and `last` find the import by it. */
-  async recordLinks({ linkId, joined, created }: FamilyPlan, userId: string): Promise<void> {
-    const made = new Set([...created.values()].map((f) => f.id));
-    for (const familyId of new Set(joined.map((p) => p.family.id))) {
-      const productIds = joined.filter((p) => p.family.id === familyId).map((p) => p.id);
-      // eslint-disable-next-line no-await-in-loop
-      await this.audit.log({
-        tenantId: this.tenant(),
-        userId,
-        action: AUDIT_ACTIONS.PRODUCT_FAMILY_LINKED,
-        entityType: "ProductLink",
-        entityId: linkId,
-        meta: { familyId, made: made.has(familyId), productIds },
-      });
-    }
+  /** W-4027: a press row a family, by which `undo` and `last` find the import. Never throws: the products are saved. */
+  async recordLinks(plan: FamilyPlan, userId: string): Promise<void> {
+    const made = new Set([...plan.created.values()].map((f) => f.id));
+    const row = (familyId: string) => ({
+      tenantId: this.tenant(),
+      userId,
+      action: AUDIT_ACTIONS.PRODUCT_FAMILY_LINKED,
+      entityType: "ProductLink",
+      entityId: plan.linkId,
+      meta: {
+        familyId,
+        made: made.has(familyId),
+        productIds: plan.joined.filter((p) => p.family.id === familyId).map((p) => p.id),
+      },
+    });
+    const data = [...new Set(plan.joined.map((p) => p.family.id))].map(row);
+    await this.prisma.auditLog.createMany({ data }).catch((e: unknown) => {
+      this.logger.warn(`import ${plan.linkId} has no Undo: ${(e as Error).message}`);
+      plan.joined = []; // none is offered
+    });
   }
 
   /**
