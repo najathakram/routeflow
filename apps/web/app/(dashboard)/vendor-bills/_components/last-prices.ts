@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { LastBilledPrice } from "@routeflow/types";
 import { apiClient } from "@/lib/api-client";
 import { withLastPrice } from "@/lib/bill-case-prefill";
-import type { LineItemRow as Row } from "./bill-line";
+import type { CaseRow } from "./CasePackHint";
 import type { KeptBill } from "./kept-bill";
 
 /** What a bill was sent or closed with, by supplier and product. Empty: no last price was used. */
@@ -11,10 +11,15 @@ export type HeldPrices = Record<string, LastBilledPrice[]>;
 const keyOf = (supplierId: string, productId: string) => `${supplierId} ${productId}`;
 
 /**
- * W-3053: this supplier's last prices on a New bill. What was sent, or closed, comes back with the same figures: held
+ * W-3053: this supplier's last prices on a bill's lines. What was sent, or closed, comes back with the same figures: held
  * prices count before the read. `off`: an order is linked. No read yet, or a failed one: no prices, and Create never waits.
  */
-export function useLastPrices(supplierId: string, rows: Row[], products: any[], off: boolean) {
+export function useLastPrices<Row extends CaseRow>(
+  supplierId: string,
+  rows: Row[],
+  products: any[],
+  off: boolean,
+) {
   const { data } = useQuery<LastBilledPrice[]>({
     // Not under ["vendor-bills"]: a save refreshes that one, and the window would wait for it.
     queryKey: ["last-bill-prices", supplierId],

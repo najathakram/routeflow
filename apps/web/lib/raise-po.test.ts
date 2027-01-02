@@ -4,6 +4,10 @@ describe("raisePoBlocker", () => {
   it("needs a supplier and at least one line", () => {
     expect(raisePoBlocker("", [{ productId: "p1" }])).toBe("Select a supplier first.");
     expect(raisePoBlocker("s1", [])).toBe("Add at least one line first.");
+    expect(raisePoBlocker("s1", [{ description: " " }])).toBe("Add at least one line first.");
+    expect(raisePoBlocker("s1", [{ description: "Freight" }])).toBe(
+      "Match the 1 unmatched line to a product first.",
+    );
   });
 
   it("names how many lines still need a product", () => {
@@ -13,6 +17,13 @@ describe("raisePoBlocker", () => {
     expect(raisePoBlocker("s1", [{ productId: null }, {}, { productId: "p" }])).toBe(
       "Match the 2 unmatched lines to a product first.",
     );
+  });
+
+  it("names a negative price before the unmatched lines: matching a discount would not help", () => {
+    const reason = "A purchase order can't hold a line with a negative price, such as a discount.";
+    expect(raisePoBlocker("s1", [{ productId: "p1", unitCost: 2 }, { unitCost: -5 }])).toBe(reason);
+    expect(raisePoBlocker("s1", [{ productId: "p1", unitCost: -5 }])).toBe(reason);
+    expect(raisePoBlocker("s1", [{ productId: "p1", unitCost: 0 }])).toBeNull();
   });
 
   it("is null when the PO can be raised", () => {

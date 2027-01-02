@@ -174,7 +174,9 @@ export const isAsLinked = (now: LinkState, after: HeldState): boolean =>
 export interface FamilyLinkStep {
   linkId: string;
   /** The labels the family had when the link was made: an Undo takes these off again, and no other. */
-  labelIds: string[];
+  labelIds?: string[]; // absent: read in the move's own transaction
+  /** An import: the category before it. Undo keeps the label of one that changed since. */
+  category?: string | null;
   back?: { before: LinkState; after: HeldState };
   /** The family the page saw the product in (null = none). */
   seenParentId?: string | null;
@@ -208,7 +210,7 @@ export async function writeFamilyAssigned(
     /** W-3743: the press this belongs to and the values around it, or the press it takes back. */
     link?:
       | { undoOf: string }
-      | { linkId: string; labelIds: string[]; before: LinkState; after: LinkState };
+      | ({ before: LinkState; after: LinkState } & Omit<FamilyLinkStep, "back" | "seenParentId">);
   },
 ): Promise<void> {
   if (!input.tenantId) throw new Error("writeFamilyAssigned requires a tenantId");
