@@ -74,7 +74,7 @@ describe("EditPaymentModal", () => {
       type("40.00", "45.00");
       changes({ amount: "30.00", notes: "From the office" });
       expect(screen.getByDisplayValue("45.00")).toBeInTheDocument();
-      expect(save()).toMatchObject({ amount: "45.00", notes: "From the office" });
+      expect(save()).toEqual({ amount: "45.00" });
     });
 
     it("a colleague saves only a note: the typed $55.50 stays and the note is the new one", () => {
@@ -85,13 +85,13 @@ describe("EditPaymentModal", () => {
       expect(screen.getByDisplayValue("From the office")).toBeInTheDocument();
     });
 
-    it("only a note was typed: the amount follows and is what gets saved", () => {
+    it("only a note was typed: the amount follows, and only the note is sent", () => {
       const { changes, save } = open();
       type("Dropped at the counter", "Paid at the door");
       changes({ amount: "30.00" });
       changes({ amount: "30.00", imageKey: "k" }); // and once more for a new image
       expect(screen.getByDisplayValue("30.00")).toBeInTheDocument();
-      expect(save()).toMatchObject({ amount: "30.00", notes: "Paid at the door" });
+      expect(save()).toEqual({ notes: "Paid at the door" });
     });
   });
 
@@ -110,15 +110,7 @@ describe("EditPaymentModal", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
 
     expect(onSave).toHaveBeenCalledTimes(1);
-    expect(onSave).toHaveBeenCalledWith(
-      expect.objectContaining({
-        method: "CHECK",
-        amount: "55.50",
-        reference: "CK-2000",
-        notes: "Dropped at the counter",
-        settledAt: "2026-11-10",
-      }),
-    );
+    expect(onSave).toHaveBeenCalledWith({ amount: "55.50", reference: "CK-2000" });
   });
 
   /** W-3647: 190.00 was paid; a price change left a total of 185.00, with 10.00 of line discounts kept. */
@@ -134,7 +126,7 @@ describe("EditPaymentModal", () => {
     });
     fireEvent.change(screen.getByDisplayValue("190.00"), { target: { value: amount } });
     fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
-    if (saves) expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ amount }));
+    if (saves) expect(onSave).toHaveBeenCalledWith(amount === "190.00" ? {} : { amount });
     else {
       expect(onSave).not.toHaveBeenCalled();
       expect(screen.getByText(/remaining balance of \$185\.00/)).toBeInTheDocument();

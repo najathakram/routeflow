@@ -220,3 +220,18 @@ describe("W-3965: the same price typed again, and the answer of that save was lo
     expect(held(sent, { ...a, unitPrice: 12.5 }, b)).toBe(false);
   });
 });
+
+describe("W-3985: a new price on a loose line counted in pieces, and the answer of that save was lost", () => {
+  const opened = base([L("a", 24, 3.5, { unitsPerBox: 1 })]);
+  const sent = [{ id: "a", action: "UPDATE", qty: 24, unitPrice: 3.4 }];
+  const held = (unitsPerBox: number | null) =>
+    serverHoldsWhatWasSent(sent, server([L("a", 24, 3.4, { unitsPerBox })]), opened);
+
+  it("the line no longer names its own 1: it is this person's own save", () => {
+    expect(held(null)).toBe(true);
+  });
+
+  it("a size a colleague's invoice save copied onto the line is still a difference", () => {
+    expect(held(4)).toBe(false);
+  });
+});

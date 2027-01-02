@@ -143,7 +143,7 @@ describe("invoices/[id]: a payment PATCH refused INVOICE_CHANGED_CONCURRENTLY (W
 
   it("the row Void shows the payment sentence", async () => {
     seedSession("OPERATOR");
-    mockInvoiceStatus = "PAID"; // a PAID invoice offers no edit, so the flagged row shows Void (W-769)
+    mockInvoiceStatus = "WRITTEN_OFF"; // no Edit there, so the flagged row shows its own Void (W-769, W-3635)
     mockPatch.mockRejectedValueOnce(changed());
     renderWithProviders(<InvoiceDetailPage />, {
       queryClient: queryClientWithGlobalErrorToast(mockGlobalToast),
@@ -273,7 +273,7 @@ describe("invoices/[id]: no failure of the edit save is silent or doubled (W-193
 describe("invoices/[id]: the row Void is disabled while a payment save is pending (W-1933)", () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockInvoiceStatus = "PAID"; // a PAID invoice offers no edit, so the flagged row shows Void (W-769)
+    mockInvoiceStatus = "WRITTEN_OFF"; // no Edit there, so the flagged row shows its own Void (W-769, W-3635)
   });
   afterEach(() => seedSession(null));
 

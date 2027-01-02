@@ -19,6 +19,7 @@ import {
   BUYER_INHERITS_FAMILY_CATEGORY,
   buyerCategoryWhere,
   buyerSearchWhere,
+  buyerWordsWhere,
 } from "./buyer-catalog-where";
 import { displayCategory, productDisplayName } from "../products/product-display-name";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
@@ -220,17 +221,21 @@ export class BuyerCatalogService {
     // label ("Classic") and no category, so the buyer must find it by its family's name and under its family's
     // category. The family container itself is never a tile (buyerVisibleProductWhere).
     const search = query.search?.trim();
-    if (search) andWhere.push(buyerSearchWhere(search));
     const category = query.category?.trim();
     if (category) andWhere.push(buyerCategoryWhere(category));
 
-    const result = await this.productsService.findAll(
-      {
-        page: fetchAll ? 1 : page,
-        limit: fetchAll ? 0 : limit,
-      },
-      opts,
-    );
+    const read = (found: Record<string, unknown>[]) =>
+      this.productsService.findAll(
+        {
+          page: fetchAll ? 1 : page,
+          limit: fetchAll ? 0 : limit,
+        },
+        { ...opts, andWhere: [...andWhere, ...found] },
+      );
+    let result = await read(search ? [buyerSearchWhere(search)] : []);
+    // judged by the total, not the page: every page of one search makes the same choice
+    if (search && /\s/.test(search) && !result.meta.total)
+      result = await read([buyerWordsWhere(search)]);
 
     // Load customer's pricing tier
     const customer = await this.prisma
