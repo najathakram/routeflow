@@ -16,6 +16,7 @@ it.each([
   ["low window, scrolled to the end", [1440, 600], 100, 952, 53, true, "369px", "0px"],
   ["phone, box stuck", [390, 844], 693, 342, 81, false, "685px", "159px"],
   ["phone, scrolled to the end", [390, 844], 100, 342, 81, true, "585px", "0px"],
+  ["phone, box resting half way", [390, 844], 480, 342, 81, false, "472px", "0px"],
   ["low window", [390, 420], 269, 342, 81, false, "261px", "159px"],
 ])("%s", (_what, [width, height], top, right, bar, down, room, lift) => {
   Object.assign(window, { innerWidth: width, innerHeight: height });

@@ -22,8 +22,8 @@ export function useAddBoxRoom(ref: React.RefObject<HTMLElement | null>) {
       const up = above >= Math.min(208, below);
       el.toggleAttribute("data-down", !up);
       el.style.setProperty("--rf-add-room", `${up ? above : below}px`);
-      // A message is at most 400 px from the right edge: beside the box it stays where it is.
-      const lift = `${up && box.right > window.innerWidth - 400 ? window.innerHeight - box.top + 8 : 0}px`;
+      // A message is at most 400 px from the right edge and about 100 px tall: beside or under the box it stays where it is.
+      const lift = `${up && below < 100 && box.right > window.innerWidth - 400 ? window.innerHeight - box.top + 8 : 0}px`;
       // Only a change: a write on <html> restyles the whole page.
       if (root.getPropertyValue(TOAST_INSET) !== lift) root.setProperty(TOAST_INSET, lift);
     };

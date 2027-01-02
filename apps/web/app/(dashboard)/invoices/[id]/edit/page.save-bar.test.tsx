@@ -1,5 +1,5 @@
 import * as React from "react";
-import { renderWithProviders, screen } from "@/test-utils/render";
+import { fireEvent, renderWithProviders, screen } from "@/test-utils/render";
 import userEvent from "@testing-library/user-event";
 import EditInvoicePage from "./page";
 
@@ -157,5 +157,67 @@ describe("W-1870 r2 invoice edit: Save stays in reach", () => {
     } finally {
       main.remove();
     }
+  });
+});
+
+describe("W-4026: the add row stays on screen on Edit invoice", () => {
+  const sentSale = () =>
+    draft([line("li-1")], {
+      status: "SENT",
+      orderId: "o1",
+      issuedEditOn: true,
+      editAction: "EDIT",
+    });
+
+  it("Add line item puts the cursor in the new row: typing goes into its search", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<EditInvoicePage />);
+    await user.click(screen.getByRole("button", { name: "Add line item" }));
+    await user.keyboard("Gum");
+    const [row, ...more] = screen.getAllByPlaceholderText("Description / product…");
+    expect(more).toHaveLength(0); // the two stored lines only search
+    expect(row).toHaveValue("Gum");
+  });
+
+  it("Add line item twice: two rows, the cursor in the last one", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<EditInvoicePage />);
+    await user.dblClick(screen.getByRole("button", { name: "Add line item" }));
+    const rows = screen.getAllByPlaceholderText("Description / product…");
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toHaveFocus();
+  });
+
+  it("the second press of a double click that lands elsewhere leaves the cursor in the new row", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<EditInvoicePage />);
+    await user.click(screen.getByRole("button", { name: "Add line item" }));
+    expect(fireEvent.mouseDown(document.body, { detail: 2 })).toBe(false); // stopped
+    await user.click(screen.getByRole("button", { name: "Add line item" }));
+    expect(fireEvent.mouseDown(document.body, { detail: 1 })).toBe(true); // an ordinary press is not
+    expect(fireEvent.mouseDown(document.body, { detail: 2 })).toBe(true);
+  });
+
+  it("on a sent sale, Add a charge puts the cursor in the charge's name", async () => {
+    mockInvoice = sentSale();
+    const user = userEvent.setup();
+    renderWithProviders(<EditInvoicePage />);
+    await user.click(screen.getByRole("button", { name: "Add a charge" }));
+    await user.keyboard("Delivery");
+    expect(screen.getByLabelText("Charge name")).toHaveValue("Delivery");
+  });
+
+  it("the add row sticks above the Save bar, and not when the lines are locked", () => {
+    renderWithProviders(<EditInvoicePage />);
+    const classes = screen
+      .getByRole("button", { name: "Add line item" })
+      .parentElement!.className.split(/\s+/);
+    expect(classes).toEqual(
+      expect.arrayContaining([
+        "sticky",
+        "bottom-[calc(var(--rf-bottom-bar-h,0px)-6rem)]",
+        "[fieldset:disabled_&]:static",
+      ]),
+    );
   });
 });
