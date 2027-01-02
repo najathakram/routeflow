@@ -262,20 +262,47 @@ describe("a line added on Edit bill", () => {
     expect(cost(0)).toBe("10.00");
   });
 
+  // Only the rounding of the piece cost is taken out: a last price that really differs stays as on live.
   it.each([
-    ["a piece billed at 0.85", "1", [last(10), last(0.85, 1)], 0.85, "$11.05"],
-    ["24 typed, a 24 billed at 19.00", "24", [last(10), last(19, 24)], 19, "$247.00"],
-    ["24 typed, only the 12 billed", "24", [last(10)], 9.9996, "$129.99"],
-  ])("two case sizes: %s", async (_label, pack, rows, unitCost, sum) => {
-    prices = () => Promise.resolve({ data: rows });
+    ["24 typed, a 24 billed at 10.00", "24", last(10, 24), 10, "$130.00", true],
+    ["24 typed, a 24 billed at 19.00", "24", last(19, 24), 9.9996, "$129.99", false],
+    ["24 typed, only a 12 billed", "24", last(10), 9.9996, "$129.99", false],
+    ["a 12 billed at 12.00", "12", last(12), 9.9996, "$129.99", false],
+  ])("case sizes: %s", async (_label, pack, price, unitCost, sum, noted) => {
+    prices = () => Promise.resolve({ data: [price] });
     open();
     await edit();
     await add();
     set(box(0, 1), pack);
     await settled();
-    expect(!!note(0)).toBe(unitCost !== 9.9996);
+    expect(!!note(0)).toBe(noted);
     expect(total()).toHaveTextContent(sum);
     expect(await save()).toEqual([[13, unitCost, Number(pack)]]);
+  });
+
+  it.each([
+    ["0.85: a real difference", 0.85, false],
+    ["0.8333: the same figure", 0.8333, true],
+  ])("by the piece, last billed at %s", async (_label, price, noted) => {
+    prices = () => Promise.resolve({ data: [last(10), last(price, 1)] });
+    open();
+    await edit();
+    await add();
+    await press(/^13 pieces/);
+    expect([cost(0), !!note(0)]).toEqual(["0.8333", noted]);
+    expect(total()).toHaveTextContent("$10.83");
+    expect(await save()).toEqual([[13, 0.8333, 1]]);
+  });
+
+  it("a product without a cost stays blank, as on live: Save asks for the cost", async () => {
+    cola = { ...COLA, averageCost: null };
+    open();
+    await edit();
+    await add();
+    expect([cost(0), note(0)]).toEqual(["", null]);
+    await press(/save changes/i);
+    expect(screen.getByText("Cost is required.")).toBeInTheDocument();
+    expect(mockPatch).not.toHaveBeenCalled();
   });
 
   it.each([
