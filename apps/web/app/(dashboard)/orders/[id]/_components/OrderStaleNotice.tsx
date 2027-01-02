@@ -24,6 +24,7 @@ const isStale = (err: unknown): boolean => isRefusal(err, API_ERROR_CODES.ORDER_
 /** What an editor is based on: the revision, the lines and the shipping fee it saw. */
 export interface Snapshot<L> {
   rev?: number;
+  customerId?: string;
   status?: string | null;
   lines?: L[];
   fee?: number;
@@ -32,6 +33,8 @@ export interface Snapshot<L> {
 }
 type OrderLike<L> = {
   revisionNumber?: number;
+  customerId?: string;
+  customer?: { businessName?: string };
   status?: string | null;
   shippingFee?: number | string | null;
   lineItems?: L[];
@@ -39,6 +42,7 @@ type OrderLike<L> = {
 };
 const snapshotOf = <L,>(o: OrderLike<L> | null | undefined): Snapshot<L> => ({
   rev: o?.revisionNumber,
+  customerId: o?.customerId,
   status: o?.status,
   lines: o?.lineItems,
   fee: o ? Number(o.shippingFee ?? 0) : undefined,
@@ -137,8 +141,16 @@ export function useOrderStaleRevision<L extends StaleLine = StaleLine>(
     const failed = qc.getQueryState(["orders", order.id])?.status === "error";
     if (failed || (ownReopen && fresh.rev !== base?.rev)) return setStale(true);
     if (fresh.lines) onRebase?.(fresh, base ?? snapshotOf(undefined));
-    rebased.current = fresh;
+    // a reopen shows no notice, so a move since the edit opened is still to be told
+    rebased.current = ownReopen ? { ...fresh, customerId: base?.customerId } : fresh;
     setStale(false);
+  };
+  /** W-3662: after a save, when the order went to another customer since this edit opened; the cache holds the save's answer. */
+  const movedNote = (): string => {
+    const now = qc.getQueryData<OrderLike<L>>(["orders", order?.id]);
+    if (!base?.customerId || !now?.customerId || now.customerId === base.customerId) return "";
+    const name = (now.customer?.businessName || "another customer").replace(/\.$/, "");
+    return `This order now belongs to ${name}. Your changes were saved there.`;
   };
   const reload = () =>
     qc.invalidateQueries({ queryKey: ["orders", order?.id] }).then(() => adopt());
@@ -158,5 +170,16 @@ export function useOrderStaleRevision<L extends StaleLine = StaleLine>(
     </div>
   ) : null;
 
-  return { expected, baseLines, baseFee, feeChanged, capture, ownsToast, isOwnReplay, adopt, node };
+  return {
+    expected,
+    baseLines,
+    baseFee,
+    feeChanged,
+    capture,
+    ownsToast,
+    isOwnReplay,
+    adopt,
+    movedNote,
+    node,
+  };
 }
