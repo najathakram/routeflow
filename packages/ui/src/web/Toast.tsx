@@ -86,27 +86,59 @@ const ToastContext = React.createContext<ToastContextValue | null>(null);
 // ─── Provider ─────────────────────────────────────────────────────────────────
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
-  const [toasts, setToasts] = React.useState<ToastData[]>([]);
   const live = React.useRef<ToastData[]>([]);
+  const [toasts, setToasts] = React.useState(live.current);
 
-  const removeToast = React.useCallback((id: string) => {
-    const gone = live.current.find((t) => t.id === id);
-    if (!gone) return; // already closed: onDismiss runs once
-    live.current = live.current.filter((t) => t.id !== id);
+  // W-4053: a message that goes up during a press covers the button and takes its release, so the press is lost. It
+  // waits for the release; a press whose end is never told (an alert, a release outside the window) holds it one second.
+  const pressed = React.useRef(false);
+  const wait = React.useRef<ReturnType<typeof setTimeout>>(undefined);
+  const released = React.useCallback(() => {
+    pressed.current = false;
+    clearTimeout(wait.current);
+    wait.current = undefined;
     setToasts(live.current);
-    gone.onDismiss?.();
   }, []);
+  const show = React.useCallback(() => {
+    if (pressed.current) wait.current ??= setTimeout(released, 1000);
+    else setToasts(live.current);
+  }, [released]);
+  React.useEffect(() => {
+    const press = () => void (pressed.current = true);
+    window.addEventListener("mousedown", press, true); // a tap sends it too, right before the focus moves
+    window.addEventListener("mouseup", released, true);
+    window.addEventListener("dragend", released, true);
+    return () => {
+      window.removeEventListener("mousedown", press, true);
+      window.removeEventListener("mouseup", released, true);
+      window.removeEventListener("dragend", released, true);
+    };
+  }, [released]);
 
-  const addToast = React.useCallback((data: NewToast): string => {
-    const id =
-      data.id ??
-      (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-        ? crypto.randomUUID()
-        : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
-    live.current = [...live.current, { ...data, id }];
-    setToasts(live.current);
-    return id;
-  }, []);
+  const removeToast = React.useCallback(
+    (id: string) => {
+      const gone = live.current.find((t) => t.id === id);
+      if (!gone) return; // already closed: onDismiss runs once
+      live.current = live.current.filter((t) => t.id !== id);
+      show();
+      gone.onDismiss?.();
+    },
+    [show],
+  );
+
+  const addToast = React.useCallback(
+    (data: NewToast): string => {
+      const id =
+        data.id ??
+        (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+      live.current = [...live.current, { ...data, id }];
+      show();
+      return id;
+    },
+    [show],
+  );
 
   // The same object while messages open and close, so a message never redraws the screens that use them (W-3404).
   const api = React.useMemo(
