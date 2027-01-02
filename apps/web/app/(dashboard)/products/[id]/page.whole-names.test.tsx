@@ -59,6 +59,8 @@ jest.mock("@/lib/api/tobacco", () => ({
   TOBACCO_ADDON: "tobacco",
   useHasAddon: () => false,
 }));
+// This suite answers every read with a bare list, which the labels card cannot draw.
+jest.mock("./ProductLabelsCard", () => ({ ProductLabelsCard: () => null }));
 jest.mock("@/lib/api/addons", () => ({ MSRP_ADDON: "msrp" }));
 jest.mock("@/lib/api-client", () => ({
   apiClient: { get: jest.fn().mockResolvedValue({ data: [] }), patch: jest.fn() },
