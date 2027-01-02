@@ -25,7 +25,7 @@ export async function loadActivePromotionRules(
     rules.ran = (await promotionsService.ranSince(order.createdAt)).map((p) => ({
       ...ruleOf(p),
       from: p.startsAt,
-      to: p.isActive || p.endsAt < p.updatedAt ? p.endsAt : p.updatedAt, // switched off: its last change
+      to: p.endsAt,
     }));
   return rules;
 }

@@ -96,7 +96,12 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
       systemConfig: config,
       promotionsService: {
         activeForCatalog: async () => state.promos,
-        ranSince: async () => [...state.promos, ...state.ended],
+        // and the real ones in the database
+        ranSince: async (since: Date) => [
+          ...state.promos,
+          ...state.ended,
+          ...(await new PromotionsService(w.prisma as any, {} as any).ranSince(since)),
+        ],
       },
       oversellReader: { read: async () => ({ allowOversell: true }) },
     });
@@ -106,6 +111,7 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
     state.promos = [];
     state.ended = [];
     state.taxRate = null;
+    await w.prisma.promotion.deleteMany({ where: T });
     await w.prisma.customer.update({
       where: { id: w.customerId },
       data: { pricingTier: 1, creditLimit: null },
@@ -562,16 +568,21 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
   // 25% off for everybody and 25% off from 4 boxes, both over: the day the price was chosen tells which one gave it.
   const DAY = 86_400_000;
   const ago = (n: number) => new Date(Date.now() - n * DAY);
-  const ran = (d: any[], from: number, to: number) => ({
-    ...d[0],
-    startsAt: ago(from),
-    endsAt: ago(to),
-    isActive: true,
-    updatedAt: ago(from),
-  });
+  const ran = (d: any[], from: number, to: number) => {
+    const { type, value, minQty } = d[0];
+    return { type, value, minQty, startsAt: ago(from), endsAt: ago(to) };
+  };
+  const promotion = (name: string, data: Line) =>
+    w.prisma.promotion.create({ data: { ...T, name, ...data } as any });
   it.each<[string, any, any, string]>([
     ["the 25% for everybody", ran(PERCENT, 9, 7), ran(FROM4, 6, 4), "3 @9 PROMO =27"],
     ["the break", ran(PERCENT, 6, 4), ran(FROM4, 9, 7), "3 @12 STANDARD =36"],
+    [
+      "the break, the other one over before",
+      ran(PERCENT, 12, 9),
+      ran(FROM4, 9, 7),
+      "3 @12 STANDARD =36",
+    ],
     ["both on that day", ran(PERCENT, 9, 7), ran(FROM4, 9, 7), "3 @9 PROMO =27"],
     [
       "the break, the other one switched off before",
@@ -582,10 +593,11 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
   ])(
     "sold at 9.00 by %s, raised, then fewer, with its draft invoice",
     async (_w, flat, brk, want) => {
-      const x = await sell([boxes(4, { ...AT9, pricedAt: ago(8) })], { createdAt: ago(8) });
+      const x = await sell([boxes(4, { ...AT9, pricedAt: ago(8) })], { createdAt: ago(20) });
       await w.inTenant(() => invoices.createInvoiceFromOrder(x.id));
       await product(x, { pricePerUnit: 15 });
-      state.ended = [flat, brk];
+      await promotion("flat", flat);
+      await promotion("break", brk);
       for (const [change, line] of [
         [{ qtys: [5] }, "5 @9 PROMO =45"],
         [{ qtys: [3] }, want],
@@ -603,15 +615,7 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
 
   it("the promotions an order may have been sold under: every one that ran since it was made", async () => {
     const service = new PromotionsService(w.prisma as any, {} as any);
-    const add = async (name: string, over: Line) => {
-      const { updatedAt, ...data } = { startsAt: ago(9), endsAt: ago(-9), ...over } as any;
-      const { id } = await w.prisma.promotion.create({
-        data: { ...T, name, type: "QTY_BREAK", value: 25, minQty: 48, ...data },
-      });
-      if (updatedAt)
-        await w.prisma
-          .$executeRaw`UPDATE "Promotion" SET "updatedAt" = ${updatedAt} WHERE id = ${id}`;
-    };
+    const add = (name: string, over: Line) => promotion(name, { ...ran(FROM4, 9, -9), ...over });
     await add("running", {});
     await add("flat", { type: "PERCENT", minQty: null });
     await add("ended since", { endsAt: ago(1) });
@@ -619,17 +623,13 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
     await add("ended before", { endsAt: ago(6) });
     await add("switched off before", { isActive: false, updatedAt: ago(6) });
     await add("not started", { startsAt: ago(-1) });
-    try {
-      const found = await w.inTenant(() => service.ranSince(ago(5)));
-      expect(found.map((p: any) => p.name).sort()).toEqual([
-        "ended since",
-        "flat",
-        "running",
-        "switched off since",
-      ]);
-    } finally {
-      await w.prisma.promotion.deleteMany({ where: T });
-    }
+    const found = await w.inTenant(() => service.ranSince(ago(5)));
+    expect(found.map((p: any) => p.name).sort()).toEqual([
+      "ended since",
+      "flat",
+      "running",
+      "switched off since",
+    ]);
   });
 
   it("a raise that a changed category tax splits in two is priced as before", async () => {

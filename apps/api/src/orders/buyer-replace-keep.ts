@@ -33,7 +33,7 @@ import { planSplitPromos, type SplitPromoGroup } from "./split-promo-group";
  */
 
 /** The columns of a LOCKED stored line this rule reads (all in the diff branch's held-line select). */
-export interface HeldPriceLine extends Pick<PricedLine, "pricedAt" | "createdAt"> {
+export interface HeldPriceLine {
   productId?: string | null;
   unitLabel?: string | null;
   /** The sale-time box size snapshot on a box-split line; null on a box-unaware (selling-unit) line. */
@@ -51,6 +51,8 @@ export interface HeldPriceLine extends Pick<PricedLine, "pricedAt" | "createdAt"
   originalPrice?: unknown;
   overrideReason?: string | null;
   overriddenBy?: string | null;
+  pricedAt?: unknown;
+  createdAt?: unknown;
 }
 
 export interface KeptOverride {
@@ -398,7 +400,7 @@ function soldPriceOf(a: ReplacedLineArgs, own: HeldPriceLine, lowered: boolean) 
   const breaks = ran.filter(isBreak);
   const was = Number(own.qty) * (own.boxes == null ? Math.max(1, a.denomination.unitsPerBox) : 1);
   // a flat deal that ran when this price was chosen gives it at any count; one of another day didn't give it
-  const chosen = pricedAtOf(own)!;
+  const chosen = pricedAtOf(own as PricedLine)!;
   const others = ran.filter((p) => !isBreak(p) && !(p.from! > chosen || p.to! < chosen));
   const byBreak = breaks.some((p) => at(was, [p]).unitPrice === unitPrice);
   if (!byBreak || at(a.qtyPieces, others).unitPrice === unitPrice) return sold;

@@ -304,7 +304,7 @@ export class PromotionsService {
       scope: p.scope,
       category: p.category,
       startsAt: p.startsAt,
-      endsAt: p.endsAt,
+      endsAt: p.isActive || p.endsAt < p.updatedAt ? p.endsAt : p.updatedAt, // switched off: its last change
       productIds: p.products.map((pp: any) => pp.productId),
     }));
   }
