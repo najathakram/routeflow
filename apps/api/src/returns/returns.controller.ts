@@ -49,6 +49,15 @@ type ReturnKindFilter = (typeof RETURN_KIND_FILTER_VALUES)[number];
 const isReturnKindFilter = (value: string): value is ReturnKindFilter =>
   (RETURN_KIND_FILTER_VALUES as readonly string[]).includes(value);
 
+/** W-3345: `alreadyBack` is the office's own stock note, so a customer's answer leaves it out. */
+async function returnFor<T>(user: JwtPayload, answer: Promise<T>): Promise<T> {
+  const found: any = await answer;
+  if (user.role === UserRole.CUSTOMER)
+    for (const ret of [found?.data ?? found].flat())
+      for (const item of ret?.items ?? []) delete item.alreadyBack;
+  return found;
+}
+
 /** SA-1060 PR-1: `GET /returns?holdReason=DRIVER_CAP,ALREADY_RETURNED` — the held-returns screen's filter. Every item must be one of the
  * holds staff can approve (the service's one list); an empty item or any other string is a 400 BEFORE the service is called. */
 function parseHoldReasonFilter(raw: string): string[] {
@@ -86,7 +95,7 @@ export class ReturnsController {
     @CurrentUser() user: JwtPayload,
     @Headers("idempotency-key") idempotencyKey?: string,
   ) {
-    return this.returnsService.create(dto, user.sub, user.role, idempotencyKey);
+    return returnFor(user, this.returnsService.create(dto, user.sub, user.role, idempotencyKey));
   }
 
   /**
@@ -222,7 +231,7 @@ export class ReturnsController {
     if (kind !== undefined && !isReturnKindFilter(kind)) {
       throw new BadRequestException(`Invalid kind filter: ${kind}`);
     }
-    return this.returnsService.findAllForUser(user, {
+    const answer = this.returnsService.findAllForUser(user, {
       orderId,
       customerId,
       status,
@@ -235,6 +244,7 @@ export class ReturnsController {
       page: page ? +page : 1,
       limit: limit ? Math.min(+limit, RETURNS_LIST_MAX_LIMIT) : 20,
     });
+    return returnFor(user, answer);
   }
 
   /**
@@ -253,7 +263,7 @@ export class ReturnsController {
   @Get(":id")
   @Roles(UserRole.OPERATOR, UserRole.TENANT_ADMIN, UserRole.CUSTOMER)
   findOne(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
-    return this.returnsService.findOneForUser(id, user);
+    return returnFor(user, this.returnsService.findOneForUser(id, user));
   }
 
   @Post(":id/approve")
@@ -294,7 +304,7 @@ export class ReturnsController {
   @Post(":id/cancel")
   @Roles(UserRole.OPERATOR, UserRole.CUSTOMER)
   cancel(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
-    return this.returnsService.cancel(id, user);
+    return returnFor(user, this.returnsService.cancel(id, user));
   }
 
   /**

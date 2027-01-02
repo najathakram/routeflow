@@ -2286,6 +2286,24 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     };
 
     const AS_WAS = { order: "as-was", creditMade: 0, creditLeft: 0, otherCredit: 0 };
+    /** W-3505: what the lines say is off the shelf is what the order's SALE rows say, or a line doesn't say. */
+    const ownStockAgrees = async (s: Seeded) => {
+      const lines = await h.prisma.orderItem.findMany({ where: { orderId: s.order.id } });
+      const rows = await h.prisma.stockMovement.findMany({
+        where: { reference: `ORDER:${s.order.id}`, type: "SALE" },
+      });
+      for (const { id } of [s.pA, s.pB]) {
+        const own = lines.filter((l) => l.productId === id);
+        if (own.length === 0 || own.some((l) => l.outPieces === null)) continue;
+        const out = rows.filter((r) => r.productId === id);
+        expect(own.reduce((sum, l) => sum + Number(l.outPieces), 0)).toBe(
+          -out.reduce((sum, r) => sum + Number(r.quantity), 0) + 0,
+        );
+        proved += 1;
+      }
+    };
+    let proved = 0;
+    afterAll(() => expect(proved).toBeGreaterThan(0));
     /** One plain Save of the order and one of the invoice, nothing changed. */
     const saveMovesNothing = async (s: Seeded) => {
       const before = await picture(s);
@@ -2314,6 +2332,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
         h.invoicesService.update(s.invoice.id, { items: lines, ...tokens } as any, s.principal),
       );
       expect(await picture(s)).toEqual(before);
+      await ownStockAgrees(s);
     };
     /** Void, Unvoid: the sale as it was, the invoice a draft; then a plain Save moves nothing; then the same again. */
     const roundTrip = async (s: Seeded, dto: () => Promise<object> | object, delivered = true) => {
