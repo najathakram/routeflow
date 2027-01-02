@@ -5,6 +5,7 @@
  */
 import type { PrismaService } from "../prisma/prisma.service";
 import type { StripeProductKind } from "./stripe-product";
+import { sameAnyCase } from "../common/any-case";
 
 export type ResolveCatalogName = (kind: StripeProductKind, key: string) => Promise<string | null>;
 
@@ -17,12 +18,12 @@ export function catalogNameResolver(prisma: PrismaService): ResolveCatalogName {
     const row =
       kind === "plan"
         ? await prisma.planDefinition.findFirst({
-            where: { planKey: { equals: key, mode: "insensitive" }, planVersion },
+            where: { planKey: sameAnyCase(key), planVersion },
             orderBy,
             select: { name: true },
           })
         : await prisma.addonSku.findFirst({
-            where: { sku: { equals: key, mode: "insensitive" }, planVersion },
+            where: { sku: sameAnyCase(key), planVersion },
             orderBy,
             select: { name: true },
           });

@@ -1,5 +1,6 @@
 import { ConflictException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
+import { sameAnyCase } from "../common/any-case";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { assertSafeCategoryName } from "../common/text-cell-guards";
 import {
@@ -539,7 +540,7 @@ export async function takeBackIncludes(
   const set = await tx.auditLog.findMany({
     where: { tenantId, action: "product_label.set", meta, ...since },
   });
-  const category = { equals: text, mode: "insensitive" as const };
+  const category = sameAnyCase(text);
   const optedOut = { categoryLabels: { some: { categoryId, mode: "EXCLUDE" as const } } };
   const leans = [optedOut, { category, categoryLabels: { none: { categoryId } } }];
   const productId = { in: productIds, notIn: set.map((a) => a.entityId as string) };

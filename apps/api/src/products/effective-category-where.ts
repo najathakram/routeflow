@@ -1,3 +1,4 @@
+import { sameAnyCase } from "../common/any-case";
 /**
  * Row 562 S2a (PLAN §2.1): a product's EFFECTIVE category is its own, else (when its own is null or blank) its
  * family's, compared case-insensitively. It is the buyer catalog's rule (`buyerCategoryWhere`,
@@ -17,7 +18,7 @@ export function effectiveCategoryWhere(
   category: string,
   tenantId: string,
 ): Record<string, unknown> {
-  const eq = { equals: category, mode: "insensitive" as const };
+  const eq = sameAnyCase(category);
   return {
     OR: [{ category: eq }, { AND: [{ OR: NO_CATEGORY }, { parent: { tenantId, category: eq } }] }],
   };
