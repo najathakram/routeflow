@@ -37,6 +37,7 @@ import {
   PRODUCT_TOTALS_PLACES_KEY,
   parseInvoiceLayout,
 } from "../invoices/invoice-layout";
+import { ownNotes } from "../invoices/invoice-moved-from";
 import { dropForeignParents } from "../invoices/invoice-line-name";
 import { RECEIPT_PRODUCT_SELECT } from "./receipt-product-totals";
 
@@ -100,6 +101,7 @@ export class ReceiptService {
       where: { id: orderId, tenantId },
       select: {
         id: true,
+        customerId: true,
         orderNumber: true,
         status: true,
         total: true,
@@ -172,6 +174,7 @@ export class ReceiptService {
     if (!order) throw new NotFoundException("Order not found");
     // W-2719: another business's family name (a legacy cross-tenant link) never reaches the customer's copy
     dropForeignParents(order.lineItems);
+    await ownNotes(db, order);
 
     const invoices = order.invoices.map(({ id, invoiceNumber, status, items }) => ({
       id,

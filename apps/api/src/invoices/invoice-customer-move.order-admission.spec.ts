@@ -29,10 +29,7 @@ const ADMITTED: MoveOrderFacts = {
   customerId: "a",
   routeRunId: null,
   routeRunStopId: null,
-  templateId: null,
   counterSale: false,
-  source: "PHONE",
-  sourceRecorded: true,
   taxRateSource: "TENANT_DEFAULT",
   otherLiveInvoices: 0,
   returns: 0,
@@ -70,9 +67,6 @@ const facts = (
   invoiceGroupId: null,
   feeForPaymentId: null,
   legacyDocumentId: null,
-  recurringInvoiceId: null,
-  estimateLinks: 0,
-  claimedCommission: 0,
   order,
   target: {
     targetExempt: false,
@@ -104,9 +98,7 @@ describe("orderAdmits (W-1854)", () => {
     ["any return", { returns: 1 }],
     ["an order credit note", { orderCreditNotes: 1 }],
     ["a transaction", { transactions: 1 }],
-    ["an open change request or review flag", { openReviews: 1 }],
-    ["a template", { templateId: "t1" }],
-    ["the buyer portal", { source: "APP", sourceRecorded: true }],
+    ["an open change request", { openReviews: 1 }],
     ["a customer-exempt stamp against a non-exempt target", { taxRateSource: "CUSTOMER_EXEMPT" }],
   ])("refuses %s as ORDER_LINKED", (_label, over) => {
     const order = { ...ADMITTED, ...over };
@@ -131,11 +123,12 @@ describe("orderAdmits (W-1854)", () => {
     expect(at("COMPLETED")).toBe(some ? "STOP_SHARED" : "ORDER_STATUS");
   });
 
-  it("a batch with no stop and no other invoice, and a legacy APP row, are admitted", () => {
+  it("a batch with no stop and no other invoice, a portal order and one from a standing order are admitted", () => {
     expect(
       orderAdmits({ ...ADMITTED, batch: { routeRunStopId: null, otherInvoices: 0 } }, false),
     ).toBe(true);
-    expect(orderAdmits({ ...ADMITTED, source: "APP", sourceRecorded: false }, false)).toBe(true);
+    for (const from of [{ source: "APP", sourceRecorded: true }, { templateId: "t1" }])
+      expect(orderAdmits({ ...ADMITTED, ...from }, false)).toBe(true); // W-3910: where it came from is no rule
   });
 
   it("the stamp must agree with the target's exemption both ways", () => {
@@ -174,9 +167,7 @@ describe("orderRefusalDetail (W-1909 PR-2)", () => {
     ["any return", { returns: 1 }, "RETURN"],
     ["an order credit note", { orderCreditNotes: 1 }, "CREDIT_NOTE"],
     ["a transaction", { transactions: 1 }, "TRANSACTION"],
-    ["an open review", { openReviews: 1 }, "OPEN_REVIEW"],
-    ["a template", { templateId: "t1" }, "TEMPLATE"],
-    ["the buyer portal", { source: "APP", sourceRecorded: true }, "BUYER_PORTAL"],
+    ["an open change request", { openReviews: 1 }, "OPEN_REVIEW"],
     [
       "a customer-exempt stamp against a non-exempt target",
       { taxRateSource: "CUSTOMER_EXEMPT" },
@@ -202,7 +193,6 @@ describe("orderRefusalDetail (W-1909 PR-2)", () => {
       stop: { ...DONE_STOP, status: "IN_PROGRESS" },
       counterSale: true,
       returns: 1,
-      templateId: "t1",
     };
     expect(orderRefusalDetail(worst, false)).toBe("ORDER_STATUS");
     const done = { ...worst, status: "DELIVERED", stop: null };
@@ -223,8 +213,6 @@ describe("orderRefusalDetail (W-1909 PR-2)", () => {
       { orderCreditNotes: 1 },
       { transactions: 1 },
       { openReviews: 1 },
-      { templateId: "t" },
-      { source: "APP", sourceRecorded: true },
       { taxRateSource: "CUSTOMER_EXEMPT" },
     ];
     for (const r of rows) seen.add(orderRefusalDetail({ ...ADMITTED, ...r }, false)!);
