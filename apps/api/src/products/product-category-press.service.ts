@@ -85,22 +85,26 @@ export class ProductCategoryPressService {
     });
   }
 
-  /** Of the spellings of one name: the one with a deal (to the letter; a running one first), the typed one in use, the most used. */
+  /** Of the spellings of one name, the first that applies. A deal matches its category to the letter. */
   private async spelling(tx: CatalogTx, tenantId: string, typed: string) {
     const same = (rows: { category: string | null }[]) =>
       rows.flatMap((r) => (labelNameKey(r.category) === labelNameKey(typed) ? [r.category!] : []));
+    const onlyOne = (names: string[]) => (new Set(names).size === 1 ? names[0] : undefined);
     const now = new Date();
-    // not ended; running as where a sale takes its deal (activeForCatalog)
     const live = (await this.promotions.findAll(tx)).filter(
       (d) => d.scope === "CATEGORY" && d.isActive && d.endsAt >= now,
     );
-    const dealt = [...new Set(same(live))];
-    const running = [...new Set(same(live.filter((d) => d.startsAt <= now)))];
-    const first = running.length ? running : dealt;
+    const deals = same(live);
+    const running = same(live.filter((d) => d.startsAt <= now)); // as a sale does (activeForCatalog)
     const orderBy = [{ _count: { category: "desc" } }, { category: "asc" }];
     const used = same(await tx.product.groupBy({ by: ["category"], where: { tenantId }, orderBy }));
-    const typedIsThere = [...dealt, ...used].includes(typed);
-    const to = first.length === 1 ? first[0] : typedIsThere ? typed : (used[0]?.trim() ?? typed);
+    const to =
+      (deals.includes(typed) && typed) || // running or coming
+      onlyOne(running) ||
+      (!running.length && onlyOne(deals)) || // coming
+      (used.includes(typed) && typed) ||
+      used[0]?.trim() || // the most used
+      typed;
     return { to, isNew: !used.length };
   }
 

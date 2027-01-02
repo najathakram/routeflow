@@ -276,43 +276,37 @@ describe("SetCategoryButton", () => {
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   });
 
-  const DEALS = "Running category deals follow the category.";
+  const DEALS = "Products get the deals of their new category and lose the deals of the old one.";
   const LABEL = "The label “Snacks” is added too.";
+  const coming = { startsAt: "2098-01-03T12:00:00" };
 
-  it("says nothing about deals, labels or rules that these products don't meet", async () => {
-    deals = () => [
-      deal("Vape"),
-      deal("Mint", { isActive: false }),
-      deal("Mint", { endsAt: "2021-01-01" }),
-    ];
-    labels = [label("Vape", 1)];
-    const user = await open();
-    await user.type(field(), "Snacks");
+  it.each([
+    ["one runs", [deal("Vape"), deal("Snacks")], 1],
+    ["one is still to start", [deal("Vape", coming)], 1],
+    [
+      "they are paused, ended, or not for a category",
+      [
+        deal("Snacks", { isActive: false }),
+        deal("Snacks", { ...coming, isActive: false }),
+        deal("Snacks", { endsAt: "2021-01-01" }),
+        deal("Snacks", { scope: "ALL" }),
+      ],
+      0,
+    ],
+  ])("category deals, whatever is ticked: %s", async (_, list, times) => {
+    deals = () => list;
+    labels = [label("Snacks")];
+    const user = await open(["on another page"]);
     await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/promotions"));
-    expect(screen.queryByText(DEALS)).toBeNull();
-    expect(screen.queryByText(/label/)).toBeNull();
-  });
-
-  it("says that a deal is left or joined, and that a label and its selling rules come along", async () => {
-    deals = () => [deal("Mint")];
-    labels = [label("snacks", 2)];
-    const user = await open();
+    expect(screen.queryByText(DEALS)).toBeNull(); // nothing is typed yet
     await user.type(field(), "Snacks");
-    expect(await screen.findByText(DEALS)).toBeInTheDocument(); // "a" leaves Mint
-    expect(await screen.findByText("The label “snacks” is added too.")).toBeInTheDocument();
-    expect(
-      screen.getByText("2 selling rules use this label and will cover these products."),
-    ).toBeInTheDocument();
+    await screen.findByText(LABEL); // the lists are read
+    expect(screen.queryAllByText(/\bdeals?\b/i).map((p) => p.textContent)).toEqual(
+      Array(times).fill(DEALS),
+    );
   });
 
-  it("a deal on the name in other capitals may be joined, also by a product that has the typed one", async () => {
-    deals = () => [deal("MINT")];
-    const user = await open(["a"]);
-    await user.type(field(), "Mint");
-    expect(await screen.findByText(DEALS)).toBeInTheDocument();
-  });
-
-  it("who may not read the deals is told that they follow", async () => {
+  it("who may not read the deals is told too", async () => {
     deals = () => {
       throw new Error("403");
     };
@@ -321,34 +315,15 @@ describe("SetCategoryButton", () => {
     expect(await screen.findByText(DEALS)).toBeInTheDocument();
   });
 
-  it("a product that has the deal's own category stays in it: nothing to say", async () => {
-    deals = () => [deal("Mint")];
-    const user = await open(["a"]);
-    await user.type(field(), "Mint");
-    await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/promotions"));
-    expect(screen.queryByText(DEALS)).toBeNull();
-  });
-
-  const from = (day: number) => ({ startsAt: `2098-01-0${day}T12:00:00` });
-  const starts = (name: string, day: number) =>
-    `A deal on “${name}” starts Jan ${day}. Products in that category get it.`;
-  it.each([
-    ["is joined by another spelling", [deal("SNACKS", from(3))], [starts("SNACKS", 3)]],
-    ["is left", [deal("Mint", from(3))], [starts("Mint", 3)]],
-    ["is paused", [deal("SNACKS", { ...from(3), isActive: false })], []],
-    ["is the later of two", [deal("SNACKS", from(4)), deal("Mint", from(3))], [starts("Mint", 3)]],
-    [
-      "comes with a running one",
-      [deal("SNACKS", from(3)), deal("Mint")],
-      [DEALS, starts("SNACKS", 3)],
-    ],
-  ])("a deal that hasn't started %s", async (_, list, lines) => {
-    deals = () => list;
-    labels = [label("Snacks")];
+  it("says that a label and its selling rules come along, and only one that these products meet", async () => {
+    labels = [label("Vape", 1), label("snacks", 2)];
     const user = await open();
-    await user.type(field(), "snacks");
-    await screen.findByText(LABEL); // the lists are read
-    expect(screen.queryAllByText(/\bdeals?\b/i).map((p) => p.textContent)).toEqual(lines);
+    await user.type(field(), "Snacks");
+    expect(await screen.findByText("The label “snacks” is added too.")).toBeInTheDocument();
+    expect(
+      screen.getByText("2 selling rules use this label and will cover these products."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Vape/)).toBeNull();
   });
 
   it("a label without rules names no rule, and none is added to a product that has the category", async () => {
