@@ -1695,7 +1695,9 @@ export function EditableLineItems({
         ref={addRef}
         className={STICKY_ADD_BOTTOM}
         onBlur={(e) =>
-          e.relatedTarget && !e.currentTarget.contains(e.relatedTarget) && setAddOpen(false)
+          e.relatedTarget?.contains(e.currentTarget) === false && // a press on the scrollbar focuses <main>
+          !e.currentTarget.contains(e.relatedTarget) &&
+          setAddOpen(false)
         }
       >
         <EditScanBar

@@ -103,13 +103,18 @@ describe("Edit Items product search (N09, W-4026)", () => {
     expect(t.filter((c) => /top-/.test(c))).toEqual(["group-data-[down]/add:top-full"]);
   });
 
-  it("the results close when Tab leaves the box, not on the way through them", () => {
-    renderWithProviders(<Harness />);
+  it("the results close when Tab leaves the box, not on a press inside them", () => {
+    renderWithProviders(
+      <main tabIndex={-1}>
+        <Harness />
+      </main>,
+    );
     const input = screen.getByPlaceholderText(/scan barcode or type name/i);
     fireEvent.change(input, { target: { value: "cola" } });
     const option = screen.getByRole("button", { name: /Sample Cola/ });
     fireEvent.blur(input, { relatedTarget: option });
-    fireEvent.blur(option); // a press on the list's scrollbar: the focus goes nowhere
+    // A press on the list's scrollbar or an empty spot: the focus goes to the page's <main> around it.
+    fireEvent.blur(input, { relatedTarget: screen.getByRole("main") });
     expect(option).toBeInTheDocument();
     fireEvent.blur(option, {
       relatedTarget: screen.getByRole("button", { name: "Add custom item" }),

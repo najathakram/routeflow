@@ -8,6 +8,9 @@ import { setTenantCookie } from "./helpers/auth";
 import { TENANT_SLUG } from "./helpers/constants";
 import { apiBase, operatorAccessToken } from "./helpers/api";
 
+// Playwright hides scrollbars; one is pressed here.
+test.use({ launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } });
+
 const BASE = process.env.PLAYWRIGHT_BASE_URL ?? "";
 
 async function edges(el: Locator) {
@@ -140,6 +143,18 @@ for (const size of [
       await expect(results.getByRole("button").nth(5)).toBeAttached();
       await soft.poll(() => cutOff(results, saveBar), "results, px cut off").toBeLessThanOrEqual(1);
       await soft.poll(() => reachable(results.getByRole("button").first())).toBe(true);
+
+      // A press on an empty spot of the results, then a drag of their scrollbar: they stay open, and scroll.
+      const list = (await results.boundingBox())!;
+      await page.mouse.click(list.x + list.width / 2, list.y + 2);
+      await expect.soft(results).toBeVisible();
+      const barX = list.x + list.width - 6;
+      await page.mouse.move(barX, list.y + 25);
+      await page.mouse.down();
+      await page.mouse.move(barX, list.y + list.height - 10, { steps: 5 });
+      await page.mouse.up();
+      await expect(results).toBeVisible();
+      await soft.poll(() => results.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
 
       // A product made from the box: the message is off the box.
       await input.fill(`E2E New ${run}`);
