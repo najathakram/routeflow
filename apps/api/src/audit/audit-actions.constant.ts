@@ -86,7 +86,7 @@ export const AUDIT_ACTIONS = {
   PRODUCT_FAMILY_LINKED: "product.family-linked",
   /** W-3743: a family's rename that changed flavor names: one row for the press (entityType ProductRename, entityId = its link id, meta {familyId, made, productIds}) and one per product (meta {linkId, labelIds, before, after}). */
   PRODUCT_FAMILY_RENAMED: "product.family-renamed",
-  /** W-4027: one category for many products, and its Undo: one row for the press (entityType ProductCategoryPress, entityId = its press id, meta {to, before, result}) and one per product (meta {pressId, from, to}). */
+  /** W-4027: one category for many products, and its Undo: one row for the press (entityType ProductCategoryPress, entityId = its press id, meta {to, changes, result}) and one per product (meta {pressId, from, to}). */
   PRODUCT_CATEGORY_SET: "product.category-set",
   PRODUCT_CATEGORY_UNDONE: "product.category-undone",
   /** SA-823 (row 655 PR-2): one summary row per apply of a product import that carried Family columns; meta {fileName, created, updated, unchanged, skipped, familiesCreated, grouped, moves, familiesDeactivated, actor}. */

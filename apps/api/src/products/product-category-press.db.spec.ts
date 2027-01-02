@@ -35,6 +35,7 @@ describeDb("W-4027: no category, and one category for many products (real Postgr
   let tenantCtx: TenantContextService;
   let products: ProductsService;
   let press: ProductCategoryPressService;
+  const emit = jest.fn();
   const createdTenantIds: string[] = [];
 
   beforeAll(async () => {
@@ -78,7 +79,7 @@ describeDb("W-4027: no category, and one category for many products (real Postgr
           provide: PlanCatalogService,
           useValue: { upgradeTargetForFlag: jest.fn().mockResolvedValue(null) },
         },
-        { provide: RouteFlowGateway, useValue: { emitProductUpdated: jest.fn() } },
+        { provide: RouteFlowGateway, useValue: { emitProductUpdated: emit } },
       ],
     }).compile();
     products = module.get(ProductsService);
@@ -181,7 +182,7 @@ describeDb("W-4027: no category, and one category for many products (real Postgr
     const user = { sub: null, username: "Acme Staff" } as never;
     const set = (t: string, pressId: string, rows: { id: string }[], category = "Snacks") =>
       tenantCtx.run(t, () => press.set({ pressId, category, ids: rows.map((r) => r.id) }, user));
-    const undo = (t: string, pressId: string) => tenantCtx.run(t, () => press.undo(pressId, user));
+    const undo = (t: string, pressId: string) => tenantCtx.run(t, () => press.undo(pressId));
     const label = (t: string, name: string) =>
       prisma.productCategory.create({ data: { tenantId: t, name } });
     const labelled = (t: string) => prisma.productCategoryLabel.count({ where: { tenantId: t } });
@@ -255,30 +256,53 @@ describeDb("W-4027: no category, and one category for many products (real Postgr
       expect(await categories(main, own, blank)).toEqual(["Snacks", "Vape", null]);
     });
 
-    it("all or nothing: a regulated type's category, a product that is gone, another business's product", async () => {
-      const t = await seedTenant("nothing");
-      const type = await prisma.trackedCategory.create({ data: { tenantId: t, name: "Type" } });
-      const sub = await prisma.trackedSubcategory.create({
-        data: { tenantId: t, trackedCategoryId: type.id, name: "Mint" },
+    describe("what can't take it", () => {
+      let t: string;
+      let reg: { id: string };
+      let same: { id: string };
+      beforeAll(async () => {
+        t = await seedTenant("mixed");
+        const type = await prisma.trackedCategory.create({ data: { tenantId: t, name: "Type" } });
+        const sub = await prisma.trackedSubcategory.create({
+          data: { tenantId: t, trackedCategoryId: type.id, name: "Mint" },
+        });
+        const tracked = { trackedCategoryId: type.id, trackedSubcategoryId: sub.id };
+        reg = await mk(t, "Widget R", { ...tracked, category: "Mint" });
+        same = await mk(t, "Widget S", { ...tracked, category: "Snacks" });
       });
-      const tracked = { trackedCategoryId: type.id, trackedSubcategoryId: sub.id };
-      const reg = await mk(t, "Widget R", { ...tracked, category: "Mint" });
-      const a = await mk(t, "Widget A");
-      const theirs = await mk(await seedTenant("other"), "Widget X");
-      const none = { changed: 0, unchanged: 0 };
-      const id = randomUUID();
-      expect(await set(t, id, [a, reg])).toEqual({ ...none, regulated: ["Widget R"], gone: 0 });
-      expect(await set(t, id, [a, { id: randomUUID() }, theirs])).toEqual({
-        ...none,
-        regulated: [],
-        gone: 2,
+      beforeEach(() => emit.mockClear());
+      afterAll(async () => {
+        const data = { trackedCategoryId: null, trackedSubcategoryId: null };
+        await prisma.product.updateMany({ where: { tenantId: t }, data });
+        await prisma.trackedSubcategory.deleteMany({ where: { tenantId: t } });
+        await prisma.trackedCategory.deleteMany({ where: { tenantId: t } });
       });
-      expect(await categories(a, reg, theirs)).toEqual([null, "Mint", null]);
-      expect(await undo(t, id)).toEqual({ changed: 0, kept: [] });
-      // without them the same press goes through
-      expect(await set(t, id, [a])).toEqual({ changed: 1, unchanged: 0, ...ALL });
-      await prisma.product.update({ where: { id: reg.id }, data: { trackedSubcategoryId: null } });
-      await prisma.trackedSubcategory.delete({ where: { id: sub.id } });
+
+      it("all regulated: nothing is written or sent, and a repeat says the same", async () => {
+        const none = { changed: 0, unchanged: 0, regulated: ["Widget R"], gone: 0 };
+        const id = randomUUID();
+        expect([await set(t, id, [reg]), await set(t, id, [reg])]).toEqual([none, none]);
+        expect(await undo(t, id)).toEqual({ changed: 0, kept: [] });
+        expect(await categories(reg)).toEqual(["Mint"]);
+        expect(await prisma.auditLog.count({ where: { tenantId: t } })).toBe(0);
+        expect(emit).not.toHaveBeenCalled();
+      });
+
+      it("a mixed press sets the rest, names the regulated and counts the gone; Undo takes back only its own", async () => {
+        const a = await mk(t, "Widget A", { category: "Vape" });
+        const theirs = await mk(await seedTenant("other"), "Widget X");
+        const id = randomUUID();
+        const mixed = { changed: 1, unchanged: 1, regulated: ["Widget R"], gone: 2 };
+        expect(await set(t, id, [a, reg, same, { id: randomUUID() }, theirs])).toEqual(mixed);
+        expect(await categories(a, reg, same, theirs)).toEqual(["Snacks", "Mint", "Snacks", null]);
+        // the press id decides: a repeat gets the first answer, also with another list, and writes nothing
+        const b = await mk(t, "Widget B");
+        expect(await set(t, id, [b])).toEqual(mixed);
+        expect(await categories(b)).toEqual([null]);
+        expect(emit).toHaveBeenCalledTimes(1);
+        expect(await undo(t, id)).toEqual({ changed: 1, kept: [] });
+        expect(await categories(a, reg, same)).toEqual(["Vape", "Mint", "Snacks"]);
+      });
     });
 
     it("another spelling moves the text and brings no removed label back", async () => {

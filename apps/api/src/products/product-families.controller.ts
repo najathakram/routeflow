@@ -7,6 +7,8 @@ import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { ProductFamiliesService } from "./product-families.service";
 import { ProductFamilyLinksService } from "./product-family-links.service";
+import { ProductCategoryPressService } from "./product-category-press.service";
+import { BulkSetCategoryDto, UndoSetCategoryDto } from "./dto/bulk-set-category.dto";
 import { BulkAssignParentDto, UndoFamilyLinkDto } from "./dto/bulk-assign-parent.dto";
 import { CreateFamilyDto, UpdateFamilyVariantsDto } from "./dto/family.dto";
 
@@ -22,6 +24,7 @@ export class ProductFamiliesController {
   constructor(
     private readonly families: ProductFamiliesService,
     private readonly links: ProductFamilyLinksService,
+    private readonly categories: ProductCategoryPressService,
   ) {}
 
   @PermissionBase("cross-cutting lookup other areas need (spec-operator-permissions §4.3)")
@@ -53,6 +56,19 @@ export class ProductFamiliesController {
   @Roles(UserRole.OPERATOR)
   lastLink() {
     return this.links.last();
+  }
+
+  /** W-4027: one category for many products, with the same right as PATCH /products/:id. */
+  @Post("bulk-category")
+  @Roles(UserRole.OPERATOR)
+  setCategory(@Body() dto: BulkSetCategoryDto, @CurrentUser() user: JwtPayload) {
+    return this.categories.set(dto, user);
+  }
+
+  @Post("bulk-category/undo")
+  @Roles(UserRole.OPERATOR)
+  undoCategory(@Body() dto: UndoSetCategoryDto) {
+    return this.categories.undo(dto.pressId);
   }
 
   @Patch(":id/variants")

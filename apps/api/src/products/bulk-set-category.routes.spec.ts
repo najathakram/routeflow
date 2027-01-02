@@ -6,7 +6,7 @@ import { UserRole } from "@prisma/client";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { BulkSetCategoryDto, UndoSetCategoryDto } from "./dto/bulk-set-category.dto";
 import { ListProductsDto } from "./dto/list-products.dto";
-import { ProductCategoryPressController } from "./product-category-press.controller";
+import { ProductFamiliesController } from "./product-families.controller";
 import { ProductsController } from "./products.controller";
 
 const guard = new RolesGuard(new Reflector());
@@ -20,13 +20,16 @@ const admits = (cls: { prototype: object }, handler: string) =>
   );
 
 describe("W-4027: the routes of one category for many products", () => {
-  it.each(["set", "undo"])("%s admits who may edit a product, behind the same guards", (h) => {
-    expect(admits(ProductCategoryPressController, h)).toEqual(admits(ProductsController, "update"));
-    expect(admits(ProductCategoryPressController, h)).not.toContain(UserRole.DRIVER);
-    expect(admits(ProductCategoryPressController, h)).not.toContain(UserRole.CUSTOMER);
-    const guards = Reflect.getMetadata("__guards__", ProductCategoryPressController) ?? [];
-    expect(guards.map((g: { name: string }) => g.name)).toEqual(["JwtAuthGuard", "RolesGuard"]);
-  });
+  it.each(["setCategory", "undoCategory"])(
+    "%s admits who may edit a product, behind the same guards",
+    (h) => {
+      expect(admits(ProductFamiliesController, h)).toEqual(admits(ProductsController, "update"));
+      expect(admits(ProductFamiliesController, h)).not.toContain(UserRole.DRIVER);
+      expect(admits(ProductFamiliesController, h)).not.toContain(UserRole.CUSTOMER);
+      const guards = Reflect.getMetadata("__guards__", ProductFamiliesController) ?? [];
+      expect(guards.map((g: { name: string }) => g.name)).toEqual(["JwtAuthGuard", "RolesGuard"]);
+    },
+  );
 
   const ok = async (body: object) =>
     (await validate(plainToInstance(BulkSetCategoryDto, body))).length === 0;

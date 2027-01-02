@@ -3,7 +3,6 @@ import { ProductFamiliesController } from "./product-families.controller";
 import { ProductFamiliesService } from "./product-families.service";
 import { FamilyJoinService } from "./family-join.service";
 import { ProductFamilyLinksService } from "./product-family-links.service";
-import { ProductCategoryPressController } from "./product-category-press.controller";
 import { ProductCategoryPressService } from "./product-category-press.service";
 import { ProductsController } from "./products.controller";
 import { ProductPortalVisibilityController } from "./product-portal-visibility.controller";
@@ -38,7 +37,6 @@ import { GatewaysModule } from "../gateways/gateways.module";
   controllers: [
     ProductPortalVisibilityController,
     ProductFamiliesController,
-    ProductCategoryPressController,
     ProductsController,
     ProductUnitsController,
     ProductPricingController,
