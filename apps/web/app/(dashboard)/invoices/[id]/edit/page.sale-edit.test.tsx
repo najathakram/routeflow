@@ -158,9 +158,9 @@ describe("W-2583 sent sale edit", () => {
 
   it("the sale's fixed fields are read-only, each with a reason", () => {
     renderWithProviders(<EditInvoicePage />);
-    for (const name of ["Disc. $", "Tax %"]) expect(screen.getByLabelText(name)).toBeDisabled();
+    expect(screen.getByLabelText("Tax %")).toBeDisabled();
     expect(screen.queryByText(/is fixed once/i)).toBeNull();
-    expect(screen.getByText(/wording, line discount and tax stay/i)).toBeInTheDocument();
+    expect(screen.getByText(/wording and tax stay/i)).toBeInTheDocument();
   });
 
   it("W-3150: the discount and the shipping are open, and go to the check as typed", async () => {

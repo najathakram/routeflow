@@ -27,6 +27,7 @@ type OrderLine = Parameters<typeof isPendingDefaultUnit>[0] &
     product?: TotalsProduct;
     unitPrice: number;
     discountedPrice?: number;
+    typedMark?: string;
     priceType: string;
     overrideReason?: string;
     systemPrefill?: boolean;
@@ -40,6 +41,7 @@ type OrderLine = Parameters<typeof isPendingDefaultUnit>[0] &
 const PRICE_FIELDS = [
   "unitPrice",
   "discountedPrice",
+  "typedMark",
   "priceType",
   "overrideReason",
   "systemPrefill",

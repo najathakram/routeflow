@@ -95,6 +95,8 @@ export function StoredLineUnit({
       false,
       tier,
     );
+    // The plain pack is a new line on the order: the discount goes with the old one.
+    if (!next.unitLabel) next.discount = 0;
     onReplace(option.kind === "piece" ? { ...next, qty: 1 } : next);
   };
 
