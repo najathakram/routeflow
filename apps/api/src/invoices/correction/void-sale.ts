@@ -34,6 +34,7 @@ import { OrdersService } from "../../orders/orders.service";
 import { SHIPPED_STATUSES } from "../../orders/shipment-notifications";
 import { PrismaService } from "../../prisma/prisma.service";
 import type { ShippedLineAnswer } from "../dto/update-invoice.dto";
+import type { UnvoidInvoiceDto } from "../dto/unvoid-invoice.dto";
 import type { VoidSaleDto } from "../dto/void-sale.dto";
 import { deliveredBasisByLine } from "../delivered-basis-by-line";
 import { assertInvoiceCurrent } from "../invoice-current";
@@ -51,6 +52,7 @@ import {
   lockInlineReturnsOfSale,
   takeBackPaymentsInTx,
 } from "./take-back-payments";
+import { restoreSale } from "./restore-sale";
 import { readVoidSaleRecord } from "./void-sale-record";
 
 /**
@@ -479,5 +481,9 @@ export class InvoiceSaleVoider implements OnModuleInit, UnissuedSaleVoider {
       user,
       key,
     );
+  }
+
+  restoreSale(id: string, dto: UnvoidInvoiceDto, user: JwtPayload) {
+    return restoreSale(this, id, dto, user);
   }
 }

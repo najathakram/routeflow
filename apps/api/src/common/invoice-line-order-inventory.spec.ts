@@ -37,6 +37,8 @@ const NOT_SHOWN: Record<string, string> = {
   "estimates/estimates.service.ts": "matches lines for a conversion",
   "invoices/invoice-follow-order.ts":
     "re-ranks stored positions after an order reorder; shows no list",
+  "invoices/correction/restore-sale.ts":
+    "W-3626: line ids and products, to match a reason to its line; shows no list",
   "invoices/invoice-display-unit.ts": "maps the array it receives, in order",
   "invoices/invoice-edit-policy.ts":
     "reads line ids and unit labels to judge an edit; shows no list",
@@ -51,6 +53,8 @@ const NOT_SHOWN: Record<string, string> = {
   "invoices/invoice-pdf-template.tsx": "renders the array the PDF service hands it",
   "invoices/invoices.service.ts":
     "writers and guards; findOne (now invoice-find-one.ts) is pinned below",
+  "invoices/correction/follow-invoice-lines.ts":
+    "W-4004: matches lines to the order's by id to name those whose discount ends; shows no list",
   "invoices/invoice-customer-move.ts":
     "W-1850: reads the invoice lines to re-total and to re-stamp MSRP for the new customer; shows no list",
   "invoices/moved-prices.ts":

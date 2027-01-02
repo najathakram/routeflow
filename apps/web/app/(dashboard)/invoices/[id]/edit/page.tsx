@@ -89,6 +89,7 @@ import { LockedPackInput } from "./LockedPackInput";
 import { DiscountUsed } from "@/components/DiscountUsed";
 import { editTotalsLines } from "./_components/edit-totals-lines";
 import { lineTotal, overDiscounted, takenBack, toTotalsLine } from "./_components/totals-line";
+import { withoutEnded } from "./_components/without-ended";
 import { EditedTotals } from "@/components/ProductTotals";
 import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
 
@@ -845,7 +846,8 @@ export default function EditInvoicePage() {
   const shipping = parseFloat(shippingFee) || 0;
   const levyOf = useLineLevy(items, invoice?.items); // W-3746
   // One rounded footer, as the server stores it: an order line's discount gives way to the invoice's own (W-3164).
-  const footerOf = (lines: LineItemState[]) => {
+  const footerOf = (typed: LineItemState[]) => {
+    const lines = withoutEnded(typed, invDiscount, invoice);
     const ofOrder = (it: LineItemState) => it.orderItemId || (orderLines && !it.id);
     const back = takenBack(lines, invDiscount, ofOrder, invoice);
     const sum = invoiceFooterTotals(
@@ -866,6 +868,8 @@ export default function EditInvoicePage() {
     return { ...sum, subtotal: less(sum.subtotal), discount: less(sum.discount) };
   };
   const { subtotal, tax: taxTotal, total, discount: counted } = footerOf(items);
+  const due = withoutEnded(items, invDiscount, invoice);
+  const amounts = due.map(lineTotal);
 
   // W-1502 item 37: typed edits are never lost to a link, Back or a tab close without a question.
   const formValue = {
@@ -1565,7 +1569,6 @@ export default function EditInvoicePage() {
           invoiceId={id}
           reason={invoice.issuedEditOn ? invoice.editBlocked?.reason : null}
           orderId={invoice.editBlocked?.orderId ?? invoice.orderId}
-          orderStatus={invoice.order?.status}
         />
       </>
     );
@@ -1831,7 +1834,7 @@ export default function EditInvoicePage() {
                   <span />
                 </div>
 
-                {items.map((item) => (
+                {items.map((item, at) => (
                   <div
                     key={item.key}
                     onBlur={fam.leave}
@@ -2149,7 +2152,7 @@ export default function EditInvoicePage() {
                               className="h-9 rounded border border-surface-border bg-white px-2 md:px-1.5 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
                             />
                             <DiscountUsed
-                              discount={item.discount === item.fullDiscount ? item.discount : 0}
+                              discount={item.discount === item.fullDiscount ? due[at]!.discount : 0}
                               worth={lineTotal({ ...item, discount: 0 })}
                               over={overDiscounted(item)}
                             />
@@ -2186,7 +2189,7 @@ export default function EditInvoicePage() {
                       data-testid="line-amount"
                       className="hidden text-right text-sm font-medium text-navy md:block md:self-start md:pt-2"
                     >
-                      {fmt.format(lineTotal(item))}
+                      {fmt.format(amounts[at]!)}
                     </div>
                     <button
                       onClick={() => removeItem(item.key)}
@@ -2198,7 +2201,7 @@ export default function EditInvoicePage() {
                     </button>
                     <div className="col-span-4 flex items-center justify-between text-sm md:hidden">
                       <span className="text-[11px] font-medium text-navy/60">Line total</span>
-                      <span className="font-medium text-navy">{fmt.format(lineTotal(item))}</span>
+                      <span className="font-medium text-navy">{fmt.format(amounts[at]!)}</span>
                     </div>
                     {!fam.was(item.key) && moved.under(item.key)}
                     {fam.under(item.key)}

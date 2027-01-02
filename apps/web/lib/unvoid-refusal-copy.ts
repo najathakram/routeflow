@@ -66,7 +66,7 @@ export function unvoidFailureCopy(err: unknown): string {
   if (code === API_ERROR_CODES.ORDER_BILLING_CHANGED)
     return "This invoice changed while you were working. Reload it, then unvoid it again.";
   if (code === API_ERROR_CODES.UNVOID_ORDER_CANCELLED)
-    return "This invoice's order was cancelled, so the invoice can't be restored. Create a new invoice instead.";
+    return "This invoice's order is cancelled, so the two come back together. Refresh the page, then press Unvoid again.";
   if (code === API_ERROR_CODES.SELLING_RESTRICTED)
     return "An item on this invoice can't be sold to this customer, so it can't be restored. Create a new invoice without that item.";
   if (code === API_ERROR_CODES.RESTRICTION_OVERRIDE_REASON_INVALID)

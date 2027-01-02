@@ -107,7 +107,7 @@ const withFigures: Answer = (row, who) => {
 export const invoicePage = page(withFigures);
 export const customerPage = page(customer);
 /** W-3599: what the edit page reads beside the open fields, with the switch only. */
-const editFields = only("issuedEditOn creditedLineIds feeForPaymentId", {
+const editFields = only("issuedEditOn creditedLineIds discountEnds feeForPaymentId", {
   editBlocked: only("reason orderId orderNumber draft"),
   movedPrices: only("id was reason price back left unread"), // W-3621
 });

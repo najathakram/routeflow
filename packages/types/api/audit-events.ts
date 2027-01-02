@@ -152,6 +152,7 @@ export const AUDIT_EVENT_REGISTRY = {
     ["credit-note.unapplied", "optional", "Credit memo taken off an invoice"],
     ["credit-note.cancelled", "optional", "Credit memo cancelled"],
     ["credit-note.capped", "none", "Credit memo reduced to what was used"], // W-1504 PR-3b: invoice void, used note
+    ["credit-note.reopened", "none", "Credit memo back with its invoice"], // W-3626: invoice unvoid
     ["credit-note.emailed", "none", "Credit memo emailed"], // W-3658: written only for a delivered email
     ["credit-note.voided", "optional", "Credit memo voided", { action: "VOIDED" }],
     ["credit-note.edited", "none", "Credit memo edited", { action: "EDITED" }],
