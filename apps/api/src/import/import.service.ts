@@ -3142,9 +3142,13 @@ export class ImportService {
         });
         if (createNotes.costAbove) packCostAbovePiece += 1;
         Object.assign(createdPlan, createNotes.inherited);
-        if (fam?.familyTobacco !== undefined) {
-          createdPlan.isTobacco = { from: null, to: fam.familyTobacco };
-          createNotes.notes.push(IN.familyMarkNote(fam.familyTobacco));
+        const cell = dto.isTobacco === true;
+        const mark = fam?.familyTobacco;
+        if (mark !== undefined) delete dto.isTobacco; // create() gives it the family's mark
+        if (mark === null) Object.assign(dto, { isTobacco: false, trackedCategoryId: null });
+        else if (mark !== undefined && mark !== cell) {
+          createdPlan.isTobacco = { from: null, to: mark };
+          createNotes.notes.push(IN.familyMarkNote(mark));
         }
         IN.addRowNotes(sink, rowNumber, label, createNotes.notes);
         const createPlan: ImportRowPlan = {

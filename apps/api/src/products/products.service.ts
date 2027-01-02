@@ -93,7 +93,7 @@ import { applyPiecePrices, priceReadingOf, recordBoxSize } from "./price-reading
 import { applyPackIntroduction } from "./pack-intro-apply";
 import { isMsrpBelowWholesale, wholesalePerPiece } from "../common/msrp";
 import { TOBACCO_CATEGORY_NAME, isTobaccoCategoryName } from "../common/tobacco-category";
-import { familyRegulated } from "./family-regulated";
+import { asTakenOver, familyRegulated } from "./family-regulated";
 import {
   assertBarcodeAvailable,
   lockBarcodeCodes,
@@ -971,10 +971,11 @@ export class ProductsService {
     // DTO left unset — price tiers, category, case size, costing method, standard
     // cost, tobacco flag (mirrors the import module's variant resolution, so ALL
     // clients get the same behavior). DTO-explicit values always win.
-    const parent = dto.parentProductId
+    const family = dto.parentProductId
       ? await this.prisma.forTenant().product.findFirst({
           where: { id: dto.parentProductId },
           select: {
+            id: true,
             priceTier2: true,
             priceTier3: true,
             priceTier4: true,
@@ -992,9 +993,11 @@ export class ProductsService {
           },
         })
       : null;
-    if (dto.parentProductId && !parent) {
+    if (dto.parentProductId && !family) {
       throw parentInvalid(PRODUCT_PARENT_REASONS.NOT_FOUND, "Parent product not found");
     }
+    const parent =
+      family && (await asTakenOver(this.prisma.forTenant(), this.prisma.getTenantId(), family));
     // Phase 4: regulated section + subcategory. Explicit DTO wins; when the DTO
     // omits the section entirely, a variant inherits the parent family's pair
     // (kept together so they stay same-section). Absent/"" section → null.

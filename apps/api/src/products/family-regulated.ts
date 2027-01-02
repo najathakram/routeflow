@@ -1,4 +1,6 @@
 import type { Product } from "@prisma/client";
+import { isTobaccoCategoryName } from "../common/tobacco-category";
+import type { CatalogTx } from "./product-catalog-sync";
 
 /** The regulated mark of a product: the tobacco flag and the regulated type. */
 export type FamilyMark = Pick<Product, "isTobacco" | "trackedCategoryId">;
@@ -22,3 +24,25 @@ export const familyRegulated = (family: Partial<Product>) => ({
   regUomCase: family.regUomCase ?? null,
   regUomUnit: family.regUomUnit ?? null,
 });
+
+/**
+ * The family as a new variant takes it over: with the mark its active variants share; with none, or when they differ,
+ * the main's own. The flag follows the type; subcategory and report fields come along only with the main's own type.
+ */
+export async function asTakenOver<F extends Partial<Product>>(
+  db: CatalogTx,
+  tenantId: string | null,
+  main: F & { id: string },
+): Promise<F> {
+  const variants: FamilyMark[] = await db.product.findMany({
+    where: { tenantId, parentProductId: main.id, isActive: true },
+    select: { isTobacco: true, trackedCategoryId: true },
+  });
+  const mark = (variants.length > 0 && sharedMark(variants)) || sharedMark([main])!;
+  const id = mark.trackedCategoryId;
+  const type =
+    id && (await db.trackedCategory.findFirst({ where: { id, tenantId }, select: { name: true } }));
+  const isTobacco = type ? isTobaccoCategoryName(type.name) : mark.isTobacco;
+  const fields = familyRegulated(id === (main.trackedCategoryId ?? null) ? main : {});
+  return { ...main, ...fields, isTobacco, trackedCategoryId: id };
+}

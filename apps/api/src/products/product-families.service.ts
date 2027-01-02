@@ -16,9 +16,8 @@ import { EntitlementsService } from "../billing/entitlements.service";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { PrismaService } from "../prisma/prisma.service";
-import { isTobaccoCategoryName } from "../common/tobacco-category";
 import { writeCostChanged } from "./cost-audit";
-import { familyRegulated, sharedMark, type FamilyMark } from "./family-regulated";
+import { asTakenOver, familyRegulated, sharedMark, type FamilyMark } from "./family-regulated";
 import { recordKeptPack } from "./pack-intro-apply";
 import { priceActor, writePriceLines, type PriceChange } from "./price-audit";
 import {
@@ -472,9 +471,7 @@ export class ProductFamiliesService {
   }
 
   private variantData(
-    family: { id: string; name: string } & Partial<Product> & {
-        trackedCategory?: { name: string } | null;
-      },
+    family: { id: string; name: string } & Partial<Product>,
     v: FamilyVariantDto,
     prices?: string | Record<FamilyPriceColumn, Prisma.Decimal>,
     familyCost?: string | null,
@@ -487,11 +484,10 @@ export class ProductFamiliesService {
       c === "pricePerUnit"
         ? (record?.[c].toString() ?? own)
         : variantTierValue(unitsV2, record?.[c].toString(), own);
-    const type = family.trackedCategory?.name; // the mark follows the type, as in POST /products
-    const isTobacco = type ? isTobaccoCategoryName(type) : !!family.isTobacco;
     return {
       ...variantNameWrite(null, family.name, { variantName: v.name.trim() }),
-      ...((family.isTobacco || type) && { isTobacco, ...familyRegulated(family) }),
+      isTobacco: family.isTobacco,
+      ...familyRegulated(family),
       parentProductId: family.id,
       kind: "VARIANT",
       unit: "each",
@@ -616,7 +612,6 @@ export class ProductFamiliesService {
         await lockFamilyRow(tx, tenantId, familyId);
         const family = await tx.product.findFirst({
           where: { id: familyId, tenantId },
-          include: { trackedCategory: { select: { name: true } } },
         });
         if (!family) {
           throw new NotFoundException({
@@ -850,6 +845,7 @@ export class ProductFamiliesService {
           }
         }
         const added: string[] = [];
+        const takenOver = add.length > 0 ? await asTakenOver(tx, tenantId, family) : family;
         for (const v of add) {
           // eslint-disable-next-line no-await-in-loop -- under the family's lock; one read per pack would do, this is rare
           const familyPrices = authority
@@ -863,7 +859,7 @@ export class ProductFamiliesService {
           // eslint-disable-next-line no-await-in-loop
           const created = await tx.product.create({
             data: this.variantData(
-              family,
+              takenOver,
               v,
               familyPrices,
               family.standardCost == null ? null : family.standardCost.toString(),

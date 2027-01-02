@@ -95,8 +95,8 @@ export type FamilyDecision =
       info: ImportFamilyRowInfo;
       /** The same row under its next best name, for when this one is taken. */
       next?: FamilyDecision;
-      /** A new product whose Tobacco cell says another thing than its family: what it is saved with. */
-      familyTobacco?: boolean;
+      /** A new product that takes its family's mark and not its Tobacco cell: what it is saved with. */
+      familyTobacco?: boolean | null; // null = without its main's mark: the add-on is off
     };
 
 interface NewFamily {
@@ -388,35 +388,51 @@ export class ProductFamilyImportService {
     // leave it with: an existing product keeps its own; a NEW variant is created by create(), which takes the parent's.
     const classRef = plan.classes;
     const cache = this.classCache();
+    const reason = async () =>
+      (await opts.plainIntoTobaccoReason?.()) ?? IMPORT_FAMILY_TOBACCO_HINT;
+    const allowed = async () => (await reason()) === IMPORT_FAMILY_TOBACCO_HINT; // else it names the add-on
+    const isSame = (a: RegClass, b: RegClass) =>
+      a.isTobacco === b.isTobacco && a.tracked === b.tracked;
     for (const r of rows) {
       const d = plan.decisions.get(r.index)!;
       if (d.skip !== undefined) continue;
-      const cls = d.existing
-        ? await this.existingClass(r, d.existing, cache)
-        : await this.newVariantClass(r, d.target, cache);
       let ref = classRef.get(d.target.key);
       if (ref === undefined) {
         ref = d.target.id ? await this.siblingClass(d.target.id) : undefined;
         if (ref !== undefined) classRef.set(d.target.key, ref);
       }
-      if (ref && (ref.isTobacco !== cls.isTobacco || ref.tracked !== cls.tracked)) {
+      const { existing } = d;
+      const cell = r.values.isTobacco;
+      const { id, ownMark, reactivate } = d.target;
+      // without the add-on, a mark that an import gave the main counts for no new product
+      const isUnmarked = !existing && !!ownMark && !reactivate && !(await allowed());
+      let cls = existing
+        ? await this.existingClass(r, existing, cache)
+        : await this.newVariantClass(r, isUnmarked ? { ...d.target, id: null } : d.target, cache);
+      // a new product takes its family's mark; only in a family this file makes does a filled-in cell still count
+      let takes = !existing && !!ref && (!!id || typeof cell !== "boolean");
+      if (takes && (ref!.isTobacco || ref!.tracked) && !isSame(ref!, cls)) takes = await allowed();
+      if (takes) cls = ref!;
+      if (ref && !isSame(ref, cls)) {
         // a new plain item meeting a tobacco family: the fix is one cell, so say so
         const plainIntoTobacco =
           !d.existing && ref.isTobacco && !cls.isTobacco && r.values.isTobacco !== true;
         plan.decisions.set(r.index, {
-          skip: plainIntoTobacco
-            ? ((await opts.plainIntoTobaccoReason?.()) ?? IMPORT_FAMILY_TOBACCO_HINT)
-            : IMPORT_FAMILY_CLASS_REASON,
+          skip: plainIntoTobacco ? await reason() : IMPORT_FAMILY_CLASS_REASON,
         });
         continue;
       }
-      const { existing } = d;
-      const cell = r.values.isTobacco;
-      const isOther = typeof cell === "boolean" && cell !== (existing ?? cls).isTobacco;
-      if (!existing && isOther) plan.decisions.set(r.index, { ...d, familyTobacco: cls.isTobacco });
+      if (isUnmarked) plan.decisions.set(r.index, { ...d, familyTobacco: null });
+      else if (takes || (!existing && (cell === true) !== cls.isTobacco)) {
+        const type = cls.tracked && (await cache.categoryName(cls.tracked)); // the flag follows the type's name
+        const familyTobacco = type ? isTobaccoCategoryName(type) : cls.isTobacco;
+        plan.decisions.set(r.index, { ...d, familyTobacco });
+      }
       if (ref === undefined) {
-        const kept = existing && !isOther ? existing : undefined;
-        classRef.set(d.target.key, { ...cls, kept });
+        const kept = typeof cell !== "boolean" || cell === existing?.isTobacco ? existing : null;
+        // the main's mark alone keeps no product out that comes in beside the new one
+        const isMains = !existing && !!cls.tracked && cell !== true;
+        classRef.set(d.target.key, isMains ? null : { ...cls, kept: kept ?? undefined });
       }
     }
 
@@ -533,7 +549,8 @@ export class ProductFamilyImportService {
     cache: ReturnType<ProductFamilyImportService["classCache"]>,
   ): Promise<RegClass> {
     const cell = r.values.isTobacco;
-    const parent = target.id && !target.ownMark ? await cache.parent(target.id) : null;
+    const parent =
+      target.id && !(target.ownMark && target.reactivate) ? await cache.parent(target.id) : null;
     if (parent?.trackedCategoryId) {
       return {
         isTobacco: isTobaccoCategoryName(await cache.categoryName(parent.trackedCategoryId)),
@@ -748,7 +765,7 @@ export class ProductFamilyImportService {
                 id: old.id,
                 state: "existing",
                 reactivate: true,
-                ownMark: sharedMark([old, (made.meta ?? {}) as Partial<FamilyMark>]) ?? undefined,
+                ownMark: made.ownMark,
               },
             };
           }
@@ -763,6 +780,7 @@ export class ProductFamilyImportService {
       name: fam.name,
       id: fam.id,
       state: "existing" as const,
+      ownMark: fam.trackedCategoryId ? (await this.importMark(fam))?.ownMark : undefined,
     };
     if (fam.kind === "FAMILY") return { target: existingTarget };
     const kids = await db.count({ where: { parentProductId: fam.id } });
@@ -778,6 +796,11 @@ export class ProductFamilyImportService {
     const scoped = this.prisma.forTenant();
     if ((await scoped.product.count({ where: { parentProductId: old.id } })) > 0) return null;
     if ((await scoped.orderItem.count({ where: { productId: old.id } })) > 0) return null;
+    return this.importMark(old);
+  }
+
+  /** null = no import made this family; `ownMark` = its mark, when it is still the one an import gave it. */
+  private async importMark(old: Product) {
     const row = { tenantId: this.tenant(), entityId: old.id };
     const created = await this.prisma.auditLog.findFirst({
       where: { ...row, action: AUDIT_ACTIONS.IMPORT_FAMILY_CREATED },
@@ -791,7 +814,8 @@ export class ProductFamilyImportService {
       orderBy: { createdAt: "desc" },
       select: { meta: true },
     });
-    return again ?? created;
+    const given = ((again ?? created).meta ?? {}) as Partial<FamilyMark>;
+    return { ownMark: sharedMark([old, given]) ?? undefined };
   }
 
   /** The regulated class the family's active items share; `undefined` = no items yet; `null` = a legacy mix (no constraint). */
@@ -809,7 +833,11 @@ export class ProductFamilyImportService {
   private async markOf(cls: FamilyClass | null | undefined, actorId: string): Promise<FamilyMark> {
     const { isTobacco = false, tracked = null, kept } = cls ?? {};
     if (kept) return { isTobacco: kept.isTobacco, trackedCategoryId: kept.trackedCategoryId };
-    if (!isTobacco) return { isTobacco, trackedCategoryId: null };
+    if (!isTobacco) {
+      // as update(): "No" clears the type named Tobacco; any other type stays, with the flag off
+      const type = tracked && (await this.classCache().categoryName(tracked));
+      return { isTobacco, trackedCategoryId: isTobaccoCategoryName(type) ? null : tracked };
+    }
     const none = familyRegulated({});
     const { id } = await this.productsService.resolveOrCreateTobaccoCategory(none, { id: actorId });
     return { isTobacco, trackedCategoryId: id };

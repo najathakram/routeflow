@@ -185,6 +185,7 @@ import { assertNotDurableCountId, assertStockReferenceFree } from "./reserved-re
 import { StockAlertService } from "../stock-alerts/stock-alert.service";
 import { AuditService } from "../audit/audit.service";
 import { tenantSafeParentView, writeFamilyAssigned } from "../products/product-parent";
+import { asTakenOver, familyRegulated } from "../products/family-regulated";
 
 /**
  * Interactive-tx options of a count add / amend (SA-767 r-note 5 SA-3). The product-lock helper bounds its
@@ -985,6 +986,7 @@ export class InventoryService {
     // B1: the label is stripped of the parent's name first.
     // W-3743: it gets its complete name, with the flavor beside it.
     const bareName = bareVariantLabel(variantName, parent.name);
+    const marked = await asTakenOver(tx, tenantId, parent);
     const created = await tx.product.create({
       data: {
         ...variantNameWrite(null, parent.name, { variantName: bareName }),
@@ -993,16 +995,13 @@ export class InventoryService {
         unit: parent.unit,
         ...priceColumns,
         category: parent.category ?? undefined,
-        isTobacco: parent.isTobacco ?? false,
+        isTobacco: marked.isTobacco,
         // SA-804 (1): a variant never inherits a retired method; it takes the AVCO a stored FIFO/LIFO is costed as.
         costingMethod: effectiveCostingMethod(parent.costingMethod),
         standardCost: parent.standardCost ?? undefined,
         unitsPerBox: parent.unitsPerBox ?? undefined,
-        trackedCategoryId: parent.trackedCategoryId ?? null,
-        trackedSubcategoryId: parent.trackedSubcategoryId ?? null,
-        regItemType: parent.regItemType ?? null,
-        regUomCase: parent.regUomCase ?? null,
-        regUomUnit: parent.regUomUnit ?? null,
+        ...familyRegulated(marked),
+        trackedCategoryId: marked.trackedCategoryId, // named here for the guards that list who writes it
       },
     });
     // The variant copied its parent's category text: add-only label sync, same tx.
