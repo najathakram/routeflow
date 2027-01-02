@@ -329,6 +329,28 @@ describe("SetCategoryButton", () => {
     expect(screen.queryByText(DEALS)).toBeNull();
   });
 
+  const from = (day: number) => ({ startsAt: `2098-01-0${day}T12:00:00` });
+  const starts = (name: string, day: number) =>
+    `A deal on “${name}” starts Jan ${day}. Products in that category get it.`;
+  it.each([
+    ["is joined by another spelling", [deal("SNACKS", from(3))], [starts("SNACKS", 3)]],
+    ["is left", [deal("Mint", from(3))], [starts("Mint", 3)]],
+    ["is paused", [deal("SNACKS", { ...from(3), isActive: false })], []],
+    ["is the later of two", [deal("SNACKS", from(4)), deal("Mint", from(3))], [starts("Mint", 3)]],
+    [
+      "comes with a running one",
+      [deal("SNACKS", from(3)), deal("Mint")],
+      [DEALS, starts("SNACKS", 3)],
+    ],
+  ])("a deal that hasn't started %s", async (_, list, lines) => {
+    deals = () => list;
+    labels = [label("Snacks")];
+    const user = await open();
+    await user.type(field(), "snacks");
+    await screen.findByText(LABEL); // the lists are read
+    expect(screen.queryAllByText(/\bdeals?\b/i).map((p) => p.textContent)).toEqual(lines);
+  });
+
   it("a label without rules names no rule, and none is added to a product that has the category", async () => {
     labels = [label("Snacks"), label("Mint")];
     const user = await open(["a"]);

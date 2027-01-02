@@ -85,19 +85,22 @@ export class ProductCategoryPressService {
     });
   }
 
-  /** Of the spellings of one name: the one with a deal (it matches to the letter), the typed one in use, the most used. */
+  /** Of the spellings of one name: the one with a deal (to the letter; a running one first), the typed one in use, the most used. */
   private async spelling(tx: CatalogTx, tenantId: string, typed: string) {
     const same = (rows: { category: string | null }[]) =>
       rows.flatMap((r) => (labelNameKey(r.category) === labelNameKey(typed) ? [r.category!] : []));
-    // active as where a sale takes its deal (activeForCatalog), or still to start
+    const now = new Date();
+    // not ended; running as where a sale takes its deal (activeForCatalog)
     const live = (await this.promotions.findAll(tx)).filter(
-      (d) => d.scope === "CATEGORY" && d.isActive && d.endsAt >= new Date(),
+      (d) => d.scope === "CATEGORY" && d.isActive && d.endsAt >= now,
     );
     const dealt = [...new Set(same(live))];
+    const running = [...new Set(same(live.filter((d) => d.startsAt <= now)))];
+    const first = running.length ? running : dealt;
     const orderBy = [{ _count: { category: "desc" } }, { category: "asc" }];
     const used = same(await tx.product.groupBy({ by: ["category"], where: { tenantId }, orderBy }));
     const typedIsThere = [...dealt, ...used].includes(typed);
-    const to = dealt.length === 1 ? dealt[0] : typedIsThere ? typed : (used[0]?.trim() ?? typed);
+    const to = first.length === 1 ? first[0] : typedIsThere ? typed : (used[0]?.trim() ?? typed);
     return { to, isNew: !used.length };
   }
 

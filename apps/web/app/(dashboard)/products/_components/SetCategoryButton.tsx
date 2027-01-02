@@ -144,10 +144,13 @@ function Consequences({ category, picked }: { category: string; picked: Row[] })
   const key = nameKey(category); // as the server matches a category to a label, and to the other spellings of it
   const free = picked.filter((r) => !r?.trackedSubcategoryId);
   // a deal matches to the letter: one on this name may be joined by any other spelling, one on another name is left
-  const live = promotions.filter((d) => d.scope === "CATEGORY" && promotionStatus(d) === "ACTIVE");
-  const dealMoves = live.some((d) =>
-    free.some((r) => !r || (r.category === d.category) !== (nameKey(d.category ?? "") === key)),
-  );
+  const meets = (d: (typeof promotions)[number]) =>
+    free.some((r) => !r || (r.category === d.category) !== (nameKey(d.category ?? "") === key));
+  const moving = promotions.filter((d) => d.scope === "CATEGORY" && meets(d));
+  const dealMoves = moving.some((d) => promotionStatus(d) === "ACTIVE");
+  const coming = moving.filter((d) => promotionStatus(d) === "SCHEDULED");
+  const [next] = coming.sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+  const day = { month: "short", day: "numeric" } as const; // in this person's zone, as on the promotions page
   const relabelled = free.some((r) => !r || nameKey(r.category ?? "") !== key);
   const label = labels.find((l) => relabelled && !l.archivedAt && nameKey(l.name) === key);
   const rules = label?.activeRestrictionCount ?? 0;
@@ -156,6 +159,9 @@ function Consequences({ category, picked }: { category: string; picked: Row[] })
     <>
       {free.length > 0 && (isError || dealMoves) && (
         <p>Running category deals follow the category.</p>
+      )}
+      {next && (
+        <p>{`A deal on “${next.category}” starts ${new Date(next.startsAt).toLocaleDateString("en-US", day)}. Products in that category get it.`}</p>
       )}
       {label && <p>{`The label “${label.name}” is added too.`}</p>}
       {rules > 0 && <p>{`${rules} selling ${use} this label and will cover these products.`}</p>}
