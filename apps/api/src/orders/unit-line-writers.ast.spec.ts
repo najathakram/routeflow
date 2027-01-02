@@ -1553,7 +1553,8 @@ describe("every order-lines writer moves the order revision or is classified (ro
       .filter(([file]) => !/(^|\/)testing\//.test(file))
       .filter(([, sf]) => raw.test(sf.text))
       .map(([file]) => file);
-    expect(hits).toEqual([]);
+    // W-3345: only outPieces and packAtSale, one statement for all lines of a save; no sale field, so no revision.
+    expect(hits).toEqual(["orders/line-stock-record.ts"]);
   });
 
   it("class-property arrow functions are enumerated too (a writer cannot hide in one)", () => {
