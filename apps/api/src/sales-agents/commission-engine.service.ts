@@ -273,10 +273,10 @@ export class CommissionEngineService {
           select: {
             orderDate: true,
             commissionRatePct: true,
-            orderTemplate: { select: { createdAt: true } },
+            orderTemplate: { select: { createdAt: true, customerId: true } },
           },
         },
-        recurringInvoice: { select: { createdAt: true } },
+        recurringInvoice: { select: { createdAt: true, customerId: true } },
         commissionAccruals: { include: { adjustments: true } },
       },
     });
@@ -531,11 +531,14 @@ export class CommissionEngineService {
     if (!agent || agent.deletedAt) return;
     if (agent.status === "PAUSED") return;
     if (agent.status === "STOPPED_FOR_NEW") {
+      // W-3910: a moved sale keeps its source, and another customer's old standing order is no old business of this one.
+      const own = (source?: { createdAt: Date; customerId: string } | null) =>
+        source?.customerId === invoice.customerId ? source!.createdAt : null;
       const grandfathered = passesGrandfathering({
         stopNewBusinessAt: agent.stopNewBusinessAt,
         basisDate,
-        orderTemplateCreatedAt: invoice.order?.orderTemplate?.createdAt ?? null,
-        recurringInvoiceCreatedAt: invoice.recurringInvoice?.createdAt ?? null,
+        orderTemplateCreatedAt: own(invoice.order?.orderTemplate),
+        recurringInvoiceCreatedAt: own(invoice.recurringInvoice),
       });
       if (!grandfathered) return;
     }

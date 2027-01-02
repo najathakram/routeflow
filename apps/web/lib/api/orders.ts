@@ -4,7 +4,7 @@ import { apiClient } from "../api-client";
 import { invalidateInvoiceMoney } from "./invoices";
 import type { ChangeRequest, ChangeRequestResolveAction } from "@/lib/change-requests";
 import { fetchPdfBlob } from "../fetch-pdf-blob";
-import { savedWithoutInvoice } from "@routeflow/types";
+import { savedWithoutInvoice, type OrderStatusGroupValue } from "@routeflow/types";
 import { isDefinitiveSaleRefusal, isSaleVoided } from "@routeflow/types/sale-attempt";
 import type {
   ActiveOrderSummary,
@@ -117,6 +117,9 @@ export interface Order {
   /** Staff-only per-order commission override. `0` = exempt (no commission); `null`/absent = agent/customer default. */
   commissionRatePct?: number | string | null;
   templateId?: string;
+  /** Who made the order (APP = the customer, online); only meant when `sourceRecorded`. */
+  source?: string;
+  sourceRecorded?: boolean;
   lineItems: OrderItem[];
   /** Invoices generated from this order (sibling split invoices share invoiceGroupId). */
   invoices?: Array<{
@@ -302,6 +305,7 @@ export function useOrders(
     /** PR-B: only orders containing at least one line for this product. */
     productId?: string;
     status?: string;
+    statusGroup?: OrderStatusGroupValue;
     urgent?: boolean;
     fulfillPath?: "ROUTE" | "SHIP";
     page?: number;

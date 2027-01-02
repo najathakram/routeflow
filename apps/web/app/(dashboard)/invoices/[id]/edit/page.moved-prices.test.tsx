@@ -291,7 +291,7 @@ it.each([
     await sellBy(unit);
     const now = unit === "Case" ? "216.00" : "2000.00";
     expect(values()).toEqual([now, "24.00"]);
-    expect(button(/Cola/)).not.toBeInTheDocument();
+    expect(button(/^(Use|Undo) .*Cola/)).not.toBeInTheDocument();
     expect(cell(0)).not.toHaveAttribute("title");
     await press(user, "Update the price");
     await press(user, "Undo");

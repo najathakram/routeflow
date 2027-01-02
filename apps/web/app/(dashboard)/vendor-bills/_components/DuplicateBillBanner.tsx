@@ -31,7 +31,8 @@ export function DuplicateBillBanner({
   const resumable = duplicate.resumable;
   const { shown } = useCostDisplay();
   const seenOn = duplicate.receivedDate ?? duplicate.billDate;
-  const subject = invoiceNumber?.trim() ? invoiceNumber.trim() : null;
+  const same = duplicate.matchedBy === "quantities" && "An invoice with the same quantities";
+  const subject = same || invoiceNumber?.trim() || null;
   return (
     <div
       className={cn(

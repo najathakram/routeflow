@@ -237,6 +237,19 @@ describe("W-2602 quiet save", () => {
     expect(toast.mock.calls.at(-1)?.[0].title).toBe("Invoice updated. The order changed too.");
   });
 
+  it("W-3164: only a product's words changed: saved at once, nothing is said of the order", async () => {
+    answers(preview({}, { totalAfter: 44, stock: [] }));
+    updateMutate.mockImplementation((_d, o) => o.onSuccess({ status: "SENT" }));
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Change the wording, Gum" }));
+    await user.type(screen.getByLabelText("Wording, Gum"), ", mint");
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(reviewStep()).toBeNull();
+    expect(updateMutate.mock.calls[0][0].items[0]).toMatchObject({ description: "Gum, mint" });
+    expect(toast.mock.calls.at(-1)?.[0].title).toBe("Invoice updated");
+  });
+
   it("W-3734: only the notes changed: nothing is said of the order", async () => {
     answers(preview({}, { totalAfter: 44, stock: [] }));
     updateMutate.mockImplementation((_d, o) => o.onSuccess({ status: "SENT" }));

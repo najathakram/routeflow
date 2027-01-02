@@ -4,9 +4,12 @@
  * here writes, and the writer is not touched. Ids come from the row; names come from the customers' rows.
  */
 import { Prisma } from "@prisma/client";
+import { notesWithoutStatusLines } from "../orders/order-status-lines";
 import { INVOICE_REVISED_ACTION, revisedAtByInvoice } from "./invoice-detail-read";
 
 export const CUSTOMER_MOVE_ACTION = "invoice.customer-changed";
+/** W-3910: the order's own row of the same move; the invoice's line stands for it in the feed. */
+export const ORDER_MOVE_ACTION = "order.customer-moved";
 
 export type MoveMeta = { fromId: string; toId: string; paidByNew: boolean; undo: boolean };
 
@@ -44,6 +47,85 @@ export async function lastCustomerMove(
     orderBy: { createdAt: "desc" },
     select: { id: true, createdAt: true, meta: true },
   });
+}
+
+/** W-3910: an order's change requests made while it was this customer's: the next move's `before` says whose it was. */
+export async function requestsOfCustomer<T extends { createdAt: Date }>(
+  db: any,
+  order: { id: string; customerId: string },
+  requests: T[],
+): Promise<T[]> {
+  if (!requests.length) return requests;
+  const invoices: Array<{ id: string }> = await db.invoice.findMany({
+    where: { orderId: order.id },
+    select: { id: true },
+  });
+  const ofOrder = { path: ["refs"], array_contains: [{ id: order.id }] };
+  const deleted: Array<{ entityId: string }> = await db.auditLog.findMany({
+    where: { action: "invoice.deleted", meta: ofOrder }, // its moves are still there
+    select: { entityId: true },
+  });
+  const ids = [order.id, ...invoices.map((i) => i.id), ...deleted.map((d) => d.entityId)];
+  const rows: Array<{ createdAt: Date; meta: any }> = await db.auditLog.findMany({
+    where: {
+      entityType: { in: ["invoice", "Order"] },
+      action: { in: [CUSTOMER_MOVE_ACTION, ORDER_MOVE_ACTION] },
+      entityId: { in: ids },
+    },
+    orderBy: { createdAt: "asc" },
+    select: { createdAt: true, meta: true },
+  });
+  // A void invoice that followed later (`sale.order` false) moved no order.
+  const moves = rows.filter((m) => JSON.parse(m.meta?.extra?.sale ?? "{}").order !== false);
+  return requests.filter((r) => {
+    const next = moves.find((m) => m.createdAt > r.createdAt);
+    return !next || readMoveMeta(next.meta)?.fromId === order.customerId;
+  });
+}
+
+const noteLines = (row: any): string[] =>
+  ((notesWithoutStatusLines(row.notes) ?? "") as string).split("\n").filter((line) => line.trim());
+
+/** An order with its lines; of an invoice the lines only, its own note is the business's words. */
+const noted = (paper: any): any[] =>
+  "orderId" in paper ? (paper.items ?? []) : [paper, ...(paper.lineItems ?? paper.items ?? [])];
+
+/** W-3910: an online order's note lines at a move, for its audit row; only `ownNotes` reads them back. */
+export async function notesAtMove(tx: any, id: string) {
+  const order = await tx.order.findFirst({
+    where: { id, source: "APP", sourceRecorded: true, templateId: null },
+    include: { lineItems: true, invoices: { include: { items: true } } },
+  });
+  return JSON.stringify(
+    (order ? [order, ...order.invoices] : []).flatMap(noted).flatMap(noteLines),
+  );
+}
+
+/** W-3910: the notes on a customer's papers and pages. A line the order had at a move follows whoever it left first. */
+export async function ownNotes(db: any, ...papers: any[]): Promise<void> {
+  if (!papers.flatMap(noted).some((row) => row.notes)) return;
+  const orderOf = (paper: any) => paper.orderId ?? paper.id;
+  const moves: any[] = await db.auditLog.findMany({
+    where: {
+      entityType: "Order",
+      action: ORDER_MOVE_ACTION,
+      entityId: { in: papers.map(orderOf) },
+    },
+    orderBy: { createdAt: "desc" }, // the first move that holds a line has the last word
+  });
+  for (const paper of papers) {
+    const own = moves.filter((m) => m.entityId === orderOf(paper));
+    const whose = new Map<string, string>(
+      own.flatMap(({ meta }) =>
+        JSON.parse(meta.extra?.notes ?? "[]").map((line: string) => [line, meta.before.customerId]),
+      ),
+    );
+    for (const row of noted(paper)) {
+      const isOwn = (line: string) => [undefined, paper.customerId].includes(whose.get(line));
+      const lines = noteLines(row);
+      if (!lines.every(isOwn)) row.notes = lines.filter(isOwn).join("\n") || null;
+    }
+  }
 }
 
 /** W-3621: a line as the invoice's last move wrote it down, when its price was no staff discount then. */

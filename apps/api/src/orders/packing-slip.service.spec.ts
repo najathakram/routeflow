@@ -24,7 +24,10 @@ function build(rows: any[], tenantId: string | null = "t1", mode?: string) {
     rows.filter((r) => where.id.in.includes(r.id)),
   );
   const prisma = {
-    forTenant: () => ({ order: { findMany } }),
+    forTenant: () => ({
+      order: { findMany },
+      auditLog: { findMany: jest.fn().mockResolvedValue([]) },
+    }), // W-3910: never moved
     getTenantId: () => tenantId,
     tenantConfig: { findUnique: jest.fn(async () => ({ businessName: "Seller" })) },
   } as any;

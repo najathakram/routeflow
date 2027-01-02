@@ -99,6 +99,7 @@ import { useDeleteProductFlow } from "./useDeleteProductFlow";
 import { DeleteProductConfirm } from "./DeleteProductConfirm";
 import { DemandCard } from "./DemandCard";
 import { OpenOrdersCard } from "./OpenOrdersCard";
+import { useInvoicesOnlyBusiness } from "@/lib/invoice-first-business";
 import { SalesHistoryCard } from "./SalesHistoryCard";
 import { ProductInsightsExport } from "./ProductInsightsExport";
 import { ProductLabelsCard } from "./ProductLabelsCard";
@@ -322,6 +323,7 @@ export default function ProductDetailPage() {
   const { user } = useAuth();
   // Owner ruling 2026-10-14: every product control is for STAFF (an operator or an account admin).
   const isStaff = isStaffRole(user?.role);
+  const invoicesOnly = useInvoicesOnlyBusiness({ enabled: isStaff });
   const { takeOut } = useFamilyJoin();
   const hasTobaccoAddon = useHasAddon(TOBACCO_ADDON);
   const hasMsrpAddon = useHasAddon(MSRP_ADDON);
@@ -2305,11 +2307,15 @@ export default function ProductDetailPage() {
                     {/* Open orders — who has this on an open order and how many are still to be
                     billed; staff only, directly above the invoiced Sales card. */}
                     {isStaff && (
-                      <OpenOrdersCard productId={product.id} unitsPerBox={product.unitsPerBox} />
+                      <OpenOrdersCard
+                        productId={product.id}
+                        unitsPerBox={product.unitsPerBox}
+                        hideEmpty={invoicesOnly}
+                      />
                     )}
                     {/* Sales — per-buyer invoiced-sale history (PR-B): who bought this,
                     when, and at what price, with min/avg/max price summary chips. */}
-                    <SalesHistoryCard productId={product.id} />
+                    <SalesHistoryCard productId={product.id} hideCreateOrder={invoicesOnly} />
                   </>
                 )}
                 <ProductInsightsExport productId={product.id} sku={product.sku ?? product.id} />

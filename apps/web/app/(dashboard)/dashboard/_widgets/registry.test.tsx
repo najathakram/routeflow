@@ -1,5 +1,6 @@
 import * as React from "react";
-import { renderWithProviders, screen, within } from "@/test-utils/render";
+import { renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
+import { apiClient } from "@/lib/api-client";
 import DashboardPage from "../page";
 import type { SurfacePrincipal } from "@routeflow/types";
 import { DASHBOARD_WIDGETS, DashboardWidgetSlot } from "./registry";
@@ -371,5 +372,67 @@ describe("order and dispatch tiles on the page as an OPERATOR (W-1497 B1)", () =
     renderWithProviders(<DashboardPage />);
     expect(screen.queryByRole("heading", { name: "Active route runs" })).toBeNull();
     expect(screen.getByText("Driver status")).toBeTruthy();
+  });
+});
+
+describe("W-2923: the dashboard of an Invoices only business", () => {
+  const ORDER_WIDGETS = [
+    "pipeline",
+    "urgent-orders",
+    "route-runs",
+    "driver-status",
+    "recent-orders",
+  ];
+  const ORDER_TEXTS = [
+    "Active orders",
+    "Active routes",
+    "Active drivers",
+    "Route orders in full",
+    "Due out today",
+    "New route",
+    "New order",
+  ];
+  const shown = () =>
+    Object.keys(FIND).filter((id) => {
+      try {
+        return !!FIND[id]();
+      } catch {
+        return false;
+      }
+    });
+  const open = async (invoiceStartMode: string) => {
+    (apiClient.get as jest.Mock).mockResolvedValue({
+      data: { businessName: "Acme Foods", invoiceStartMode },
+    });
+    renderWithProviders(<DashboardPage />);
+    await screen.findByText(/happening at Acme Foods/);
+  };
+  beforeEach(() => {
+    localStorage.clear();
+    authUser = { id: "u1", role: "OPERATOR", tenantSlug: "acme", canActAsDriver: true };
+  });
+  afterEach(() => (apiClient.get as jest.Mock).mockResolvedValue({ data: {} }));
+
+  it("shows no order, route or driver card and no button that starts one", async () => {
+    await open("invoices_only");
+    await waitFor(() => expect(screen.queryByText("Active orders")).toBeNull());
+    expect(shown()).toEqual(Object.keys(FIND).filter((id) => !ORDER_WIDGETS.includes(id)));
+    for (const text of ORDER_TEXTS) expect(screen.queryByText(text)).toBeNull();
+    expect(screen.getByText("New invoice")).toBeInTheDocument();
+    expect(screen.getByText("Open purchase orders")).toBeInTheDocument();
+  });
+
+  it.each(["chooser", "sale"])("%s keeps every card and button (guard)", async (mode) => {
+    await open(mode);
+    expect(shown()).toEqual(Object.keys(FIND));
+    for (const text of ORDER_TEXTS) expect(screen.getByText(text)).toBeInTheDocument();
+  });
+
+  it("a person in driver mode keeps their own routes", async () => {
+    localStorage.setItem("rf-dashboard-view-mode", "driver");
+    (apiClient.get as jest.Mock).mockResolvedValue({ data: { invoiceStartMode: "invoices_only" } });
+    renderWithProviders(<DashboardPage />);
+    await waitFor(() => expect(screen.queryByText("New invoice")).toBeNull());
+    expect(shown()).toContain("route-runs");
   });
 });

@@ -74,6 +74,7 @@ describe("OrdersController.create - the offline mode (SA-1124 PR-1a)", () => {
       findOne: jest.fn().mockResolvedValue(activeOrder),
       create: jest.fn().mockResolvedValue({ id: "ord-new", customerId: "cust-1" }),
       prisma: {
+        forTenant: () => ({ auditLog: { findMany: jest.fn().mockResolvedValue([]) } }), // W-3910: never moved
         user: {
           findFirst: jest
             .fn()

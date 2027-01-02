@@ -1,4 +1,5 @@
 import { billLineUnit, costPerSellingUnit, isCaseCostSuspect } from "@routeflow/pricing";
+import type { LastBilledPrice } from "@routeflow/types";
 import { displayProductName } from "@/lib/product-display";
 
 /**
@@ -251,6 +252,32 @@ export function scanTarget(
     ...(boxed && suspectBlank(p) ? { suspectCost: true } : {}),
   };
   return { existing, fresh };
+}
+
+/** W-3053: the line as shown and sent. Worked out from the supplier's last prices, never stored in the rows. */
+export function withLastPrice<
+  Row extends Parameters<typeof scanTarget>[1][number] & Parameters<typeof toPieces>[0],
+>(
+  row: Row,
+  prices: readonly LastBilledPrice[],
+  product: Parameters<typeof caseCostPrefill>[0] | undefined,
+): Row & { fillCost?: string; lastOn?: string } {
+  if (!product || row.costTyped || row.orderCost || row.unitLabel || row.locked) return row;
+  const pack = Math.max(Math.trunc(Number(row.packSize) || 0), 1);
+  // A bill line that didn't state its pack counts as a piece only on a product not sold in cases.
+  const box = Math.max(Math.trunc(Number(product.unitsPerBox) || 0), 1);
+  const unsaid = box > 1 ? null : 1;
+  const last = prices
+    .filter((l) => l.productId === row.productId && (l.packSize ?? unsaid) === pack)
+    .sort((a, b) => b.billedOn.localeCompare(a.billedOn))[0];
+  const live = Number(row.unitCost);
+  // Where live has no cost, or asks about it, the line stays as it is.
+  if (!last || !live || boxCostQuestion(row, product)) return row;
+  // A price typed in the wrong unit can look right: fill only what live's cost is once rounding is taken out.
+  const up = last.unitCost - live;
+  if (pack < box ? up : up < 0 || up > 0.00005 * pack) return row;
+  const unitCost = last.unitCost.toFixed(4).replace(/0{1,2}$/, ""); // "10.00", "10.125", "0.8333"
+  return { ...row, unitCost, fillCost: row.unitCost, lastOn: last.billedOn };
 }
 
 /** W-3581: a filled cost above what one piece sells for may be a whole box's. The line asks; no cost changes. */

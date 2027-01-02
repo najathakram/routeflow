@@ -253,7 +253,7 @@ describe("OrderTemplatesService generation replay (B1054)", () => {
       order: { findFirst: jest.fn().mockResolvedValue(null) },
     };
 
-    await lockTemplateThenFindReplay(tx, "t1", "tn-1", DAY_START);
+    await lockTemplateThenFindReplay(tx, "t1", "tn-1", DAY_START, { customerId: "c1" });
 
     const [strings, ...values] = tx.$executeRaw.mock.calls[0];
     expect((strings as string[]).join("?")).toContain('"tenantId"');
@@ -270,7 +270,8 @@ describe("OrderTemplatesService generation replay (B1054)", () => {
     const lookups = prisma.order.findFirst.mock.calls.map((c: any[]) => c[0].where);
     expect(lookups.length).toBeGreaterThanOrEqual(1);
     for (const where of lookups) {
-      expect(where.templateId).toBe("t1"); // keyed on the template, never on the customer
+      expect(where.templateId).toBe("t1"); // keyed on the template...
+      expect(where.customerId).toBe(template.customerId); // ...and on an order its customer has today
       expect(where.status).toEqual({ not: "CANCELLED" });
       expect(where.createdAt.gte).toBeInstanceOf(Date);
       expect(Date.now() - where.createdAt.gte.getTime()).toBeLessThanOrEqual(

@@ -1,5 +1,6 @@
 import {
   buildOperatorNav,
+  buildSearchNav,
   type OperatorNavContext,
 } from "@/app/(dashboard)/_components/build-operator-nav";
 import type { NavEntry } from "@/app/(dashboard)/_components/nav-config";
@@ -24,3 +25,7 @@ export const fullNavContext = (over: Partial<OperatorNavContext> = {}): Operator
 /** The menu a role would see, built by the same function the layout uses. */
 export const navFor = (over: Partial<OperatorNavContext> = {}): NavEntry[] =>
   buildOperatorNav(fullNavContext(over));
+
+/** What search, the g keys and the quick actions read for the same viewer. */
+export const searchNavFor = (over: Partial<OperatorNavContext> = {}): NavEntry[] =>
+  buildSearchNav(fullNavContext(over));

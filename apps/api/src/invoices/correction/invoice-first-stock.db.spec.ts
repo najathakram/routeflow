@@ -2778,12 +2778,10 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
       90_000,
     );
 
-    it("guard: a real change of the text is refused as before", async () => {
+    it("W-3164: a real change of the text is saved beside the price", async () => {
       const s = await familySale();
-      await expect(priceB(s, "Acme Cola - Cherry")).rejects.toEqual(
-        coded(400, "INVOICE_SALE_LINE_REFUSED"),
-      );
-      expect(await after(s)).toEqual([70, "Classic"]);
+      await priceB(s, "Acme Cola - Cherry");
+      expect(await after(s)).toEqual([65, "Acme Cola - Cherry"]);
     }, 90_000);
   });
 
