@@ -1050,4 +1050,32 @@ describe("merge-items: W-3487, staff's Merge keeps what was agreed and takes wha
     expect(fold(open({ notes: "cold" }), { notes: "ripe" }, true).notes).toBe("cold\nripe");
     expect(fold(open({ notes: "cold" }), { notes: "cold" }, true).notes).toBe("cold");
   });
+
+  // W-4052: 24 pieces at 3.50, sold before the box size of 4. `loose` tells the save how to price them.
+  it.each([
+    [
+      "a box",
+      { qty: 4, boxes: 1, pieces: 0 },
+      {},
+      { qty: 28, boxes: 7, pieces: 0, loose: "cheaper" },
+    ],
+    [
+      "a typed box price",
+      { qty: 4, boxes: 1, unitPrice: 13 },
+      {},
+      { unitPrice: 13, loose: "typed" },
+    ],
+    ["the stay round", { qty: 4, boxes: 1, unitPrice: 13 }, { open: "stay" }, { loose: "stay" }],
+    ["nothing added", null, {}, { qty: 24, boxes: 6, pieces: 0, loose: "stay" }],
+    ["half a piece", { qty: 0.5 }, {}, { qty: 24.5, unitPrice: 3.5 }],
+  ] as const)("single pieces and %s", (_name, add, later, want) => {
+    const own = { qty: 24, unitPrice: 3.5, priceType: "STANDARD", unitsPerBox: 1 };
+    const { items } = foldMergeItems(open(own), add ? [{ productId: "p1", ...add }] : [], {
+      liveUnitsPerBoxByProductId: new Map([["p1", 4]]),
+      bare: "pieces",
+      ...("open" in later ? later : { mayPrice: true }),
+    });
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject(want);
+  });
 });

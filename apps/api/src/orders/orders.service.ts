@@ -2424,8 +2424,7 @@ export class OrdersService implements OnApplicationBootstrap {
             const split = shouldSplit
               ? normalizeBoxesPieces({ qty: item.qty, unitsPerBox: upb })
               : null;
-            const boxes = split ? split.boxes : null;
-            const pieces = split ? split.pieces : null;
+            let [boxes, pieces] = split ? [split.boxes, split.pieces] : [null, null];
             const qty = split ? split.qty : item.qty;
             // P5-04: buyers get their tier price + best active promotion. The
             // QTY_BREAK threshold is measured in PIECES: split.qty when re-split, else
@@ -2436,7 +2435,7 @@ export class OrdersService implements OnApplicationBootstrap {
             // BUY_N_GET_M threshold: whole SELLING units (boxes for a boxed line,
             // pieces otherwise) — mirrors create()'s qtyUnits derivation.
             const qtyUnits = boxes != null ? boxes : qty;
-            const { priced, stamp } = keep.priceReplacedLine({
+            const { priced, stamp, asPieces } = keep.priceReplacedLine({
               product,
               item: item as typeof item & { productId: string },
               held,
@@ -2452,6 +2451,7 @@ export class OrdersService implements OnApplicationBootstrap {
               stickyPrice: stickyFor(buyerPriceHistory[item.productId], product),
               denomination: { boxes, pieces, unitsPerBox: upb },
             });
+            if (asPieces) boxes = pieces = null; // W-4052
             const made = await tx.orderItem.create({
               data: {
                 orderId,

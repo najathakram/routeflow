@@ -9,6 +9,7 @@
  * boxes/pieces/pack (never qty x unitPrice on a boxed line), plus `rescaleBogoFreeUnits` on whole units.
  */
 import { normalizeBoxesPieces, packFromOwnSplit } from "@routeflow/pricing";
+import { countsSingles } from "../invoices/loose-line-pack";
 import { resolveLinePack } from "./merge-pack-resolve";
 
 export interface StoredLineShape {
@@ -64,6 +65,7 @@ export function mergeIntoStoredLine(args: MergeIntoStoredLineArgs): MergeIntoSto
   // 1. the line's own pack: its unitsPerBox snapshot, else its own split, else live (box-unaware lines only)
   const { pack, usedLivePack } = resolveLinePack(line, livePack);
   const lineIsSplit = line.boxes != null;
+  const single = countsSingles(line); // W-4052: sold in pieces before the size: a box added is that many pieces
 
   // 2. the incoming add, in pieces
   const sentSplit = add.boxes != null || add.pieces != null;
@@ -83,7 +85,7 @@ export function mergeIntoStoredLine(args: MergeIntoStoredLineArgs): MergeIntoSto
     // is the count (the driver app files every non-boxed add as {qty: N, boxes: 0, pieces: 0}; reading its split
     // would add 0 and bill nothing for N items handed over).
     addPieces = pack > 1 ? addBoxes * pack + addLoose : Number(add.qty);
-  } else if (bare === "sellingUnits") {
+  } else if (bare === "sellingUnits" && !single) {
     // SA-104a(3): a bare selling unit is a box at the LIVE pack; a box-aware line priced at another pack refuses
     if (pack > 1 && !usedLivePack && livePack !== pack) {
       return {
@@ -105,14 +107,14 @@ export function mergeIntoStoredLine(args: MergeIntoStoredLineArgs): MergeIntoSto
   // would approve the change, record "Added 0" and bill nothing for the goods handed over.
   if (!(addPieces > 0)) return { ok: false, reason: "EMPTY_ADD", linePack: pack, addPack: null };
 
-  // 3. no pack: a plain sum
-  if (!(pack > 1)) {
+  // 3. no pack, or a count of pieces: a plain sum
+  if (!(pack > 1) || single) {
     return {
       ok: true,
       qty: Number(line.qty) + addPieces,
       boxes: null,
       pieces: null,
-      unitsPerBox: null,
+      unitsPerBox: single ? 1 : null,
       pack,
       addInLineUnit: addPieces,
       usedLivePack,

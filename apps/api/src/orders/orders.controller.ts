@@ -93,6 +93,7 @@ import { RequirePermission, PermissionBase } from "../auth/permissions/permissio
 import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
 import { permissionDeniedException } from "../auth/permissions/permission-errors";
 import { ownNotes } from "../invoices/invoice-moved-from";
+import { withOwnSingles } from "../invoices/loose-line-pack";
 import { priceEditAllowedFor } from "../auth/permissions/price-edit";
 import type { OperatorPermissionGroup } from "@routeflow/types";
 
@@ -378,8 +379,9 @@ export class OrdersController {
                 const incomingIds = (dto.items ?? [])
                   .map((i) => i.productId)
                   .filter(Boolean) as string[];
+                const lines = await withOwnSingles(db, current.lineItems); // W-4052
                 const fold = (as: MergeRound["prices"]) =>
-                  foldMergeItems(current.lineItems ?? [], dto.items ?? [], {
+                  foldMergeItems(lines, dto.items ?? [], {
                     ...foldOpts,
                     ...(as === "typed" ? { mayPrice } : { open: as }),
                   });

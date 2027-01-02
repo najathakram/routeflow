@@ -275,4 +275,13 @@ describe("mergeIntoStoredLine (SA-841)", () => {
       });
     },
   );
+
+  it.each([
+    ["a box", { qty: 4, boxes: 1, pieces: 0 }, 28],
+    ["a box and 3 pieces", { qty: 7, boxes: 1, pieces: 3 }, 31],
+    ["a bare 1", { qty: 1 }, 25],
+  ])("W-4052: 24 single pieces and %s stay single pieces", (_name, add, qty) => {
+    const r = run({ line: { ...boxUnaware(24), unitsPerBox: 1 }, add, livePack: 4 });
+    expect(r).toMatchObject({ ok: true, qty, boxes: null, pieces: null, unitsPerBox: 1 });
+  });
 });

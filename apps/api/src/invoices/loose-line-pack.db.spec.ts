@@ -19,6 +19,7 @@ import { Test } from "@nestjs/testing";
 import { AuditService } from "../audit/audit.service";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { FeatureConfigService } from "../billing/feature-config.service";
+import { BuyerController } from "../buyer/buyer.controller";
 import { EncryptionService } from "../common/encryption.service";
 import { IdempotencyService } from "../common/idempotency.service";
 import { describeDb } from "../common/testing/db-spec";
@@ -28,6 +29,7 @@ import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { NumberingService } from "../import/numbering.service";
 import { VariantResolutionService } from "../import/variant-resolution.service";
 import { latestEditRevisionNumber } from "../orders/order-revisions";
+import { OrdersController } from "../orders/orders.controller";
 import { stampTypedPrices } from "../orders/typed-prices";
 import { PrismaService } from "../prisma/prisma.service";
 import { ProductFamiliesService } from "../products/product-families.service";
@@ -1413,6 +1415,240 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
         );
       }
       expect(got).toEqual(right);
+    },
+    90_000,
+  );
+
+  /** W-4052: the shop cart and staff's Merge, into the waiting order. */
+  const doors = (s: Seeded) => {
+    const deps: any[] = Array.from({ length: 19 }, () => ({}));
+    deps[7] = h.orders;
+    deps[16] = h.prisma;
+    const shop = new (BuyerController as any)(...deps);
+    const office = new (OrdersController as any)(h.orders, {}, {}, {}, {});
+    const { sub: userId } = s.principal("CUSTOMER");
+    const ctx = { tenantId: s.tenantId, customerId: s.customerId, userId, role: "CUSTOMER" };
+    const items = (add: object) => [{ productId: s.productId, ...add }];
+    return {
+      cart: (add: object) => s.run(() => shop.createOrder({ items: items(add) }, ctx)),
+      merge: (add: object) =>
+        s.run(() =>
+          office.create(
+            { customerId: s.customerId, items: items(add), mergeChoice: "merge" },
+            s.principal(),
+          ),
+        ),
+    };
+  };
+  /** The order's lines, its total, the stock on hand; then the lines of its draft and the draft's total. */
+  const waiting = async (s: Seeded) => {
+    const say = (l: any) =>
+      `${Number(l.qty)}${l.boxes == null ? "" : ` = ${l.boxes}+${l.pieces}/${l.unitsPerBox}`}` +
+      ` @${Number(l.unitPrice)}${l.promoFreeUnits ? ` free ${l.promoFreeUnits}` : ""}`;
+    const rows = await db.orderItem.findMany({
+      where: { orderId: s.order.id, status: { not: "CANCELLED" } },
+      orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+    });
+    const order = await db.order.findUniqueOrThrow({ where: { id: s.order.id } });
+    const product = await db.product.findUniqueOrThrow({ where: { id: s.productId } });
+    const draft = await db.invoice.findFirstOrThrow({ where: { orderId: s.order.id } });
+    return [
+      rows.map(say).join(", "),
+      Number(order.total),
+      Number(product.currentStock),
+      (await billed(s)).map(say).join(", "),
+      Number(draft.total),
+    ];
+  };
+  /** 24 loose pieces wait, with a draft, then the first size of 4. */
+  const waits = async (answer: Answer | null = "one piece", change: Change = {}, left = 24) => {
+    const s = await seed(change, left);
+    await bill(s);
+    if (answer) await size(s, answer);
+    await db.order.update({ where: { id: s.order.id }, data: { status: "PENDING" } });
+    return s;
+  };
+  /** The customer's order page saved as it stands. */
+  const resave = async (s: Seeded) => {
+    const lines = await db.orderItem.findMany({ where: { orderId: s.order.id } });
+    const items = lines.map((l: any) => ({
+      ...{ orderItemId: l.id, productId: l.productId, qty: Number(l.qty) },
+    }));
+    const dto: any = { items, namesLines: true };
+    const as = s.principal("CUSTOMER");
+    await s.run(() => h.orders.updateOrderItems(s.order.id, dto, as, { buyerLineIds: true }));
+  };
+  const list = (s: Seeded, data: object) => db.product.update({ where: { id: s.productId }, data });
+  const today = async (boxPrice: number, change: Change = {}) => {
+    const s = await waits("one piece", change);
+    await list(s, { pricePerUnit: boxPrice });
+    return s;
+  };
+  const agreed = (unitPrice: number, priceType: string) => ({
+    line: {
+      ...{ unitPrice, priceType, subtotal: 24 * unitPrice, originalPrice: 3.5 },
+      overrideReason: "agreed",
+    },
+  });
+  const levied = async () => {
+    const s = await waits();
+    const levy = { name: "Levy", taxType: "EXCISE_PER_UNIT", rate: 0.1, priceIncludesTax: false };
+    const { id } = await db.trackedCategory.create({ data: { ...levy, tenantId: s.tenantId } });
+    const data = { trackedCategoryId: id };
+    await list(s, data);
+    const own = { categoryTaxType: "EXCISE_PER_UNIT", categoryTaxRate: 0.1 };
+    await db.orderItem.updateMany({
+      where: { orderId: s.order.id },
+      data: { ...data, ...own, categoryPriceIncludesTax: false },
+    });
+    return s;
+  };
+  const sizedAgain = async (unitsPerBox: number | null, pricePerUnit: number) => {
+    const s = await waits();
+    await plainSize(s, unitsPerBox);
+    await list(s, { pricePerUnit });
+    return s;
+  };
+  /** A line counted in boxes: the product had its size of 4 when it was ordered. */
+  const boxLine = (line: object, left: number) => {
+    const product = { unitsPerBox: 4, pricePerUnit: 14 };
+    return waits(null, { line: { unitPrice: 14, ...line }, product }, left);
+  };
+  const withBoxLine = async () => {
+    const s = await waits();
+    const box = { boxes: 1, pieces: 0, unitsPerBox: 4, unitPrice: 14, subtotal: 14 };
+    await s.addLine({ qty: 4, ...box, position: 1 });
+    await h.bookSale(s.tenantId, s.order.id, [{ productId: s.productId, qty: 4 }]);
+    return s;
+  };
+  const another = async (s: Seeded) => {
+    const goods = { name: "Acme other", unit: "ea", pricePerUnit: 5, currentStock: 500 };
+    const { id } = await db.product.create({ data: { ...goods, tenantId: s.tenantId } });
+    return { productId: id, qty: 1 };
+  };
+  const BOX = { qty: 4, boxes: 1, pieces: 0 };
+  const low = agreed(3.4, "DISCOUNTED");
+  const high = agreed(3.6, "MANUAL");
+  const free = { line: { promoFreeUnits: 2, subtotal: 77, priceType: "PROMO" } };
+  const half = { line: { qty: 24.5, subtotal: 85.75 } };
+  const QUARTER = [{ id: "pr", type: "PERCENT", value: 25, minQty: null, scope: "ALL" }];
+  type Door = "cart" | "merge";
+  type JoinRow = [
+    what: string,
+    start: () => Promise<Seeded>,
+    add: object | typeof another,
+    right: [lines: string, total: number, stock: number],
+    more?: { promos?: any[]; only?: Door },
+  ];
+  const rows: JoinRow[] = [
+    ["a box", waits, BOX, ["28 @3.5", 98, 472]],
+    ["3 pieces", waits, { qty: 3, boxes: 0, pieces: 3 }, ["27 @3.5", 94.5, 473]],
+    ["a box and 3 pieces", waits, { qty: 7, boxes: 1, pieces: 3 }, ["31 @3.5", 108.5, 469]],
+    ["a bare 1", waits, { qty: 1 }, ["25 @3.5", 87.5, 475]],
+    ["another product", waits, another, ["24 @3.5, 1 @5", 89, 476]],
+    ["a box, 12.00 today", () => today(12), BOX, ["28 = 7+0/4 @12", 84, 472]],
+    ["a box, 16.00 today", () => today(16), BOX, ["28 @3.5", 98, 472]],
+    [
+      "a box, 25 % off for customers",
+      waits,
+      BOX,
+      ["28 = 7+0/4 @10.5", 73.5, 472],
+      { promos: QUARTER, only: "cart" },
+    ],
+    [
+      "a box, 25 % off for customers",
+      waits,
+      BOX,
+      ["28 @3.5", 98, 472],
+      { promos: QUARTER, only: "merge" },
+    ],
+    [
+      "a box typed at 13.50",
+      waits,
+      { ...BOX, unitPrice: 13.5 },
+      ["28 = 7+0/4 @13.5", 94.5, 472],
+      { only: "merge" },
+    ],
+    ["a box, 3.40 agreed", () => waits("one piece", low), BOX, ["28 @3.4", 95.2, 472]],
+    [
+      "a box, 3.40 agreed, 12.00 today",
+      () => today(12, low),
+      BOX,
+      ["28 @3.4", 95.2, 472],
+      { only: "cart" },
+    ],
+    [
+      "a box, 3.40 agreed, 12.00 today",
+      () => today(12, low),
+      BOX,
+      ["28 = 7+0/4 @12", 84, 472],
+      { only: "merge" },
+    ],
+    ["a box, 3.60 typed", () => waits("one piece", high), BOX, ["28 @3.6", 100.8, 472]],
+    ["a box, 2 free", () => waits("one piece", free), BOX, ["28 @3.5 free 2", 91, 472]],
+    ["a box, 0.10 tax a piece", levied, BOX, ["28 @3.5", 100.8, 472]],
+    ["a box on 24.5", () => waits("one piece", half, 24.5), BOX, ["28.5 @3.5", 99.75, 471.5]],
+    [
+      "a box of 6 by now",
+      () => sizedAgain(6, 21),
+      { qty: 6, boxes: 1, pieces: 0 },
+      ["30 @3.5", 105, 470],
+    ],
+    ["a bare 1, no size by now", () => sizedAgain(null, 3.5), { qty: 1 }, ["25 @3.5", 87.5, 475]],
+    ["as live: a box, answered Boxes", () => waits("box"), BOX, ["100 = 25+0/4 @3.5", 87.5, 1900]],
+    [
+      "as live: a box on a count of 2 boxes",
+      () => boxLine({ qty: 2, subtotal: 28 }, 8),
+      BOX,
+      ["12 = 3+0/4 @14", 42, 488],
+    ],
+    [
+      "as live: a box on 2 boxes and 1 piece",
+      () => boxLine({ qty: 9, boxes: 2, pieces: 1, unitsPerBox: 4, subtotal: 31.5 }, 9),
+      BOX,
+      ["13 = 3+1/4 @14", 45.5, 487],
+    ],
+  ];
+  const cases = rows.flatMap(([what, start, add, right, more]) =>
+    (["cart", "merge"] as const)
+      .filter((door) => door === (more?.only ?? door))
+      .map((door) => ({ what, door, start, add, right, promos: more?.promos ?? [] })),
+  );
+  it.each(cases)(
+    "W-4052: 24 pieces at 3.50 wait, then by $door: $what",
+    async ({ door, start, add, right, promos }) => {
+      const s = await start();
+      const service = h.orders.promotionsService;
+      h.orders.promotionsService = {
+        activeForCatalog: async () => promos,
+        everRan: async () => promos,
+      };
+      try {
+        await doors(s)[door](typeof add === "function" ? await add(s) : add);
+        const saved = await waiting(s);
+        expect(saved).toEqual([...right, right[0], right[1]]);
+        await resave(s);
+        expect(await waiting(s)).toEqual(saved);
+      } finally {
+        h.orders.promotionsService = service;
+      }
+    },
+    90_000,
+  );
+
+  it.each(["cart", "merge"] as const)(
+    "W-4052: a box by %s beside a box line leaves the pieces alone; the order page still prices them as boxes",
+    async (door) => {
+      const s = await withBoxLine();
+      await doors(s)[door](BOX);
+      const right = "8 = 2+0/4 @14, 24 @3.5";
+      expect(await waiting(s)).toEqual([right, 112, 468, right, 112]);
+      // not this rule: a product on two lines, saved on the customer's own page, with or without the cart before it
+      const other = await withBoxLine();
+      await resave(other);
+      expect((await waiting(other)).slice(0, 2)).toEqual(["4 = 1+0/4 @14, 24 @14", 350]);
+      await resave(s);
+      expect((await waiting(s)).slice(0, 2)).toEqual(["8 = 2+0/4 @14, 24 @14", 364]);
     },
     90_000,
   );

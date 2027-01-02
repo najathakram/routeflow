@@ -76,6 +76,8 @@ export const isStoredOverride = (l: Pick<HeldPriceLine, "priceType" | "overrideR
 /** `packLineId` (internal, never a DTO field): quantity added beside that line, sold in its pack and at its list price. */
 type PairedItem = {
   productId?: string | null;
+  /** W-4052, internal: the cart fold's word for a line sold in pieces; "stay": nothing was added to it. */
+  loose?: string;
   sourceLineId?: string;
   packLineId?: string;
   unitLabel?: string | null;
@@ -275,7 +277,7 @@ export function assertSafeOverrideReasons(
 
 type ReplacedLineArgs = {
   product: { id: string; category: string | null; pricePerUnit: unknown; unitsPerBox?: unknown };
-  item: { productId: string; sourceLineId?: string; packLineId?: string };
+  item: PairedItem & { productId: string };
   held: ReadonlyMap<string, HeldPriceLine>;
   isBuyerEdit: boolean;
   /**
@@ -296,7 +298,12 @@ type ReplacedLineArgs = {
   stickyPrice: number | null;
   denomination: { boxes: number | null; pieces: number | null; unitsPerBox: number };
 };
-type ReplacedLine = { priced: KeptOverride["price"]; stamp?: KeptOverride["stamp"] };
+/** `asPieces`: written as a count of pieces, not in the boxes it was sent in (W-4052). */
+type ReplacedLine = {
+  priced: KeptOverride["price"];
+  stamp?: KeptOverride["stamp"];
+  asPieces?: true;
+};
 
 /** The free units a stored line keeps at its new quantity: today's rule if one runs, else what it earned. */
 function earnedFreeUnits(a: ReplacedLineArgs, kept: HeldPriceLine): number {
@@ -356,8 +363,9 @@ function withEarnedFree(
  */
 export function priceReplacedLine(a: ReplacedLineArgs): ReplacedLine {
   const livePack = a.product.unitsPerBox;
-  const now = priceAfresh(a, livePack);
   const own = ownLineOf(a.item, a.held);
+  if (own && a.item.loose) return pricePieces(a, own, livePack);
+  const now = priceAfresh(a, livePack);
   const { twoLines } = a.groups;
   if (!own || !twoLines || twoLines.has(a.item.productId)) return now;
   const qty = a.denomination.boxes != null ? a.qtyPieces : a.qtyUnits; // the quantity the line is written with
@@ -376,6 +384,21 @@ export function priceReplacedLine(a: ReplacedLineArgs): ReplacedLine {
     stamp: { overrideReason: own.overrideReason ?? null, overriddenBy: own.overriddenBy ?? null },
   };
   return amountOf(a, qty, today.priced) < amountOf(a, qty, asStored.priced) ? today : asStored;
+}
+
+/**
+ * W-4052: a line sold in pieces before the size, joined by more: all at its own price per piece, or in today's boxes when those
+ * cost less, so the added box never costs more than the cart said. A price somebody agreed stays, as on a box line.
+ */
+function pricePieces(a: ReplacedLineArgs, own: HeldPriceLine, livePack: unknown): ReplacedLine {
+  const denomination = { boxes: null, pieces: null, unitsPerBox: 1 };
+  const pieces = { ...a, qtyUnits: a.qtyPieces, denomination };
+  const priced = { ...soldPriceOf(pieces, own, false), freeUnits: earnedFreeUnits(pieces, own) };
+  const now = priceAfresh({ ...a, item: { productId: a.item.productId } }, livePack);
+  const less = amountOf(a, a.qtyPieces, now.priced) < amountOf(pieces, a.qtyPieces, priced);
+  if (less && !isAgreed(own) && a.item.loose !== "stay") return now;
+  const { overrideReason = null, overriddenBy = null } = own;
+  return { priced, stamp: { overrideReason, overriddenBy }, asPieces: true };
 }
 
 /** The price a line was sold at. One that a quantity break gave is read again at a lower count, off its own list price. */

@@ -52,6 +52,7 @@ import { InvoicesService } from "../invoices/invoices.service";
 import { neverIssuedVoidIds } from "./buyer-invoice-visibility";
 import { ownNotes } from "../invoices/invoice-moved-from";
 import { InvoicePdfService } from "../invoices/invoice-pdf.service";
+import { withOwnSingles } from "../invoices/loose-line-pack";
 import { StatementService } from "./statement.service";
 import { StatementPdfService } from "./statement-pdf.service";
 import { CustomersService } from "../customers/customers.service";
@@ -793,7 +794,8 @@ export class BuyerController {
             // selling units, so give the fold its real box split before summing.
             // REG-B51: unlisted lines are server-preserved by updateOrderItems now —
             // filter them out of the payload entirely (single owner).
-            const lineItems = activeOrder.lineItems ?? [];
+            const db = this.prisma.forTenant();
+            const lineItems = await withOwnSingles(db, activeOrder.lineItems); // W-4052
             const incomingItems = dto.items ?? [];
             // REG-B47, denomination convention: on every BUYER path a bare `{productId,
             // qty}` counts SELLING UNITS, never loose pieces — create() stores such a
