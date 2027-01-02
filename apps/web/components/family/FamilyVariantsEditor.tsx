@@ -15,7 +15,7 @@ import {
   validateRows,
   type GridRow,
 } from "@/lib/family-grid";
-import { AddVariantLine } from "./AddVariantLine";
+import { AddVariantLine, type MainPrice } from "./AddVariantLine";
 import { FamilyVariantsGrid, type CellMessage } from "./FamilyVariantsGrid";
 
 export interface FamilyVariantSource {
@@ -59,14 +59,13 @@ export function FamilyVariantsEditor({
   familyId,
   variants,
   familyName,
-  price,
+  main,
   onTakeOut,
 }: {
   familyId: string;
   variants: FamilyVariantSource[];
   familyName?: string;
-  /** The family's list price: what a variant added in the line starts from. */
-  price?: string | number;
+  main?: MainPrice;
   onTakeOut?: (id: string, family: FamilyRef) => void;
 }) {
   const { user } = useAuth();
@@ -276,7 +275,7 @@ export function FamilyVariantsEditor({
             : undefined
         }
       />
-      {canEdit && <AddVariantLine key={familyId} familyId={familyId} price={price} />}
+      {canEdit && <AddVariantLine key={familyId} familyId={familyId} main={main} />}
     </div>
   );
 }

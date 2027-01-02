@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { QueryClientContext } from "@tanstack/react-query";
+import { unitWords } from "@routeflow/pricing";
 import { Button, cn } from "@routeflow/ui/web";
 import { useUpdateFamilyVariants } from "@/lib/api/product-families";
 import { invalidateProductSet } from "@/lib/api/product-set";
@@ -36,11 +37,11 @@ function refusalMessages(err: unknown): Messages {
   return { line: { message: outcomeUnknown(err) ? UNCONFIRMED_COPY : other } };
 }
 
-/**
- * W-4027: always open under a family's variants. Enter clears it at once; the saves go out one after another. Key it by
- * the family's id: a save still waiting belongs to the page it was typed on.
- */
-export function AddVariantLine({ familyId, price }: { familyId: string; price?: string | number }) {
+/** What the line takes from the main product: its list price, and the box that price is for. */
+export type MainPrice = { pricePerUnit: string | number; unitsPerBox?: number | null };
+
+/** W-4027: Enter clears the line at once; the saves go out in turn. Key it by the family: a waiting save stays its own. */
+export function AddVariantLine({ familyId, main }: { familyId: string; main?: MainPrice }) {
   const { mutateAsync } = useUpdateFamilyVariants(familyId);
   const qc = React.useContext(QueryClientContext);
   const form = React.useRef<HTMLFormElement>(null);
@@ -49,7 +50,9 @@ export function AddVariantLine({ familyId, price }: { familyId: string; price?: 
   const latest = React.useRef(words);
   const [messages, setMessages] = React.useState<Messages>({});
   const [refused, setRefused] = React.useState<Array<{ name: string; text: string }>>([]);
-  const filled = Number(price) > 0 ? String(price) : "";
+  const filled = Number(main?.pricePerUnit) > 0 ? String(main?.pricePerUnit) : "";
+  const pack = Number(main?.unitsPerBox) > 1 ? String(main?.unitsPerBox) : "";
+  const perPack = pack && `, ${pack} per ${unitWords().pack.lower}`;
   const familyPrices = useTenantFeatures().data?.modes?.mixed_packs;
   // While family pricing is on, a typed price is dropped. Until that is read, the family's price is right either way.
   const fixedPrice = familyPrices === "on" || (familyPrices !== "off" && filled !== "");
@@ -90,7 +93,7 @@ export function AddVariantLine({ familyId, price }: { familyId: string; price?: 
     if (untouched(latest.current)) return focus("name");
     const sent = { name: name.trim(), sku: sku.trim(), barcode: barcode.trim(), pricePerUnit };
     const listPrice = fixedPrice ? filled || "0" : (pricePerUnit ?? filled);
-    const row = { ...blankRow("line"), ...sent, pricePerUnit: listPrice };
+    const row = { ...blankRow("line"), ...sent, pricePerUnit: listPrice, unitsPerBox: pack };
     const wrong = Object.entries(validateRows([row]).rows[0] ?? {});
     if (wrong.length) {
       setMessages(Object.fromEntries(wrong.map(([box, message]) => [box, { message }])));
@@ -105,29 +108,41 @@ export function AddVariantLine({ familyId, price }: { familyId: string; price?: 
   return (
     <form ref={form} onSubmit={submit} aria-label="Add a variant" className="space-y-2 pt-1">
       {refused.map((r, i) => (
-        <p key={i} role="alert" className="break-words text-sm text-danger">
-          {r.text}
-        </p>
+        <div key={i} role="alert" className="flex items-center gap-2 text-sm text-danger">
+          <p className="min-w-0 flex-1 break-words">{r.text}</p>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="min-h-11"
+            onClick={() => {
+              setRefused((all) => all.filter((other) => other !== r));
+              focus("name");
+            }}
+          >
+            Dismiss
+          </Button>
+        </div>
       ))}
       <div className="grid grid-cols-2 items-start gap-2 sm:flex">
         {BOXES.map(([box, label, width]) =>
           box === "pricePerUnit" && fixedPrice ? (
-            <p key={box} className={cn(labelText, width)}>
+            <p key={box} className={cn(labelText, "whitespace-nowrap")}>
               Family price
               <span className="flex min-h-11 items-center text-sm tabular-nums text-navy">
-                {formatMoney(filled || 0)}
+                {formatMoney(filled || 0) + perPack}
               </span>
             </p>
           ) : (
             <div key={box} className={cn("min-w-0", width)}>
               <label className={labelText}>
-                {label}
+                {box === "pricePerUnit" ? label + perPack : label}
                 <input
                   name={box}
                   autoComplete="off"
                   inputMode={box === "pricePerUnit" ? "decimal" : undefined}
                   value={words[box] ?? filled}
-                  aria-label={`New variant ${label}`}
+                  aria-label={`New variant ${label}${box === "pricePerUnit" ? perPack : ""}`}
                   aria-invalid={messages[box] ? "true" : undefined}
                   onChange={(e) =>
                     put(

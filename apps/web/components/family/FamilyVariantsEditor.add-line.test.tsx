@@ -41,14 +41,19 @@ function Page() {
   useQuery({ queryKey: ["products", "fam1"], queryFn: listRead });
   return null;
 }
-const ui = (variants: object[] = [CHERRY], price: string | number = "3.00", id = "fam1") => (
+const ui = (
+  variants: object[] = [CHERRY],
+  price: string | number = "3.00",
+  id = "fam1",
+  unitsPerBox?: number | null,
+) => (
   <Providers>
     <Page />
     <FamilyVariantsEditor
       familyId={id}
       variants={variants as never}
       familyName="Widget"
-      price={price}
+      main={{ pricePerUnit: price, unitsPerBox }}
     />
   </Providers>
 );
@@ -182,6 +187,42 @@ describe("the price is never a box that is ignored", () => {
   });
 });
 
+describe("a family sold by the box", () => {
+  // The variants' own box sizes differ: the line takes the main product's.
+  const six = [variantOf("v1", "Cherry", { unitsPerBox: 6 })];
+
+  it("family pricing on: the text says the box, and the save sends it", async () => {
+    modes = { mixed_packs: "on" };
+    const user = userEvent.setup();
+    await mount(six, "24.00", "fam1", 12);
+    await user.type(box("Name"), "Mint{Enter}");
+    expect(sent()).toEqual([{ name: "Mint", unitsPerBox: 12, pricePerUnit: "24.00" }]);
+    expect(line().getByText("Family price")).toHaveTextContent("Family price$24.00, 12 per box");
+  });
+
+  it("family pricing off: the box is named at the price box, and the save sends it with the typed price", async () => {
+    const user = userEvent.setup();
+    await mount(six, "24.00", "fam1", 12);
+    await user.type(box("Name"), "Mint{Enter}");
+    await user.type(box("Name"), "Lime");
+    await user.clear(line().getByLabelText(/^New variant Price/));
+    await user.type(line().getByLabelText(/^New variant Price/), "26{Enter}");
+    expect(sent()).toEqual([
+      { name: "Mint", unitsPerBox: 12, pricePerUnit: "24.00" },
+      { name: "Lime", unitsPerBox: 12, pricePerUnit: "26" },
+    ]);
+    expect(line().getByText("Price, 12 per box")).toBeInTheDocument();
+  });
+
+  it.each([[null], [1]])("box size %p: none is named and none is sent", async (size) => {
+    const user = userEvent.setup();
+    await mount([CHERRY], "3.00", "fam1", size);
+    await user.type(box("Name"), "Mint{Enter}");
+    expect(sent()).toEqual([{ name: "Mint", pricePerUnit: "3.00" }]);
+    expect(line().queryByText(/per box/)).toBeNull();
+  });
+});
+
 describe("one save after another", () => {
   it("three typed and entered while the server is slow, the second refused: in order, one at a time, nothing lost", async () => {
     const calls = slow();
@@ -203,6 +244,20 @@ describe("one save after another", () => {
     await user.type(box("Name"), "Lime{Enter}");
     await calls[3].ok();
     expect(line().queryByRole("alert")).toBeNull();
+  });
+
+  it("added under another name instead: Dismiss closes the message it names, and only that one", async () => {
+    const calls = slow();
+    const user = userEvent.setup();
+    await mount();
+    await user.type(box("Name"), "Mint{Enter}Lime{Enter}Mint 2");
+    await calls[0].fail(refuse("name", "Mint", "NAME_TAKEN"));
+    await calls[1].fail(refuse("name", "Lime", "NAME_TAKEN"));
+    await user.click(line().getAllByRole("button", { name: "Dismiss" })[0]);
+    expect(line().getByRole("alert")).toHaveTextContent(/^Lime wasn't added/);
+    expect(box("Name")).toHaveValue("Mint 2");
+    expect(box("Name")).toHaveFocus();
+    expect(sent()).toHaveLength(2);
   });
 
   it("refused with the boxes still empty: the words come back, the message and the cursor at the right box", async () => {
