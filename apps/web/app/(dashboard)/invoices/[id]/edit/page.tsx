@@ -291,8 +291,8 @@ function ProductSearchInput({
           setOpen(true);
         }}
         {...leave.inputProps} // row 446 / W-686: Tab and blur close the popup (shared hook)
-        // its list opens below: room for it above the Save bar
-        className="!scroll-mb-60 h-9 w-full rounded border border-surface-border bg-white px-2.5 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 disabled:cursor-not-allowed disabled:bg-surface-raised"
+        // room above the Save bar for its list, which opens below, and for the rest of a phone line
+        className="!scroll-mb-[min(20rem,45dvh)] h-9 w-full rounded border border-surface-border bg-white px-2.5 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 disabled:cursor-not-allowed disabled:bg-surface-raised"
       />
       {/* Hold every product-selection path until the tier data lands: picking or
           scanning earlier resolves `tierPriceFor` to the catalog LIST price, so a
