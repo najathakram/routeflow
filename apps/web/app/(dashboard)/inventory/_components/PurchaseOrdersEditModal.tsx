@@ -15,6 +15,7 @@ import {
   costlessLineIndexes,
   costlessLineMessage,
   linePack,
+  liveBillOf,
   poLineName,
   type PurchaseOrder,
   type Supplier,
@@ -170,7 +171,7 @@ function EditModalBody({
     else onClose();
   };
   // A live (not void) supplier bill locks the lines and the supplier on the server.
-  const billed = !!po.vendorBill && po.vendorBill.status !== "VOID";
+  const billed = !!liveBillOf(po);
 
   // Escape = the same as the visible way out: Back on the Re-apply prompt, Cancel on the form.
   useEscape(() => {
