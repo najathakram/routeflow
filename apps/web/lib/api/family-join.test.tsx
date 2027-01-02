@@ -135,7 +135,7 @@ describe("after an import", () => {
       { linkId: LINK, after: "p20" },
     ]);
     expect(note).toHaveTextContent(
-      "37 products are back where they were. 1 more product needs a family: choose one below.",
+      "Undone for 37 products. 1 more product needs a family: choose one below.",
     );
     expect(note).toHaveFocus();
   });
@@ -197,10 +197,17 @@ describe("after an import", () => {
     post.mockResolvedValueOnce({ data: { done: ids.slice(1), kept, next: null } });
     await press("Undo");
     expect(screen.getByRole("status")).toHaveTextContent(
-      "36 products are back where they were. 1 product stayed in its family.",
+      "Undone for 36 products. 1 product stayed in its family.",
     );
     expect(screen.getByText("Acme 3: It was changed after.")).toBeInTheDocument();
     expect(container.querySelector("details")).toHaveAttribute("open");
+  });
+
+  it("the Undo of one product says so", async () => {
+    renderWithProviders(<FamilyJoinNote result={joinedOne} />);
+    post.mockResolvedValueOnce({ data: { done: ["n"], kept: [], next: null } });
+    await press("Undo");
+    expect(screen.getByRole("status")).toHaveTextContent(/^Undone for 1 product\.$/);
   });
 
   it("an Undo that stops halfway keeps Undo and says how many are back", async () => {
@@ -209,7 +216,7 @@ describe("after an import", () => {
       .mockResolvedValueOnce({ data: { done: ids.slice(0, 20), kept: [], next: "p20" } })
       .mockRejectedValueOnce(new Error("offline"));
     await press("Undo");
-    expect(screen.getByText(/^20 products are back where they were\./)).toBeInTheDocument();
+    expect(screen.getByText(/^Undone for 20 products\./)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
   });
 
