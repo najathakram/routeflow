@@ -10,7 +10,7 @@
 - `apps/api/src/order-templates/dto/generate-template-order.dto.ts`: `GenerateTemplateOrderDto`
 - `apps/api/src/order-templates/dto/update-buyer-order-template.dto.ts`: `UpdateBuyerOrderTemplateDto`
 - `apps/api/src/order-templates/dto/update-order-template.dto.ts`: `UpdateOrderTemplateDto`
-- `apps/api/src/order-templates/generate-replay.ts`: `GENERATE_NOW_REPLAY_WINDOW_MS`, `GENERATED_ORDER_INCLUDE`, `type GeneratedOrder`, `replayCutoff(startedAt)`, `type ReplayDb`, `type ReplayTx`, `findReplayOrder(db, templateId, since, forDay?)`, `lockTemplateThenFindReplay(tx, templateId, tenantId, since, forDay?)`
+- `apps/api/src/order-templates/generate-replay.ts`: `GENERATE_NOW_REPLAY_WINDOW_MS`, `GENERATED_ORDER_INCLUDE`, `type GeneratedOrder`, `replayCutoff(startedAt)`, `type ReplayDb`, `type ReplayTx`, `findReplayOrder(db, templateId, since, of)`, `lockTemplateThenFindReplay(tx, templateId, tenantId, since, of)`
 - `apps/api/src/order-templates/order-templates.controller.ts`: `OrderTemplatesController{findAll(user, customerId?), findOne(id, user), create(dto, user), update(id, dto, user), remove(id, user), addItem(templateId, dto, user), liftItemSuspension(templateId, itemId, user), removeItem(templateId, itemId, user), generateOrder(templateId, user, dto?)}`
   - routes: `GET /order-templates findAll`, `GET /order-templates/:id findOne`, `POST /order-templates create`, `PATCH /order-templates/:id update`, `DELETE /order-templates/:id remove`, `POST /order-templates/:id/items addItem`, `POST /order-templates/:id/items/:itemId/lift-suspension liftItemSuspension`, `DELETE /order-templates/:id/items/:itemId removeItem`, `POST /order-templates/:id/generate generateOrder`
 - `apps/api/src/order-templates/order-templates.module.ts`: `OrderTemplatesModule`
