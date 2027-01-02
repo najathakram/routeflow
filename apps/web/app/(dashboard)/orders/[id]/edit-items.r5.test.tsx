@@ -112,10 +112,20 @@ describe("Edit Items product search (N09, W-4026)", () => {
 
   it("a line and its fields keep clear of the two bars", () => {
     const { container } = renderWithProviders(<Harness />);
-    const margin = "scroll-mb-[calc(var(--rf-bottom-bar-h,0px)+5rem)]";
+    const margin = "scroll-mb-[calc(var(--rf-bottom-bar-h,0px)+7rem)]";
     expect(tokens(container.querySelector("[data-line-id]"))).toEqual(
       expect.arrayContaining([margin, `[&_:is(input,button,select,textarea)]:${margin}`]),
     );
+  });
+
+  it("Tab into a line's note brings the note clear of the two bars", () => {
+    renderWithProviders(<Harness />);
+    const note = screen.getByPlaceholderText(/note for this line/i);
+    note.scrollIntoView = jest.fn();
+    fireEvent.keyUp(note, { key: "a" });
+    expect(note.scrollIntoView).not.toHaveBeenCalled();
+    fireEvent.keyUp(note, { key: "Tab" });
+    expect(note.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
   });
 });
 

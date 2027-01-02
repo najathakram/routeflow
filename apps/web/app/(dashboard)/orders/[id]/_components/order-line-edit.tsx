@@ -1086,7 +1086,8 @@ export function EditableLineItems({
     setAddOpen(false);
     // Refocus for next scan — two tries: first after state settles, second as fallback. Each
     // is guarded on its own (B744): never taken from a note or qty field the operator is in.
-    scheduleScannerRefocus(addInputRef, [80, 200]);
+    // preventScroll: a focus that scrolls stops the page on its way to the new line.
+    scheduleScannerRefocus(addInputRef, [80, 200], { preventScroll: true });
   }
 
   /** The New product window, started from text the clerk typed or a code that was scanned. */
@@ -1258,7 +1259,7 @@ export function EditableLineItems({
           className={cn(
             "rounded-lg border px-3 py-2.5 transition-colors",
             // W-4026: a new line, or a field reached by Tab, stops above the add box and the Save bar.
-            "scroll-mb-[calc(var(--rf-bottom-bar-h,0px)+5rem)] [&_:is(input,button,select,textarea)]:scroll-mb-[calc(var(--rf-bottom-bar-h,0px)+5rem)]",
+            "scroll-mb-[calc(var(--rf-bottom-bar-h,0px)+7rem)] [&_:is(input,button,select,textarea)]:scroll-mb-[calc(var(--rf-bottom-bar-h,0px)+7rem)]",
             item.cancelled
               ? "border-surface-border bg-surface-raised opacity-60"
               : "border-surface-border bg-white",
@@ -1613,6 +1614,10 @@ export function EditableLineItems({
                 maxLength={2000}
                 value={item.notes ?? ""}
                 onChange={(e) => update(item.id, { notes: e.target.value })}
+                // Chrome skips the scroll margin when Tab lands in a textarea.
+                onKeyUp={(e) =>
+                  e.key === "Tab" && e.currentTarget.scrollIntoView({ block: "nearest" })
+                }
                 placeholder="Note for this line (prints on invoice)"
                 className="w-full resize-y rounded border border-surface-border bg-white px-2 py-1 text-xs text-navy max-lg:min-h-11 placeholder:text-navy/40 focus:outline-none focus:ring-1 focus:ring-brand-500"
               />
