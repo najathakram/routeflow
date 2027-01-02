@@ -189,16 +189,20 @@ const QUICK_ACTION_DEFS: readonly QuickActionDef[] = [
 
 /**
  * The creating actions this menu can offer. `staff` is false for a customer or a driver, who get none
- * (starting an order is a staff action, REG-B1). Each action needs its page in the menu, so a plan or
- * add-on that hides the page hides the action with it.
+ * (starting an order is a staff action, REG-B1), and an "Invoices only" business gets no New Order, New Route or
+ * Plan delivery (W-2923). Each action needs its page in the menu, so a plan or add-on that hides the page hides the action with it.
  */
 export function quickActions(
   nav: readonly NavEntry[],
-  opts: { staff: boolean; readOnly: boolean },
+  opts: { staff: boolean; readOnly: boolean; invoicesOnly?: boolean },
 ): QuickAction[] {
   if (!opts.staff) return [];
   const have = new Set(navLeaves(nav).map((l) => l.href));
-  return QUICK_ACTION_DEFS.filter((a) => have.has(a.needs)).map((a) => ({
+  return QUICK_ACTION_DEFS.filter(
+    (a) =>
+      have.has(a.needs) &&
+      !(opts.invoicesOnly && ["/orders", "/routes", "/deliveries"].includes(a.needs)),
+  ).map((a) => ({
     ...a,
     blocked: a.readOnlyGated && opts.readOnly,
   }));

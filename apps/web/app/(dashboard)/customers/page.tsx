@@ -58,6 +58,7 @@ import {
 import { usePendingPortalApprovals, useApprovePortalRequest } from "@/lib/api/portal-approvals";
 import { apiClient } from "@/lib/api-client";
 import { useFleetAccess } from "@/lib/api/addons";
+import { useInvoicesOnlyBusiness } from "@/lib/invoice-first-business";
 import { useCustomerRouteAssignments } from "@/lib/api/routes";
 import { useUrlFilters } from "@/lib/hooks/useUrlFilters";
 import { useUrlSearch } from "@/lib/hooks/useUrlSearch";
@@ -243,7 +244,8 @@ export default function CustomersPage() {
   // REG-B156: URL-synced like status/regulated, and sent to the server (see
   // customersQueryParams) instead of filtering client-side over one page.
   // Fleet-off: there are no routes to be unassigned from, so the filter (and ?unassigned=1) is inert.
-  const fleet = useFleetAccess().fleet && !limited;
+  const invoicesOnly = useInvoicesOnlyBusiness();
+  const fleet = useFleetAccess().fleet && !limited && !invoicesOnly;
   const unassignedFilter = fleet && urlFilters.unassigned;
   React.useEffect(() => {
     if (!fleet && urlFilters.unassigned) setUrlFilter("unassigned", false);

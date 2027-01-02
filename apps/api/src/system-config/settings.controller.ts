@@ -309,7 +309,8 @@ export class SettingsController {
         );
       }
       const mode = parseInvoiceStartMode(dto.invoiceStartMode);
-      if (mode === null) throw new BadRequestException("invoiceStartMode must be chooser or sale");
+      if (mode === null)
+        throw new BadRequestException("invoiceStartMode must be chooser, sale or invoices_only");
       invoiceStartMode = mode;
     }
 

@@ -169,7 +169,14 @@ function ScreenSetupOffer({
  * until it is answered, and it never shows on an account that already has a setup (the API sends no state).
  * After the answer it turns into the next steps and the Workspace ID, which is what a person types to sign in.
  */
-export function FirstRunCard({ status }: { status: FirstRunStatus | undefined }) {
+export function FirstRunCard({
+  status,
+  invoicesOnly = false,
+}: {
+  status: FirstRunStatus | undefined;
+  /** W-2923: no order, driver or route step. */
+  invoicesOnly?: boolean;
+}) {
   const answer = useAnswerFirstRun();
   const [ticks, setTicks] = React.useState<FirstRunAnswer>({});
   const [tried, setTried] = React.useState(false);
@@ -273,10 +280,12 @@ export function FirstRunCard({ status }: { status: FirstRunStatus | undefined })
       <ul className="mt-3 list-disc space-y-1 pl-5 text-sm">
         <NextStep href="/products">Add your products</NextStep>
         <NextStep href="/customers">Add your customers</NextStep>
-        <NextStep href="/orders/new">Take your first order</NextStep>
+        {!invoicesOnly && <NextStep href="/orders/new">Take your first order</NextStep>}
         {delivers && <NextStep href={STORE_STATE_HREF}>Add your business address</NextStep>}
-        {delivers && <NextStep href="/drivers">Add a driver</NextStep>}
-        {delivers && <NextStep href="/routes/create">Plan your first route</NextStep>}
+        {delivers && !invoicesOnly && <NextStep href="/drivers">Add a driver</NextStep>}
+        {delivers && !invoicesOnly && (
+          <NextStep href="/routes/create">Plan your first route</NextStep>
+        )}
         {counter && <NextStep href="/orders/counter-sale">Start a counter sale</NextStep>}
       </ul>
     </Card>

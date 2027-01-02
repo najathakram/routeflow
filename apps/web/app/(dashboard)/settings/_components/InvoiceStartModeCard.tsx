@@ -16,6 +16,11 @@ const OPTIONS: { value: InvoiceStartMode; label: string; desc: string }[] = [
     label: "Start with a sale",
     desc: "Opens straight on the New invoice form. The other choices are one tap away.",
   },
+  {
+    value: "invoices_only",
+    label: "Invoices only",
+    desc: "You work with invoices only. Orders and dispatch are hidden. Nothing is deleted. Open orders stay under Sales, in Past orders.",
+  },
 ];
 
 /**
