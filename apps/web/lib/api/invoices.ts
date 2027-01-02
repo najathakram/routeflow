@@ -196,6 +196,8 @@ export interface InvoiceItem extends Partial<OverrideStampView> {
   pieces?: number | null;
   /** Sale-time box-size snapshot. Recompute this line with THIS, never the live product. */
   unitsPerBox?: number | null;
+  /** W-3985: billed in single pieces; the box size this line takes once its price changes (staff reads). */
+  packAtNewPrice?: number | null;
   /** units_v1: the non-pack unit this line was sold by ("Case"); null/absent = the pack. When set,
    *  `boxes` counts THAT unit (not boxes) and `unitsPerBox` is the unit's pieces. */
   unitLabel?: string | null;

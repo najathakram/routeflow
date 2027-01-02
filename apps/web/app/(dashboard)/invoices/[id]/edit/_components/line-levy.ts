@@ -27,9 +27,10 @@ export function lineLevy(
     it.unitLabel && priced.boxes == null
       ? Number(it.unitFactor ?? it.storedLine?.unitsPerBox ?? 1) || 1
       : 1;
+  const newPrice = !!stored && Number(it.unitPrice) !== Number(stored.unitPrice);
   const { unitBasisQty } = regulatedUnitBasis(
     { ...priced, qty: priced.qty * factor, unitLabel: it.unitLabel },
-    it.storedPack,
+    it.storedPack ?? (newPrice ? stored.packAtNewPrice : undefined), // W-3985: as the save counts it
   );
   const storedBasis =
     stored &&

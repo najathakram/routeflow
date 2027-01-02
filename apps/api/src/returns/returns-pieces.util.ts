@@ -35,6 +35,7 @@ import {
   type PackLine,
 } from "../common/line-pack-factors";
 import { piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
+import { countsSingles } from "../invoices/loose-line-pack";
 import { DEAD_RETURN_STATUSES } from "./return-statuses";
 import { orderStockReference } from "../orders/order-stock";
 import {
@@ -317,6 +318,15 @@ export function standardReturnPieces(
   };
 }
 
+type BilledItem = Parameters<typeof piecesPerQtyOf>[0] & {
+  qty?: unknown;
+  unitLabel?: string | null;
+};
+
+/** The box sizes the billed items count in. W-3985: single pieces beside them are no size of their own. */
+const sizesOf = (items: readonly BilledItem[]) =>
+  new Set(items.filter((it) => !countsSingles(it)).map(piecesPerQtyOf));
+
 /**
  * B969 (SA-628p): the ONE axis a STANDARD return is priced on, shared by the refund preview (`priceReturn`), the single-invoice
  * itemiser and the mint, so they can never disagree. `pieces: true` => the returned qty is converted with `standardReturnPieces`
@@ -334,7 +344,7 @@ export function returnPricingAxis(
   bases: Map<string, ProductPackBasis>,
   productId: string,
   qty: number,
-  billedItems: ReadonlyArray<Parameters<typeof piecesPerQtyOf>[0] & { qty?: unknown }>,
+  billedItems: ReadonlyArray<BilledItem>,
   /** 2+ creditable invoices: the order pool counts in pieces and refuses an unknown basis (`poolPieces`), so the price must too. */
   opts: { pooled?: boolean } = {},
 ): ReturnPricingAxis {
@@ -348,12 +358,12 @@ export function returnPricingAxis(
     if (opts.pooled) return { unresolved: true };
     const live = billedItems.filter((it) => Number(it.qty) > 0);
     const hasSplit = live.some((it) => it.boxes != null || it.pieces != null);
-    if (hasSplit || new Set(live.map(piecesPerQtyOf)).size > 1) return { unresolved: true };
+    if (hasSplit || sizesOf(live).size > 1) return { unresolved: true };
     return { pieces: false, returned: qty };
   }
   if (basis && ("unknown" in basis || "mixed" in basis)) return { unresolved: true };
   // No live order line for the product (the pre-line / fixture shape): the billed items' own single factor, as the pool does.
-  const factors = new Set(billedItems.filter((it) => Number(it.qty) > 0).map(piecesPerQtyOf));
+  const factors = sizesOf(billedItems.filter((it) => Number(it.qty) > 0));
   if (factors.size > 1) return { unresolved: true };
   return { pieces: true, returned: qty * ([...factors][0] ?? 1) };
 }

@@ -7,6 +7,7 @@ import { sumPiecesByProduct, toPieces, type StockLineUnits } from "@routeflow/pr
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { isPlainLine } from "../products/pack-intro-undo";
 import { lockProductsForStock } from "../common/product-locks";
+import { SIZES_MARKED_SINCE, withOwnSingles } from "../invoices/loose-line-pack";
 import { saleMarkers } from "./backorder-marker";
 import {
   applyCarriedMarkers,
@@ -97,6 +98,10 @@ export const STOCK_LINE_UNIT_SELECT = {
   pieces: true,
   unitsPerBox: true,
   unitLabel: true,
+  // W-3985: what tells a loose count sold before the box size
+  createdAt: true,
+  pricedAt: true,
+  unitPrice: true,
 } as const;
 /** A sale line that already has a row (promotion, reopen): its units plus `id`/`position` for the marker. */
 export const STOCK_SALE_LINE_SELECT = {
@@ -156,6 +161,7 @@ export async function decrementStockForSale(
   event: OrderStockEvent & { customerFacing?: boolean },
 ): Promise<Map<StockLine, NewLineStock>> {
   if (stockLines.length === 0) return new Map();
+  [, stockLines] = await singlesOnShelf(tx, event.orderId, [], stockLines); // W-3985: a draft from before the size
   const productIds = stockLines.map((li) => li.productId);
   // SA-767 L-1 (#2841): one tenant-filtered statement in the catalog house lock order (family first).
   await lockProductsForStock(tx, deps.tenantId, productIds);
@@ -276,6 +282,70 @@ export async function decrementStockForSale(
     { productIds: [...qtyByProduct.keys()] },
   );
   return pending;
+}
+
+/**
+ * W-3985: 24 pieces that left come back as pieces, whatever size came later. Only where the order's own SALE rows say pieces
+ * left; where they don't, and where a save gives the count another price (its unit is open, W-4009), today's size as before.
+ * `recreated`: the lines are saved as new ones, so the other side of a line is found by product.
+ */
+export async function singlesOnShelf<H, F>(
+  db: any,
+  orderId: string,
+  held: H[],
+  final: F[],
+  recreated = false,
+): Promise<[H[], F[]]> {
+  const loose = [...held, ...final].filter(
+    (l: any) => l.productId && l.createdAt >= SIZES_MARKED_SINCE && needsLivePack(l),
+  ) as any[];
+  if (!loose.length) return [held, final];
+  const ids = loose.map((l) => l.productId);
+  const packs = await loadLiveUnitsPerBoxByProduct(db, ids);
+  const singles = async (pricedAt: (l: any) => unknown) => {
+    const product = (l: any) => ({ unitsPerBox: packs.get(l.productId) });
+    const lines = loose.map((l) => ({ ...l, product: product(l), pricedAt: pricedAt(l) }));
+    const read = await withOwnSingles(db, lines);
+    return new Set(loose.filter((_, i) => read[i].unitsPerBox === 1));
+  };
+  // a later price doesn't change what left
+  const sold = await singles((l) => (l.pricedAt > l.createdAt ? null : l.pricedAt));
+  if (!sold.size) return [held, final];
+  const priced = await singles((l) => l.pricedAt);
+  const rows: any[] = await db.stockMovement.findMany({
+    where: { reference: orderStockReference(orderId), type: "SALE", productId: { in: ids } },
+    select: { productId: true, quantity: true },
+  });
+  const proved = (id: string) => {
+    const lines: any[] = held.filter((l: any) => l.productId === id && l.status !== "CANCELLED");
+    const own = lines.map((l) => (sold.has(l) ? { ...l, unitsPerBox: 1 } : l));
+    const out = rows.reduce((n, r) => (r.productId === id ? n - Number(r.quantity) : n), 0);
+    return Math.abs(bookedPieces(own, [], packs.get(id)).before - out) < 0.0005;
+  };
+  const key = recreated ? "productId" : "id";
+  const own = (lines: any[], others: any[], back: boolean) =>
+    lines.map((l) => {
+      if (!sold.has(l) || !proved(l.productId)) return l;
+      const other = others.find((o) => o[key] === l[key] && o.productId === l.productId);
+      // no line to compare with: goods that come back as they left, goods that leave as the bill counts them
+      if (!other) return back || priced.has(l) ? { ...l, unitsPerBox: 1 } : l;
+      const stays = needsLivePack(other)
+        ? sold.has(other) && Number(other.unitPrice) === Number(l.unitPrice)
+        : priced.has(l) || !Number(l.deliveredQty ?? 0); // nothing delivered: the order books what it says
+      return stays ? { ...l, unitsPerBox: 1 } : l;
+    });
+  return [own(held, final, true), own(final, held, false)];
+}
+
+/**
+ * W-3985: the pieces the delivered floor compares. The page now sends a loose count in pieces; the floor still reads it at
+ * today's size, so it refuses only what it refused before. Such a cut lowers the bill: what was delivered stays delivered.
+ */
+export async function floorPieces(db: any, li: any, qty: number, split: boolean): Promise<number> {
+  if (split || !li.productId || !needsLivePack(li) || qty >= Number(li.qty)) return qty;
+  const unitsPerBox = (await loadLiveUnitsPerBoxByProduct(db, [li.productId])).get(li.productId);
+  const [own] = await withOwnSingles(db, [{ ...li, product: { unitsPerBox } }]);
+  return own.unitsPerBox === 1 ? toPieces(li, qty, unitsPerBox) : qty;
 }
 
 /** SA-696: the coded 409 for ANY non-zero delta of an order with the carrier (a reduction wins a mix). */
@@ -591,6 +661,13 @@ export async function settleStockForEdit(
   if (opts?.correctedDelivered && opts.lineIdentity === "recreated")
     throw new Error("settleStockForEdit: correctedDelivered needs the stable line identity");
   if (order.status === "DRAFT") return;
+  [heldItems, finalActiveItems] = await singlesOnShelf(
+    db,
+    order.id,
+    heldItems ?? [],
+    finalActiveItems,
+    opts?.lineIdentity === "recreated",
+  );
 
   // SA-696a: an order with the carrier has a fixed line set, unlisted lines included (they carry no
   // product, so the stock deltas below cannot see them). Folded into the SAME refusal as the product

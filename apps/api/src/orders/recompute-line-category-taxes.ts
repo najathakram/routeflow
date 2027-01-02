@@ -1,4 +1,5 @@
 import { hasNullTrio, recomputeCategoryTax, roundMoney } from "@routeflow/pricing";
+import { withOwnSingles } from "../invoices/loose-line-pack";
 import { linePieceQty } from "./line-piece-qty";
 
 /**
@@ -53,14 +54,19 @@ export async function recomputeLineCategoryTaxes(
         select: { id: true, unitsPerBox: true },
       })
     : [];
-  const upbMap = new Map<string, number>(prods.map((p: any) => [p.id, Number(p.unitsPerBox ?? 0)]));
+  const product = (li: any) => prods.find((p: any) => p.id === li.productId);
+  // W-3985: a loose count sold before the size is taxed by the piece, as its bill counts it
+  const own = await withOwnSingles(
+    tx,
+    lines.map((li) => ({ ...li, product: product(li) })),
+  );
   let sum = 0;
-  for (const li of lines) {
+  for (const [i, li] of lines.entries()) {
     const priced = recomputeCategoryTax(
       {
         ...trioOf(li),
         storedAmount: li.categoryTaxAmount,
-        unitBasisQty: linePieceQty(li, upbMap.get(li.productId)),
+        unitBasisQty: linePieceQty(own[i], own[i].product?.unitsPerBox ?? undefined),
         lineSubtotal: Number(li.subtotal),
       },
       li.trackedCategoryId ? catMap.get(li.trackedCategoryId) : null,

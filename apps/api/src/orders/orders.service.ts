@@ -75,11 +75,8 @@ import {
 import { warnOrderLine } from "./order-line-ambiguity";
 import { mergeIntoStoredLine, pickHeldMergeTarget } from "./stored-line-merge";
 import { addedBoxSplit, addedLineShape } from "./added-line-split";
-import {
-  loadLiveUnitsPerBoxByProduct,
-  noPackEditQty,
-  storedLinePackForEdit,
-} from "./live-pack-map";
+import { loadLiveUnitsPerBoxByProduct, noPackEditQty } from "./live-pack-map";
+import { storedLinePackForEdit } from "./live-pack-map";
 import { resolveEditedLineQty } from "./edited-line-qty";
 import {
   assertDraftNotDelivered,
@@ -211,6 +208,7 @@ import { editRevertRules, sentRevertNeedsAck } from "../invoices/order-edit-reve
 import { assertDoorReachesInvoices } from "../invoices/invoice-order-match"; // B1659
 import {
   decrementStockForSale,
+  floorPieces,
   NOTHING_BOOKED,
   restoreStockForReopen,
   settleStockForEdit,
@@ -3149,7 +3147,7 @@ export class OrdersService implements OnApplicationBootstrap {
                 assertQtyNotBelowDelivered(
                   flooredDelivered.get(li.id) ?? li.deliveredQty,
                   li.qty,
-                  qty,
+                  await floorPieces(tx, li, qty, boxes != null),
                   modes.get(li.id),
                   item.billOnly === true, // IF-1S PR 2: only an honoured mark survives dl.reduce
                 ); // SA-1149 D2: after normalizeBoxesPieces
