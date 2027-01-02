@@ -26,12 +26,13 @@ export function FamilyWindow({
   const phone = useBelowBreakpoint("sm");
   const focus = useFocusReturn(() => document.getElementById(`family-${family.id}`));
   React.useEffect(() => {
-    // Messages (Undo) sit above Done, and an open one doesn't take the first Escape: that closes the window.
+    // Messages (Undo) sit above Done, and the first Escape closes the window; a typed number counts.
     const root = document.documentElement.style;
     root.setProperty("--toast-bottom-inset", "calc(4vh + 7rem)");
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
+      if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
       onClose();
     };
     window.addEventListener("keydown", onKey, true);
@@ -75,6 +76,13 @@ function VariantLine(line: ProductTileProps) {
   const priced = deriveTilePrice(product, line.promoRules, cartItem);
   const stock = stockLine(product);
   const chip = computeChip(line, priced);
+  // Add and the count take each other's place: the keyboard stays at this flavor instead of going to the window's top.
+  const box = React.useRef<HTMLDivElement>(null);
+  const was = React.useRef(!cartItem);
+  React.useLayoutEffect(() => {
+    if (was.current !== !cartItem && document.activeElement === document.body) box.current?.focus();
+    was.current = !cartItem;
+  });
   return (
     <li className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:gap-4">
       <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -129,7 +137,7 @@ function VariantLine(line: ProductTileProps) {
           )}
           <p className="text-[11px] text-navy/70">{pricedPerLabel(product).perText}</p>
         </div>
-        <div className="flex w-36 shrink-0 flex-col gap-1.5">
+        <div ref={box} tabIndex={-1} className="flex w-36 shrink-0 flex-col gap-1.5 outline-none">
           <TileAction {...line} named />
           {cartItem && onSetUnit && (
             <CartLineUnit item={cartItem} name={product.name} onUnit={onSetUnit} />

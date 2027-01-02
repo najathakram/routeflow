@@ -153,6 +153,12 @@ describe("shop: one tile per main product", () => {
     expect(second).toHaveTextContent("Acme Wraps");
   });
 
+  it("the same number per piece and per case is not one price: 'from'", () => {
+    list = [flavor("Mint"), flavor("Grape", { unitsPerBox: 12 })];
+    render(page());
+    expect(screen.getByTestId("family-tile")).toHaveTextContent("from $55.00");
+  });
+
   it("the lowest price is the promoted one, the same number the window and the cart show", () => {
     mockPromotions.mockReturnValue([
       {
@@ -326,6 +332,41 @@ describe("shop: the window with one line per variant", () => {
       expect(w.getByText(nameOf(f)).className).not.toMatch(/truncate|line-clamp/);
     for (const b of w.getAllByRole("button"))
       expect(b.className).toMatch(/\b(min-h-11|h-11|min-h-\[44px\])\b|min-h-\[44px\]/);
+  });
+
+  it("a typed number counts when Escape closes the window, as it does with Done", () => {
+    render(page());
+    let w = open();
+    add(w, "Mint");
+    const box = w.getByRole("textbox", { name: "Quantity" });
+    box.focus();
+    fireEvent.change(box, { target: { value: "12" } });
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(cartLines()).toEqual([["mint", 12]]);
+    w = open();
+    expect(w.getByRole("textbox", { name: "Quantity" })).toHaveValue("12");
+  });
+
+  it("the keyboard stays at the flavor after Add, and after its number is set to 0", () => {
+    render(page());
+    const w = open();
+    const rowOf = (f: string) => w.getByText(nameOf(f)).closest("li")!;
+    expect(rowOf("Berry")).not.toContainElement(document.activeElement as HTMLElement);
+    const button = w.getByRole("button", { name: `Add ${nameOf("Grape")}` });
+    button.focus();
+    fireEvent.click(button);
+    const at = document.activeElement as HTMLElement;
+    expect(rowOf("Grape")).toContainElement(at);
+    expect(at).toContainElement(w.getByRole("button", { name: `Increase ${nameOf("Grape")}` }));
+    const box = w.getByRole("textbox", { name: "Quantity" });
+    box.focus();
+    fireEvent.change(box, { target: { value: "0" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(cartLines()).toEqual([]);
+    expect(document.activeElement).toContainElement(
+      w.getByRole("button", { name: `Add ${nameOf("Grape")}` }),
+    );
   });
 
   it("with the Undo message open, the first Escape closes the window and the message stays", async () => {

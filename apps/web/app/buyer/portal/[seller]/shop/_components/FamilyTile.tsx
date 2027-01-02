@@ -38,10 +38,11 @@ export function FamilyTile({ lines, layout, onChoose }: FamilyTileProps) {
   const family = lines[0].product.family!;
   const priced = lines.map((l) => {
     const promo = deriveTilePrice(l.product, l.promoRules, l.cartItem);
-    return { product: l.product, price: promo.unitPrice, chip: computeChip(l, promo) };
+    const unit = pricedPerLabel(l.product).perText;
+    return { unit, price: promo.unitPrice, chip: computeChip(l, promo) };
   });
   const lowest = priced.reduce((a, b) => (b.price < a.price ? b : a));
-  const from = priced.some((p) => p.price !== lowest.price) ? "from " : "";
+  const from = priced.some((p) => p.price + p.unit !== lowest.price + lowest.unit) ? "from " : "";
   // A chip only when it is true for every option; the window shows each variant's own.
   const chip = priced.every((p) => p.chip?.label === priced[0].chip?.label) && priced[0].chip;
   const url = lines.find((l) => l.product.thumbnailUrl)?.product.thumbnailUrl;
@@ -75,7 +76,7 @@ export function FamilyTile({ lines, layout, onChoose }: FamilyTileProps) {
         {from && <span className="text-xs font-medium">{from}</span>}
         {fmt(lowest.price)}
       </p>
-      <p className="text-[11px] text-navy/70">{pricedPerLabel(lowest.product).perText}</p>
+      <p className="text-[11px] text-navy/70">{lowest.unit}</p>
     </div>
   );
   const choose = (
