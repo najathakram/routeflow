@@ -2984,13 +2984,13 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
         }
       }, 180_000);
 
-      it("used on this invoice (400.00 owed): 100.00 is back, and the Send uses it again", async () => {
+      it("used on this invoice (400.00 owed): the memo is open again, and the Send uses it", async () => {
         const s = await seed({ priceA: 50 });
         const cn = await give(s, 100);
         await spend(s, cn.id, s.invoice.id, 100);
         await run(s, answer(s, "CAME_BACK"));
         const out = await restore(s);
-        expect(out.credit).toEqual({ ...NONE, back: 100, goesBack: 100 });
+        expect(out.credit).toEqual({ ...NONE, goesBack: 100 }); // one 100.00, said once
         expect(await memoNow(cn.id)).toEqual(["ISSUED", 100, 0]);
         await saveMovesNothing(s);
         await as(s, () => h.invoicesService.send(s.invoice.id, { principal: s.principal }));
