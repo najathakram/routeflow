@@ -525,6 +525,29 @@ export async function syncCategoryLabelForProducts(
   return { addedProductIds: added };
 }
 
+/**
+ * W-4027, the label's lock held: an Undo takes off the INCLUDE rows its press (`at`) added, but for one somebody set since
+ * and one a variant leans on. Never logged as a removal: that would stop later automatic adds.
+ */
+export async function takeBackIncludes(
+  tx: Prisma.TransactionClient,
+  by: { tenantId: string; categoryId: string; productIds: string[]; text: string; at: Date },
+): Promise<void> {
+  const { tenantId, categoryId, productIds, text, at } = by;
+  const meta = { path: ["categoryId"], equals: categoryId };
+  const since = { entityId: { in: productIds }, createdAt: { gt: at } };
+  const set = await tx.auditLog.findMany({
+    where: { tenantId, action: "product_label.set", meta, ...since },
+  });
+  const category = { equals: text, mode: "insensitive" as const };
+  const optedOut = { categoryLabels: { some: { categoryId, mode: "EXCLUDE" as const } } };
+  const leans = [optedOut, { category, categoryLabels: { none: { categoryId } } }];
+  const productId = { in: productIds, notIn: set.map((a) => a.entityId as string) };
+  const row = { tenantId, categoryId, productId, mode: "INCLUDE" as const, createdAt: { lte: at } };
+  const product = { variants: { none: { OR: leans } } };
+  await tx.productCategoryLabel.deleteMany({ where: { ...row, product } });
+}
+
 // ─── label NAME safety (B983) ─────────────────────────────────────────────────
 
 /** The admin DTO's limit on a label name (CreateProductCategoryDto @MaxLength(80)). */
