@@ -78,6 +78,7 @@ export interface UpdateInvoiceItem extends CreateInvoiceItem {
   id?: string;
   /** Integer >= 2, only from an operator who set the box/piece count explicitly. */
   unitsPerBox?: number;
+  priceTyped?: boolean; // W-3965: the stored price, typed again; false: Undo of that
 }
 
 export interface SendInvoiceEmailResult {

@@ -175,9 +175,26 @@ describe("order edit rebase (row 372 MF3)", () => {
   it("M2: the user's picker flags survive a rebase of a line they changed", () => {
     const edits = seedAll(base);
     edits[0] = { ...edits[0], qty: 7, priceEdited: true };
-    const fresh = [line("a", 5, { unitPrice: 12 }), line("b", 3)];
+    const fresh = [line("a", 5, { notes: "Back door" }), line("b", 3)];
     const r = rebaseEditItems(edits, base, fresh, deps);
     expect(r.items[0].priceEdited).toBe(true);
+    // W-3965: over a colleague's price it is their price, and nobody here typed that
+    const theirs = [line("a", 5, { unitPrice: 12 }), line("b", 3)];
+    const over = rebaseEditItems(edits, base, theirs, deps).items[0];
+    expect(over).toMatchObject({ qty: 7, unitPrice: 12, priceEdited: false });
+  });
+
+  it("W-3965: the same price typed again survives a colleague's count; over a colleague's price it doesn't", () => {
+    const typed = (unitPrice: number, theirs: object) => {
+      const edits = seedAll(base);
+      edits[0] = { ...edits[0], unitPrice, priceEdited: true };
+      return rebaseEditItems(edits, base, [line("a", 9, theirs), line("b", 3)], deps).items[0];
+    };
+    const was = seedAll(base)[0].unitPrice;
+    expect(typed(was, {})).toMatchObject({ qty: 9, unitPrice: was, priceEdited: true });
+    expect(typed(was, { unitPrice: 12.5 })).toMatchObject({ unitPrice: 12.5 });
+    expect(typed(was, { unitPrice: 12.5 }).priceEdited).toBeFalsy();
+    expect(typed(was + 1, { unitPrice: 12.5 }).priceEdited).toBe(false);
   });
 
   it("M2: a catalog-only change (unitCost) is not 'someone else changed the line'", () => {

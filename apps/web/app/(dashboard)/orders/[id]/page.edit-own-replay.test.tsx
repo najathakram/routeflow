@@ -132,6 +132,28 @@ describe("Save on Edit Items never reports your own save as a conflict (row 698)
     expect(screen.queryByRole("button", { name: /^save changes$/i })).toBeNull();
   });
 
+  it.each([
+    ["this save is theirs", 2],
+    ["a colleague's other price stays a conflict", 2.5],
+  ])("W-3965: a new count and the same price typed again, the reply lost: %s", async (_n, now) => {
+    patch.mockRejectedValueOnce(lostReply()).mockRejectedValueOnce(stale409());
+    await openEdit();
+    fireEvent.change(qty(), { target: { value: "7" } });
+    const price = screen.getByRole("textbox", { name: /^(unit )?price/i });
+    fireEvent.change(price, { target: { value: "3" } });
+    fireEvent.change(price, { target: { value: "2" } });
+    fireEvent.click(saveBtn());
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    expect(patch.mock.calls[0][1].items[0]).toMatchObject({ qty: 7, priceTyped: true });
+    await waitFor(() => expect(saveBtn()).toBeEnabled());
+    server = order(7, 2, { unitPrice: now });
+    fireEvent.click(saveBtn());
+    const updated = expect.objectContaining({ title: "Order updated" });
+    if (now === 2) await waitFor(() => expect(toast).toHaveBeenCalledWith(updated));
+    else await waitFor(() => expect(conflictNotice()).not.toBeNull());
+    expect(conflictNotice() === null).toBe(now === 2);
+  });
+
   it("REAL concurrent change: another user set a different qty => the conflict still shows", async () => {
     patch.mockRejectedValueOnce(stale409());
     await openEdit();
