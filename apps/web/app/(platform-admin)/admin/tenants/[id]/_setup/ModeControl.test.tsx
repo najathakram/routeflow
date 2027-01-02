@@ -275,6 +275,7 @@ describe("one question for both invoice switches (W-3162)", () => {
       "chooser",
       "On the web, New invoice still asks what the invoice is for, so this business keeps its order words. Its admin changes that in Settings, under Invoicing, New invoices.",
     ],
+    ["invoices_only", "Invoices only: orders and dispatch are hidden."],
   ])("says how New invoice starts (%s), and writes nothing", async (invoiceStartMode, line) => {
     mockRead.mockResolvedValue({ invoiceStartMode });
     await pairView(pairMode(false, false));

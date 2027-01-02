@@ -64,6 +64,8 @@ import { useCounterSaleGate } from "@/lib/api/counter-sale";
 import { RegisterHeader } from "@/components/RegisterHeader";
 import { guardCounterLeave } from "@/lib/counter-cart-signal";
 import { NumberWheelGuard } from "@/components/NumberWheelGuard";
+import { useInvoicesOnlyBusiness } from "@/lib/invoice-first-business";
+import { useOrders } from "@/lib/api/orders";
 import { useGuardedRouter } from "@/lib/use-guarded-router";
 import { isRegisterPath, recordPreviousPath } from "@/lib/register-mode";
 import { useCounterLanding, useOpenCounterPref } from "@/lib/use-counter-device-pref";
@@ -162,10 +164,11 @@ function NavLink({
 }) {
   const Icon = item.icon;
   const router = useRouter();
+  const label = item.openCount ? `${item.label} · ${item.openCount} open` : item.label;
   return (
     <Link
       href={item.href}
-      title={collapsed ? item.label : undefined}
+      title={collapsed ? label : undefined}
       onClick={(e) => {
         // POS-7: a rail/drawer link cannot leave the counter while a sale is being recorded.
         if (guardCounterLeave(() => router.push(item.href))) {
@@ -187,7 +190,7 @@ function NavLink({
       <Icon
         className={cn("h-[18px] w-[18px] shrink-0", active ? "text-brand-300" : "opacity-75")}
       />
-      {!collapsed && <span className="truncate">{item.label}</span>}
+      {!collapsed && <span className="truncate">{label}</span>}
     </Link>
   );
 }
@@ -953,6 +956,13 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
   const insightsAccess = useInsightsAccess();
   // SA-1209: the business's sidebar layout, from the shared GET /settings read; undefined while loading or failed.
   const { data: navLayout } = useNavLayout({ enabled: isStaff || limited });
+  // W-2923: read only for an "Invoices only" business; a failed read shows the link without a number.
+  const invoicesOnly = useInvoicesOnlyBusiness({ enabled: isStaff }) && isStaff;
+  const openOrdersRead = useOrders(
+    { statusGroup: "ACTIVE", page: 1, limit: 1 },
+    { enabled: invoicesOnly },
+  );
+  const openOrders = openOrdersRead.isError ? undefined : openOrdersRead.data?.meta?.total;
   const navCtx = React.useMemo<OperatorNavContext>(
     () => ({
       role: user?.role,
@@ -973,6 +983,8 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
       modes: tenantModes,
       navLayout,
       limited,
+      invoicesOnly,
+      openOrders,
     }),
     [
       user,
@@ -990,6 +1002,8 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
       tenantModes,
       navLayout,
       limited,
+      invoicesOnly,
+      openOrders,
     ],
   );
   const navStructure = React.useMemo(() => buildOperatorNav(navCtx), [navCtx]);
@@ -1259,7 +1273,12 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
         readAt={subscriptionReadAt}
         isAdmin={user?.role === "TENANT_ADMIN"}
       >
-        <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} nav={navIndex} />
+        <CommandPalette
+          open={paletteOpen}
+          onClose={() => setPaletteOpen(false)}
+          nav={navIndex}
+          invoicesOnly={invoicesOnly}
+        />
       </ReadOnlyGateProvider>
 
       {/* Keyboard shortcuts help modal */}
