@@ -1132,7 +1132,7 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
         promos: BUY2GET1,
         to: [48, 36],
         split: true,
-        want: ["1 @10 DISCOUNTED =10", "3 @12 PROMO =36", "3 @12 free 2 PROMO =12"],
+        want: ["1 @10 DISCOUNTED =10", "3 @12 free 2 PROMO =12", "3 @12 PROMO =36"],
       },
     ],
     [
@@ -1154,7 +1154,7 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
         promos: [...PERCENT, ...BUY2GET1],
         to: [96, 36],
         split: true,
-        want: ["6 @10 DISCOUNTED =60", "2 @10 DISCOUNTED =20", "3 @15 free 1 PROMO =30"],
+        want: ["6 @10 DISCOUNTED =60", "3 @15 free 1 PROMO =30", "2 @10 DISCOUNTED =20"],
       },
     ],
     [
@@ -1268,7 +1268,8 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
       { productId: "p", qty: 1 },
       { productId: "p", qty: 0 },
     ];
-    const product = planPromos(items, held, [], new Map(), new Set(), true).products.get("p")!;
+    const { products } = planPromos(items, held, [], new Map(), new Set(), true);
+    const product = products.get(items[0])!;
     expect([product.entries.length, product.was.length]).toEqual([1, 1]);
   });
 
