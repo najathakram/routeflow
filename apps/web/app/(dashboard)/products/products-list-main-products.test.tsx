@@ -1,0 +1,281 @@
+import * as React from "react";
+import userEvent from "@testing-library/user-event";
+import { fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
+import { setWideViewport } from "@/test-utils/viewport";
+import ProductsPage from "./page";
+
+setWideViewport();
+
+// W-4027: the list shows main products; their variants open under them and can do what a row could do.
+
+const mockPush = jest.fn();
+const mockSave = jest.fn();
+const mockDelete = jest.fn();
+let mockParams: any;
+let mockRows: any[] = [];
+let mockMeta: any;
+let mockLimited = false;
+const mockCreate = jest.fn();
+const mockMatching = jest.fn();
+
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
+jest.mock("next/navigation", () => ({
+  useRouter: () => ({ push: mockPush, replace: jest.fn() }),
+  usePathname: () => "/products",
+  useSearchParams: () => new URLSearchParams(),
+}));
+jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
+jest.mock("@/lib/auth-context", () => ({
+  ...jest.requireActual("@/lib/auth-context"),
+  useAuth: () => ({ user: { id: "u1", role: "OPERATOR" } }),
+}));
+jest.mock("@/lib/staff-access", () => ({
+  ...jest.requireActual("@/lib/staff-access"),
+  useStaffAccess: () => ({ limited: mockLimited }),
+}));
+jest.mock("@/lib/api/products", () => ({
+  useProducts: (params: any) => {
+    mockParams = params;
+    return { data: { data: mockRows, meta: mockMeta }, isLoading: false, isError: false };
+  },
+  useProductCategories: () => ({ data: undefined }),
+  useUpdateProduct: () => ({ mutate: jest.fn(), mutateAsync: mockSave, isPending: false }),
+  useBulkDeleteProducts: () => ({ mutate: jest.fn(), mutateAsync: mockDelete, isPending: false }),
+}));
+jest.mock("@/lib/api/tier-labels", () => ({ useTierLabels: () => ({ data: undefined }) }));
+jest.mock("@/lib/api/tracked-categories", () => {
+  const data: never[] = []; // one array, as the query cache gives: a new one each time redraws every cell
+  return { useTrackedCategories: () => ({ data }) };
+});
+jest.mock("@/lib/api-client", () => ({
+  apiClient: {
+    get: () => Promise.resolve({ data: {} }),
+    patch: () => Promise.resolve({ data: {} }),
+  },
+}));
+jest.mock("@/lib/api/tobacco", () => ({ useHasAddon: () => false }));
+jest.mock("@/components/ProductCreateModal", () => ({
+  ProductCreateModal: (props: any) => {
+    mockCreate(props.defaultParentId);
+    return null;
+  },
+}));
+jest.mock("@/components/GroupAsVariantsModal", () => ({ GroupAsVariantsModal: () => null }));
+jest.mock("@/components/AssignToSectionModal", () => ({ AssignToSectionModal: () => null }));
+jest.mock("@/components/family/NewFamilyButton", () => ({ NewFamilyButton: () => null }));
+jest.mock("@/components/restrictions/RestrictMenu", () => ({ RestrictMenu: () => null }));
+jest.mock("@/components/restrictions/SelectAllMatching", () => ({
+  SelectAllMatching: (props: any) => {
+    mockMatching(props);
+    return <button onClick={() => props.setSelected(new Set(["f1", "v1", "v2"]))}>Matching</button>;
+  },
+}));
+jest.mock("./_components/ProductsExportButton", () => ({
+  ProductsExportButton: ({ total }: { total: number }) => <div>Export {total}</div>,
+}));
+
+const P = (id: string, name: string, more: object = {}) => ({
+  id,
+  name,
+  sku: `SKU-${id}`,
+  unit: "each",
+  pricePerUnit: "9",
+  priceTier2: "0",
+  priceTier3: "0",
+  priceTier4: "0",
+  priceTier5: "0",
+  isActive: true,
+  currentStock: 10,
+  matches: true,
+  variants: [],
+  ...more,
+});
+const V = (id: string, flavor: string, more: object = {}) =>
+  P(id, flavor, { parentProductId: "f1", variantName: flavor, variants: undefined, ...more });
+const FAMILY = (main: object = {}, v1: object = {}, v2: object = {}) =>
+  P("f1", "Acme Wraps", {
+    kind: "FAMILY",
+    variants: [V("v1", "Mint", { pricePerUnit: "13", ...v1 }), V("v2", "Grape", v2)],
+    ...main,
+  });
+
+const start = async (view?: "table") => {
+  const user = userEvent.setup();
+  renderWithProviders(<ProductsPage />);
+  if (view) await user.click(screen.getByRole("button", { name: "Table view" }));
+  return user;
+};
+const names = () =>
+  Array.from(document.querySelectorAll("tbody tr")).map(
+    (r) => /Acme (Wraps - Mint|Wraps - Grape|Wraps|Cola)/.exec(r.textContent ?? "")?.[0],
+  );
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockLimited = false;
+  mockRows = [P("s1", "Acme Cola"), FAMILY()];
+  mockMeta = { total: 2, page: 1, limit: 50, totalPages: 1, products: 4 };
+  mockSave.mockResolvedValue({});
+  mockDelete.mockResolvedValue({ deleted: 1, softDeleted: 0, skipped: [] });
+});
+
+describe("main products with their variants (W-4027)", () => {
+  it("asks for main products; the head and the export still count every product", async () => {
+    await start();
+    expect(mockParams.topLevel).toBe(true);
+    expect(screen.getByText(/^4 SKUs across/)).toBeInTheDocument();
+    expect(screen.getByText("Export 4")).toBeInTheDocument();
+  });
+
+  it.each(["table", undefined] as const)(
+    "view %s: a row opens, shows its variants, closes",
+    async (view) => {
+      const user = await start(view);
+      expect(screen.queryByText("Acme Wraps - Mint")).toBeNull();
+      const toggle = screen.getByRole("button", { name: "2 variants" });
+      expect(toggle).toHaveAttribute("aria-expanded", "false");
+      expect(toggle.className).toContain("min-h-[44px]");
+      await user.click(toggle);
+      expect(screen.getByRole("link", { name: "Acme Wraps - Mint" })).toHaveAttribute(
+        "href",
+        "/products/v1",
+      );
+      expect(screen.getAllByText(/SKU-v1/)[0]).toBeVisible();
+      expect(screen.getByText(/\$13\.00/)).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "2 variants" }));
+      expect(screen.queryByText("Acme Wraps - Mint")).toBeNull();
+      expect(mockPush).not.toHaveBeenCalled();
+    },
+  );
+
+  // [what the filters matched: main, mint, grape] -> open by itself, label
+  it.each([
+    [true, true, true, false, "2 variants"],
+    [true, false, false, false, "2 variants"],
+    [false, true, false, true, "2 variants, 1 matches"],
+    [true, true, false, true, "2 variants, 1 matches"],
+    [false, true, true, true, "2 variants"],
+  ])("main %s, mint %s, grape %s: open %s", async (main, mint, grape, open, label) => {
+    mockRows = [FAMILY({ matches: main }, { matches: mint }, { matches: grape })];
+    await start("table");
+    expect(screen.getByRole("button", { name: label })).toHaveAttribute(
+      "aria-expanded",
+      String(open),
+    );
+    expect(names()).toHaveLength(open ? 3 : 1);
+  });
+
+  it("the keyboard opens and closes a row and stays on its button", async () => {
+    const user = await start("table");
+    const toggle = () => screen.getByRole("button", { name: "2 variants" });
+    toggle().focus();
+    for (const rows of [4, 2]) {
+      await user.keyboard("{Enter}");
+      expect(names()).toHaveLength(rows);
+      await waitFor(() => expect(toggle()).toHaveFocus());
+    }
+  });
+
+  it("a sort keeps the variants under their main product", async () => {
+    const user = await start("table");
+    await user.click(screen.getByRole("button", { name: "2 variants" }));
+    const price = screen.getByRole("columnheader", { name: "Price" });
+    await user.click(price);
+    const one = names();
+    await user.click(price);
+    for (const order of [one, names()]) {
+      const at = order.indexOf("Acme Wraps");
+      expect(order.slice(at + 1, at + 3).sort()).toEqual([
+        "Acme Wraps - Grape",
+        "Acme Wraps - Mint",
+      ]);
+      expect(order).toHaveLength(4);
+    }
+  });
+
+  it("a variant's price edit moves its own tiers by the ladder rule", async () => {
+    mockRows = [FAMILY({}, { priceTier2: "13" })];
+    const user = await start("table");
+    await user.click(screen.getByRole("button", { name: "2 variants" }));
+    const row = screen.getByRole("row", { name: /Wraps - Mint/ });
+    await user.click(within(row).getByTitle("Edit price"));
+    const box = screen.getByDisplayValue("13.00");
+    fireEvent.change(box, { target: { value: "15" } });
+    await user.type(screen.getByDisplayValue("15"), "{Enter}");
+    await waitFor(() => expect(mockSave).toHaveBeenCalled());
+    expect(mockSave.mock.calls[0][0]).toMatchObject({ id: "v1", pricePerUnit: "15.00" });
+    expect(Number(mockSave.mock.calls[0][0].priceTier2)).toBe(15);
+  });
+
+  describe("ticks", () => {
+    const ticks = async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(screen.getByRole("button", { name: /^Delete \d+ item/ }));
+      const dialog = await screen.findByRole("dialog");
+      await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+      await waitFor(() => expect(mockDelete).toHaveBeenCalled());
+      return mockDelete.mock.calls[0][0];
+    };
+
+    it("Select all with a closed row takes the main product, not its variants, and says so", async () => {
+      const user = await start("table");
+      await user.click(screen.getByRole("button", { name: "Select" }));
+      expect(screen.getByText(/A tick is for one product/)).toBeInTheDocument();
+      await user.click(screen.getByLabelText("Select all"));
+      expect(await ticks(user)).toEqual(["s1", "f1"]);
+    });
+
+    it("Select all after a search that matched one variant takes that variant alone", async () => {
+      mockRows = [FAMILY({ matches: false }, {}, { matches: false })];
+      const user = await start("table");
+      await user.click(screen.getByRole("button", { name: "Select" }));
+      await user.click(screen.getByLabelText("Select all"));
+      expect(await ticks(user)).toEqual(["v1"]);
+    });
+
+    it("Select all matching shows every variant it ticked, and the row can't close on them", async () => {
+      const user = await start("table");
+      await user.click(screen.getByRole("button", { name: "Select" }));
+      expect(mockMatching.mock.lastCall[0]).toMatchObject({ total: 4, pageIds: ["s1", "f1"] });
+      expect(mockMatching.mock.lastCall[0].filters).not.toHaveProperty("topLevel");
+      await user.click(screen.getByRole("button", { name: "Matching" }));
+      expect(names()).toHaveLength(4);
+      const toggle = screen.getByRole("button", { name: "2 variants" });
+      expect(toggle).toHaveAttribute("aria-disabled", "true");
+      await user.click(toggle);
+      expect(names()).toHaveLength(4);
+      expect(await ticks(user)).toEqual(["f1", "v1", "v2"]);
+    });
+  });
+
+  it("Add variant in the table opens the new product form under that main product", async () => {
+    const user = await start("table");
+    await user.click(screen.getByRole("button", { name: "Add variant" }));
+    expect(mockCreate).toHaveBeenLastCalledWith("f1");
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it("a look-only person opens variants and adds nothing", async () => {
+    mockLimited = true;
+    await start("table");
+    expect(screen.getByRole("button", { name: "2 variants" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add variant" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Find product families" })).toBeNull();
+  });
+
+  it("an empty family can get its first variant; a single product shows neither button", async () => {
+    mockRows = [P("s1", "Acme Cola"), FAMILY({ variants: [] })];
+    await start("table");
+    expect(screen.getAllByRole("button", { name: "Add variant" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /\d variant/ })).toBeNull();
+  });
+
+  it("Find product families opens the card in Settings", async () => {
+    await start();
+    expect(screen.getByRole("link", { name: "Find product families" })).toHaveAttribute(
+      "href",
+      "/settings?tab=invoicing#product-totals",
+    );
+  });
+});
