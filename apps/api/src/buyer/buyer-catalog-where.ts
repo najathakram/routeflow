@@ -25,9 +25,8 @@ export const buyerWordsWhere = (search: string): Record<string, unknown> => ({
   AND: search.split(/\s+/, 20).map((word) => buyerSearchWhere(word)),
 });
 
-/** The search without its lone signs: "Acme Chips - Mint" is how the shop shows a flavor stored as "Mint". */
-export const withoutSigns = (search: string) =>
-  search.replace(/(?<!\S)[^\p{L}\p{N}\s]+(?!\S)/gu, "").trim();
+/** The search without its lone dashes: "Acme Chips - Mint" is how the shop shows a flavor stored as "Mint". */
+export const withoutDashes = (search: string) => search.replace(/(?<!\S)[-–—]+(?!\S)/g, "").trim();
 
 /**
  * B1608: "no category of its own" is null OR blank (''). Categories are stored as typed, so a cleared field can

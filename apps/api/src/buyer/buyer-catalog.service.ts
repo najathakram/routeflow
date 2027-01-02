@@ -20,7 +20,7 @@ import {
   buyerCategoryWhere,
   buyerSearchWhere,
   buyerWordsWhere,
-  withoutSigns,
+  withoutDashes,
 } from "./buyer-catalog-where";
 import { pageByFamily } from "./buyer-catalog-family";
 import { displayCategory, productDisplayName } from "../products/product-display-name";
@@ -241,7 +241,7 @@ export class BuyerCatalogService {
     // judged by the total, not the page: every page of one search makes the same choice
     if (search && /\s/.test(search) && !result.meta.total) {
       result = await read([buyerWordsWhere(search)]);
-      const words = withoutSigns(search);
+      const words = withoutDashes(search);
       if (words && words !== search && !result.meta.total)
         result = await read([buyerWordsWhere(words)]);
     }

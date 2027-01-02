@@ -219,7 +219,10 @@ describe("group=family: one row per main product (W-4027)", () => {
     ["A & W", "A&W Root Beer", ["Raw Almond", "Water", "Wafer"]],
     ["M & M", "M&M Peanut", ["Acme Mint", "Lemon", "Gum", "Mango", "Salmon", "Cream"]],
     ["1 / 2", "Pipe 1/2", ["Cup 12", "Cup 21", "Cup 120", "Cup 212"]],
-    ["- /", null, ["Acme Mint", "Cup 12"]],
+    ["M & M", null, ["Acme Mint", "Lemon", "Gum", "Mango", "Salmon", "Cream"]],
+    ["1 / 2", null, ["Cup 12", "Cup 21"]],
+    ["12 - pipe", "Pipe - 12in", ["Pipe 12"]],
+    ["- -", null, ["Acme Mint", "Cup 12"]],
     ["& &", null, ["Acme Mint", "Cup 12"]],
   ])("%j finds what holds its signs, not all that lacks them", async (search, want, others) => {
     const names = [...(want ? [want] : []), ...others];
