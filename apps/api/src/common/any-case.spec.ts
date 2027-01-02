@@ -1,4 +1,4 @@
-import { emailIs, sameAnyCase } from "./any-case";
+import { emailIs, hasAnyCase, sameAnyCase } from "./any-case";
 
 describe("emailIs", () => {
   it.each([
@@ -9,6 +9,10 @@ describe("emailIs", () => {
   ])("%s is compared as one literal value, in any capitals", (typed, equals) => {
     expect(emailIs(typed)).toEqual({ equals, mode: "insensitive" });
   });
+});
+
+it("hasAnyCase: the same escapes, for text inside other text", () => {
+  expect(hasAnyCase("2% _a\\")).toEqual({ contains: "2\\% \\_a\\\\", mode: "insensitive" });
 });
 
 describe("sameAnyCase", () => {

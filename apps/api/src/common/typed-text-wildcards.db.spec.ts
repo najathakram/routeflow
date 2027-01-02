@@ -10,7 +10,11 @@ import { nameHolder } from "../products/product-name-rules";
 import { buildProductListWhere } from "../products/product-list-where";
 import { effectiveCategoryWhere } from "../products/effective-category-where";
 import { takeBackIncludes } from "../product-categories/label-writer";
-import { buyerCategoryWhere } from "../buyer/buyer-catalog-where";
+import {
+  buyerCategoryWhere,
+  buyerSearchWhere,
+  buyerWordsWhere,
+} from "../buyer/buyer-catalog-where";
 import { entitlementAuthorityFromEntitlements } from "../testing/entitlement-authority-provider";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
@@ -141,6 +145,62 @@ describeDb("W-4072 typed text is not a pattern — real Postgres", () => {
       const rows = await prisma.product.findMany({ where: { tenantId, AND: [where] } as any });
       expect(rows.map((r) => r.id)).toEqual([own]);
     }
+  });
+
+  const names = async (where: object) =>
+    (
+      await prisma.product.findMany({
+        where: { tenantId, AND: [where] } as any,
+        orderBy: { name: "asc" },
+      })
+    ).map((r) => r.name);
+
+  it.each([
+    ["juice 2%", ["Juice 2%"]],
+    ["100%", ["100% Juice"]],
+    ["JU_1", ["Juice ju_1"]],
+    ["juice\\bar", ["Juice\\Bar"]],
+    ["juice 2", ["Juice 2%", "Juice 20ct"]],
+  ])(
+    "a search for %s finds what holds that text, for staff and in the shop (W-4084)",
+    async (search, want) => {
+      await prisma.product.deleteMany({ where: { tenantId, name: { contains: "Juice" } } });
+      for (const name of [
+        "Juice 2%",
+        "Juice 20ct",
+        "100% Juice",
+        "1000 Juice",
+        "Juice ju_1",
+        "Juice juX1",
+        "Juice\\Bar",
+      ]) {
+        // eslint-disable-next-line no-await-in-loop
+        await mk(name);
+      }
+      expect(await names(buildProductListWhere({ search } as any, { tenantId }))).toEqual(want);
+      expect(await names(buyerSearchWhere(search))).toEqual(want);
+      expect(await names(buyerWordsWhere(search))).toEqual(want);
+    },
+  );
+
+  it("a scanned code with _ finds that code in the list, not one that looks like it (W-4084)", async () => {
+    await mk("List scan own", { sku: "LS_77" });
+    await mk("List scan other", { sku: "LSX77" });
+    const rowed = await mk("List scan row");
+    const code = { level: "BOX", symbology: "CODE128", origin: "ENTERED" };
+    for (const [productId, value] of [
+      [rowed, "LR_88"],
+      [await mk("List scan row other"), "LRX88"],
+    ]) {
+      // eslint-disable-next-line no-await-in-loop
+      await prisma.productBarcode.create({
+        data: { tenantId, productId, code: value, ...code } as any,
+      });
+    }
+    const found = (scanCode: string) =>
+      names(buildProductListWhere({ scanCode } as any, { tenantId }));
+    expect(await found("LS_77")).toEqual(["List scan own"]);
+    expect(await found("LR_88")).toEqual(["List scan row"]);
   });
 
   it("undoing a category takes its label back unless a variant stands in that very category", async () => {

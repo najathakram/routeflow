@@ -1,7 +1,7 @@
 /**
  * W-4072 — static guard: Prisma runs an insensitive `equals` / `not` as ILIKE, so the text is a pattern. Every such
  * comparison goes through `sameAnyCase` (common/any-case.ts). An insensitive `in` is literal; the text searches
- * (`contains`, `startsWith`, `endsWith`) are patterns on purpose until they get their own helper.
+ * (`contains`, `startsWith`, `endsWith`) move to `hasAnyCase` area by area (W-4084).
  */
 import * as fs from "fs";
 import * as path from "path";
