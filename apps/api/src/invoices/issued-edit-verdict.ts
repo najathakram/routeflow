@@ -1,4 +1,4 @@
-import { remainingCapacity, roundMoney } from "@routeflow/pricing";
+import { remainingCapacity, roundMoney, type ConfirmablePaymentRow } from "@routeflow/pricing";
 import type { AcceptLineTotal } from "@routeflow/types";
 import { headerKeysChanged, invoiceHeaderData, type EditedLine } from "./invoice-edit-plan";
 import {
@@ -161,7 +161,11 @@ export async function issuedEditVerdict(
       ...(lineChanges && { lineChanges: cutsOf(locked.storedRows, lineChanges) }),
       lowersTotal,
       belowLivePayments:
-        lowersTotal && remainingCapacity(roundMoney(Number(change.newTotal)), locked.payments) < 0,
+        lowersTotal &&
+        remainingCapacity(
+          roundMoney(Number(change.newTotal)),
+          locked.payments as ConfirmablePaymentRow[],
+        ) < 0,
       issueDateChanged: keys.includes("issueDate"),
       depositChanged: keys.includes("depositPercent") || keys.includes("depositDueDate"),
     },
