@@ -245,7 +245,6 @@ export class ProductFamiliesService {
       description?: string | null;
       standardCost?: string;
       actorId?: string | null;
-      /** The regulated mark its variants share. */
       mark?: FamilyMark | null;
     },
   ) {
@@ -260,7 +259,8 @@ export class ProductFamiliesService {
         kind: "FAMILY",
         parentProductId: null,
         isActive: true,
-        ...input.mark,
+        isTobacco: input.mark?.isTobacco,
+        trackedCategoryId: input.mark?.trackedCategoryId,
       },
     });
     // Add-only label sync from the family's category text (the variants carry none), same tx.
@@ -299,6 +299,7 @@ export class ProductFamiliesService {
    * made). House lock order: the name lock first, then the row; refused when it has members or the name is taken again.
    */
   async reactivateFamilyContainer(familyId: string, actorId: string | null, mark?: FamilyMark) {
+    const { isTobacco, trackedCategoryId } = mark ?? ({} as Partial<FamilyMark>);
     const tenantId = this.tenant();
     await this.prisma.tenantTransaction(async (tx: CatalogTx) => {
       const probe = await tx.product.findFirst({
@@ -317,7 +318,10 @@ export class ProductFamiliesService {
       if (!row || row.kind !== "FAMILY" || members > 0) {
         throw new ConflictException("Only an empty family can be reactivated here.");
       }
-      await tx.product.update({ where: { id: familyId }, data: { isActive: true, ...mark } });
+      await tx.product.update({
+        where: { id: familyId },
+        data: { isActive: true, isTobacco, trackedCategoryId },
+      });
       await tx.auditLog.create({
         data: {
           tenantId,
@@ -483,8 +487,8 @@ export class ProductFamiliesService {
       c === "pricePerUnit"
         ? (record?.[c].toString() ?? own)
         : variantTierValue(unitsV2, record?.[c].toString(), own);
-    const type = family.trackedCategory; // the mark follows the type, as in POST /products
-    const isTobacco = type ? isTobaccoCategoryName(type.name) : !!family.isTobacco;
+    const type = family.trackedCategory?.name; // the mark follows the type, as in POST /products
+    const isTobacco = type ? isTobaccoCategoryName(type) : !!family.isTobacco;
     return {
       ...variantNameWrite(null, family.name, { variantName: v.name.trim() }),
       ...((family.isTobacco || type) && { isTobacco, ...familyRegulated(family) }),
