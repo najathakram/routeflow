@@ -122,9 +122,11 @@ type MergeLineUpdateData = Pick<
   authorChannel?: "BUYER";
 } & Partial<OverrideStamp>;
 
-export type MergeLineWrite =
+/** `from`: the stored lines it is folded from; the merge gives it their stock figures (W-3345, `mergeLineFigures`). */
+export type MergeLineWrite = { from: string[] } & (
   | { kind: "update"; lineId: string; data: MergeLineUpdateData }
-  | { kind: "create"; data: MergeLineWriteData };
+  | { kind: "create"; data: MergeLineWriteData }
+);
 
 export interface MergeWarning {
   /** SA-124: `packMismatch` is a genuine disagreement (packsSeen has 2+ entries); `livePackFallback`
@@ -150,6 +152,8 @@ const versionKey = (li: MergeLine): string =>
 /** SA-716: the markers of `lines` summed at the column's 3 decimals; the carried value. */
 const markerSum = (lines: readonly MergeLine[]): number =>
   Math.round(lines.reduce((sum, li) => sum + (Number(li.backorderedPieces) || 0), 0) * 1000) / 1000;
+
+const idsOf = (lines: readonly MergeLine[]): string[] => lines.flatMap((li) => li.id ?? []);
 
 /** SA ruling (#3418): the author of a line folded from `lines`: STAFF only when each is positively STAFF. */
 const authorOfFold = (lines: readonly MergeLine[]): OrderItemAuthorChannel =>
@@ -271,6 +275,7 @@ export function buildMergeLineWrites(
         const c = group.contributions[0];
         writes.push({
           kind: "create",
+          from: idsOf([c]),
           data: {
             productId,
             appendRank: rankOf(c),
@@ -338,6 +343,7 @@ export function buildMergeLineWrites(
         writes.push({
           kind: "update",
           lineId: group.winnerInGroup!.id!,
+          from: idsOf([group.winnerInGroup!, ...losersInGroup]),
           data: {
             qty: merged.qty,
             boxes: merged.boxes,
@@ -362,6 +368,7 @@ export function buildMergeLineWrites(
       } else {
         writes.push({
           kind: "create",
+          from: idsOf(losersInGroup),
           data: {
             productId,
             appendRank: Math.min(...losersInGroup.map(rankOf)),
@@ -402,7 +409,8 @@ export function buildMergeLineWrites(
 
 /** One line a merge appends to the winner: a catalog create or an unlisted (catalog-free) loser line. */
 export type MergeAppend =
-  { kind: "catalog"; data: MergeLineWriteData } | { kind: "unlisted"; data: UnlistedMergeItem };
+  | { kind: "catalog"; from: string[]; data: MergeLineWriteData }
+  | { kind: "unlisted"; data: UnlistedMergeItem };
 
 /**
  * W-1187 (D4): every line a merge appends, catalog creates and unlisted lines TOGETHER, in the sequence the losers' carts
@@ -415,7 +423,7 @@ export function orderMergeAppends(
 ): MergeAppend[] {
   const appends: MergeAppend[] = [
     ...writes.flatMap((w): MergeAppend[] =>
-      w.kind === "create" ? [{ kind: "catalog", data: w.data }] : [],
+      w.kind === "create" ? [{ kind: "catalog", from: w.from, data: w.data }] : [],
     ),
     ...unlisted.map((data): MergeAppend => ({ kind: "unlisted", data })),
   ];

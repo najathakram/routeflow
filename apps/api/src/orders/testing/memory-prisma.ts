@@ -136,6 +136,7 @@ export class MemoryPrisma {
   $executeRaw = async (query: any, ...values: any[]) => {
     const { text } = this.raw(query, values);
     if (/^(SELECT|SET LOCAL|SAVEPOINT|RELEASE|ROLLBACK TO)/.test(text)) return 0;
+    if (/^UPDATE "OrderItem" i SET "(outPieces|packAtSale)" =/.test(text)) return 0; // W-3505: nothing reads the two yet
     return unknown(`write "${text.slice(0, 90)}"`);
   };
   $queryRaw = async (query: any, ...values: any[]) => {
