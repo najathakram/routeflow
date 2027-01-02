@@ -1265,7 +1265,7 @@ describe("ProductLinesPicker makes families (W-3743)", () => {
     const takeBack = async () => {
       mockPost.mockImplementation(free);
       await press("Undo grouping 3 products");
-      await screen.findByText("3 products are on their own again.");
+      await screen.findByText("3 products are back where they were.");
     };
     beforeEach(() => {
       mockLines = [mine];
@@ -1320,7 +1320,7 @@ describe("ProductLinesPicker makes families (W-3743)", () => {
       await waitFor(() =>
         expect(mockToast.mock.lastCall![0]).toMatchObject({ title: "Couldn't undo everything" }),
       );
-      expect(screen.queryByText(/own again/)).toBeNull();
+      expect(screen.queryByText(/back where/)).toBeNull();
       mockLastFails = false;
       await takeBack();
     });
@@ -1356,7 +1356,7 @@ describe("ProductLinesPicker makes families (W-3743)", () => {
       });
     start();
     await press("Undo grouping 3 products");
-    expect(await screen.findByText("2 products are on their own again.")).toBeVisible();
+    expect(await screen.findByText("2 products are back where they were.")).toBeVisible();
     expect(mockPost.mock.calls).toEqual([
       [UNDO, { linkId: "L1" }],
       [UNDO, { linkId: "L1", after: "b" }],
