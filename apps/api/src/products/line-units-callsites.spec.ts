@@ -53,7 +53,8 @@ const BASELINE: Record<string, number> = {
   "invoices/correction/follow-invoice-lines.ts": 1,
   // W-3985: THREE reads, and the count comes from none: one skips lines whose product has no box size today, one names that
   // size for the edit page (what the save takes at a new price), one sees which lines this rule itself set to 1.
-  "invoices/loose-line-pack.ts": 3,
+  // W-4009 (countedInPieces): ONE more, which names the order lines that rule counts in single pieces. It writes no pack.
+  "invoices/loose-line-pack.ts": 4,
   // Three reads today (B717/SA-077 lowered this from 6; SA-068b's earlier note predicted 5, which
   // the hoist overtook — four reads in update()'s mapper became one). Do not read that history as
   // a forecast; what is left, and what retires each:
@@ -116,7 +117,11 @@ const BASELINE: Record<string, number> = {
   "orders/buyer-replace-keep.ts": 2,
   // W-3965 (typedOnInvoice): reads the live pack only to COMPARE it with the box an invoice line stored: a price typed for
   // another box gets no time. It derives no line factor, quantity or price and writes no pack.
-  "orders/typed-prices.ts": 1,
+  // W-4009: ONE more comparison of the same kind: on such a line another price keeps the line's time too.
+  "orders/typed-prices.ts": 2,
+  // W-4007 (loadCustomerPriceHistory): ONE read, only to COMPARE it with the box a price line stored, to settle a tie
+  // between two lines of one sale. It derives no line factor, quantity or price and writes nothing.
+  "orders/customer-price-history-query.ts": 1,
 };
 
 // Files that legitimately read a product's pack and are not line writers.

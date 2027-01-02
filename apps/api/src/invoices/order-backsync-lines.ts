@@ -72,7 +72,10 @@ function rawShape(
     };
   }
   // W-3985: single pieces on the bill are no box size for an order line that has none (a hand-set price would go with it)
-  const billed = existing && sample && countsSingles(sample) ? null : sample?.unitsPerBox;
+  // W-4009: nor is the box of a bill whose price is older than the order line's
+  const older = pricedAtOf(existing ?? {})! > pricedAtOf(sample ?? {})!;
+  const billed =
+    existing && sample && (older || countsSingles(sample)) ? null : sample?.unitsPerBox;
   const shared = agg.packs?.size === 1 ? [...agg.packs][0] : 0;
   const upb =
     (agg.n ?? 1) > 1

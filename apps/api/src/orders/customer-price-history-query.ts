@@ -65,6 +65,7 @@ export async function loadCustomerPriceHistory(
     unitsPerBox: true,
     pricedAt: true,
     createdAt: true,
+    product: { select: { unitsPerBox: true } },
   } as const;
   const order = { select: { orderDate: true, createdAt: true } } as const;
   // Which sale is the newest is settled by ONE comparator below, on the tenant's sale DAY. A read ordered by a raw date
@@ -170,9 +171,17 @@ export async function loadCustomerPriceHistory(
     day: rankDay(r.sale, r.entered, zone) ?? "",
     at: r.entered ? r.entered.getTime() : 0,
   }));
-  // the newest sale wins; two on one rank day: the one entered later, then the higher line id. Never `updatedAt`.
-  const newer = (a: (typeof ranked)[number], b: (typeof ranked)[number]) =>
-    a.day !== b.day ? a.day > b.day : a.at !== b.at ? a.at > b.at : a.l.id > b.l.id;
+  // the newest sale wins; two on one rank day: the one entered later, then (W-4007) a line that stores no other box than
+  // today's, then the later price, then the higher line id. Never `updatedAt`.
+  const oldBox = ({ unitsPerBox, product }: (typeof ranked)[number]["l"]) =>
+    unitsPerBox != null && unitsPerBox !== product?.unitsPerBox;
+  const newer = (a: (typeof ranked)[number], b: (typeof ranked)[number]) => {
+    const [was, now] = [pricedAtOf(b.l)?.getTime() ?? 0, pricedAtOf(a.l)?.getTime() ?? 0];
+    if (a.day !== b.day) return a.day > b.day;
+    if (a.at !== b.at) return a.at > b.at;
+    if (oldBox(a.l) !== oldBox(b.l)) return oldBox(b.l);
+    return now !== was ? now > was : a.l.id > b.l.id;
+  };
   const newest = new Map<string, (typeof ranked)[number]>();
   for (const r of ranked) {
     if (!r.l.productId) continue;

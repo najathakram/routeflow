@@ -176,7 +176,7 @@ const INVENTORY: Record<string, Row> = {
   },
   "orders/typed-prices.ts::stampTypedPrices": {
     kind: "FIELD_ONLY",
-    why: "W-3965: pricedAt only, when the price was chosen; never factor or price",
+    why: "W-3965: pricedAt, when the price was chosen; W-4009 clears a box left on a bare count, sets none",
   },
   "orders/held-short-counts.ts::carryBilledCounts": {
     kind: "FIELD_ONLY",
@@ -585,7 +585,7 @@ const FREE_WRITER_DATA_KEYS: Record<string, string[]> = {
   "orders/delivered-stamp.ts::stampAddedCharges": ["deliveredQty"],
   "orders/held-short-counts.ts::carryBilledCounts": ["invoicedQty"],
   "orders/note-alone.ts::saveNotesAlone": ["notes"],
-  "orders/typed-prices.ts::stampTypedPrices": ["pricedAt"],
+  "orders/typed-prices.ts::stampTypedPrices": ["pricedAt", "unitsPerBox"],
   "orders/office-evidence-completion.ts::completeOfficeEvidencedLines": ["deliveredQty"],
   "orders/settle-split-free-units.ts::settleSplitFreeUnits": [
     "lineDiscount",
@@ -1168,6 +1168,8 @@ interface RevisionRow {
   step?: string;
   /** STATUS_ONLY only, REQUIRED when the row writes line `status`: why it cannot revive a CANCELLED line. */
   lineStatus?: string;
+  /** STATUS_ONLY only, REQUIRED when the row writes line `unitsPerBox`: why no count, price or amount moves with it. */
+  clearsBox?: string;
 }
 const REVISION_CALLS = [
   "appendOrderRevisionInTx",
@@ -1337,9 +1339,13 @@ const REVISIONS: Record<string, RevisionRow> = {
   "invoices/backsync-stock-settle.ts::settleBackSyncStock": statusOnly(
     "delivery evidence (deliveredQty) lowered with goods put back; its caller recomputeOrderFromInvoices holds the order row lock and moves the revision when the sale moved",
   ),
-  "orders/typed-prices.ts::stampTypedPrices": statusOnly(
-    "W-3965: when the price was chosen (pricedAt); no amount moves, so an open page still saves",
-  ),
+  "orders/typed-prices.ts::stampTypedPrices": {
+    ...statusOnly(
+      "W-3965: when the price was chosen (pricedAt); no amount moves, so an open page still saves",
+    ),
+    clearsBox:
+      "W-4009: only to null, on a line with no unit name, boxes or pieces, whose price somebody typed; no count, price or amount moves",
+  },
   "orders/held-short-counts.ts::carryBilledCounts": statusOnly(
     "the billed count (invoicedQty) of a re-created line; the edit's own EDIT revision covers the sale",
   ),
@@ -1553,7 +1559,12 @@ describe("every order-lines writer moves the order revision or is classified (ro
       const sf = sourceFiles.get(file)!;
       const keys = orderItemWriteKeys(namedUnits(file, sf).get(k)!, sf);
       // `status` can move a line between CANCELLED and live: only with a declared reason it cannot revive one
-      const off = keys.filter((c) => !STATUS_COLUMNS.has(c) && !(c === "status" && r.lineStatus));
+      const off = keys.filter(
+        (c) =>
+          !STATUS_COLUMNS.has(c) &&
+          !(c === "status" && r.lineStatus) &&
+          !(c === "unitsPerBox" && r.clearsBox),
+      );
       if (keys.length === 0 || off.length > 0)
         bad.push(`${k}: ${keys.join(",") || "no literal data"}`);
     }
