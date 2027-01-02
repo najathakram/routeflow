@@ -17,6 +17,8 @@ import { spawnSync } from "child_process";
 import { randomUUID } from "crypto";
 import { join } from "path";
 import { inflateSync } from "zlib";
+import type { AuditEntityType } from "@routeflow/types";
+import { readAuditHistory } from "../audit/audit-history-query";
 import { AuditService } from "../audit/audit.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { AuthorizationGuardService } from "../authorizations/authorization-guard.service";
@@ -1442,6 +1444,90 @@ describeDb("W-3620: the customer was wrong, and the person can still finish the 
       expect(await onOrder(driver)).toEqual(all);
     }, 60_000); // prettier-ignore
 
+    it.each([false, true])("the moved draft is deleted afterwards (moved, back and moved again first: %p)", async (undo) => {
+      const { t, s, ask, sees } = await asking();
+      await ask(t.a, "a1");
+      const { customerMoveId } = await t.move(s, t.b);
+      if (undo) {
+        await t.move(s, t.a, { undoOf: customerMoveId });
+        await t.move(s, t.b);
+      }
+      const b1 = await ask(t.b, "b1");
+      await t.run(() => h.invoicesService.deleteInvoice(s.invoiceId, t.user));
+      expect(await h.prisma.invoice.count({ where: { orderId: s.orderId } })).toBe(0);
+      expect(await sees(t.b)).toEqual([...b1].sort());
+    }, 60_000); // prettier-ignore
+
+    it("moved, its draft deleted and made again, moved on to c and back: b reads b's own", async () => {
+      const { t, s, ask, sees } = await asking();
+      await ask(t.a, "a1");
+      await t.move(s, t.b);
+      await t.run(() => h.invoicesService.deleteInvoice(s.invoiceId, t.user));
+      const b1 = await ask(t.b, "b1");
+      await t.run(() => h.invoicesService.createInvoiceFromOrder(s.orderId));
+      const { id: invoiceId } = await h.prisma.invoice.findFirstOrThrow({
+        where: { orderId: s.orderId },
+      });
+      const again = { ...s, invoiceId };
+      const { customerMoveId } = await t.move(again, t.c);
+      expect(await sees(t.c)).toEqual([]);
+      await t.move(again, t.b, { undoOf: customerMoveId });
+      expect(await sees(t.b)).toEqual([...b1].sort());
+    }, 60_000);
+
+    it("moved, back by Undo, then the draft is deleted: a reads a's own, not b's", async () => {
+      const { t, s, ask, sees } = await asking();
+      const a1 = await ask(t.a, "a1");
+      const { customerMoveId } = await t.move(s, t.b);
+      await ask(t.b, "b1");
+      await t.move(s, t.a, { undoOf: customerMoveId });
+      await t.run(() => h.invoicesService.deleteInvoice(s.invoiceId, t.user));
+      expect(await sees(t.a)).toEqual([...a1].sort());
+    }, 60_000);
+
+    it("an earlier move with only its invoice's row, then a new move and its Undo", async () => {
+      const { t, s, ask, sees } = await asking();
+      const a1 = await ask(t.a, "a1");
+      await t.move(s, t.b);
+      const own = { tenantId: t.tenantId, action: "order.customer-moved" };
+      expect((await h.prisma.auditLog.deleteMany({ where: own })).count).toBe(1); // as moves were written before
+      const b1 = await ask(t.b, "b1");
+      const { customerMoveId } = await t.move(s, t.c);
+      expect(await sees(t.c)).toEqual([]);
+      await t.move(s, t.b, { undoOf: customerMoveId });
+      expect(await sees(t.b)).toEqual([...b1].sort());
+      const b2 = await ask(t.b, "b2");
+      await t.move(s, t.a);
+      expect(await sees(t.a)).toEqual([...a1].sort());
+      await t.move(s, t.b);
+      expect(await sees(t.b)).toEqual([...b1, ...b2].sort());
+    }, 60_000);
+
+    it("one line per move in Activity and in each record's History, the Undo too", async () => {
+      const { t, s } = await asking();
+      const { customerMoveId } = await t.move(s, t.b);
+      await t.move(s, t.a, { undoOf: customerMoveId });
+      const moves = async (entity?: { type: AuditEntityType; id: string }) =>
+        (
+          await readAuditHistory(h.prisma, {
+            tenantId: t.tenantId, tenantContext: null, entity, limit: 50, costVisible: true,
+          } as never)
+        ).entries.map((e) => e.label).filter((l) => /moved/i.test(l)); // prettier-ignore
+      expect({
+        activity: await moves(),
+        invoice: await moves({ type: "invoice", id: s.invoiceId }),
+        order: await moves({ type: "Order", id: s.orderId }),
+        a: await moves({ type: "Customer", id: t.a }),
+        b: await moves({ type: "Customer", id: t.b }),
+      }).toEqual({
+        activity: Array(2).fill("Invoice moved to another customer"),
+        invoice: Array(2).fill("Invoice moved to another customer"),
+        order: Array(2).fill("Order moved to another customer"),
+        a: [],
+        b: [],
+      });
+    }, 60_000);
+
     it("a void invoice that follows the order later is no move of the order", async () => {
       const { t, s, ask, sees } = await asking();
       await t.run(() => h.invoicesService.voidInvoice(s.invoiceId, t.user as never));
@@ -1456,6 +1542,13 @@ describeDb("W-3620: the customer was wrong, and the person can still finish the 
       const siblings = [{ invoiceId: live.id, expectedUpdatedAt: updatedAt.toISOString() }];
       await t.move(s, t.b, { siblings });
       expect(await sees(t.b)).toEqual([...b1].sort());
+      // The order has a row of its own only for the move it took part in.
+      const rows = await h.prisma.auditLog.findMany({
+        where: { tenantId: t.tenantId, action: "order.customer-moved" },
+      });
+      expect(rows.map((r) => [r.entityType, r.entityId, (r.meta as any).before, (r.meta as any).after])).toEqual([
+        ["Order", s.orderId, { customerId: t.a }, { customerId: t.b }],
+      ]); // prettier-ignore
     }, 60_000);
   });
 

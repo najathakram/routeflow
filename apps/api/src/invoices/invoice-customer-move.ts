@@ -1256,6 +1256,15 @@ export class InvoiceCustomerMove {
             skipAutoMerge: now.facts.order?.status !== "DELIVERED" ? true : undefined,
           },
         });
+        await writeAuditEvent(tx, {
+          tenantId,
+          action: "order.customer-moved",
+          entity: { type: "Order", id: orderId },
+          actor: auditActorOf(user),
+          before: { customerId: fromCustomerId },
+          after: { customerId: now.targetId },
+          refs: [],
+        });
       }
       const undelivered = !!now.inv.orderId && now.facts.order?.status !== "DELIVERED";
       const stays = !!now.facts.order && keepsStop(now.facts.order);

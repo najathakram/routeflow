@@ -7,6 +7,8 @@ import { Prisma } from "@prisma/client";
 import { INVOICE_REVISED_ACTION, revisedAtByInvoice } from "./invoice-detail-read";
 
 export const CUSTOMER_MOVE_ACTION = "invoice.customer-changed";
+/** W-3910: the order's own row of the same move; the invoice's line stands for it in the feed. */
+export const ORDER_MOVE_ACTION = "order.customer-moved";
 
 export type MoveMeta = { fromId: string; toId: string; paidByNew: boolean; undo: boolean };
 
@@ -48,7 +50,7 @@ export async function lastCustomerMove(
 
 /**
  * W-3910: an order's change requests, for the customer it has now: those made while it was theirs. The first move after a
- * request says whose the order was then (`before`).
+ * request says whose the order was then (`before`). Older moves have only their invoices' rows.
  */
 export async function requestsOfCustomer<T extends { createdAt: Date }>(
   db: any,
@@ -62,9 +64,9 @@ export async function requestsOfCustomer<T extends { createdAt: Date }>(
   });
   const rows: Array<{ createdAt: Date; meta: any }> = await db.auditLog.findMany({
     where: {
-      entityType: "invoice",
-      action: CUSTOMER_MOVE_ACTION,
-      entityId: { in: invoices.map((i) => i.id) },
+      entityType: { in: ["invoice", "Order"] },
+      action: { in: [CUSTOMER_MOVE_ACTION, ORDER_MOVE_ACTION] },
+      entityId: { in: [order.id, ...invoices.map((i) => i.id)] },
     },
     orderBy: { createdAt: "asc" },
     select: { createdAt: true, meta: true },
