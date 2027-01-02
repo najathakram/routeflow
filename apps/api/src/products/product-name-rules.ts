@@ -4,6 +4,7 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { CatalogTx } from "./product-catalog-sync";
 import { selfJoined } from "./product-parent";
 import { stripParentPrefix } from "./product-variant-name";
+import { sameAnyCase } from "../common/any-case";
 
 /**
  * SA-603a (a) / SA-603b: a product name is unique among ACTIVE products of its scope (standalone, or siblings of one
@@ -34,13 +35,12 @@ export function sameNameWhere(
   name: string,
   family: string | null | undefined,
 ) {
-  const is = (v: string) => ({ equals: v, mode: "insensitive" as const });
   const label = parentProductId ? stripParentPrefix(name, family) : name;
-  if (label === name) return { isActive: true, parentProductId, name: is(name) };
+  if (label === name) return { isActive: true, parentProductId, name: sameAnyCase(name) };
   return {
     isActive: true,
     parentProductId,
-    OR: [{ name: is(name) }, { name: is(label), nameIsWhole: false }],
+    OR: [{ name: sameAnyCase(name) }, { name: sameAnyCase(label), nameIsWhole: false }],
   };
 }
 

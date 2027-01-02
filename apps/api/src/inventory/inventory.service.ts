@@ -185,6 +185,7 @@ import { assertNotDurableCountId, assertStockReferenceFree } from "./reserved-re
 import { StockAlertService } from "../stock-alerts/stock-alert.service";
 import { AuditService } from "../audit/audit.service";
 import { tenantSafeParentView, writeFamilyAssigned } from "../products/product-parent";
+import { sameAnyCase } from "../common/any-case";
 
 /**
  * Interactive-tx options of a count add / amend (SA-767 r-note 5 SA-3). The product-lock helper bounds its
@@ -1204,7 +1205,7 @@ export class InventoryService {
               seenNewVariantNames.add(nameKey);
               // a product with this flavor holds it here, as it always did, whatever its name says
               const inFamily = { tenantId: parent.tenantId, parentProductId: parent.id };
-              const variantName = { equals: bare, mode: "insensitive" as const };
+              const variantName = sameAnyCase(bare);
               const shows = { ...inFamily, isActive: true, variantName };
               const named = { ...inFamily, name: `${parent.name} - ${bare}`, family: parent.name };
               const nameTaken =

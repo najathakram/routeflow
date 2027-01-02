@@ -1,4 +1,4 @@
-import { emailIs } from "./any-case";
+import { emailIs, sameAnyCase } from "./any-case";
 
 describe("emailIs", () => {
   it.each([
@@ -8,5 +8,12 @@ describe("emailIs", () => {
     ["j\\n@acme.example", "j\\\\n@acme.example"],
   ])("%s is compared as one literal value, in any capitals", (typed, equals) => {
     expect(emailIs(typed)).toEqual({ equals, mode: "insensitive" });
+  });
+});
+
+describe("sameAnyCase", () => {
+  it("keeps the spaces around stored text and escapes only the three wildcard signs", () => {
+    expect(sameAnyCase(" Acme 2% ")).toEqual({ equals: " Acme 2\\% ", mode: "insensitive" });
+    expect(sameAnyCase("Acme (5ct).*")).toEqual({ equals: "Acme (5ct).*", mode: "insensitive" });
   });
 });
