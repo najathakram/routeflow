@@ -164,11 +164,14 @@ import {
   bulkChangedPrices,
   leavePaid,
   assertAdjustedTotalsSane,
+  bringDraftInStep,
   buildPriceAdjustmentUpdates,
   commitPriceAdjustment,
   loadPriceAdjustmentReference,
   lockInvoiceForPriceAdjustment,
+  pricesNow,
   preflightBulkPriceAdjustment,
+  pricedInStep,
   priceAdjustmentTaxState,
 } from "./price-adjustment-ledger";
 import type { PriceAdjustmentInput } from "./dto/price-adjustment.dto";
@@ -210,6 +213,7 @@ import { asKept, placeShipping, type TypedFigures } from "./correction/typed-fig
 import * as invAudit from "./invoice-audit";
 import { auditRestatement, countLinesChanged, REVISION_SELECT } from "./invoice-audit";
 import { rebuildKeptItems } from "./kept-invoice-lines";
+import { adjustedLabel } from "./price-adjustment-label";
 import { assertSalesNotLockedForEdit } from "../regulated/filing-lock";
 import {
   applyPartialPriceFollow,
@@ -1361,7 +1365,7 @@ export class InvoicesService {
         .rebuildOwed(tx, this.prisma.getTenantId(), orderId, opts, this.featureConfig, (o) =>
           this.reconcileOrderDraftInvoiceLocked(orderId, { ...opts, tx, after, ...o }),
         )
-        .then((out) => settleOrderCents(tx, orderId, out)),
+        .then((out) => settleOrderCents(tx, orderId, out, opts.follows)),
     );
   }
 
@@ -3997,7 +4001,7 @@ export class InvoicesService {
 
   // ─── Retroactive Price Adjustment ─────────────────────────────────────────
 
-  async applyPriceAdjustment(id: string, dto: PriceAdjustmentInput) {
+  async applyPriceAdjustment(id: string, dto: PriceAdjustmentInput, actor?: JwtPayload) {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
     const invoice = await this.prisma.forTenant().invoice.findUnique({
       where: { id },
@@ -4040,6 +4044,7 @@ export class InvoicesService {
 
     const priceMap = new Map(dto.items.map((i) => [i.itemId, i.newUnitPrice]));
 
+    const labels = await adjustedLabel(this.prisma, invoice, actor, this.entitlements);
     let notice: string | undefined; // W-3647
     // Helper: update items on a single invoice and recalculate totals
     const applyToInvoice = async (
@@ -4062,21 +4067,26 @@ export class InvoicesService {
       // B662 (N-1/N-2): the status guard, the lines and the payments are all re-read UNDER the Invoice
       // lock (lockInvoiceForPriceAdjustment), and the writes are built from THOSE lines.
       // B662: item writes, invoice totals and the regulated-ledger sync commit or fail TOGETHER.
-      await this.prisma.tenantTransaction(async (tx: any) => {
+      const syncOrder = async (tx: any) =>
+        inv.orderId && this.recomputeOrderFromInvoices(inv.orderId, tx, actor?.sub);
+      const lock = (tx: any) => withOrderBillingLock(tx, iGate.tenantId(this.prisma), inv.orderId!);
+      const price = async (tx: any) => {
         // W-2009: customer-credit before the Invoice row lock (Block with a limit only), re-checked under it
         const creditFor = await lockRaiseCredit(tx, creditOn, iGate.tenantId(this.prisma), inv);
         const live = await lockInvoiceForPriceAdjustment(tx, inv); // Invoice FIRST, then its rows
+        const prices = pricesNow(inv.items, live.items, localPriceMap); // W-3195
         assertRaiseKeyCurrent(creditFor, live.customerId);
         const tenantRate = await tenantPreferredRate(tx); // the tenant rate wins the inference when it reproduces the tax
         const { restampRate } = priceAdjustmentTaxState(live, isTaxExempt, tenantRate); // SA-814 R5-2 (409 if unverifiable)
         const { categoriesById, unitsPerBoxByProduct } = await loadPriceAdjustmentReference(
           tx,
           live.items,
-          localPriceMap,
+          prices,
         );
         const itemUpdates = buildPriceAdjustmentUpdates({
           items: live.items,
-          localPriceMap,
+          localPriceMap: prices,
+          label: await labels(tx, inv.id),
           categoriesById,
           unitsPerBoxByProduct,
           isTaxExempt,
@@ -4107,14 +4117,18 @@ export class InvoicesService {
           },
           creditCheck: creditOn,
         });
+      };
+      const kept = await saveWithOrder(this.prisma, syncOrder, async (tx: any) => {
+        if (!inv.orderId) return price(tx);
+        await lock(tx); // W-3195: then the order's own change first, and the prices after it
+        return pricedInStep(tx, () => bringDraftInStep(this, tx, inv), price, inv);
       });
       onCommitted?.();
+      if (kept) notice = [notice, kept].filter(Boolean).join(" ");
       // Sales agents & commissions: still OUTSIDE the transaction above on purpose (B662 wrapped only
       // the invoice + ledger writes). Pass no tx; the Safe wrapper opens its own transaction, and the
       // hourly reconciliation cron heals the gap if the process dies mid-loop.
       await this.commissionEngine.syncInvoiceCommissionSafe(inv.id);
-      // Backward sync: a re-priced invoice updates its linked order's totals.
-      if ((inv as any).orderId) await this.recomputeOrderFromInvoices((inv as any).orderId);
     };
 
     let sourceInScope = true;

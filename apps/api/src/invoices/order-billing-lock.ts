@@ -20,8 +20,8 @@ import { AfterCommit } from "../common/after-commit";
  *
  * Advisory before rows (SA-760 rule 3): `withOrderRecomputeLock` (family `order-merge`, key = the
  * order) is taken BEFORE the Order row, never after. None of the writers above calls
- * `recomputeOrderFromInvoices`; its callers run after their own transaction committed, except TWO: an invoice's
- * items save (W-3424, `saveWithOrder`), whose tx holds the Order row from its first lock, and
+ * `recomputeOrderFromInvoices`; its callers run after their own transaction committed, except THREE: an invoice's
+ * items save and Adjust prices (W-3424, W-3195, `saveWithOrder`), whose tx holds the Order row from its first lock, and
  * (SR-4, B1659 PR-C1 and C1b): Update from order's back-sync passes its tx after `withOrderBillingLock`, so it
  * re-locks the held Order row and skips the advisory; a concurrent back-sync waits on the row
  * (order-lock-callers.guard.spec.ts pins both, and counts the exception). It has two callers of the one builder: the

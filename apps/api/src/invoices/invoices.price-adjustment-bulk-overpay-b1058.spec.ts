@@ -11,7 +11,12 @@ jest.mock("./invoice-pdf.service", () => ({ InvoicePdfService: class InvoicePdfS
 jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 jest.mock("../common/msrp", () => ({ loadMsrpMap: jest.fn().mockResolvedValue(new Map()) }));
 
-import { BadRequestException, ConflictException, Logger } from "@nestjs/common";
+import {
+  BadRequestException,
+  ConflictException,
+  Logger,
+  ServiceUnavailableException,
+} from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { InvoiceStatus } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
@@ -322,11 +327,11 @@ describe("bulk re-price: the overpay judgment is a PRE-FLIGHT check (B1058)", ()
       invoiceOf(3, []),
     ];
 
-    it("(k) the order re-sync of invoice 2 throws after its commit: PARTIAL, applied [1, 2], syncFailed 2, skipped [3]", async () => {
+    it("(k) the commission sync of invoice 2 throws after its commit: PARTIAL, applied [1, 2], syncFailed 2, skipped [3]", async () => {
       arrange(orderLinked());
-      jest
-        .spyOn(service, "recomputeOrderFromInvoices")
-        .mockRejectedValue(new Error("deadlock detected"));
+      commission.syncInvoiceCommissionSafe
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error("deadlock detected"));
       const warn = jest.spyOn(Logger.prototype, "warn").mockImplementation();
       const err = await caught(run(20, 3));
       expect(err).toBeInstanceOf(ConflictException);
@@ -334,7 +339,7 @@ describe("bulk re-price: the overpay judgment is a PRE-FLIGHT check (B1058)", ()
         code: API_ERROR_CODES.PRICE_ADJUSTMENT_PARTIAL,
         message:
           "2 of 3 invoices were updated; invoice INV-2 was updated, but its follow-up sync " +
-          "(order totals and commissions) did not finish. Review it, then run the change again.",
+          "(commissions) did not finish. Review it, then run the change again.",
         applied: ["inv-1", "inv-2"],
         syncFailed: { invoiceId: "inv-2", invoiceNumber: "INV-2" },
         skipped: ["inv-3"],
@@ -390,9 +395,9 @@ describe("bulk re-price: the overpay judgment is a PRE-FLIGHT check (B1058)", ()
       expect(recompute).not.toHaveBeenCalled();
     });
 
-    it("(l) a ONE-invoice batch whose own order re-sync throws is still PARTIAL (applied [1], skipped [])", async () => {
+    it("(l) a ONE-invoice batch whose own commission sync throws is still PARTIAL (applied [1], skipped [])", async () => {
       arrange([invoiceOf(1, [], { orderId: "order-1" })]);
-      jest.spyOn(service, "recomputeOrderFromInvoices").mockRejectedValue(new Error("boom"));
+      commission.syncInvoiceCommissionSafe.mockRejectedValueOnce(new Error("boom"));
       jest.spyOn(Logger.prototype, "warn").mockImplementation();
       const body = (await caught(run())).getResponse();
       expect(body.code).toBe(API_ERROR_CODES.PRICE_ADJUSTMENT_PARTIAL);
@@ -400,11 +405,11 @@ describe("bulk re-price: the overpay judgment is a PRE-FLIGHT check (B1058)", ()
       expect(body.syncFailed).toEqual({ invoiceId: "inv-1", invoiceNumber: "INV-1" });
       expect(body.skipped).toEqual([]);
       expect(body.message).toMatch(
-        /^1 of 1 invoices were updated; invoice INV-1 was updated, but its follow-up sync \(order totals and commissions\) did not finish/,
+        /^1 of 1 invoices were updated; invoice INV-1 was updated, but its follow-up sync \(commissions\) did not finish/,
       );
     });
 
-    it("(l2) SA-816: a MONEY_INVARIANT refusal from the order re-sync AFTER the commit (only a race reaches it now, see (m)) is still PARTIAL with syncFailed, never the raw 400", async () => {
+    it("(l2) SA-816, W-3195: a MONEY_INVARIANT refusal of invoice 2's order (only a race reaches it, see (m)) undoes invoice 2 too: PARTIAL with refused, never the raw 400", async () => {
       arrange(orderLinked());
       jest.spyOn(service, "recomputeOrderFromInvoices").mockRejectedValue(
         new BadRequestException({
@@ -418,8 +423,12 @@ describe("bulk re-price: the overpay judgment is a PRE-FLIGHT check (B1058)", ()
       expect(err).toBeInstanceOf(ConflictException);
       const body = err.getResponse();
       expect(body.code).toBe(API_ERROR_CODES.PRICE_ADJUSTMENT_PARTIAL);
-      expect(body.applied).toEqual(["inv-1", "inv-2"]);
-      expect(body.syncFailed).toEqual({ invoiceId: "inv-2", invoiceNumber: "INV-2" });
+      expect(body.applied).toEqual(["inv-1"]);
+      expect(body.syncFailed).toBeUndefined();
+      expect(body.refused).toMatchObject({
+        invoiceId: "inv-2",
+        code: API_ERROR_CODES.MONEY_INVARIANT,
+      });
       expect(body.skipped).toEqual(["inv-3"]);
     });
   });
@@ -443,6 +452,54 @@ describe("bulk re-price: the overpay judgment is a PRE-FLIGHT check (B1058)", ()
       const warn = jest.spyOn(Logger.prototype, "warn").mockImplementation();
       await expect(run(20, 2)).rejects.toThrow("connection reset");
       expect(warn).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("R-6005: a busy order after an earlier invoice was saved", () => {
+    const busy = () =>
+      new ServiceUnavailableException({
+        code: API_ERROR_CODES.LOCK_UNAVAILABLE,
+        message: "Another stock change was in progress. Nothing was saved; please retry.",
+      });
+    const runWith = (failing: string) =>
+      caught(
+        applyBulkPriceAdjustment(
+          [1, 2, 3].map((n) => ({
+            inv: { id: `inv-${n}`, invoiceNumber: `INV-${n}` },
+            localMap: new Map<string, number>(),
+          })),
+          async (inv, _m, onCommitted) => {
+            if (inv.id === failing) throw busy();
+            onCommitted();
+          },
+          "inv-3",
+        ),
+      );
+
+    it('on invoice 2: PARTIAL names the saved, the refused and the skipped one, never "Nothing was saved"', async () => {
+      const warn = jest.spyOn(Logger.prototype, "warn").mockImplementation();
+      const err = await runWith("inv-2");
+      expect(err).toBeInstanceOf(ConflictException);
+      expect(err.getResponse()).toMatchObject({
+        code: API_ERROR_CODES.PRICE_ADJUSTMENT_PARTIAL,
+        message: expect.stringMatching(/^1 of 3 invoices were updated; invoice INV-2 /),
+        applied: ["inv-1"],
+        refused: {
+          invoiceId: "inv-2",
+          invoiceNumber: "INV-2",
+          code: API_ERROR_CODES.PRICE_ADJUSTMENT_REFUSED,
+        },
+        skipped: ["inv-3"],
+        canRepeat: true,
+      });
+      expect(JSON.stringify(err.getResponse())).not.toContain("Nothing was saved");
+      expect(warn).toHaveBeenCalledTimes(1);
+    });
+
+    it("on the first invoice nothing is saved yet, so the 503 stays as it is", async () => {
+      const err = await runWith("inv-1");
+      expect(err).toBeInstanceOf(ServiceUnavailableException);
+      expect(err.getResponse()).toEqual(busy().getResponse());
     });
   });
 

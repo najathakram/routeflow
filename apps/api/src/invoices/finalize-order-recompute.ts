@@ -9,12 +9,13 @@ import {
   sumSignedMoney,
   taxRateBaseOf,
 } from "@routeflow/pricing";
-import { orderTotalsOfSums } from "../orders/order-totals";
+import { orderTotalsOfSums, summedDiscount } from "../orders/order-totals";
 import { effectiveTaxRateFromTotals } from "../common/tax-rate";
 import { discountModeOf, type DiscountModeDoc } from "../common/discount-tax-mode";
 import { withAdvisoryLock, LockTimeoutError, LockUnavailableError } from "../common/db-locks";
 import { QTY_EPSILON } from "../orders/merge-idempotency";
 import { coverableQtyFromBasis, type DeliveredBasis } from "./delivered-basis-by-line";
+import { RECONCILE_PARTIALS } from "./invoice-partition";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { retryOnTxConflict, stockTxRetryState } from "../common/tx-retry";
 
@@ -394,7 +395,7 @@ export async function finalizeOrderRecompute(params: {
     params.discount ??
     roundMoney(invoices.reduce((s: number, inv: any) => s + Number(inv.discount ?? 0), 0));
   const base = taxRateBaseOf(subtotal, discountSum, discountBase);
-  const prevBase = taxRateBaseOf(prevSubtotal, Number(order.discountAmount ?? 0), discountBase);
+  const prevBase = taxRateBaseOf(prevSubtotal, summedDiscount(order), discountBase);
   const billed = invoices.reduce((s: number, inv: any) => s + Number(inv.taxAmount ?? 0), 0);
   // W-3647: a tax of 0.00 on goods worth less than a cent of tax states no rate: its invoices do
   const taxed = invoices.filter((i: any) => Number(i.taxAmount) > 0).flatMap((i: any) => i.items);
@@ -406,7 +407,7 @@ export async function finalizeOrderRecompute(params: {
     !Number(order.tax) && !roundMoney(Math.max(0, prevBase) * told)
       ? told
       : effectiveTaxRateFromTotals(order.tax, prevSubtotal, false, {
-          discount: order.discountAmount,
+          discount: summedDiscount(order),
           discountBase,
         });
   const own = orderTotalsOfSums(
@@ -435,8 +436,17 @@ export async function finalizeOrderRecompute(params: {
   return { orderId, subtotal, tax, total, shippingFee: shippingFeeSum };
 }
 
-/** W-3086: the end of an order edit. Its goods all billed, the order's tax is what its invoices charge. Writes the order only. */
-export async function settleOrderCents<T>(db: any, orderId: string, out: T): Promise<T> {
+/**
+ * W-3086: the end of an order edit. Its goods all billed, the order's tax is what its invoices charge. Writes the order only.
+ * W-3453: part drafts that still have to follow (`waits`) hold the old prices: their follow settles the cents.
+ */
+export async function settleOrderCents<T>(
+  db: any,
+  orderId: string,
+  out: T,
+  waits = false,
+): Promise<T> {
+  if (waits && (out as unknown) === RECONCILE_PARTIALS) return out;
   const order = await db.order.findUnique({
     where: { id: orderId },
     include: {

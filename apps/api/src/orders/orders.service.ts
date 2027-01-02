@@ -3423,9 +3423,7 @@ export class OrdersService implements OnApplicationBootstrap {
         await dl.restateInvoices(tx, corrected, follows, inlineRet, opts?.sale && creditGate); // SA-1536 (ab): a correction restates in this tx; SA-1544 (aq) no catch
         // B215: the merge's replay key commits in THIS transaction, atomically with the fold —
         // never a second, later commit that a crash or a post-commit throw can split off.
-        if (opts?.idempotency) {
-          await this.recordMergeIdempotencyKey(tx, orderId, opts.idempotency);
-        }
+        if (opts?.idempotency) await this.recordMergeIdempotencyKey(tx, orderId, opts.idempotency);
         await opts?.askOnly?.stop(tx, { postDeliveryEdit, skipInPlaceResync, ...dl.restatement() });
         // #2094: the return lands in THIS tx after the new total; the gate re-reads (SA-221 c3).
         inlineMinted = await applyReturn(tx, inlineRet, {
@@ -3434,13 +3432,15 @@ export class OrdersService implements OnApplicationBootstrap {
           user,
         });
         if (inlineRet && creditGate) await creditGate();
+        const { restatedInTx, skipInvoiceSync, fullyBilledBefore: split } = dl.restatement();
+        const waits = !restatedInTx && !skipInvoiceSync && (follows || !postDeliveryEdit);
         // Row 372 MF1: the revision commits WITH the edit, under the Order lock the stale check read under.
         await appendOrderRevisionInTx(
           tx,
           this.prisma.getTenantId(),
           orderId,
           user,
-          { subtotal, tax, total, shippingFee },
+          { subtotal, tax, total, shippingFee, later: waits && { delivered: follows, split } },
           "EDIT",
           dto.orderNotes,
         );

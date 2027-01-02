@@ -481,7 +481,14 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
     const inSave = callPrefixes("recomputeOrderFromInvoices").filter((c) =>
       c.args.includes("(inv.orderId, tx, "),
     );
-    expect(inSave.map((c) => c.site)).toEqual([`${IS}#update`]);
+    // W-3195 (the third, by name): Adjust prices takes `withOrderBillingLock` first, then writes the invoice and its order in
+    // one save: an order saved between the two put its old price back on the draft.
+    expect(inSave.map((c) => c.site)).toEqual([`${IS}#update`, `${IS}#applyPriceAdjustment`]);
+    const adjust = bodyOf(src, "applyPriceAdjustment");
+    expect(adjust.indexOf("withOrderBillingLock(")).toBeGreaterThan(-1);
+    expect(adjust.indexOf("withOrderBillingLock(")).toBeLessThan(
+      adjust.indexOf("lockInvoiceForPriceAdjustment("),
+    );
     const save = read("invoices/save-with-order.ts");
     expect(save).not.toMatch(/withAdvisoryLock\(|withOrderRecomputeLock\(/);
     expect(save.indexOf("await saveBill(tx)")).toBeGreaterThan(-1);
@@ -658,6 +665,7 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     "invoices/invoice-write-off.ts#ensureWriteOffEvent": "Order > Invoice",
     "invoices/invoice-write-off.ts#reinstateInTx": "Order > Invoice",
     "invoices/invoice-write-off.ts#writeOffInTx": "Order > Invoice",
+    "invoices/invoices.service.ts#applyPriceAdjustment": "Order > Invoice", // W-3195: withOrderBillingLock first
     "invoices/invoices.service.ts#deleteInvoice": "Order > Invoice",
     "invoices/invoices.service.ts#markSent": "Order > Invoice > CreditNote",
     "invoices/invoices.service.ts#rebuildIssuedDepositMirrorOnDelivery": "Order > Invoice",

@@ -21,7 +21,7 @@ import { PrismaService } from "../prisma/prisma.service";
 export type AppendOrderRevisionArgs = [
   orderId: string,
   user: JwtPayload | undefined,
-  totals: { subtotal: number; tax: number; total: number; shippingFee?: number },
+  totals: { subtotal: number; tax: number; total: number; shippingFee?: number; later?: unknown },
   source: string,
   reason?: string | null,
 ];
@@ -62,6 +62,7 @@ function revisionSnapshot(lines: RevisionLine[], totals: AppendOrderRevisionArgs
     tax: totals.tax,
     total: totals.total,
     shippingFee: totals.shippingFee ?? 0,
+    ...(totals.later ? { later: totals.later } : {}), // W-3195: its invoices follow after the commit (`bringDraftInStep`)
     lineItems: lines.map((li) => ({
       productId: li.productId,
       name: li.name ?? lineDisplayName(li),

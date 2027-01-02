@@ -57,3 +57,12 @@ it("the default follows the zone when it loads; a typed date stays", () => {
   view.rerender(panel());
   expect(since().value).toBe("2026-12-01");
 });
+
+it("W-3186: all invoices says, before the press, that draft invoices get the price too and which orders to check; this invoice only doesn't", () => {
+  const said =
+    /Draft invoices get this price too\. Orders that aren't fully invoiced yet can keep the old price, so check them\./;
+  render(panel());
+  expect(screen.queryByText(said)).toBeNull();
+  fireEvent.click(screen.getByLabelText(/All invoices for/));
+  expect(screen.getByText(said)).toBeInTheDocument();
+});

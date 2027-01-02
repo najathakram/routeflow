@@ -216,10 +216,10 @@ export function AdjustPricesPanel({
       onSuccess: (updated) => {
         const { notice } = (updated ?? {}) as { notice?: string }; // W-3647: the paid ones left as they are
         toast({
-          title: "Prices updated",
+          title: scope === "SINGLE" && notice ? "Prices not changed" : "Prices updated",
           description: [
             scope === "SINGLE"
-              ? "Invoice prices have been adjusted."
+              ? !notice && "Invoice prices have been adjusted."
               : leaveOutInvoiceIds?.includes(invoice.id)
                 ? "Prices updated on the other invoices. This invoice was not changed because it can't take the new price."
                 : (updated as { bulkSourceNotChanged?: boolean })?.bulkSourceNotChanged
@@ -231,7 +231,7 @@ export function AdjustPricesPanel({
           ]
             .filter(Boolean)
             .join(" "),
-          variant: "success",
+          variant: scope === "SINGLE" && notice ? "warning" : "success", // W-3453: none was set
         });
         onClose();
       },
@@ -359,7 +359,9 @@ export function AdjustPricesPanel({
               className="h-9 w-36 rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
             />
             <p className="mt-1 text-xs text-navy/70">
-              All matching invoices created on or after this date will be updated.
+              All matching invoices created on or after this date will be updated. Draft invoices
+              get this price too. Orders that aren&apos;t fully invoiced yet can keep the old price,
+              so check them.
             </p>
           </div>
         )}

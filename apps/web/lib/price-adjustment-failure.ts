@@ -53,7 +53,7 @@ function partial(data: Record<string, any>): PriceAdjustmentFailure {
   if (data.syncFailed) {
     const syncWho = numberOf(data.syncFailed.invoiceNumber) ?? "One invoice";
     lines.push(
-      `${syncWho} was updated, but its follow-up sync did not finish, so its order totals and commissions may be out of date. Check its order.`,
+      `${syncWho} was updated, but its follow-up sync did not finish, so its commissions may be out of date.`,
     );
   }
   const skipped = countOf(data.skipped);

@@ -1,4 +1,9 @@
-import { BadRequestException, ConflictException, Logger } from "@nestjs/common";
+import {
+  BadRequestException,
+  ConflictException,
+  Logger,
+  ServiceUnavailableException,
+} from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
 import {
   computeLineSubtotal,
@@ -41,6 +46,9 @@ import { sumConfirmed, type ConfirmablePaymentRow } from "./payment-predicates";
 import { creditModeOf, type CreditCheck } from "../orders/credit-sites";
 import { assertIssuedRaiseCredit, judgeInvoiceRaise } from "./invoice-credit-gate";
 import { paidByDiscounts } from "./order-edit-revert-set";
+import { AfterCommit } from "../common/after-commit";
+import { RECONCILE_PARTIALS } from "./invoice-partition";
+import type { InvoicesService } from "./invoices.service";
 import { repriced } from "../orders/priced-at";
 
 const logger = new Logger("PriceAdjustment");
@@ -213,6 +221,8 @@ export function buildPriceAdjustmentUpdates(args: {
   off?: unknown;
   /** Where the B297 "stamped a NULL snapshot" warn goes, naming the line. Left out by the pre-flight projection (it writes nothing). */
   warn?: (message: string) => void;
+  /** W-3195: the label a moved price gets (`adjustedLabel`). */
+  label?: (item: any, price: number) => object;
 }): Array<{ id: string; data: Record<string, any> }> {
   const {
     items,
@@ -276,6 +286,7 @@ export function buildPriceAdjustmentUpdates(args: {
     const discount = roundMoney(worth - newSubtotal);
     const price = { unitPrice: newPrice, ...repriced(item, { unitPrice: newPrice }) };
     const data: Record<string, any> = { ...price, subtotal: newSubtotal };
+    if (moved) Object.assign(data, args.label?.(item, newPrice));
     if (discount !== Number(item.discount ?? 0)) data.discount = discount;
     // recorded from the move that can't take all of it, so it comes back with the price
     if (moved && (item.lineDiscount != null || discount < full)) data.lineDiscount = full;
@@ -867,8 +878,8 @@ export function bulkChangedPrices(
 
 /**
  * SA-651 MED-1 (b): the bulk run itself, one invoice at a time after the pre-flight passed. `apply` re-prices
- * ONE invoice and calls `onCommitted` the moment its transaction has committed (before the post-commit
- * commission and order syncs), so only a refusal from the tx re-judge or the Invoice lock is treated as one.
+ * ONE invoice, its order with it (W-3195), and calls `onCommitted` the moment its transaction has committed (before the
+ * post-commit commission sync), so only a refusal from the tx re-judge or the Invoice lock is treated as one.
  *
  * Semantics: STOP at the first failure. A refusal here means the invoices changed since the pre-flight read
  * them, so the premise of the rest of the batch is gone; nothing further is written. Re-running the same bulk
@@ -882,12 +893,13 @@ export function bulkChangedPrices(
  *     all-or-nothing);
  *   - 1..N-1 committed: a 409 `PRICE_ADJUSTMENT_PARTIAL` whose body lists `applied` (invoice ids),
  *     `refused` ({invoiceId, invoiceNumber, code, message}; the code is echoed only when it is a KNOWN
- *     refusal code, else PRICE_ADJUSTMENT_REFUSED) and `skipped` (ids never attempted), with fixed copy;
- *   - B1058: invoice N COMMITTED and a post-commit sync then threw (the follow-up sync: the linked order's totals, then commissions): the same 409
+ *     refusal code, else PRICE_ADJUSTMENT_REFUSED) and `skipped` (ids never attempted), with fixed copy. A busy
+ *     503 (the invoice or its order, after the retries) counts as a refusal here;
+ *   - B1058: invoice N COMMITTED and a post-commit sync then threw (the follow-up sync: commissions): the same 409
  *     with `applied` INCLUDING N and `syncFailed` ({invoiceId, invoiceNumber}) in place of `refused`. Never a
- *     bare error: the invoice is priced, so the operator must be told which order to look at. The raw error
- *     goes to the log, not the body. (Chosen over swallowing the throw: the order totals have no healing
- *     cron, so a swallowed failure would leave them stale with nothing to say so; the run is idempotent.)
+ *     bare error: the invoice is priced, so the operator must be told which one to look at. The raw error
+ *     goes to the log, not the body. (Chosen over swallowing the throw; the run is
+ *     idempotent. The linked order's totals are in the save itself: if they fail, this invoice rolls back too.)
  * A fault that is not a refusal and not post-commit (the database failing inside the tx) propagates unchanged,
  * after a warn naming what had committed and which invoice failed (SA-683: a 500 hides that).
  */
@@ -918,15 +930,23 @@ export async function applyBulkPriceAdjustment<T extends BulkTarget>(
         throw new ConflictException({
           ...base,
           canRepeat: repeatable,
-          message: `${applied.length} of ${plans.length} invoices were updated; invoice ${invoiceLabel(inv)} was updated, but its follow-up sync (order totals and commissions) did not finish. ${repeatable ? "Review it, then run the change again." : "Check its order; running the change again will not repeat the sync."}`,
+          message: `${applied.length} of ${plans.length} invoices were updated; invoice ${invoiceLabel(inv)} was updated, but its follow-up sync (commissions) did not finish. ${repeatable ? "Review it, then run the change again." : "Check its commissions; running the change again will not repeat the sync."}`,
           syncFailed: { invoiceId: inv.id, invoiceNumber },
         });
       }
-      if (!isBulkRefusal(e)) {
+      // A busy 503 says "Nothing was saved": true for this invoice, not for the run once another one is saved.
+      const why =
+        applied.length > 0 && e instanceof ServiceUnavailableException
+          ? new ConflictException({
+              code: API_ERROR_CODES.PRICE_ADJUSTMENT_REFUSED,
+              message: "Another change was in progress, so this invoice was not updated.",
+            })
+          : e;
+      if (!isBulkRefusal(why)) {
         if (applied.length > 0) logPartial("fault", applied, inv.id, e);
         throw e;
       }
-      const refusal = refusalNamingInvoice(inv, e);
+      const refusal = refusalNamingInvoice(inv, why);
       if (applied.length === 0) throw refusal;
       logPartial("refused", applied, inv.id, e);
       throw new ConflictException({
@@ -935,7 +955,7 @@ export async function applyBulkPriceAdjustment<T extends BulkTarget>(
         refused: {
           invoiceId: inv.id,
           invoiceNumber,
-          code: reportedCode(e),
+          code: reportedCode(why),
           message: refusal.message,
         },
       });
@@ -994,8 +1014,8 @@ export async function loadPriceAdjustmentReference(
  * decides on is then re-read UNDER the lock (N-1/N-2): the status guard is re-checked (a payment or
  * write-off that landed after the pre-lock read is a 409, never an adjustment of a settled invoice),
  * the payments feed the recomputed status, and the returned `items` are the lines the caller builds
- * its writes from. A line added or removed since the pre-lock read is a 409 too: the reference data
- * loaded for the pre-lock lines (categories, pack sizes) would not cover it.
+ * its writes from. A line added or removed since the pre-lock read is a 409 too, but not on an order's invoice: an order
+ * save makes its lines anew (`pricesNow`).
  */
 export async function lockInvoiceForPriceAdjustment(tx: any, inv: any): Promise<any> {
   await tx.$executeRaw`SELECT id FROM "Invoice" WHERE id = ${inv.id} FOR UPDATE`;
@@ -1019,7 +1039,7 @@ export async function lockInvoiceForPriceAdjustment(tx: any, inv: any): Promise<
       .map((r) => r.id)
       .sort()
       .join("|");
-  if (ids(live.items ?? []) !== ids(inv.items ?? [])) {
+  if (!inv.orderId && ids(live.items ?? []) !== ids(inv.items ?? [])) {
     throw new ConflictException({
       code: API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY,
       message: "The invoice's lines changed while the price was being adjusted. Retry.",
@@ -1029,6 +1049,75 @@ export async function lockInvoiceForPriceAdjustment(tx: any, inv: any): Promise<
   // SA-814e: the order's other invoices, counted under the same lock (the guard's allocation tolerance)
   if (merged.orderId) merged.orderInvoiceCount = await countOrderInvoices(tx, merged.orderId);
   return merged;
+}
+
+/**
+ * W-3195: with "Invoice edits move stock" off, an order save brings its open drafts in step only after its own commit, and
+ * says so in its revision (`later`). While that still waits, the same step runs here first. A part draft nothing waits for
+ * stays one, and an issued invoice is never rebuilt here. Called under the Order lock.
+ */
+export async function bringDraftInStep(invoices: InvoicesService, tx: any, inv: any) {
+  const { id, orderId, updatedAt } = inv;
+  // scan-ok: draft-payment-not-void — this is the INVOICES' own status, no payment is read.
+  const order = { include: { invoices: { where: { status: { not: "VOID" } } } } };
+  const edit = await tx.orderRevision.findFirst({
+    where: { orderId, source: "EDIT", createdAt: { gt: updatedAt } },
+    orderBy: { revisionNumber: "desc" },
+    select: { snapshot: true, createdAt: true, order },
+  });
+  const later = edit?.snapshot?.later;
+  if (!later) return;
+  const drafts = edit.order.invoices.filter((i: any) => i.status === InvoiceStatus.DRAFT);
+  const done = drafts.some((d: any) => d.updatedAt >= edit.createdAt);
+  if (done || !drafts.some((d: any) => d.id === id)) return;
+  if (later.delivered && drafts.length < edit.order.invoices.length) return; // it would rebuild the issued one too
+  if (later.delivered)
+    return invoices.resyncOrderInvoicesForEdit(orderId, undefined, tx, new AfterCommit());
+  const split = later.split ? { shortDraftIsPartial: false } : {};
+  const opts = { basis: "order", owed: true, ...split, follows: !!later.split, tx } as const;
+  const out = await invoices.reconcileOrderDraftInvoice(orderId, opts);
+  if (later.split && out === RECONCILE_PARTIALS) await invoices.followPartialPrices(orderId, tx);
+}
+
+/**
+ * W-3195: the prices, after the order's own change (`step`). Is that refused (its discount is more than the goods), they
+ * go on the draft as it stands. Is the change on it already and leaves no room, none is set and the answer says so.
+ */
+export async function pricedInStep(
+  tx: any,
+  step: () => Promise<unknown>,
+  price: (tx: any) => Promise<void>,
+  inv: BulkTarget & { updatedAt: Date },
+): Promise<string | void> {
+  await tx.$executeRaw`SAVEPOINT order_change`;
+  try {
+    await step();
+    await price(tx);
+  } catch (e) {
+    if (!isBulkRefusal(e)) throw e;
+    await tx.$executeRaw`ROLLBACK TO SAVEPOINT order_change`;
+    return price(tx).catch(async (why) => {
+      if (!isBulkRefusal(why) || codeOf(why) !== API_ERROR_CODES.MONEY_INVARIANT) throw why;
+      const now = await tx.invoice.findUnique({ where: { id: inv.id } }); // discount-source: exempt (reads the time)
+      if (!(now?.updatedAt > inv.updatedAt)) throw why;
+      return `${invoiceLabel(inv)} was changed at the same moment, so its prices stayed the same. ${why.message}`;
+    });
+  }
+}
+
+/** W-3195: a line an order save made anew takes the price typed for it: found by its link, else as its product's one line. */
+export function pricesNow(was: any[], now: any[], prices: Map<string, number>) {
+  const next = new Map<string, number>();
+  const key = (l: any) => [l.productId ?? l.description, l.unitLabel ?? ""].join("|");
+  for (const r of was) {
+    const [mine, same] = [was, now].map((rows) => rows.filter((l) => key(l) === key(r)));
+    const line =
+      now.find((l) => l.id === r.id) ??
+      same.find((l) => l.orderItemId && l.orderItemId === r.orderItemId) ??
+      (mine.length === 1 && same.length === 1 ? same[0] : undefined);
+    if (line && prices.has(r.id)) next.set(line.id, prices.get(r.id)!);
+  }
+  return next;
 }
 
 /**

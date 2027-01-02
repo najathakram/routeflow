@@ -49,6 +49,8 @@ export interface DraftReconcileOpts {
   paidDeposit?: PaidDeposit;
   /** W-2846: the order is finished (delivered, picked up, shipped): its lone short draft takes what isn't billed yet. */
   finish?: { handOver: boolean } | false;
+  /** W-3453: the caller runs `followPartialPrices` next if the drafts stay as they are. */
+  follows?: boolean;
   /** W-3150: typed on one of the drafts by the save this rebuild follows. */
   typed?: TypedFigures;
 }

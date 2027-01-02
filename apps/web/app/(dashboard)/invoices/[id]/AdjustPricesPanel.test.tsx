@@ -162,7 +162,7 @@ describe("AdjustPricesPanel failure display (B1058)", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("409 PARTIAL after a post-commit sync failure: that invoice is named as updated, with its order to check", async () => {
+  it("409 PARTIAL after a post-commit sync failure: that invoice is named as updated, with its commissions to check", async () => {
     reject(409, {
       code: "PRICE_ADJUSTMENT_PARTIAL",
       message: RAW,
@@ -176,7 +176,7 @@ describe("AdjustPricesPanel failure display (B1058)", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("2 invoices were updated");
     expect(alert).toHaveTextContent("INV-2 was updated, but its follow-up sync did not finish");
-    expect(alert).toHaveTextContent("order totals and commissions may be out of date");
+    expect(alert).toHaveTextContent("so its commissions may be out of date");
     expect(alert).toHaveTextContent("1 invoice was not attempted");
     expect(document.body).not.toHaveTextContent(RAW);
     expect(toast).toHaveBeenCalledTimes(1);
@@ -296,6 +296,19 @@ describe("AdjustPricesPanel failure display (B1058)", () => {
 });
 
 describe("AdjustPricesPanel quantity (W-2862)", () => {
+  it("W-3453: an answer that kept the old prices is not announced as an update", async () => {
+    const notice = "INV-1 was changed at the same moment, so its prices stayed the same.";
+    post.mockResolvedValueOnce({ data: { id: "inv-1", notice } });
+    setup();
+    applySingle();
+    await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
+    expect(toast.mock.calls[0][0]).toEqual({
+      title: "Prices not changed",
+      description: notice,
+      variant: "warning",
+    });
+  });
+
   it("reads a boxed line as the invoice does, not as a bare piece count", () => {
     const boxed = {
       ...invoice,
