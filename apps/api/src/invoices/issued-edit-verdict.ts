@@ -1,4 +1,4 @@
-import { roundMoney } from "@routeflow/pricing";
+import { remainingCapacity, roundMoney } from "@routeflow/pricing";
 import type { AcceptLineTotal } from "@routeflow/types";
 import { headerKeysChanged, invoiceHeaderData, type EditedLine } from "./invoice-edit-plan";
 import {
@@ -111,7 +111,7 @@ export async function issuedEditVerdict(
           { payments: locked.payments },
         )
       : {};
-  // W-3415: with no pay-out line left it is an ordinary invoice, and that one waits for the payment
+  // W-3415: with no pay-out line left it is an ordinary invoice, and that one can't go below the payment
   const lines = change.lines && [...change.lines];
   if (loaded.payments && lines && !payOutLinesOf(locked.storedRows, lines, edit.dto).length)
     loaded.payments = paymentCountsOf(locked.payments);
@@ -144,6 +144,8 @@ export async function issuedEditVerdict(
   const keys = headerKeysChanged(invoiceHeaderData(edit.dto, edit.due, edit.issueDate), inv);
   const lineChanges =
     correctIssued && change.lines ? lineChangesOf(locked.storedRows, change.lines) : null;
+  const lowersTotal =
+    change.newTotal !== undefined && roundMoney(change.newTotal) < roundMoney(Number(inv.total));
   const { blocked } = invoiceEditDecision(
     {
       admin,
@@ -157,9 +159,9 @@ export async function issuedEditVerdict(
     {
       ...change,
       ...(lineChanges && { lineChanges: cutsOf(locked.storedRows, lineChanges) }),
-      lowersTotal:
-        change.newTotal !== undefined &&
-        roundMoney(change.newTotal) < roundMoney(Number(inv.total)),
+      lowersTotal,
+      belowLivePayments:
+        lowersTotal && remainingCapacity(roundMoney(Number(change.newTotal)), locked.payments) < 0,
       issueDateChanged: keys.includes("issueDate"),
       depositChanged: keys.includes("depositPercent") || keys.includes("depositDueDate"),
     },

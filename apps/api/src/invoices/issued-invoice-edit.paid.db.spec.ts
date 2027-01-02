@@ -491,12 +491,105 @@ describeDb(
       expect(await revisions(s)).toHaveLength(0);
     });
 
-    describe("guards: each refuses with today's reason", () => {
-      it("payment waiting", async () => {
-        const s = await paidInvoice("g-pending", { status: "PARTIAL", paid: 50 });
-        await pay(s, 10, "PENDING");
-        await refusedUntouched(s, { items: screen(s, { qty: 13 }) }, refused("PENDING_PAYMENT"));
+    describe("W-3638: a waiting payment stops only a cut below every live payment", () => {
+      const waitingOn = async (
+        label: string,
+        o: { confirmed?: number; waiting: number; lines?: LineSeed[]; header?: any },
+      ) => {
+        const s = o.confirmed
+          ? await paidInvoice(label, { ...o, status: "PARTIAL", paid: o.confirmed })
+          : await seed(label, { lines: o.lines ?? [TEN], header: o.header });
+        return { s, check: await pay(s, o.waiting, "PENDING") };
+      };
+      const preview = (s: S, dto: object) =>
+        run(s.tenantId, async () =>
+          invoicesService.previewEdit(
+            s.inv.id,
+            { expectedUpdatedAt: await token(s.inv.id), ...dto } as never,
+            s.actor("TENANT_ADMIN"),
+          ),
+        );
+      const confirm = (s: S, id: string, amount: number) =>
+        run(s.tenantId, () =>
+          invoicesService.updatePayment(
+            s.inv.id,
+            id,
+            { amount, method: "CASH", status: "PAID" } as never,
+            { user: s.actor("TENANT_ADMIN") } as never,
+          ),
+        );
+      const due = async (s: S) => {
+        const inv = (await read(s))!;
+        return [Number(inv.total), inv.status, balance(inv)];
+      };
+
+      const TAXED: LineSeed = { ...TEN, taxRate: 0.1 };
+      it.each<
+        [string, Parameters<typeof waitingOn>[1], Record<string, unknown>, unknown[], unknown[]]
+      >([
+        ["up", { waiting: 10 }, { qty: 13 }, [130, "SENT", 130], [130, "PARTIAL", 120]],
+        ["cut", { waiting: 60 }, { qty: 8 }, [80, "SENT", 80], [80, "PARTIAL", 20]],
+        ["cut-to-it", { waiting: 80 }, { qty: 8 }, [80, "SENT", 80], [80, "PAID", 0]],
+        [
+          "part-up",
+          { confirmed: 50, waiting: 10 },
+          { qty: 13 },
+          [130, "PARTIAL", 80],
+          [130, "PARTIAL", 70],
+        ],
+        [
+          "part-cut",
+          { confirmed: 50, waiting: 10 },
+          { qty: 6 },
+          [60, "PARTIAL", 10],
+          [60, "PAID", 0],
+        ],
+        [
+          "taxed",
+          { waiting: 88, lines: [TAXED], header: { taxAmount: 10, total: 110 } },
+          { qty: 8, taxRate: 0.1 },
+          [88, "SENT", 88],
+          [88, "PAID", 0],
+        ],
+      ])(
+        "%s: opens, previews, saves, then the payment is confirmed",
+        async (label, o, line, saved, confirmed) => {
+          const { s, check } = await waitingOn(`w-${label}`, o);
+          expect(await detail(s)).toMatchObject({ editAction: "EDIT", editBlocked: null });
+          const dto = { items: screen(s, line) };
+          expect(await preview(s, dto)).toMatchObject({ wouldRefuse: null, totalAfter: saved[0] });
+          await save(s, dto);
+          expect(await due(s)).toEqual(saved);
+          await save(s, dto);
+          expect(await due(s)).toEqual(saved);
+          await confirm(s, check.id, o.waiting);
+          expect(await due(s)).toEqual(confirmed);
+        },
+      );
+
+      it.each([
+        ["part", { confirmed: 50, waiting: 10 }, 5.5],
+        ["whole", { waiting: 100 }, 8],
+      ])("%s: a cut below every live payment is PENDING_PAYMENT", async (label, o, unitPrice) => {
+        const { s } = await waitingOn(`w-below-${label}`, o);
+        const dto = { items: screen(s, { unitPrice }) };
+        expect(await preview(s, dto)).toMatchObject({ wouldRefuse: "PENDING_PAYMENT" });
+        await refusedUntouched(s, dto, refused("PENDING_PAYMENT"));
       });
+
+      it("a voided payment is not counted, and a page opened before a confirmation is stale", async () => {
+        const { s, check } = await waitingOn("w-void", { waiting: 30 });
+        await pay(s, 100, "VOID");
+        const opened = await token(s.inv.id);
+        await confirm(s, check.id, 30);
+        const dto = { items: screen(s, { qty: 4 }) };
+        await refusedUntouched(s, { ...dto, expectedUpdatedAt: opened }, { code: "INVOICE_STALE" });
+        await save(s, dto);
+        expect(await due(s)).toEqual([40, "PARTIAL", 10]);
+      });
+    });
+
+    describe("guards: each refuses with today's reason", () => {
       it.each(["CARD", "CASH"])(
         "open %s request no longer refuses, and stays open",
         async (kind) => {

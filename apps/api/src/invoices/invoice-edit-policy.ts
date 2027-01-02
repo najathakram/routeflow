@@ -105,6 +105,8 @@ export interface InvoiceEditChange {
   >;
   /** W-2601: the save writes a lower total than the invoice holds (a discount or fee change lowers no line). */
   lowersTotal?: boolean;
+  /** W-3638: the lower total is below all live payments, confirmed and waiting (a waiting one could never be confirmed). */
+  belowLivePayments?: boolean;
   /** W-2635: the projected total is lower, whatever caused it; only the credited-total floor reads it. */
   totalFalls?: boolean;
 }
@@ -221,7 +223,7 @@ export function invoiceEditDecision(
     const live = i.payments?.live ?? 0;
     const confirmed = i.payments?.confirmed ?? 0;
     // B1593 R1: a sale's in-flight check is the overpay judge's (edit-overpay-judge.ts counts it against a cut)
-    if (!sale && live > confirmed) return refuse("PENDING_PAYMENT", i);
+    if (!sale && live > confirmed && change?.belowLivePayments) return refuse("PENDING_PAYMENT", i);
     if (!on && confirmed > 0) return refuse("PAID", i);
     // B1593 R2: a sale's credit is the engine's floor (edit-overpay-judge.ts assertNoCutBelowCredit, under the lock)
     // W-2579: the invoice door is staff only
