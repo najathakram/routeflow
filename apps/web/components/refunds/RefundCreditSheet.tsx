@@ -9,6 +9,8 @@ import {
 import type { SelectablePaymentMethod } from "@routeflow/types";
 import { isWholeCents, roundMoney } from "@routeflow/pricing";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
+import { pressAgainCopy } from "@/lib/create-key";
+import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { fmt } from "@/lib/formatting";
@@ -55,9 +57,14 @@ const REFERENCE_LABEL: Record<SelectablePaymentMethod, string> = {
   ACH: "Transfer reference",
 };
 
-function errorCode(err: unknown): string {
-  const code = (err as { response?: { data?: { code?: unknown } } })?.response?.data?.code;
-  return typeof code === "string" ? code : "";
+function payoutErrorCopy(err: unknown): string {
+  if (outcomeUnknown(err)) return pressAgainCopy("Refund");
+  const data = (err as { response?: { data?: { code?: string; savedAmount?: number } } })?.response
+    ?.data;
+  // Only the key's 409 names an amount: what the first send of this key paid.
+  if (data?.savedAmount)
+    return `The first refund was saved: ${fmt(data.savedAmount)}. Nothing more was refunded.`;
+  return SHEET_CODE_COPY[data?.code ?? ""] ?? genericToastCopy(err);
 }
 
 type Source = Omit<PayOutBody, "amount" | "tender" | "reference" | "note"> & {
@@ -67,8 +74,9 @@ type Source = Omit<PayOutBody, "amount" | "tender" | "reference" | "note"> & {
 
 /**
  * SA-1552 PR3b: ONE sheet to pay a customer's available advance or credit memo out (owner 12-14 Q1: staff pays at once, no
- * approval step is shown). The source, its amount and the Idempotency-Key are fixed when the sheet opens (never when the
- * live balance reloads under it), so a double click sends once and a retry after a lost answer repeats the same payout.
+ * approval step is shown). The source and its amount are fixed when the sheet opens (never when the live balance reloads
+ * under it). The Idempotency-Key belongs to the source (usePayOutRefund), so a retry after a lost answer repeats the same
+ * payout, also from a sheet opened again.
  */
 export function RefundCreditSheet({
   open,
@@ -80,8 +88,6 @@ export function RefundCreditSheet({
   source: Source;
 }) {
   const { toast } = useToast();
-  const pay = usePayOutRefund();
-  const key = React.useRef("");
   const sent = React.useRef(false); // a second click before React re-renders the disabled button
   const [snap, setSnap] = React.useState<Source>(source);
   const [amount, setAmount] = React.useState("");
@@ -91,9 +97,24 @@ export function RefundCreditSheet({
   const [note, setNote] = React.useState("");
   const live = React.useRef(source);
   live.current = source;
+  const pay = usePayOutRefund({
+    onSuccess: ({ replayed }, { amount: paid }) =>
+      toast({
+        title: replayed
+          ? `${fmt(paid)} was already refunded to ${snap.customerName}.`
+          : `Refunded ${fmt(paid)} to ${snap.customerName}.`,
+        description: replayed ? "Nothing more was refunded now." : undefined,
+        variant: "success",
+      }),
+    onError: (err) =>
+      ownedErrorToast(toast, err, () => ({
+        title: "Couldn't refund",
+        description: payoutErrorCopy(err),
+        variant: "error",
+      })),
+  });
   React.useEffect(() => {
     if (!open) return;
-    key.current = crypto.randomUUID();
     sent.current = false;
     setSnap(live.current);
     setAmount(roundMoney(live.current.available).toFixed(2));
@@ -116,30 +137,18 @@ export function RefundCreditSheet({
     const { available: _a, customerName: _n, ...ids } = snap;
     pay.mutate(
       {
-        idempotencyKey: key.current,
-        body: {
-          ...ids,
-          amount: value,
-          tender: tender as SelectablePaymentMethod,
-          ...(reference.trim() ? { reference: reference.trim() } : {}),
-          ...(note.trim() ? { note: note.trim() } : {}),
-        },
+        ...ids,
+        amount: value,
+        tender: tender as SelectablePaymentMethod,
+        reference: reference.trim() || undefined,
+        note: note.trim() || undefined,
       },
       {
-        onSuccess: () => {
-          onClose();
-          toast({ title: `Refunded ${fmt(value)} to ${snap.customerName}.`, variant: "success" });
-        },
+        onSuccess: onClose,
         onError: (err) => {
-          sent.current = false; // a retry on the same sheet repeats the same key
-          const status = (err as { response?: { status?: number } })?.response?.status;
-          ownedErrorToast(toast, err, () => ({
-            title: "Couldn't refund",
-            description: SHEET_CODE_COPY[errorCode(err)] ?? genericToastCopy(err),
-            variant: "error",
-          }));
+          sent.current = false;
           // A 409 means the numbers moved: the lists reload (onSettled) and the sheet closes so the next open starts fresh.
-          if (status === 409) onClose();
+          if ((err as { response?: { status?: number } }).response?.status === 409) onClose();
         },
       },
     );

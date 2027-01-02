@@ -1,8 +1,8 @@
 import * as React from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient, type UseMutationOptions } from "@tanstack/react-query";
 import { staffMay, type PaymentMethod, type SelectablePaymentMethod } from "@routeflow/types";
-import { apiClient } from "../api-client";
 import { useOptionalAuth } from "../auth-context";
+import { postWithKey, targetKeys } from "../create-key";
 import { useDeniedGroups } from "./my-permissions";
 import type { AdvancePaymentHistoryRow } from "./customers";
 
@@ -17,17 +17,25 @@ export interface PayOutBody {
   note?: string;
 }
 
-export function usePayOutRefund() {
+/** `replayed`: an earlier send with this key had paid it; nothing more was paid now. */
+type PaidOut = { replayed?: boolean };
+
+/**
+ * W-3996: one key per advance or memo, kept (also over a reload) until the answer is known, so a refund whose answer was
+ * lost can't be paid twice. `says` runs also when the sheet or its page is gone.
+ */
+export function usePayOutRefund(
+  says: Pick<UseMutationOptions<PaidOut, Error, PayOutBody>, "onSuccess" | "onError">,
+) {
   const qc = useQueryClient();
-  return useMutation<unknown, Error, { body: PayOutBody; idempotencyKey: string }>({
+  return useMutation<PaidOut, Error, PayOutBody>({
+    ...says,
     // The sheet owns every error sentence (screen copy, never server text).
     meta: { localErrorToast: true },
-    mutationFn: ({ body, idempotencyKey }) =>
-      apiClient
-        .post("/refunds", body, { headers: { "Idempotency-Key": idempotencyKey } })
-        .then((r) => r.data),
+    mutationFn: (body) =>
+      postWithKey("/refunds", body, targetKeys(`refund:${body.sourceId}`, true)),
     // Success or any refusal (a 409 means the numbers moved) leaves them stale: reload both lists.
-    onSettled: (_d, _e, { body }) => {
+    onSettled: (_d, _e, body) => {
       qc.invalidateQueries({ queryKey: ["customers", body.customerId] });
       qc.invalidateQueries({ queryKey: ["credit-notes"] });
     },
