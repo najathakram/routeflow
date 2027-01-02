@@ -93,6 +93,18 @@ describe("a message never goes up under a press", () => {
     expect(shown()).toEqual(["Saved"]);
   });
 
+  it("two fingers lifted one after the other: the first lift never ends the second one's press", () => {
+    fireEvent.touchStart(button());
+    fireEvent.touchEnd(button());
+    act(() => void jest.advanceTimersByTime(200));
+    fireEvent.touchEnd(button()); // the second finger, its click is still to come
+    raise("Saved");
+    act(() => void jest.advanceTimersByTime(299));
+    expect(shown()).toEqual([]);
+    act(() => void jest.advanceTimersByTime(1));
+    expect(shown()).toEqual(["Saved"]);
+  });
+
   it("a drag ends the press, and a message taken back during the press never shows", () => {
     fireEvent.mouseDown(button());
     raise("Saved");

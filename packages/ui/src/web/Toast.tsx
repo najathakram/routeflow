@@ -110,7 +110,10 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       pressed.current = true;
     };
     // a phone sends mousedown, mouseup and click a moment after the finger lifts, or not at all
-    const lifted = () => void (lift = setTimeout(released, 300));
+    const lifted = () => {
+      clearTimeout(lift); // a second finger lifts later than the first
+      lift = setTimeout(released, 300);
+    };
     const on = [
       ...["touchstart", "mousedown"].map((name) => [name, press] as const),
       ["touchend", lifted] as const,
