@@ -31,6 +31,7 @@ import {
   heldAddonKeys,
   readFulfilmentInputs,
 } from "../billing/fulfilment-capability";
+import { MIXED_PACKS_KEY, readFamilyPriceMode } from "../products/family-price";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { Roles } from "../auth/decorators/roles.decorator";
@@ -135,6 +136,8 @@ export class TenantsController {
         promotions: await this.featureConfig
           .getEffectiveMode(user.tenantId, "promotions")
           .catch(() => "on"),
+        // W-4027: while it is "on" a new variant takes the family's price, so its page shows no price box.
+        [MIXED_PACKS_KEY]: await readFamilyPriceMode(this.featureConfig, user.tenantId),
         // W-1954 A3: the two client switches, "on" or "off" (never "unset"); the pickers and Change customer read them.
         invoice_change_customer: await clientSwitchMode(
           this.featureConfig,
