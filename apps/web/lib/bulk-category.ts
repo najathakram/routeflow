@@ -20,6 +20,7 @@ export function setCategoryCopy({ changed, unchanged, regulated, gone }: BulkSet
 }
 
 export const undoCategoryCopy = ({ changed, kept }: UndoSetCategoryResult) => ({
+  variant: changed ? ("success" as const) : ("info" as const),
   title: `${productsText(changed)} put back.`,
   description: kept.length ? `Changed since, so left as it is: ${named(kept)}.` : undefined,
 });

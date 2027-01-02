@@ -22,10 +22,11 @@ const PATH = "/products/bulk-category";
 const TAP = "max-sm:h-11";
 /** A product of this page; none for one that "Select all matching" ticked on another. */
 type Row = { category?: string | null; trackedSubcategoryId?: string | null } | undefined;
-type Props = { selected: Set<string>; rows: ReadonlyMap<string, Row>; onDone: () => void };
+type Ticks = { selected: Set<string>; setSelected: (f: (now: Set<string>) => Set<string>) => void };
+type Props = Ticks & { rows: ReadonlyMap<string, Row> };
 
 /** W-4027: "Set category…" in the products bulk bar: one press for the ticked products, with one Undo. */
-export function SetCategoryButton({ selected, rows, onDone }: Props) {
+export function SetCategoryButton({ selected, rows, setSelected }: Props) {
   const { toast } = useToast();
   const qc = useQueryClient();
   const [open, setOpen] = React.useState(false);
@@ -35,6 +36,13 @@ export function SetCategoryButton({ selected, rows, onDone }: Props) {
   const field = React.useId();
   const ids = Array.from(selected);
   const category = value.trim();
+  const key = JSON.stringify([category, ids]);
+  // true while the window shows the press that was sent; a failure at any other time is the app's message
+  const shown = React.useRef(false);
+  React.useEffect(() => {
+    shown.current = open && press.current.key === key;
+    return () => void (shown.current = false);
+  });
 
   const refresh = () => {
     invalidateProductSet(qc);
@@ -46,7 +54,7 @@ export function SetCategoryButton({ selected, rows, onDone }: Props) {
     try {
       const { data } = await apiClient.post<UndoSetCategoryResult>(`${PATH}/undo`, { pressId });
       refresh();
-      toast({ ...undoCategoryCopy(data), variant: "success", duration });
+      toast({ ...undoCategoryCopy(data), duration });
     } catch (err) {
       const action = { label: "Try again", onClick: () => undo(pressId) };
       const copy = { title: "Couldn't undo", description: genericToastCopy(err) };
@@ -55,34 +63,33 @@ export function SetCategoryButton({ selected, rows, onDone }: Props) {
   };
 
   const save = useMutation({
-    mutationFn: (pressId: string) =>
-      apiClient.post<BulkSetCategoryResult>(PATH, { pressId, ids, category }).then((r) => r.data),
-    onSuccess: (data, pressId) => {
+    mutationFn: (sent: { pressId: string; ids: string[]; category: string }) =>
+      apiClient.post<BulkSetCategoryResult>(PATH, sent).then((r) => r.data),
+    onSuccess: (data, { pressId, ids: done }) => {
+      if (shown.current) setOpen(false);
       press.current.key = "";
       refresh();
       const variant = data.changed ? "success" : "info";
       const action = data.changed ? { label: "Undo", onClick: () => undo(pressId) } : undefined;
       toast({ ...setCategoryCopy(data), variant, duration, action });
-      setOpen(false);
-      onDone();
+      setSelected((now) => new Set([...now].filter((id) => !done.includes(id))));
     },
-    meta: { localErrorToast: true }, // the window says it itself
+    meta: { localErrorToast: () => shown.current },
   });
   const unsure =
     "We couldn't confirm that it was saved. Press Set category again: nothing is set twice.";
-  const err = save.error;
+  const err = press.current.key === key ? save.error : null;
   const error =
     err && ownedErrorLine(err, () => (outcomeUnknown(err) ? unsure : genericToastCopy(err)));
   const ready = !!category && ids.length <= RESTRICT_MAX && !save.isPending;
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!ready) return;
-    const key = JSON.stringify([category, ids]);
     if (press.current.key !== key) press.current = { key, id: newClientId() };
-    save.mutate(press.current.id);
+    shown.current = true;
+    save.mutate({ pressId: press.current.id, ids, category });
   };
 
-  const close = () => setOpen(false);
   return (
     <>
       <WriteButton variant="secondary" className={TAP} onClick={() => setOpen(true)}>
@@ -90,13 +97,13 @@ export function SetCategoryButton({ selected, rows, onDone }: Props) {
       </WriteButton>
       <Modal
         open={open}
-        onClose={close}
+        onClose={() => setOpen(false)}
         title="Set category"
         description={`${productsText(ids.length)} selected`}
         closeClassName="max-sm:min-h-11 max-sm:min-w-11"
         footer={
           <>
-            <Button variant="secondary" className={TAP} onClick={close}>
+            <Button variant="secondary" className={TAP} onClick={() => setOpen(false)}>
               Cancel
             </Button>
             <Button
@@ -115,9 +122,15 @@ export function SetCategoryButton({ selected, rows, onDone }: Props) {
           <label htmlFor={field} className="block font-medium">
             Category
           </label>
-          <CategoryCombobox id={field} value={value} onChange={setValue} className={TAP} />
+          <CategoryCombobox
+            keepTyped
+            id={field}
+            value={value}
+            onChange={setValue}
+            className={TAP}
+          />
           {ids.length > RESTRICT_MAX && <p className="text-danger">{RESTRICT_TOO_MANY}</p>}
-          {category && <Consequences category={category} picked={ids.map((id) => rows.get(id))} />}
+          <Consequences category={category} picked={ids.map((id) => rows.get(id))} />
           {error && (
             <p role="alert" className="text-danger">
               {error}
@@ -133,6 +146,7 @@ export function SetCategoryButton({ selected, rows, onDone }: Props) {
 function Consequences({ category, picked }: { category: string; picked: Row[] }) {
   const { data: promotions = [], isError } = usePromotions(); // not everyone may read the deals
   const { data: labels = [] } = useLabels();
+  if (!category) return null; // read as the window opens, so a quick Enter meets them
   const moving = picked.filter((r) => !r || (r.category !== category && !r.trackedSubcategoryId));
   const dealMoves = promotions.some(
     (d) =>
@@ -150,7 +164,7 @@ function Consequences({ category, picked }: { category: string; picked: Row[] })
       {moving.length > 0 && (isError || dealMoves) && (
         <p>Running category deals follow the category.</p>
       )}
-      {label && <p>{`The label “${label.name}” is added too, and stays after Undo.`}</p>}
+      {label && <p>{`The label “${label.name}” is added too.`}</p>}
       {rules > 0 && <p>{`${rules} selling ${use} this label and will cover these products.`}</p>}
     </>
   );

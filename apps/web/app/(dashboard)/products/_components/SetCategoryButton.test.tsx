@@ -1,5 +1,9 @@
 import userEvent from "@testing-library/user-event";
-import { fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import * as React from "react";
+import { MutationCache, QueryClient } from "@tanstack/react-query";
+import { handleMutationError } from "@/lib/mutation-error-toast";
+import { act, fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { undoCategoryCopy } from "@/lib/bulk-category";
 import { SetCategoryButton } from "./SetCategoryButton";
 
 /** W-4027: one category for the ticked products, with one Undo. */
@@ -32,7 +36,8 @@ const label = (name: string, activeRestrictionCount = 0) => ({
 });
 let deals: () => unknown;
 let labels: unknown[];
-const onDone = jest.fn();
+const appToast = jest.fn();
+let tick: (ids: string[]) => void;
 const answer = (over = {}) => ({
   data: { changed: 2, unchanged: 0, regulated: [], gone: 0, ...over },
 });
@@ -49,11 +54,39 @@ beforeEach(() => {
   });
 });
 
+/** The products page's part: the ticks, and the bar that is there only while something is ticked. */
+function Bar({ ids }: { ids: string[] }) {
+  const [selected, setSelected] = React.useState(new Set(ids));
+  tick = (next) => setSelected(new Set(next));
+  return (
+    <>
+      <p>{`ticked: [${[...selected].join()}]`}</p>
+      {selected.size > 0 && (
+        <SetCategoryButton selected={selected} rows={rows} setSelected={setSelected} />
+      )}
+    </>
+  );
+}
 async function open(ids = ["a", "b"]) {
   const user = userEvent.setup();
-  renderWithProviders(<SetCategoryButton selected={new Set(ids)} rows={rows} onDone={onDone} />);
+  // the app's own handler for a failed save, as in app/providers.tsx
+  const mutationCache = new MutationCache({
+    onError: (e, _v, _c, m) => handleMutationError(e, m, appToast, { push: jest.fn() } as never),
+  });
+  const defaultOptions = { queries: { retry: false, gcTime: 0 } };
+  renderWithProviders(<Bar ids={ids} />, {
+    queryClient: new QueryClient({ mutationCache, defaultOptions }),
+  });
   await user.click(screen.getByRole("button", { name: "Set category…" }));
   return user;
+}
+const reopen = () => fireEvent.click(screen.getByRole("button", { name: "Set category…" }));
+const ticked = (ids: string) => expect(screen.getByText(`ticked: [${ids}]`)).toBeInTheDocument();
+/** An answer that comes when the test says so. */
+function later() {
+  let settle!: { resolve: (v: unknown) => void; reject: (e: unknown) => void };
+  mockPost.mockReturnValue(new Promise((resolve, reject) => (settle = { resolve, reject })));
+  return settle;
 }
 const field = () => screen.getByLabelText("Category");
 const save = () => screen.getByRole("button", { name: "Set category" });
@@ -70,7 +103,7 @@ describe("SetCategoryButton", () => {
       "/products/bulk-category",
       { pressId: expect.any(String), ids: ["a", "b"], category: "New one" },
     ]);
-    expect(onDone).toHaveBeenCalledTimes(1);
+    ticked("");
 
     mockPost.mockResolvedValue({ data: { changed: 1, kept: ["Widget B"] } });
     fireEvent.click(screen.getByRole("button", { name: "Undo" })); // jsdom has no pointer capture for the toast
@@ -91,12 +124,85 @@ describe("SetCategoryButton", () => {
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(save()).toBeEnabled());
     await user.type(field(), "er");
+    expect(screen.queryByRole("alert")).toBeNull(); // it was about the other name
     await user.click(save());
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(3));
     const [one, two, three] = mockPost.mock.calls.map((c) => c[1].pressId);
     expect(two).toBe(one);
     expect(three).not.toBe(one);
-    expect(onDone).not.toHaveBeenCalled();
+    ticked("a,b");
+    expect(appToast).not.toHaveBeenCalled(); // the open window says it
+  });
+
+  it("a save that fails after its window is closed, or its button is gone, says so in the app's message", async () => {
+    let answer = later();
+    const user = await open();
+    await user.type(field(), "New{Enter}");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await act(async () => answer.reject(lost));
+    await waitFor(() => expect(appToast).toHaveBeenCalledTimes(1));
+
+    answer = later();
+    reopen();
+    await user.type(field(), "er{Enter}");
+    act(() => tick([]));
+    await act(async () => answer.reject(lost));
+    await waitFor(() => expect(appToast).toHaveBeenCalledTimes(2));
+  });
+
+  it("an old failure is not shown for other products, and the same ones keep their press", async () => {
+    mockPost.mockRejectedValue(lost);
+    const user = await open();
+    await user.type(field(), "New{Enter}");
+    await screen.findByRole("alert");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    act(() => tick(["b"]));
+    reopen();
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    act(() => tick(["a", "b"]));
+    reopen();
+    expect(screen.getByRole("alert")).toHaveTextContent(/couldn't confirm/i); // still true of these
+    await user.click(save());
+    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(2));
+    expect(mockPost.mock.calls[1][1]).toEqual(mockPost.mock.calls[0][1]);
+  });
+
+  it("closed while it saves and others ticked: the answer takes off only its own ticks, and no window", async () => {
+    const answered = later();
+    const user = await open();
+    await user.type(field(), "New{Enter}");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    act(() => tick(["b", "c"]));
+    reopen();
+    await act(async () => answered.resolve(answer()));
+    expect(await screen.findByText("Category set on 2 products.")).toBeInTheDocument();
+    ticked("c");
+    expect(screen.getByRole("dialog", { name: "Set category" })).toBeInTheDocument();
+    expect(mockPost.mock.calls[0][1].ids).toEqual(["a", "b"]);
+  });
+
+  it("an Undo that put nothing back carries no green tick", () => {
+    expect(undoCategoryCopy({ changed: 0, kept: ["Widget B"] })).toMatchObject({
+      title: "0 products put back.",
+      variant: "info",
+    });
+    expect(undoCategoryCopy({ changed: 1, kept: [] }).variant).toBe("success");
+  });
+
+  it("Enter saves the name as it is typed, not the one name that contains it", async () => {
+    mockPost.mockResolvedValue(answer());
+    const user = await open();
+    await user.click(field());
+    await screen.findByRole("option", { name: "Mint" });
+    await user.type(field(), "in{Enter}");
+    await waitFor(() => expect(mockPost.mock.calls[0]?.[1].category).toBe("in"));
+  });
+
+  it("reads the deals and the labels as it opens, before a name is typed", async () => {
+    await open();
+    await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/promotions"));
+    expect(mockGet).toHaveBeenCalledWith("/product-categories", { params: {} });
   });
 
   it("names the first five that kept theirs, and counts the gone", async () => {
@@ -122,7 +228,7 @@ describe("SetCategoryButton", () => {
   });
 
   const DEALS = "Running category deals follow the category.";
-  const LABEL = /The label “Snacks” is added too, and stays after Undo\./;
+  const LABEL = "The label “Snacks” is added too.";
 
   it("says nothing about deals, labels or rules that these products don't meet", async () => {
     deals = () => [
@@ -144,9 +250,7 @@ describe("SetCategoryButton", () => {
     const user = await open();
     await user.type(field(), "Snacks");
     expect(await screen.findByText(DEALS)).toBeInTheDocument(); // "a" leaves Mint
-    expect(
-      await screen.findByText("The label “snacks” is added too, and stays after Undo."),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("The label “snacks” is added too.")).toBeInTheDocument();
     expect(
       screen.getByText("2 selling rules use this label and will cover these products."),
     ).toBeInTheDocument();

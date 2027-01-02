@@ -1776,11 +1776,7 @@ export default function ProductsPage() {
                 Assign to type…
               </Button>
             )}
-            <SetCategoryButton
-              selected={selected}
-              rows={productById}
-              onDone={() => setSelected(new Set())}
-            />
+            <SetCategoryButton selected={selected} rows={productById} setSelected={setSelected} />
             <PortalBulkButtons
               selected={selected}
               onDone={() => setSelected(new Set())}
