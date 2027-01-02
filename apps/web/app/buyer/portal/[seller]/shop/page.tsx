@@ -30,6 +30,7 @@ import {
   useSubscribeStockAlert,
   useUnsubscribeStockAlert,
   toPromotionRules,
+  type BuyerProduct,
   type LockedCategory,
 } from "@/lib/api/buyer";
 import { promotionRuleLabel } from "@/lib/api/promotions";
@@ -38,7 +39,9 @@ import { lineCount, lineLimit, newCartLine } from "@/lib/buyer-cart-line";
 import { objectPositionForUrl } from "@/lib/image-focal";
 import { QtyStepper } from "./_components/QtyStepper";
 import { CartLineUnit } from "../_components/CartLineUnit";
-import { ProductTile } from "./_components/ProductTile";
+import { FamilyTile, shopRows } from "./_components/FamilyTile";
+import { FamilyWindow } from "./_components/FamilyWindow";
+import { ProductTile, type ProductTileProps } from "./_components/ProductTile";
 import { CategoryRail, type RailSelection } from "./_components/CategoryRail";
 import { showsDealsChip } from "./_components/deals-chip";
 import { RunningLowStrip } from "./_components/RunningLowStrip";
@@ -199,6 +202,7 @@ export default function BuyerShopPage() {
     page,
     limit,
     sort,
+    group: "family",
   });
   const { data: counts } = useBuyerCatalogCounts();
   const { data: promotions } = useBuyerPromotions();
@@ -256,6 +260,43 @@ export default function BuyerShopPage() {
   const lockedCategory =
     selection.kind === "locked" ? lockedCategories.find((c) => c.id === selection.id) : undefined;
   const activePromo = promotions?.[0];
+
+  const rows = shopRows(products);
+  // W-4027: the family whose window is open, as it was when opened. A reload behind the window updates its lines but
+  // never takes one away under the buyer's finger.
+  const [chosen, setChosen] = React.useState<BuyerProduct[] | null>(null);
+  const openFamily = chosen?.map((p) => products.find((now) => now.id === p.id) ?? p);
+
+  const tileProps = (p: BuyerProduct): ProductTileProps => ({
+    product: p,
+    sellerSlug,
+    cartItem: cart.items.find((i) => i.productId === p.id),
+    promoRules,
+    promotions,
+    estimate: estimateByProduct.get(p.id),
+    isFavorite: favoriteIds.has(p.id),
+    onAdd: () =>
+      cart.addItem(
+        newCartLine(
+          { productId: p.id, name: p.name, unit: p.unit, thumbnailUrl: p.thumbnailUrl },
+          p.unitsPerBox,
+        ),
+      ),
+    onUpdateQty: (qty) => cart.updateQty(p.id, qty),
+    onSetUnit: (unit) => cart.setUnit(p.id, unit),
+    onRestore: (line) => cart.addItem(line),
+    onToggleFavorite: () => toggleFavorite(p.id),
+    isAlertSubscribed: alertIds.has(p.id),
+    onToggleStockAlert: () => toggleStockAlert(p.id),
+  });
+  const familyTile = (members: BuyerProduct[]) => (
+    <FamilyTile
+      key={members[0].family!.id}
+      lines={members.map(tileProps)}
+      layout={viewMode}
+      onChoose={() => setChosen(members)}
+    />
+  );
 
   // Mobile/tablet horizontal pill rail — same selection model as CategoryRail,
   // rendered below `lg`. Hide zero-count collections except Favorites.
@@ -493,7 +534,10 @@ export default function BuyerShopPage() {
                 {meta && (
                   <p className="mb-4 text-xs text-navy/70">
                     Showing {meta.total === 0 ? 0 : (page - 1) * limit + 1} to{" "}
-                    {Math.min(page * limit, meta.total)} of {meta.total} products
+                    {Math.min(page * limit, meta.total)} of {meta.total}{" "}
+                    {(meta.products ?? 0) > meta.total
+                      ? `main products (${meta.products} with every option)`
+                      : "products"}
                   </p>
                 )}
 
@@ -529,38 +573,13 @@ export default function BuyerShopPage() {
                   </div>
                 ) : viewMode === "grid" ? (
                   <div className={GRID_CLASS_BY_DENSITY[density]} data-testid="product-grid">
-                    {products.map((p) => (
-                      <ProductTile
-                        key={p.id}
-                        product={p}
-                        sellerSlug={sellerSlug}
-                        size={density}
-                        cartItem={cart.items.find((i) => i.productId === p.id)}
-                        promoRules={promoRules}
-                        promotions={promotions}
-                        estimate={estimateByProduct.get(p.id)}
-                        isFavorite={favoriteIds.has(p.id)}
-                        onAdd={() =>
-                          cart.addItem(
-                            newCartLine(
-                              {
-                                productId: p.id,
-                                name: p.name,
-                                unit: p.unit,
-                                thumbnailUrl: p.thumbnailUrl,
-                              },
-                              p.unitsPerBox,
-                            ),
-                          )
-                        }
-                        onUpdateQty={(qty) => cart.updateQty(p.id, qty)}
-                        onSetUnit={(unit) => cart.setUnit(p.id, unit)}
-                        onRestore={(line) => cart.addItem(line)}
-                        onToggleFavorite={() => toggleFavorite(p.id)}
-                        isAlertSubscribed={alertIds.has(p.id)}
-                        onToggleStockAlert={() => toggleStockAlert(p.id)}
-                      />
-                    ))}
+                    {rows.map((row) =>
+                      row.length > 1 ? (
+                        familyTile(row)
+                      ) : (
+                        <ProductTile key={row[0].id} size={density} {...tileProps(row[0])} />
+                      ),
+                    )}
                   </div>
                 ) : (
                   /* List view */
@@ -577,7 +596,9 @@ export default function BuyerShopPage() {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-surface-border">
-                          {products.map((p) => {
+                          {rows.map((row) => {
+                            if (row.length > 1) return familyTile(row);
+                            const p = row[0];
                             const cartItem = cart.items.find((i) => i.productId === p.id);
                             const qty = cartItem ? lineCount(cartItem) : 0;
                             const priced = deriveTilePrice(p, promoRules, cartItem);
@@ -676,19 +697,7 @@ export default function BuyerShopPage() {
                                       </div>
                                     ) : (
                                       <button
-                                        onClick={() =>
-                                          cart.addItem(
-                                            newCartLine(
-                                              {
-                                                productId: p.id,
-                                                name: p.name,
-                                                unit: p.unit,
-                                                thumbnailUrl: p.thumbnailUrl,
-                                              },
-                                              p.unitsPerBox,
-                                            ),
-                                          )
-                                        }
+                                        onClick={tileProps(p).onAdd}
                                         className="flex items-center gap-1 rounded-lg bg-buyer-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-buyer-600 transition-colors"
                                       >
                                         <Plus className="h-3.5 w-3.5" /> Add
@@ -737,6 +746,14 @@ export default function BuyerShopPage() {
           </div>
         </div>
       </div>
+
+      {chosen && openFamily && (
+        <FamilyWindow
+          family={chosen[0].family!}
+          lines={openFamily.map(tileProps)}
+          onClose={() => setChosen(null)}
+        />
+      )}
 
       {/* Sticky cart bar */}
       {cart.itemCount > 0 && (
