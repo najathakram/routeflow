@@ -6,11 +6,12 @@
  */
 export function raisePoBlocker(
   supplierId: string,
-  items: { productId?: string | null; unitCost?: number }[],
+  items: { productId?: string | null; description?: string; unitCost?: number }[],
   products: { name?: string; kind?: string | null }[] = [],
 ): string | null {
   if (!supplierId) return "Select a supplier first.";
-  if (items.length === 0) return "Add at least one line first.";
+  if (items.every((i) => !i.productId && !i.description?.trim()))
+    return "Add at least one line first.";
   // Before the unmatched lines: matching a discount to a product would not help.
   if (items.some((i) => (i.unitCost ?? 0) < 0))
     return "A purchase order can't hold a line with a negative price, such as a discount.";

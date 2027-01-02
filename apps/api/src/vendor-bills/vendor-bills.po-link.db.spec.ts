@@ -45,6 +45,8 @@ import { SystemConfigService } from "../system-config/system-config.service";
 import { DuplicateMatchService } from "../import/duplicate-match.service";
 import { StorageService } from "../storage/storage.service";
 import { ProductAliasService } from "../import/product-alias.service";
+import { IdempotencyService } from "../common/idempotency.service";
+import { buildPurchaseOrderPdfModel } from "../inventory/purchase-order-pdf-model";
 import { StockAlertService } from "../stock-alerts/stock-alert.service";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 
@@ -77,6 +79,7 @@ describeDb("vendor bill ↔ purchase order — real Postgres (LANE-U step 7)", (
       providers: [
         VendorBillsService,
         InventoryService,
+        IdempotencyService,
         { provide: PrismaService, useValue: prisma },
         {
           provide: StockAlertService,
@@ -227,7 +230,7 @@ describeDb("vendor bill ↔ purchase order — real Postgres (LANE-U step 7)", (
     });
     expect(po.supplierId).toBe(w.supplierId);
     expect(po.status).toBe("DRAFT");
-    expect(po.notes).toBe("Dock 3");
+    expect(po.notes).toBeNull(); // W-2994: the note stays on the bill
     expect(po.tenantId).toBe(w.tenantId);
     expect(po.totalAmount.toString()).toBe("30");
     expect(po.items).toHaveLength(1);
@@ -242,9 +245,42 @@ describeDb("vendor bill ↔ purchase order — real Postgres (LANE-U step 7)", (
 
     const stored = await prisma.vendorBill.findUniqueOrThrow({ where: { id: bill.id } });
     expect(stored.purchaseOrderId).toBe(po.id);
+    expect(stored.notes).toBe("Dock 3");
     // raising a draft PO moves no stock
     expect(Number((await productOf(w)).currentStock)).toBe(0);
     expect(await movementCount(w)).toBe(0);
+  });
+
+  // W-2994: the order and its PDF carry the supplier's invoice number; the bill keeps its own note.
+  it.each([
+    ["a note, no number", { notes: "Dock 3" }, null],
+    [
+      "a note and a number",
+      { notes: "Dock 3", supplierInvoiceNumber: "INV-9" },
+      "Supplier invoice #INV-9",
+    ],
+    ["neither", {}, null],
+    [
+      "a scanned bill, its number as the bill stores it",
+      { notes: "Supplier invoice #inv 7", supplierInvoiceNumber: "inv 7" },
+      "Supplier invoice #INV7",
+    ],
+  ])("the raised order's note, saved twice with one key: %s", async (_, typed, note) => {
+    const w = await seedWorld("note");
+    const dto = billDto(w, { createPurchaseOrder: true, ...typed });
+    const save = () => inTenant(w, () => bills.create(dto, w.userId, "note-key") as Promise<any>);
+    const bill = await save();
+    const again = await save();
+    expect(again).toMatchObject({ id: bill.id, purchaseOrder: { id: bill.purchaseOrder.id } });
+    expect(await prisma.purchaseOrder.count({ where: { tenantId: w.tenantId } })).toBe(1);
+
+    const po = await inTenant(w, () => inventory.getPurchaseOrder(bill.purchaseOrder.id));
+    expect(po.notes).toBe(note);
+    const pdf = buildPurchaseOrderPdfModel(po as any);
+    expect(pdf.notes).toBe(note);
+    expect(JSON.stringify(pdf)).not.toContain("Dock 3");
+    const stored = await prisma.vendorBill.findUniqueOrThrow({ where: { id: bill.id } });
+    expect(stored.notes).toBe((typed as { notes?: string }).notes ?? null);
   });
 
   // ── 2. the ruled flow: bill → PO → receive PO → bill receive (money only) ─────────────────

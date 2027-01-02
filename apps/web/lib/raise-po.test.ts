@@ -4,6 +4,10 @@ describe("raisePoBlocker", () => {
   it("needs a supplier and at least one line", () => {
     expect(raisePoBlocker("", [{ productId: "p1" }])).toBe("Select a supplier first.");
     expect(raisePoBlocker("s1", [])).toBe("Add at least one line first.");
+    expect(raisePoBlocker("s1", [{ description: " " }])).toBe("Add at least one line first.");
+    expect(raisePoBlocker("s1", [{ description: "Freight" }])).toBe(
+      "Match the 1 unmatched line to a product first.",
+    );
   });
 
   it("names how many lines still need a product", () => {

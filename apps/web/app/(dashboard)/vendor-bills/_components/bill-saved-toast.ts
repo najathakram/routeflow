@@ -41,15 +41,19 @@ export function useBillSaved() {
   const router = useRouter();
   const savePrefs = useSavePreferences();
   const { shown } = useCostDisplay();
-  return (supplierId: string, purchaseOrderId: string, items: Items, bill: Saved) => {
+  return (supplierId: string, poId: string, items: Items, bill: Saved, blocker: string | null) => {
     savePrefs.mutate({ [PREF.billLastSupplierId]: supplierId });
     // W-3053: stays until closed, because only a person can tell the same paper from a new delivery.
     const like = bill?.looksLike;
     const day = like?.billDate ? ` of ${fmtCalendarDay(like.billDate)}` : "";
+    const raised = !poId && bill?.purchaseOrderId;
+    const order = raised ? ` and cancel its purchase order ${bill.purchaseOrder?.poNumber}` : "";
+    const saved = billSavedToast(poId, items, bill, router.push);
     toast({
-      ...billSavedToast(purchaseOrderId, items, bill, router.push),
+      ...saved,
+      title: saved.title + (blocker && !raised ? ` No purchase order raised (${blocker})` : ""),
       ...(like && {
-        description: `${bill.billNumber} has the same lines as ${like.billNumber}${day}${shown ? `, ${fmt(like.totalOwed)}` : ""}. If it is the same paper, delete ${bill.billNumber}. If it is a new delivery, leave it.`,
+        description: `${bill.billNumber} has the same lines as ${like.billNumber}${day}${shown ? `, ${fmt(like.totalOwed)}` : ""}. If it is the same paper, ${raised ? "void" : "delete"} ${bill.billNumber}${order}. If it is a new delivery, leave it.`,
         variant: "warning",
         duration: Infinity,
         secondaryAction: {

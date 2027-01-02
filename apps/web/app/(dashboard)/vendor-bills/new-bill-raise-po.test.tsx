@@ -43,7 +43,12 @@ let lastPrices: object[];
 let extra: object;
 let next: "save" | "duplicate" | "lose";
 type Line = { productId?: string; qty: number; unitCost: number; packSize?: number };
-type Body = { items: Line[]; createPurchaseOrder?: boolean; purchaseOrderId?: string };
+type Body = {
+  items: Line[];
+  createPurchaseOrder?: boolean;
+  purchaseOrderId?: string;
+  notes?: string;
+};
 let sent: { body: Body & { allowDuplicate?: boolean }; key: string }[];
 
 beforeEach(() => {
@@ -291,6 +296,21 @@ describe("New supplier bill raises the purchase order (W-2994)", () => {
     expect(within(d).getByText("Select a supplier first.")).toBeInTheDocument();
   });
 
+  it("an empty form with a supplier asks for a line, not for a match", async () => {
+    const d = await started();
+    expect(toggle(d)).toBeDisabled();
+    expect(within(d).getByText("Add at least one line first.")).toBeInTheDocument();
+  });
+
+  it("a note typed before the switch goes on is sent as the bill's own note", async () => {
+    const d = await started();
+    await two(d);
+    set(d.querySelector("textarea")!, "Dock 3");
+    flip(d);
+    await press(d, "Create bill");
+    expect(sent[0].body).toMatchObject({ notes: "Dock 3", createPurchaseOrder: true });
+  });
+
   it("a quantity of 0 is asked for, as before; nothing is sent", async () => {
     const d = await started();
     await two(d);
@@ -388,6 +408,54 @@ describe("New supplier bill raises the purchase order (W-2994)", () => {
     expect(screen.getByText(said)).toBeInTheDocument();
     for (const name of buttons) expect(screen.getByRole("button", { name })).toBeInTheDocument();
     expect(screen.queryAllByText(/BILL-0012/).length > 0).toBe("looksLike" in answer);
+  });
+
+  const freight = async (d: HTMLElement) => (await more(d), await typed(d, 1, "Freight", 4));
+  const NONE = ` No purchase order raised (${UNMATCHED})`;
+  it.each<[string, (d: HTMLElement) => unknown, string]>([
+    ["on, then a freight line", async (d) => (flip(d), await freight(d)), NONE],
+    ["a freight line, the switch never on", freight, ""],
+    ["on, off, then a freight line", async (d) => (flip(d), flip(d), await freight(d)), ""],
+  ])("the message after saving: %s", async (_, steps, more) => {
+    const d = await started();
+    await two(d);
+    await steps(d);
+    await press(d, "Create bill");
+    const title = `Bill saved. Stock goes up when you mark it received.${more}`;
+    expect(screen.getByText(title)).toBeInTheDocument();
+  });
+
+  it("an order a first try had raised is never denied", async () => {
+    extra = {
+      replayed: true,
+      purchaseOrderId: "po9",
+      purchaseOrder: { id: "po9", poNumber: "PO-9", status: "DRAFT" },
+    };
+    const d = await started();
+    await two(d);
+    flip(d);
+    await freight(d);
+    await press(d, "Create bill");
+    expect(screen.getByText(RAISED)).toBeInTheDocument();
+    expect(screen.queryByText(/No purchase order raised/)).toBeNull();
+  });
+
+  it.each([
+    ["with a raised order: void the bill and cancel the order", true],
+    ["without one: no order is named", false],
+  ])("the same lines as an earlier bill, %s", async (_, raise) => {
+    extra = { looksLike };
+    const d = await started();
+    await two(d);
+    if (raise) flip(d);
+    await press(d, "Create bill");
+    // Voiding alone leaves the draft order, and receiving that would count the goods twice.
+    const both = screen.queryByText(
+      /If it is the same paper, void BILL-0031 and cancel its purchase order PO-9\. If it is a new delivery, leave it\.$/,
+    );
+    expect(!!both).toBe(raise);
+    expect(screen.queryAllByText(/cancel its purchase order/)).toHaveLength(raise ? 1 : 0);
+    expect(screen.getByText(/If it is the same paper, \w+ BILL-0031/)).toBeInTheDocument();
   });
 
   it.each([

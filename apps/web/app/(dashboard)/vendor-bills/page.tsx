@@ -417,7 +417,7 @@ function CreateBillModal({
       {
         onSuccess: (bill) => {
           kept.clear(bill);
-          billSaved(supplierId, purchaseOrderId, items, bill);
+          billSaved(supplierId, purchaseOrderId, items, bill, raisePo ? blocker : null);
           scans.sayLeftOut();
           onClose();
         },

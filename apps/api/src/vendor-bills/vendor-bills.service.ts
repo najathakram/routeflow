@@ -798,7 +798,7 @@ export class VendorBillsService {
       if (wantsPurchaseOrder) {
         const po = await this.inventory.createDraftPurchaseOrderInTx(tx, {
           supplierId: supplierId!,
-          notes: dto.notes ?? null,
+          notes: supplierInvoiceNumber && `Supplier invoice #${supplierInvoiceNumber}`,
           lines: (dto.items as any[]).map((i, n) => {
             const l = this.billLineToPieces(i);
             return {
