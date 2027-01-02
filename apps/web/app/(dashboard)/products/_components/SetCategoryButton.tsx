@@ -133,7 +133,9 @@ export function SetCategoryButton({ selected, rows, setSelected }: Props) {
           </label>
           <CategoryCombobox exact id={field} value={value} onChange={setValue} className={TAP} />
           {ids.length > RESTRICT_MAX && <p className="text-danger">{RESTRICT_TOO_MANY}</p>}
-          {category && variantsKeep && <p>Variants with their own category keep it.</p>}
+          {category && variantsKeep && (
+            <p>Variants you didn&apos;t tick keep their own category.</p>
+          )}
           <Consequences category={category} picked={ids.map((id) => rows.get(id))} />
           {error && (
             <p role="alert" className="text-danger">
