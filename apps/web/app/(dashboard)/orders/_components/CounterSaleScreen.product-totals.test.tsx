@@ -1,5 +1,5 @@
 import * as React from "react";
-import { screen, waitFor, fireEvent } from "@/test-utils/render";
+import { screen, waitFor, fireEvent, within } from "@/test-utils/render";
 import { apiClient } from "@/lib/api-client";
 import { renderTill } from "@/test-utils/render-till";
 import { CounterSaleScreen } from "./CounterSaleScreen";
@@ -136,6 +136,21 @@ describe("counter: Total by product (W-2719)", () => {
     await waitFor(() => expect(block()).toHaveTextContent("Acme Pod3 pcs"));
     expect(screen.getByTestId("counter-checkout-bar")).not.toContainElement(block());
     expect(block()).not.toHaveTextContent("$");
+  });
+
+  it("W-4049: each line knows the one above it: the second flavor leaves the family out from sm up", async () => {
+    barcodeFor["200000000001"] = () => COLA;
+    barcodeFor["200000000002"] = () => CHIPS;
+    renderTill(<CounterSaleScreen />);
+    await scan("200000000001");
+    await scan("200000000002");
+    const remove = await screen.findByRole("button", { name: "Remove Acme Pod - Sample Chips" });
+    const familyOn = (button: HTMLElement) =>
+      within(button.closest("li")!).getByText("Acme Pod", { selector: "[aria-hidden] *" });
+    expect(familyOn(remove)).toHaveClass("sm:hidden");
+    expect(
+      familyOn(screen.getByRole("button", { name: "Remove Acme Pod - Sample Cola" })),
+    ).not.toHaveClass("sm:hidden");
   });
 
   it("the counter unticked: no block", async () => {

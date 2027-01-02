@@ -66,16 +66,18 @@ function afterFamily(name: string, family: string): string | null {
 
 export const PACK_WORDS = "ct|cnt|count|pk|pack|pc|piece|case|box";
 const PACK = new RegExp(
-  String.raw`(?<![\p{L}\p{N}]|\p{N}[.,/])(\d+(?:[.,]\d+)*)[\s/-]*(${PACK_WORDS})(?:e?s)?(?![\p{L}\p{N}])`,
+  String.raw`(?<![\p{L}\p{N}]|\p{N}[.,/])((?:\d+\s*[/x]\s*)*\d+(?:[.,]\d+)*)[\s/-]*(${PACK_WORDS}|(?:fl\.?\s*)?oz|ml|mg)(?:e?s)?(?![\p{L}\p{N}])`,
   "giu",
 );
-/** The packs a name says, as written: "5ct", "5-CT" and "5 cts" are one. */
+/** The packs and sizes a name says, as written: "5ct", "5-CT" and "5 cts" are one; "10/5ct" is another. */
 const packsIn = (name: string) =>
-  new Map([...name.matchAll(PACK)].map((m) => [`${m[1]}${m[2]}`.toLowerCase(), m[0]]));
+  new Map(
+    [...name.matchAll(PACK)].map((m) => [`${m[1]}${m[2]}`.replace(/\s/g, "").toLowerCase(), m[0]]),
+  );
 
 /**
- * W-4049: what a flavor is called right under its family's name. A pack that only the whole name says is added, so two
- * sizes never look the same. Null = show the full name.
+ * W-4049: what a flavor is called right under its family's name. A pack or size that only the whole name says is
+ * added, so two of them never look the same. Null = show the full name.
  */
 export function flavorLabel(
   product: { name: string; variantName?: string | null; nameIsWhole?: boolean },

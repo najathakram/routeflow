@@ -45,4 +45,18 @@ describe("the flavor alone, under its family (W-4049)", () => {
       "Mint 10 Pack",
     ]);
   });
+
+  it.each([
+    ["10/5ct", "20/5ct"],
+    ["10x5ct", "20x5ct"],
+    ["12oz", "20oz"],
+    ["12 fl oz", "20 fl oz"],
+    ["30ml", "100ml"],
+    ["20mg", "50mg"],
+  ])("%s and %s stay apart, and a family that says the size drops it", (a, b) => {
+    const label = (size: string, family: string) =>
+      flavorLabel(whole(`Acme Bar Mint ${size}`, "Mint"), family);
+    expect([label(a, "Acme Bar"), label(b, "Acme Bar")]).toEqual([`Mint ${a}`, `Mint ${b}`]);
+    expect([label(a, `Acme Bar ${a}`), label(b, `Acme Bar ${a}`)]).toEqual(["Mint", `Mint ${b}`]);
+  });
 });

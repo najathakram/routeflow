@@ -13,16 +13,16 @@ export type TotalsProduct = DisplayProductLike & {
  */
 export function totalsProduct(p: any): TotalsProduct | undefined {
   if (!p || p.parentProductId === undefined) return undefined;
-  const { id, name, parentProductId, parent, unit, unitsPerBox } = p;
+  const { id, name, variantName, parentProductId, parent, unit, unitsPerBox } = p;
   const family = parent && { name: parent.name };
-  const whole = p.nameIsWhole && { variantName: p.variantName, nameIsWhole: true };
   return {
     id,
     name,
+    variantName,
     parentProductId,
     parent: family,
     unit,
     unitsPerBox,
-    ...whole,
+    ...(p.nameIsWhole && { nameIsWhole: true }),
   } as TotalsProduct;
 }

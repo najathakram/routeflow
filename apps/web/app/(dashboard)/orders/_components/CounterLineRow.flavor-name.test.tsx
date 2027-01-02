@@ -22,11 +22,11 @@ const [line] = addScannedProduct(
   1,
 );
 const noop = () => undefined;
-const renderRow = (above?: typeof line.product) =>
+const renderRow = (above?: typeof line.product, shown = line) =>
   render(
     <ul>
       <CounterLineRow
-        line={line}
+        line={shown}
         above={above}
         locked={false}
         onStep={noop}
@@ -48,6 +48,23 @@ describe("the till's line (W-4049)", () => {
   it("right below the same family leaves the family out from sm up", () => {
     renderRow(line.product);
     expect(screen.getByText(FAMILY)).toHaveClass("sm:hidden");
+  });
+
+  it("an old short product whose two names differ shows the flavor it is saved under", () => {
+    const berry = {
+      id: "v-berry",
+      name: "Berry",
+      variantName: "Blueberry",
+      nameIsWhole: false,
+      parentProductId: "fam",
+      parent: { name: FAMILY },
+      pricePerUnit: 55,
+      unit: "box",
+    };
+    const [old] = addScannedProduct([], berry, "PACK" as any, 1, 1);
+    renderRow(undefined, old);
+    expect(screen.getByText(`${FAMILY} - Blueberry`)).toHaveClass("sr-only");
+    expect(screen.getByText(FAMILY).nextElementSibling).toHaveTextContent(/^Blueberry$/);
   });
 
   it("holds and sells the full name, without the product facts in the sale", () => {
