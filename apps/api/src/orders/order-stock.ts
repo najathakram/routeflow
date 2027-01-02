@@ -26,6 +26,7 @@ import {
   orderStockReference,
   packToday,
   recordLineMoves,
+  stockSaves,
   writeLineFigures,
   type LineFigures,
   type LineMove,
@@ -711,7 +712,19 @@ export async function settleStockForEdit(
     locked: { id: string; unitsPerBox: unknown }[],
   ) => {
     const ids = recreated ? [...finalLines.keys()] : [...new Set([...touched, ...shifting])];
-    if (ids.length === 0) return;
+    const told = (held: any[]) =>
+      stockSaves.note?.({
+        tenantId: deps.tenantId,
+        order: { id: order.id, status: order.status },
+        held: (heldItems ?? []).map((h) => held.find((f) => f.id === h.id) ?? h),
+        final: finalActiveItems ?? [],
+        moved: deltas,
+        event: event.notes,
+        recreated,
+        answered: !!opts?.correctedDelivered?.size,
+        reopened: opts?.markerMode === "set",
+      });
+    if (ids.length === 0) return told([]);
     // Only an answer has to wait for these: their stock stands still.
     if (shifting.length > 0)
       await lockProductsForStock(db, deps.tenantId, shifting, { keyShare: true });
@@ -730,6 +743,7 @@ export async function settleStockForEdit(
       await writeLineFigures(db, new Map(swapped.map((h) => [h.id as string, anew])));
       await recordLineMoves(db, stableLineMoves(ids, terms, finalLines, packs, swapped));
     }
+    told(held);
   };
   if (touched.length === 0) {
     await carryOnly();
