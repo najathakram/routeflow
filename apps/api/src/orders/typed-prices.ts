@@ -5,11 +5,13 @@ import { priceEditAllowedFor } from "../auth/permissions/price-edit";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { UpdateOrderItemsDto } from "./dto/update-order-items.dto";
 import { readEditedOrder } from "./order-edit-cancelled";
+import { pricedAtOf } from "./priced-at";
 
 const logger = new Logger("TypedPrices");
 
+type Typed = { id?: string; priceTyped?: boolean };
 /** W-3965: takes the flag off every line before the save reads it; the ids of the lines whose price somebody typed, moved or not. */
-export function takeTypedPrices(items?: Array<{ id?: string; priceTyped?: boolean }>): string[] {
+export function takeTypedPrices(items?: Typed[]): string[] {
   const typed = (items ?? []).filter((i) => i.priceTyped && i.id).map((i) => i.id!);
   for (const i of items ?? []) delete i.priceTyped;
   return typed;
@@ -41,13 +43,18 @@ export async function stampTypedPrices(
   user: JwtPayload,
   orderLines: Prisma.OrderItemWhereInput,
   invoiceLines?: Prisma.InvoiceItemWhereInput,
+  before: Array<{ id: string; line: object; undo: boolean; at?: Date }> = [],
 ) {
   try {
     if (!(await priceEditAllowedFor(prisma, user, "typed price"))) return;
     const pricedAt = new Date();
-    await prisma.forTenant().orderItem.updateMany({ where: orderLines, data: { pricedAt } });
-    if (invoiceLines)
-      await prisma.forTenant().invoiceItem.updateMany({ where: invoiceLines, data: { pricedAt } });
+    const db = prisma.forTenant();
+    await db.orderItem.updateMany({ where: orderLines, data: { pricedAt } });
+    if (invoiceLines) await db.invoiceItem.updateMany({ where: invoiceLines, data: { pricedAt } });
+    for (const { id, line, undo, at } of before) {
+      await db.invoiceItem.updateMany({ where: line, data: { pricedAt: at } });
+      if (undo) await db.orderItem.updateMany({ where: { id }, data: { pricedAt: at } });
+    }
   } catch (e) {
     logger.error(`typed prices not recorded: ${(e as Error)?.message}`);
   }
@@ -55,15 +62,21 @@ export async function stampTypedPrices(
 
 /**
  * The same for an invoice: the order lines behind those lines, or a plain invoice's own, read before the save. A line that
- * stores another box than today's is left out: its price is for that box (W-1871).
+ * stores another box than today's is left out (W-1871). `before`: the older time, kept on the sale's invoice line for Undo (false).
  */
-export async function typedOnInvoice(prisma: PrismaService, invoiceId: string, ids: string[]) {
+export async function typedOnInvoice(prisma: PrismaService, invoiceId: string, items?: Typed[]) {
+  const ids = (items ?? []).flatMap((i) => (i.priceTyped != null && i.id ? i.id : []));
+  const typed = takeTypedPrices(items);
   if (!ids.length) return null;
   const where = { invoiceId, id: { in: ids } };
-  const include = { product: { select: { unitsPerBox: true } } };
+  const include = { product: { select: { unitsPerBox: true } }, orderItem: true };
   const held = await prisma.forTenant().invoiceItem.findMany({ where, include });
+  const before = held.flatMap(({ id, orderItem: o, ...l }) => {
+    const [undo, line] = [!typed.includes(id), { invoiceId, orderItemId: o?.id }];
+    return o ? { id: o.id, line, undo, at: pricedAtOf(undo ? l : o) } : [];
+  });
   const lines = held.filter((l) => [null, l.product?.unitsPerBox ?? 1].includes(l.unitsPerBox));
-  const sold = lines.flatMap((l) => l.orderItemId ?? []);
-  const plain = lines.flatMap((l) => (l.orderItemId ? [] : l.id));
-  return [{ id: { in: sold } }, { id: { in: plain } }] as const;
+  const sold = lines.flatMap((l) => (typed.includes(l.id) && l.orderItemId) || []);
+  const plain = lines.flatMap((l) => (l.orderItemId || !typed.includes(l.id) ? [] : l.id));
+  return [{ id: { in: sold } }, { id: { in: plain } }, before] as const;
 }
