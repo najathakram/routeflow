@@ -406,6 +406,7 @@ export async function stampAddedCharges(
  * `from` (IF-1S.7 7b, the invoice-first finalize): the status the caller expects. The write is then a compare-and-set on it,
  * so a cancel that landed since is never written over with DELIVERED: 409, and nothing (the stamp included) is written.
  * `expectedRevision` (W-2706): the order revision the Issue page showed; an edit since is 409 ORDER_REVISION_STALE the same way.
+ * `counts` (W-3626, a voided sale coming back): line id -> what was delivered, written instead of the stamp in full.
  */
 export async function markSaleDelivered(
   prisma: Pick<PrismaService, "tenantTransaction">,
@@ -413,6 +414,7 @@ export async function markSaleDelivered(
   deliveredAt: Date,
   from?: OrderStatus,
   expectedRevision?: number,
+  counts?: ReadonlyMap<string, number>,
 ): Promise<void> {
   await prisma.tenantTransaction(async (tx) => {
     // ONE status write (SA-1134 R-1): with `from` it is a compare-and-set, and no row matching is Prisma's P2025 (B1095).
@@ -426,7 +428,9 @@ export async function markSaleDelivered(
       throw saleOrderChangedConflict();
     }
     await assertRevisionCurrent(tx, orderId, expectedRevision); // W-2706: under the row lock the write took
-    await stampDeliveredInFull(tx, orderId, "entry");
+    if (!counts) return void (await stampDeliveredInFull(tx, orderId, "entry"));
+    for (const [id, deliveredQty] of counts)
+      await tx.orderItem.update({ where: { id }, data: { deliveredQty } });
   });
 }
 

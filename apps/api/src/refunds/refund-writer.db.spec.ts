@@ -195,6 +195,9 @@ describeDb("SA-1552 PR1: the one refund writer (real Postgres)", () => {
     expect(await refundRows(w.tenantId)).toHaveLength(1);
     expect(await auditCount(w.tenantId, "refund.paid")).toBe(1);
     await refused(pay(w, { ...input, amount: 50 }), ConflictException, "IDEMPOTENCY_KEY_CONFLICT");
+    await expect(pay(w, { ...input, amount: 50 })).rejects.toMatchObject({
+      response: { savedAmount: 60 }, // W-3996
+    });
     expect(await balanceOf(ap.id)).toBe("40");
   });
 

@@ -263,6 +263,7 @@ inventory/inventory.controller.ts purchase-orders/:id/close
 inventory/inventory.controller.ts purchase-orders/:id/cancel
 inventory/stock-reset.controller.ts :id/finish
 invoices/advance-bounce.controller.ts :id/advance-payments/:apId/bounce
+invoices/correction/void-sale.controller.ts :id/restore-sale
 invoices/invoices.controller.ts :id/update-from-order
 invoices/invoices.controller.ts :id/send
 invoices/invoices.controller.ts :id/void

@@ -112,8 +112,8 @@ const ack = {
 
 function openUnvoidAndConfirm() {
   fireEvent.click(screen.getByRole("button", { name: "Unvoid" }));
-  fireEvent.change(screen.getByLabelText("Why are you unvoiding this invoice?"), {
-    target: { value: "Voided by mistake" }, // W-1504 Flip: Unvoid stays off until a reason is typed
+  fireEvent.change(screen.getByLabelText("Why are you unvoiding this invoice? (optional)"), {
+    target: { value: "Voided by mistake" },
   });
   const buttons = screen.getAllByRole("button", { name: "Unvoid" });
   fireEvent.click(buttons[buttons.length - 1]);

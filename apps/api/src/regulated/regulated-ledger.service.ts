@@ -2390,12 +2390,13 @@ export class RegulatedLedgerService {
   async reverseCreditNoteEntries(params: { creditNoteId: string; db: any }): Promise<void> {
     const { creditNoteId, db } = params;
 
-    // Idempotency: this credit note already reversed → no-op.
-    const prior = await db.regulatedSalesLedger.findMany({
+    // Idempotency: this credit note's reversal stands → no-op. One that a void countered books again (W-3626: unvoid).
+    const prior: any[] = await db.regulatedSalesLedger.findMany({
       where: { creditNoteId, entryType: "REVERSAL" },
-      select: { id: true },
+      select: { id: true, correctsEntryId: true },
     });
-    if (prior.length > 0) return;
+    const countered = new Set(prior.map((r) => r.correctsEntryId));
+    if (prior.some((r) => !r.correctsEntryId && !countered.has(r.id))) return;
 
     const items = await db.creditNoteItem.findMany({
       where: { creditNoteId, trackedCategoryId: { not: null } },
@@ -2490,8 +2491,8 @@ export class RegulatedLedgerService {
   /**
    * Undo a credit note's REVERSAL rows when the credit note is VOIDED (symmetric to the returns
    * cancel-undo). SA-839 F1: counter-entries, never a delete (#2541's hard-delete item). Private:
-   * `settleRegulatedLedger({ kind: "ADJUSTMENT_UNDONE", creditNoteId })`. A voided note is never
-   * reversed again (`reverseCreditNoteEntries` is idempotent per note; a reissue mints a new id).
+   * `settleRegulatedLedger({ kind: "ADJUSTMENT_UNDONE", creditNoteId })`. A voided note is reversed
+   * again only when its invoice's unvoid reopens it (W-3626); a reissue mints a new id.
    */
   private async unreverseCreditNoteEntries(params: {
     creditNoteId: string;
