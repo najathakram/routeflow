@@ -67,8 +67,8 @@ export class ProductFamiliesController {
 
   @Post("bulk-category/undo")
   @Roles(UserRole.OPERATOR)
-  undoCategory(@Body() dto: UndoSetCategoryDto) {
-    return this.categories.undo(dto.pressId);
+  undoCategory(@Body() dto: UndoSetCategoryDto, @CurrentUser() user: JwtPayload) {
+    return this.categories.undo(dto.pressId, user);
   }
 
   @Patch(":id/variants")

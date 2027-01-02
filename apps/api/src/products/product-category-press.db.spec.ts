@@ -16,6 +16,10 @@ import { FeatureOverrideService } from "../billing/feature-override.service";
 import { entitlementAuthorityFromEntitlements } from "../testing/entitlement-authority-provider";
 import { PlanCatalogService } from "../billing/plan-catalog.service";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
+import { AuditService } from "../audit/audit.service";
+import { ProductLabelsAdminService } from "../product-categories/product-labels-admin.service";
+import { ProductLabelsService } from "../product-labels/product-labels.service";
+import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -100,6 +104,10 @@ describeDb("W-4027: no category, and one category for many products (real Postgr
     await prisma.stockMovement.deleteMany({ where: { tenantId } });
     await prisma.stockLot.deleteMany({ where: { tenantId } });
     await prisma.auditLog.deleteMany({ where: { tenantId } });
+    await prisma.sellingRestriction.deleteMany({ where: { tenantId } });
+    await prisma.customerAddress.deleteMany({ where: { tenantId } });
+    await prisma.customer.deleteMany({ where: { tenantId } });
+    await prisma.systemConfig.deleteMany({ where: { tenantId } });
     await prisma.productCategoryLabel.deleteMany({ where: { tenantId } });
     await prisma.productCategory.deleteMany({ where: { tenantId } });
     await prisma.product.deleteMany({ where: { tenantId, parentProductId: { not: null } } });
@@ -179,10 +187,11 @@ describeDb("W-4027: no category, and one category for many products (real Postgr
   });
 
   describe("one press, and its Undo", () => {
-    const user = { sub: null, username: "Acme Staff" } as never;
+    const user = { sub: null, username: "Acme Staff", role: "OPERATOR" } as never;
     const set = (t: string, pressId: string, rows: { id: string }[], category = "Snacks") =>
       tenantCtx.run(t, () => press.set({ pressId, category, ids: rows.map((r) => r.id) }, user));
-    const undo = (t: string, pressId: string) => tenantCtx.run(t, () => press.undo(pressId));
+    const undo = (t: string, pressId: string, who = user) =>
+      tenantCtx.run(t, () => press.undo(pressId, who));
     const label = (t: string, name: string) =>
       prisma.productCategory.create({ data: { tenantId: t, name } });
     const labelled = (t: string) => prisma.productCategoryLabel.count({ where: { tenantId: t } });
@@ -211,7 +220,7 @@ describeDb("W-4027: no category, and one category for many products (real Postgr
 
       expect(await undo(t, id)).toEqual({ changed: 3, kept: [] });
       expect(await categories(...rows, other)).toEqual([null, "", "Mint", "Snacks", "Mint"]);
-      expect(await labelled(t)).toBe(3); // a label stays, as after any category change
+      expect(await labelled(t)).toBe(0); // the labels the press added go too
 
       // a second Undo answers the same and moves nothing, also what a person set again since
       await quickEdit(t, rows[0].id, "Snacks");
@@ -302,6 +311,137 @@ describeDb("W-4027: no category, and one category for many products (real Postgr
         expect(emit).toHaveBeenCalledTimes(1);
         expect(await undo(t, id)).toEqual({ changed: 1, kept: [] });
         expect(await categories(a, reg, same)).toEqual(["Vape", "Mint", "Snacks"]);
+      });
+    });
+
+    describe("the label the press adds, with a rule on it (no sale to CA)", () => {
+      let t: string;
+      let customerId: string;
+      let categoryId: string;
+      let engine: SellingRestrictionsService;
+      let admin: ProductLabelsAdminService;
+      const rule = (jurisdiction: "STATE" | "FEDERAL", states: string[]) =>
+        prisma.sellingRestriction.create({
+          data: {
+            tenantId: t,
+            categoryId,
+            jurisdiction,
+            states,
+            reason: "Acme",
+            effectiveFrom: new Date("2026-01-01T00:00:00Z"),
+          },
+        });
+      beforeAll(() => {
+        const read = new ProductLabelsService(prisma);
+        engine = new SellingRestrictionsService(prisma, read);
+        admin = new ProductLabelsAdminService(prisma, new AuditService(prisma), read);
+      });
+      beforeEach(async () => {
+        t = await seedTenant("rule");
+        await prisma.systemConfig.create({
+          data: { tenantId: t, key: "selling_restrictions.enabled", value: "true" },
+        });
+        const email = `${randomUUID()}@acme.test`;
+        const { id: userId } = await prisma.user.create({
+          data: { tenantId: t, email, username: email, role: "CUSTOMER" },
+        });
+        const names = { businessName: "Acme", contactName: "A" };
+        customerId = (await prisma.customer.create({ data: { tenantId: t, userId, ...names } })).id;
+        const at = { line1: "1 Test St", city: "Testville", state: "CA", zip: "00000" };
+        const kind = { stateCode: "CA", isDefault: true, addressType: "BILLING" as const };
+        await prisma.customerAddress.create({
+          data: { tenantId: t, customerId, ...at, ...kind },
+        });
+        categoryId = (await label(t, "Snacks")).id;
+      });
+      const mayBuy = async ({ id: productId }: { id: string }) =>
+        (
+          await tenantCtx.run(t, () =>
+            engine.checkLinesSellable({
+              tenantId: t,
+              customerId,
+              lines: [{ productId, qtyDelta: 1 }],
+              channel: "STAFF",
+              fulfilmentKind: "DELIVERY",
+            }),
+          )
+        ).outcome;
+      const byHand = (p: { id: string }, mode: "INCLUDE" | "EXCLUDE" = "INCLUDE") =>
+        tenantCtx.run(t, () =>
+          admin.setLabel(p.id, categoryId, { mode, reason: "ok" } as never, user),
+        );
+
+      it("goes with Undo, so the product can be ordered again, and a later category brings it back", async () => {
+        await rule("STATE", ["CA"]);
+        const main = await mk(t, "Acme Cola", { kind: "FAMILY" });
+        const rows = [await mk(t, "Widget A"), main, await variant(t, main.id, "Mint")];
+        const all = () => Promise.all(rows.map(mayBuy));
+        const id = randomUUID();
+        expect(await all()).toEqual(Array(3).fill("ALLOW"));
+        await set(t, id, rows);
+        expect(await all()).toEqual(Array(3).fill("BLOCK"));
+        await undo(t, id);
+        expect(await all()).toEqual(Array(3).fill("ALLOW"));
+        expect(
+          await prisma.auditLog.count({ where: { tenantId: t, action: "product_label.removed" } }),
+        ).toBe(0);
+        await quickEdit(t, rows[2].id, "Snacks"); // no removal on record for the family stands in its way
+        expect(await mayBuy(rows[2])).toBe("BLOCK");
+      });
+
+      it("one that was there before stays, and so does one set by hand since", async () => {
+        await rule("STATE", ["CA"]);
+        const [before, since] = [await mk(t, "Widget A"), await mk(t, "Widget B")];
+        await byHand(before);
+        const id = randomUUID();
+        await set(t, id, [before, since]);
+        await byHand(since);
+        expect(await undo(t, id)).toEqual({ changed: 2, kept: [] });
+        expect([await mayBuy(before), await mayBuy(since)]).toEqual(["BLOCK", "BLOCK"]);
+      });
+
+      it("one taken off and brought back by somebody since is not the press's own any more", async () => {
+        const p = await mk(t, "Widget A");
+        const id = randomUUID();
+        await set(t, id, [p]);
+        await tenantCtx.run(t, () => admin.removeLabel(p.id, categoryId, user));
+        await quickEdit(t, p.id, "Mint");
+        await quickEdit(t, p.id, "Snacks");
+        await undo(t, id);
+        expect(await labelled(t)).toBe(1);
+      });
+
+      it("stays while a variant leans on it: an opt-out, or a category that follows it", async () => {
+        const mains = [
+          await mk(t, "Acme Cola", { kind: "FAMILY" }),
+          await mk(t, "Acme Tea", { kind: "FAMILY" }),
+          await mk(t, "Acme Gum", { kind: "FAMILY" }),
+        ];
+        const [out, same] = [
+          await variant(t, mains[0].id, "Mint"),
+          await variant(t, mains[1].id, "Mint"),
+        ];
+        const id = randomUUID();
+        await set(t, id, mains);
+        await byHand(out, "EXCLUDE");
+        await quickEdit(t, same.id, "snacks");
+        await undo(t, id);
+        const own = await prisma.productCategoryLabel.findMany({
+          where: { tenantId: t, mode: "INCLUDE" },
+        });
+        expect(own.map((l) => l.productId).sort()).toEqual([mains[0].id, mains[1].id].sort());
+      });
+
+      it("under an all-customer rule only an account admin's Undo takes it off, as on the product", async () => {
+        const rows = [await mk(t, "Widget A"), await mk(t, "Widget B")];
+        const ids = [randomUUID(), randomUUID()];
+        await set(t, ids[0], [rows[0]]);
+        await set(t, ids[1], [rows[1]]);
+        await rule("FEDERAL", []);
+        expect(await undo(t, ids[0])).toEqual({ changed: 1, kept: [] });
+        expect(await labelled(t)).toBe(2);
+        await undo(t, ids[1], { role: "TENANT_ADMIN" } as never);
+        expect(await labelled(t)).toBe(1);
       });
     });
 

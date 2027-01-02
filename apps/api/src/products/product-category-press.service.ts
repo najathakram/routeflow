@@ -7,10 +7,14 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { assertSafeProductCategory } from "../common/text-cell-guards";
 import { PrismaService } from "../prisma/prisma.service";
 import {
+  labelIdForText,
   labelNameKey,
   lockLabelCategoriesForText,
+  lockLabelCategory,
   syncCategoryLabelForProducts,
+  takeBackIncludes,
 } from "../product-categories/label-writer";
+import { isTenantAdmin, labelHasActiveFederalRule } from "../selling-restrictions-admin/rule-lock";
 import type { BulkSetCategoryDto } from "./dto/bulk-set-category.dto";
 import type { CatalogTx } from "./product-catalog-sync";
 import { productDisplayName } from "./product-display-name";
@@ -64,26 +68,28 @@ export class ProductCategoryPressService {
       await tx.product.updateMany({ where, data: { category: to } });
       // only a new name, as in ProductsService.update: another spelling brings no removed label back
       const renamed = moving.filter((r) => labelNameKey(r.category) !== labelNameKey(to));
-      await syncCategoryLabelForProducts(tx, {
+      const { addedProductIds } = await syncCategoryLabelForProducts(tx, {
         tenantId,
         productIds: renamed.map((r) => r.id),
         text: to,
         actor: { id: user.sub ?? null, name: user.username ?? null },
       });
       const changes = moving.map((r) => ({ id: r.id, from: r.category, to }));
-      await this.log(tx, press, { to, changes, result: out }, changes);
+      const label = { id: await labelIdForText(tx, tenantId, to), on: addedProductIds };
+      await this.log(tx, press, { to, changes, label, result: out }, changes);
       return { out, wrote: true };
     });
   }
 
   /** Puts back what each product had, if it still has what the press wrote. Any other one stays and is named. */
-  async undo(pressId: string) {
+  async undo(pressId: string, user: JwtPayload) {
     return this.write<UndoSetCategoryResult>(async (tx, tenantId) => {
-      const done = await this.saved(
-        tx,
-        pressRow(tenantId, pressId, AUDIT_ACTIONS.PRODUCT_CATEGORY_SET),
-      );
-      if (!done) return { out: { changed: 0, kept: [] } };
+      const where = pressRow(tenantId, pressId, AUDIT_ACTIONS.PRODUCT_CATEGORY_SET);
+      const row = await this.saved(tx, where);
+      if (!row) return { out: { changed: 0, kept: [] } };
+      const done = row.meta;
+      const { id: categoryId, on } = done.label;
+      if (on.length) await lockLabelCategory(tx, tenantId, categoryId); // before the products
       const from = new Map((done.changes as Change[]).map((c) => [c.id, c.from]));
       const press = pressRow(tenantId, pressId, AUDIT_ACTIONS.PRODUCT_CATEGORY_UNDONE);
       const { first, rows } = await this.begin(tx, press, [...from.keys()]);
@@ -95,6 +101,12 @@ export class ProductCategoryPressService {
         // eslint-disable-next-line no-await-in-loop -- one write for each category there was
         await tx.product.updateMany({ where: { id, tenantId }, data: { category } });
       }
+      // a label under an all-customer rule is an admin's to take off, here too
+      const may =
+        isTenantAdmin(user) || !(await labelHasActiveFederalRule(tx, tenantId, categoryId));
+      const productIds = back.map((r) => r.id).filter((id) => may && on.includes(id));
+      const by = { tenantId, categoryId, text: done.to, at: row.createdAt };
+      if (productIds.length) await takeBackIncludes(tx, { ...by, productIds });
       const kept = rows.filter((r) => !back.includes(r) && r.category !== from.get(r.id));
       const out = { changed: back.length, kept: kept.map((r) => r.shown) };
       await this.log(tx, press, { result: out }, changes);
@@ -118,13 +130,13 @@ export class ProductCategoryPressService {
 
   /** What this press wrote in its row, once it is there. */
   private async saved(tx: CatalogTx, where: PressRow) {
-    return (await tx.auditLog.findFirst({ where, select: { meta: true } }))?.meta;
+    return tx.auditLog.findFirst({ where, select: { meta: true, createdAt: true } });
   }
 
   /** Locks the products. A repeat gets the `first` answer, decided under the locks; else the products as they are. */
   private async begin(tx: CatalogTx, press: PressRow, ids: string[]) {
     await lockProductsForCategoryWrite(tx, press.tenantId, ids);
-    const first = (await this.saved(tx, press))?.result;
+    const first = (await this.saved(tx, press))?.meta.result;
     const where = { id: { in: first ? [] : ids }, tenantId: press.tenantId };
     const rows: Prisma.ProductGetPayload<{ select: typeof SELECT }>[] = await tx.product.findMany({
       where,
