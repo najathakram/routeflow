@@ -652,12 +652,17 @@ function CreateBillModal({
             </div>
           </div>
           <BillOrderField
-            orders={withOrders(purchaseOrders, [fromPo, kept.order])}
             value={purchaseOrderId}
             onPick={setPurchaseOrderId}
             disabled={!supplierId || !!fromPo}
             raise={fromPo ? undefined : { checked: raisePo, blocker, onChange: setRaisePo }}
-          />
+          >
+            {withOrders(purchaseOrders, [fromPo, kept.order]).map((po) => (
+              <option key={po.id} value={po.id}>
+                {po.poNumber}
+              </option>
+            ))}
+          </BillOrderField>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1.5 block text-sm font-medium text-navy/80">Bill date</label>

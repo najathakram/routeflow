@@ -18,13 +18,14 @@ export function raiseBlocker(
 
 /** The order a new bill belongs to: one that exists, or one raised from its lines, never both. */
 export function BillOrderField({
-  orders,
+  children,
   value,
   onPick,
   disabled,
   raise,
 }: {
-  orders: ReadonlyArray<{ id: string; poNumber: string }>;
+  /** The orders to pick from, as options. */
+  children: React.ReactNode;
   value: string;
   onPick: (id: string) => void;
   disabled: boolean;
@@ -47,11 +48,7 @@ export function BillOrderField({
           className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500 disabled:opacity-50"
         >
           <option value="">No linked PO</option>
-          {orders.map((po) => (
-            <option key={po.id} value={po.id}>
-              {po.poNumber}
-            </option>
-          ))}
+          {children}
         </select>
       </div>
       {raise && !value && <RaisePoToggle {...raise} />}
