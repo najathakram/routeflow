@@ -22,6 +22,7 @@ import { ConflictException } from "@nestjs/common";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { describeDb } from "../../common/testing/db-spec";
 import { OFFICE_MARKED_NOTE } from "../../orders/office-evidence-completion";
+import * as lineStockRecord from "../../orders/line-stock-record";
 import { buildInvoiceLedHarness } from "./testing/invoice-led-db-harness";
 import { IdempotencyService } from "../../common/idempotency.service";
 import { InvoiceSaleVoider, voidSaleAccepts } from "./void-sale";
@@ -338,10 +339,13 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
 
   it("void of a shipped single-invoice sale, kept: invoice VOID, order CANCELLED, 0 stock rows, units still booked, reason on the row", async () => {
     const s = await seed();
+    const kept = jest.spyOn(lineStockRecord.goodsKept, "set");
     await run(s, {
       reason: "customer cancelled the deal",
       shippedLines: [{ orderItemId: s.lineA.id, answer: "KEPT" }],
     });
+    expect(kept.mock.calls.flatMap(([, ids]) => [...ids])).toEqual([s.lineA.id]); // W-3345
+    kept.mockRestore();
     // wrong value on master: { invoice: "VOID", order: "DELIVERED" }
     expect(await stateOf(s)).toEqual({ invoice: "VOID", order: "CANCELLED" });
     expect(await newRows(s)).toEqual([]);
