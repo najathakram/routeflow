@@ -1049,6 +1049,26 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
         expect([await places(ids), await isOn(A)]).toEqual([was, false]);
       });
 
+      it("another tab's Undo of the same press switches it on first: already on, and nothing stays behind", async () => {
+        const { A, B, ids, inA, x, y } = await both();
+        await undo(x);
+        const real = families.reactivateFamilyContainer.bind(families);
+        const spy = jest
+          .spyOn(families, "reactivateFamilyContainer")
+          .mockImplementationOnce(async (...args) => {
+            await real(...args); // the other tab, between this one's look and its switch
+            return real(...args);
+          });
+        try {
+          const { done, kept } = await undo(y);
+          expect([done.length, kept]).toEqual([2, []]);
+        } finally {
+          spy.mockRestore();
+        }
+        expect(await places(ids)).toEqual(inA);
+        expect([await isOn(A), await isOn(B)]).toEqual([true, false]);
+      });
+
       it("nothing came back to it: archived again", async () => {
         const { A, ids, x, y } = await both();
         await undo(x);
@@ -1461,6 +1481,34 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
           }
           expect(await mark({ sku: `${G}-New` })).toEqual([false, null]);
           expect(await mark({ sku: `${K}-New` })).toEqual([false, vape]);
+        });
+
+        it("main marked by an import, off and on again by an Undo: it keeps the mark, and it is still the import's", async () => {
+          const [F, G] = [fresh(), fresh()];
+          await marked(F, 1);
+          await marked(F, 2);
+          const undoOf = (out: Awaited<ReturnType<typeof run>>) =>
+            tenantCtx.run(tenantId, () =>
+              links.undo(
+                { linkId: out.familyJoin!.linkId },
+                { actorId: "user-1", actorName: null },
+              ),
+            );
+          const first = await run(move(F, 1, 2));
+          const second = await run(`${H},${F}-1,,,${G},V1\n,${F}-2,,,${G},V2\n`);
+          const { id } = await main(F);
+          await undoOf(first);
+          expect((await main(F)).isActive).toBe(false);
+          expect((await undoOf(second)).kept).toEqual([]);
+          expect([(await main(F)).isActive, await mark({ id })]).toEqual([true, [true, tobacco]]);
+          const row = { tenantId, entityId: id, action: "product.family.reactivated" };
+          const rows = await prisma.auditLog.findMany({ where: row, select: { meta: true } });
+          expect(rows).toEqual([{ meta: { reason: "undo" } }]);
+          end();
+          for (const isDry of [true, false]) {
+            const { skippedRows } = await run(file(F), isDry);
+            expect(skippedRows.map((r) => r.reason)).toEqual([REASON]);
+          }
         });
 
         it("main marked by a person: the file's row is saved with the mark, as on master", async () => {

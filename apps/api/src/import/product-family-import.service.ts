@@ -409,8 +409,7 @@ export class ProductFamilyImportService {
       let cls = existing
         ? await this.existingClass(r, existing, cache)
         : await this.newVariantClass(r, isUnmarked ? { ...d.target, id: null } : d.target, cache);
-      // a new product takes its family's mark; only in a family this file makes does a filled-in cell still count, and
-      // a Yes never joins plain variants
+      // a new product takes its family's mark, but a Yes joins no plain variants; in a new family a filled-in cell counts
       let takes =
         !existing && !!ref && (id ? cell !== true || ref.isTobacco : typeof cell !== "boolean");
       if (takes && (ref!.isTobacco || ref!.tracked) && !isSame(ref!, cls)) takes = await allowed();

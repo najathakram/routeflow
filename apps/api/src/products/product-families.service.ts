@@ -280,7 +280,7 @@ export class ProductFamiliesService {
     assertSafeProductNames({ name });
     const tenantId = this.tenant();
     const [taken] = await this.reserveFamilyName(tx, tenantId, name);
-    if (taken?.conflictProductId) return { id: taken.conflictProductId, made: false };
+    if (taken?.conflictProductId) return { id: taken.conflictProductId, made: false, mark: null };
     const prices = await tx.product.findMany({
       where: { tenantId, id: { in: ids } },
       orderBy: { name: "asc" },
@@ -290,7 +290,7 @@ export class ProductFamiliesService {
     const pricePerUnit = mostUsed<string>(prices.map((p) => String(p.pricePerUnit)));
     const mark = sharedMark(prices);
     const { id } = await this.createFamilyContainer(tx, { name, pricePerUnit, actorId, mark });
-    return { id, made: true };
+    return { id, made: true, mark };
   }
 
   /**

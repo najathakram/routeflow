@@ -97,22 +97,20 @@ export class ProductFamilyLinksService {
   ) {
     const tenantId = this.tenant();
     const productIds = dto.assignments.map((a) => a.id);
-    const { id: familyId, made } = dto.parentProductId
-      ? { id: dto.parentProductId, made: false }
+    const target = dto.parentProductId
+      ? { id: dto.parentProductId, made: false, mark: null }
       : await this.families.findOrMakeFamily(tx, dto.familyName as string, productIds, actorId);
+    const { id: familyId, made, mark } = target;
     await assertValidParent(tx, { tenantId, id: null, parentId: familyId });
-    const { kind, _count, isTobacco, trackedCategoryId, ...family } =
-      await tx.product.findFirstOrThrow({
-        where: { id: familyId, tenantId },
-        select: {
-          id: true,
-          name: true,
-          kind: true,
-          isTobacco: true,
-          trackedCategoryId: true,
-          _count: { select: { variants: { where: { isActive: true } } } },
-        },
-      });
+    const { kind, _count, ...family } = await tx.product.findFirstOrThrow({
+      where: { id: familyId, tenantId },
+      select: {
+        id: true,
+        name: true,
+        kind: true,
+        _count: { select: { variants: { where: { isActive: true } } } },
+      },
+    });
     // as a heading it could not be picked on an order any more
     if (kind !== "FAMILY" && !_count.variants) {
       throw new ConflictException({
@@ -121,8 +119,8 @@ export class ProductFamilyLinksService {
       });
     }
     const labels = await effectiveCategoryIdsUnder(tx, tenantId, familyId, null);
-    const mark = made && trackedCategoryId && { isTobacco, trackedCategoryId }; // given here, not by a person
-    const meta: Press = { familyId, made, productIds, ...(via && { via }), ...(mark || {}) };
+    const given = mark?.trackedCategoryId ? mark : {}; // so an import knows that no person gave it
+    const meta: Press = { familyId, made, productIds, ...(via && { via }), ...given };
     await tx.auditLog.create({
       data: {
         tenantId,
@@ -339,6 +337,8 @@ export class ProductFamilyLinksService {
     } catch (err) {
       const { code } = (err as { response?: { code?: string } }).response ?? {};
       if (code !== API_ERROR_CODES.FAMILY_ROWS_CONFLICT) throw err;
+      // the name can be its own: another Undo switched it on first
+      if (await db.product.findFirst({ where: { id, isActive: true } })) return false;
       const message = `The family can't come back: another product is already called "${off.name}"`;
       throw new ConflictException({ code, message });
     }
