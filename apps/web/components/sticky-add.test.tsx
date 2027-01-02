@@ -16,7 +16,7 @@ it.each([
   ["low window, scrolled to the end", [1440, 600], 100, 952, 53, true, "369px", "0px"],
   ["phone, box stuck", [390, 844], 693, 342, 81, false, "685px", "159px"],
   ["phone, scrolled to the end", [390, 844], 100, 342, 81, true, "585px", "0px"],
-  ["phone with its keyboard open", [390, 420], 269, 342, 81, false, "261px", "159px"],
+  ["low window", [390, 420], 269, 342, 81, false, "261px", "159px"],
 ])("%s", (_what, [width, height], top, right, bar, down, room, lift) => {
   Object.assign(window, { innerWidth: width, innerHeight: height });
   root.setProperty("--rf-bottom-bar-h", `${bar}px`);
@@ -31,4 +31,13 @@ it.each([
   expect(inset()).toBe(lift);
   unmount();
   expect(inset()).toBe("");
+});
+
+it("a render that moves nothing leaves the page's style alone", () => {
+  const { rerender } = render(<Box />);
+  const set = jest.spyOn(root, "setProperty");
+  const remove = jest.spyOn(root, "removeProperty");
+  rerender(<Box />);
+  expect(set).not.toHaveBeenCalled();
+  expect(remove).not.toHaveBeenCalled();
 });

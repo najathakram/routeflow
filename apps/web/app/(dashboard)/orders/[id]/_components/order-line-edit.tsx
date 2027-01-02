@@ -835,7 +835,7 @@ function SubstitutePicker({
           onChange={(e) => setSearch(e.target.value)}
         />
       </div>
-      <div className="max-h-[min(12rem,calc(100dvh-var(--rf-bottom-bar-h,0px)-16rem))] overflow-y-auto">
+      <div className="max-h-[clamp(5rem,calc(100dvh-var(--rf-bottom-bar-h,0px)-16rem),12rem)] overflow-y-auto">
         {data?.data && options.length === 0 && (
           <p className="px-3 py-2 text-sm text-navy/70">No products found.</p>
         )}
@@ -1716,7 +1716,7 @@ export function EditableLineItems({
         {/* r5 N09: the results open ABOVE the field (the Save bar is below it), or under it where only that side has room. */}
         {addOpen && addSearch.trim() && addListReady && (
           <div className="absolute bottom-full left-0 z-50 my-1 w-full group-data-[down]/add:bottom-auto group-data-[down]/add:top-full rounded-lg border border-surface-border bg-white shadow-lg">
-            <ul className="max-h-[min(13rem,var(--rf-add-room,13rem))] overflow-y-auto py-1">
+            <ul className="max-h-[clamp(5rem,var(--rf-add-room,13rem),13rem)] overflow-y-auto py-1">
               {products.length === 0 && (
                 <li role="status" className="px-3 py-2 text-sm text-navy/70">
                   No products found.

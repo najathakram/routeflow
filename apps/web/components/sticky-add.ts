@@ -5,6 +5,8 @@ import { BOTTOM_BAR_VAR } from "@/hooks/useBottomBarInset";
 export const STICKY_ADD_BOTTOM =
   "group/add sticky bottom-[calc(var(--rf-bottom-bar-h,0px)-6rem)] z-10 bg-white py-1";
 
+const TOAST_INSET = "--toast-bottom-inset";
+
 /** Results open up, or down (`data-down`) where only that side has room; --rf-add-room is that room. Messages stay off the box. */
 export function useAddBoxRoom(ref: React.RefObject<HTMLElement | null>) {
   React.useEffect(() => {
@@ -21,8 +23,9 @@ export function useAddBoxRoom(ref: React.RefObject<HTMLElement | null>) {
       el.toggleAttribute("data-down", !up);
       el.style.setProperty("--rf-add-room", `${up ? above : below}px`);
       // A message is at most 400 px from the right edge: beside the box it stays where it is.
-      const lift = up && box.right > window.innerWidth - 400 ? window.innerHeight - box.top + 8 : 0;
-      root.setProperty("--toast-bottom-inset", `${lift}px`);
+      const lift = `${up && box.right > window.innerWidth - 400 ? window.innerHeight - box.top + 8 : 0}px`;
+      // Only a change: a write on <html> restyles the whole page.
+      if (root.getPropertyValue(TOAST_INSET) !== lift) root.setProperty(TOAST_INSET, lift);
     };
     measure();
     window.addEventListener("scroll", measure, true);
@@ -30,7 +33,7 @@ export function useAddBoxRoom(ref: React.RefObject<HTMLElement | null>) {
     return () => {
       window.removeEventListener("scroll", measure, true);
       window.removeEventListener("resize", measure);
-      root.removeProperty("--toast-bottom-inset");
     };
   }); // every render: a new line or a taller Save bar moves the box
+  React.useEffect(() => () => void document.documentElement.style.removeProperty(TOAST_INSET), []);
 }

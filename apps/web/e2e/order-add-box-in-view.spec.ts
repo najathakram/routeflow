@@ -21,7 +21,8 @@ for (const size of [
   { width: 1440, height: 600 },
   { width: 1366, height: 768 },
   { width: 390, height: 844 },
-  { width: 390, height: 420 }, // a phone with its keyboard open
+  { width: 390, height: 420 }, // a low window
+  { width: 844, height: 340 }, // a phone on its side
 ]) {
   test.describe(`Edit order, 20 lines, ${size.width} x ${size.height}`, () => {
     test.use({ viewport: { ...size, height: Math.max(size.height, 600) } });
@@ -79,7 +80,7 @@ for (const size of [
       await expect.poll(boxGap).toBeLessThanOrEqual(1);
       expect(await page.locator("#main-content").evaluate((el) => el.scrollTop)).toBe(0);
 
-      // The keyboard opens when the box is tapped.
+      // A low window gets low now: at its first height the box waits below the order's header.
       await page.setViewportSize(size);
       await input.click();
 
@@ -90,7 +91,7 @@ for (const size of [
 
       await expect(lines).toHaveCount(21);
       await expect(lines.last()).toContainText(added.name);
-      // With the keyboard open a whole line is taller than the room there is.
+      // In a low window a whole line is taller than the room there is.
       if (size.height >= 600)
         await expect
           .poll(async () => (await edges(lines.last())).bottom - (await edges(box)).top)
@@ -122,9 +123,13 @@ for (const size of [
       await line.getByRole("button", { name: "Substitute" }).click();
       const picker = line.getByPlaceholder("Search products…").locator("xpath=ancestor::div[2]");
       await expect(picker.getByRole("button").nth(5)).toBeAttached(); // the products are there
-      await soft
-        .poll(() => cutOff(picker, box), "Substitute list, px cut off")
-        .toBeLessThanOrEqual(1);
+      const options = picker.locator("div.overflow-y-auto");
+      expect.soft((await options.boundingBox())!.height).toBeGreaterThanOrEqual(80); // two products
+      // On a phone on its side the search field, two products and Cancel are taller than the room.
+      if (size.height >= 400)
+        await soft
+          .poll(() => cutOff(picker, box), "Substitute list, px cut off")
+          .toBeLessThanOrEqual(1);
       await soft.poll(() => reachable(picker.getByRole("button").first())).toBe(true);
       await picker.getByRole("button", { name: "Cancel" }).click();
 
