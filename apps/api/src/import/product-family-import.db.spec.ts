@@ -1365,6 +1365,24 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
       expect(out.skippedRows.map((r) => r.reason)).toEqual([CLASS]);
     });
 
+    it("a new row without a Family cell, joined by its name, stays plain as on master, and so does the next new variant", async () => {
+      const F = `Acme Mark ${++seq} 15K 5CT`;
+      const { id } = await seed(`${F}-FAM`, F, { kind: "FAMILY", sku: null });
+      const at = { parentProductId: id, kind: "VARIANT", variantName: "Mint", nameIsWhole: true };
+      await seed(`${F}-1`, `${F} - Mint`, { ...at, ...M.T, unitsPerBox: 5 });
+      const out = await run(`Item Name,SKU,Rate,Units per box\n${F} - Grape,${F}-2,4,5\n`);
+      expect(out.familyJoin?.joined).toHaveLength(1);
+      expect(await mark({ parentProductId: id, sku: `${F}-2` })).toBe("P");
+      await page(id);
+      expect(await mark({ parentProductId: id, variantName: "New" })).toBe("P");
+      // what helps: the Family and the Tobacco cell, or a mark on the main
+      await run(H + line(F, "Filled", "Yes"));
+      expect(await mark({ sku: `${F}-Filled` })).toBe("T");
+      await prisma.product.update({ where: { id }, data: M.T });
+      await page(id, { name: "Last", variantName: "Last" });
+      expect(await mark({ parentProductId: id, variantName: "Last" })).toBe("T");
+    });
+
     it("no main gets or loses a mark: import, Find product families, a new group, both Undos", async () => {
       const [F, G, K] = [fresh(), fresh(), fresh()];
       for (const f of [F, K]) for (const n of [1, 2]) await product(f, n);
