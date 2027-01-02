@@ -12,6 +12,8 @@ interface CategoryComboboxProps {
   placeholder?: string;
   className?: string;
   id?: string;
+  /** Enter keeps what is typed, also when one category contains it. */
+  exact?: boolean;
 }
 
 /**
@@ -27,6 +29,7 @@ export function CategoryCombobox({
   placeholder = "e.g. Bakery, Drinks",
   className,
   id,
+  exact,
 }: CategoryComboboxProps) {
   const [open, setOpen] = React.useState(false);
   const containerRef = React.useRef<HTMLDivElement>(null);
@@ -81,8 +84,8 @@ export function CategoryCombobox({
           if (e.key === "Escape") setOpen(false);
           if (e.key === "Enter" && open) {
             // A highlighted option wins; if exactly one match, select it; otherwise keep typed value
-            const pick =
-              active >= 0 ? filtered[active] : filtered.length === 1 ? filtered[0] : null;
+            const only = !exact && filtered.length === 1 ? filtered[0] : null;
+            const pick = active >= 0 ? filtered[active] : only;
             if (pick != null) {
               onChange(pick);
               setOpen(false);

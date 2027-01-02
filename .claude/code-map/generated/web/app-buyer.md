@@ -34,7 +34,9 @@
 - `apps/web/app/buyer/portal/[seller]/shop/[productId]/_components/ProductGallery.tsx`: `interface ProductGalleryProps`, `ProductGallery({…})`, `default ProductGallery`
 - `apps/web/app/buyer/portal/[seller]/shop/[productId]/page.tsx`: `BuyerProductDetailPage()`
 - `apps/web/app/buyer/portal/[seller]/shop/_components/CategoryRail.tsx`: `type RailSelection`, `interface CategoryRailProps`, `CategoryRail({…})`, `default CategoryRail`
-- `apps/web/app/buyer/portal/[seller]/shop/_components/ProductTile.tsx`: `interface ProductTileProps`, `ProductTile({…})`, `default ProductTile`
+- `apps/web/app/buyer/portal/[seller]/shop/_components/FamilyTile.tsx`: `shopRows(products)`, `inCartText(lines)`, `FamilyTile({…})`
+- `apps/web/app/buyer/portal/[seller]/shop/_components/FamilyWindow.tsx`: `FamilyWindow({…})`
+- `apps/web/app/buyer/portal/[seller]/shop/_components/ProductTile.tsx`: `fmt(n)`, `computeChip({…}, priced)`, `interface ProductTileProps`, `TileAction({…})`, `ProductTile({…})`, `default ProductTile`
 - `apps/web/app/buyer/portal/[seller]/shop/_components/QtyStepper.tsx`: `QtyStepper({…})`, `default QtyStepper`
 - `apps/web/app/buyer/portal/[seller]/shop/_components/RunningLowStrip.tsx`: `RunningLowStrip({…})`
 - `apps/web/app/buyer/portal/[seller]/shop/_components/ShopSearch.tsx`: `interface ShopSearchProps`, `ShopSearch({…})`, `default ShopSearch`
