@@ -459,6 +459,54 @@ describeDb("the invoice and its order agree after Adjust prices, real Postgres",
     T,
   );
 
+  /** The order's cents are settled after its drafts took the new price, not before. Live and right: the PR's table. */
+  type Bill = Record<string, number>;
+  const P37: Bill[] = [{ A: 3 }, { A: 7, B: 5 }];
+  const P64: Bill[] = [{ A: 6 }, { A: 4, B: 5 }];
+  const P3: Bill[] = [{ A: 3 }, { A: 3, B: 2 }, { A: 4, B: 3 }];
+  const noteOnly = async (w: World) => {
+    const o = await w.order();
+    const dto: any = { items: [{ id: o.lineItems[0].id, notes: "x" }], ackSentRevert: true };
+    await w.run(() => all.h.orders.updateOrderItems(o.id, dto, w.users.TENANT_ADMIN));
+  };
+  const driverSaves = async (w: World) => {
+    await w.onRun();
+    await w.edit({ A: {} }, "DRIVER");
+  };
+  const onEach = (line: string, price: number) => async (w: World) => {
+    const bills = await w.p.invoice.findMany({
+      where: { tenantId: w.tenantId },
+      orderBy: { createdAt: "asc" },
+      include: { items: true },
+    });
+    for (const [index, i] of bills.entries())
+      if (i.items.some((r: any) => w.nameOf(r) === line)) await w.adjust(price, { index, line });
+  };
+  it.each<[string, number[], number, string, Bill[], number, (w: World) => Promise<any>, number]>([
+    ["B to 300.00", [20, 30], 0, "8.25", P37, 19.98, onEach("B", 300), 1840.04],
+    ["B to 100.00", [50, 10], 480, "8.25", P64, 49.99, onEach("B", 100), 562.79],
+    ["B to 24.30", [1.37, 2.43], 0, "9.5", P3, 1.36, onEach("B", 24.3), 147.93],
+    ["B to 25.80", [0.89, 2.15], 2.55, "7.375", P64, 0.92, onEach("B", 25.8), 145.66],
+    ["a staff note", [50, 10], 480, "8.25", P64, 49.99, noteOnly, 75.66],
+    ["a driver's unchanged save", [50, 10], 480, "8.25", P64, 49.99, driverSaves, 75.66],
+    ["B to 200.00", [50, 10], 480, "8.25", P64, 49.99, onEach("B", 200), 1104.04],
+    ["A to 4.00", [1, 1.35], 13.4, "7", P37, 1.02, onEach("A", 4), 35.68],
+  ])(
+    "a cent or two on the order page, then %s: goods at %j, %d off, %s %%, drafts %j, A to %d",
+    async (_then, [a, b], off, taxRate, drafts, first, then, total) => {
+      const lines = [
+        { ...LINES[0], price: a },
+        { ...LINES[1], price: b },
+      ];
+      const w = await taxed("NO_BILL", off, true, { lines, taxRate });
+      for (const d of drafts) await part(w, d);
+      await w.edit({ A: { unitPrice: first } });
+      await then(w);
+      expect(await sums(w)).toEqual([total, total]);
+    },
+    T,
+  );
+
   const pack = { line: { pieces: 0, unitsPerBox: 12 }, product: { unitsPerBox: 12 } };
   const UNITS: Record<string, (n: number, price: number) => Line> = {
     loose: (n, price) => ({ qty: n, price, less: 0 }),

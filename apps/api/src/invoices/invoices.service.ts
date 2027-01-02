@@ -1365,7 +1365,7 @@ export class InvoicesService {
         .rebuildOwed(tx, this.prisma.getTenantId(), orderId, opts, this.featureConfig, (o) =>
           this.reconcileOrderDraftInvoiceLocked(orderId, { ...opts, tx, after, ...o }),
         )
-        .then((out) => settleOrderCents(tx, orderId, out)),
+        .then((out) => settleOrderCents(tx, orderId, out, opts.follows)),
     );
   }
 

@@ -4,6 +4,7 @@ import type { BillOpts } from "../orders/line-discounts";
 import { InvoiceStatus } from "@prisma/client";
 import { draftBillsLessThanOrder } from "./invoice-partition";
 import { isNsfLine } from "./nsf-line";
+import { settleOrderCents } from "./finalize-order-recompute";
 import { tenantPreferredRate } from "./stored-tax-state";
 import { REVISION_SELECT } from "./invoice-audit";
 import { auditDiscount, handBack, shiftDiscount, unbilledDiscount } from "./order-discount-share";
@@ -342,5 +343,6 @@ export async function applyPartialPriceFollow(
   const rows = await db.invoice.findMany({ where: { id: { in: followed } } }); // discount-source: exempt (reads totals)
   if (deps.only)
     for (const r of rows) r.restatedFrom = plan.drafts.find((d) => d.invoiceId === r.id)!.was;
-  return { issuedPartialsUnchanged: plan.issuedPartialsUnchanged, followed, rows };
+  const out = { issuedPartialsUnchanged: plan.issuedPartialsUnchanged, followed, rows };
+  return settleOrderCents(db, orderId, out); // W-3453: only now do the drafts hold the order's prices
 }

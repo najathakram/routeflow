@@ -172,6 +172,7 @@ export async function syncInvoicesAfterEdit(
       owed: true, // W-2846: with what an earlier save could not bill
       paidDeposit: staffEdit ? "any" : true, // the save was refused before this if it changes no money or leaves less than is paid
       unbilled,
+      ...(staffEdit && !routing.notesAlone ? { follows: true } : {}), // W-3453: the price follow below
     });
     rebuilt = res !== null && res !== RECONCILE_PARTIALS;
     if (res === RECONCILE_KEPT) invoiceOutOfStep = await reportBail(orderId, report);

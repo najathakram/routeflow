@@ -1074,7 +1074,7 @@ export async function bringDraftInStep(invoices: InvoicesService, tx: any, inv: 
   if (later.delivered)
     return invoices.resyncOrderInvoicesForEdit(orderId, undefined, tx, new AfterCommit());
   const split = later.split ? { shortDraftIsPartial: false } : {};
-  const opts = { basis: "order", owed: true, ...split, tx } as const;
+  const opts = { basis: "order", owed: true, ...split, follows: !!later.split, tx } as const;
   const out = await invoices.reconcileOrderDraftInvoice(orderId, opts);
   if (later.split && out === RECONCILE_PARTIALS) await invoices.followPartialPrices(orderId, tx);
 }

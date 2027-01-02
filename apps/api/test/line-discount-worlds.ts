@@ -262,15 +262,15 @@ export async function lineDiscountWorlds() {
         credit: roundMoney(credits.reduce((n: number, x: any) => n + Number(x.amount), 0)),
       };
     };
-    /** "Adjust prices" on the invoice of A at `index`; `bulk` runs it over the customer's invoices. */
-    const adjust = async (newUnitPrice: number, { index = 0, bulk = false } = {}) => {
+    /** "Adjust prices" on the invoice of A (or `line`) at `index`; `bulk` runs it over the customer's invoices. */
+    const adjust = async (newUnitPrice: number, { index = 0, bulk = false, line = "A" } = {}) => {
       const all = await p.invoice.findMany({
         where: { tenantId, status: { not: "VOID" } },
         orderBy: { createdAt: "asc" },
         include: { items: true },
       });
       const { id, items } = all[index];
-      const row = items.find((r: any) => nameOf(r) === "A");
+      const row = items.find((r: any) => nameOf(r) === line);
       const scope = bulk ? "ALL_CUSTOMER_SINCE" : "SINGLE";
       const dto = { scope, items: [{ itemId: row.id, newUnitPrice }] };
       const since = bulk ? { sinceDate: "2020-01-01" } : {};
