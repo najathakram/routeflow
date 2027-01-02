@@ -56,6 +56,8 @@ export class ListProductsDto {
    *  when `search` is also present. */
   @IsOptional() @IsString() @MaxLength(64) scanCode?: string;
   @IsOptional() @IsString() category?: string;
+  /** No category of its own and none from its main product (effective-category-where.ts). */
+  @IsOptional() @Transform(({ value }) => value === "true") @IsBoolean() uncategorized?: boolean;
   @IsOptional() @Transform(({ value }) => value === "true") @IsBoolean() isActive?: boolean;
   @IsOptional() @Transform(({ value }) => value === "true") @IsBoolean() isTobacco?: boolean;
   @IsOptional() @IsEnum(StockStatusFilter) stockStatus?: StockStatusFilter;
