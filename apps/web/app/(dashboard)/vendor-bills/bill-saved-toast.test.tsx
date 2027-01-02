@@ -1,5 +1,6 @@
 import * as React from "react";
 import { screen, within, fireEvent, waitFor, renderWithProviders } from "@/test-utils/render";
+import { CostDisplayContext } from "@/components/cost/CostDisplay";
 import VendorBillsPage from "./page";
 
 /** W-3048: after Create bill, say what the save did to stock, and link to the bill. */
@@ -68,8 +69,11 @@ beforeEach(() => {
   localStorage.clear();
 });
 
-async function create(build: (d: HTMLElement) => Promise<void> | void) {
-  renderWithProviders(<VendorBillsPage />);
+async function create(
+  build: (d: HTMLElement) => Promise<void> | void,
+  page: React.ReactElement = <VendorBillsPage />,
+) {
+  renderWithProviders(page);
   fireEvent.click((await screen.findAllByRole("button", { name: "New bill" }))[0]);
   const d = await screen.findByRole("dialog", { name: /New supplier bill/ });
   fireEvent.change(within(d).getAllByRole("combobox")[0], { target: { value: "s2" } });
@@ -135,5 +139,49 @@ describe("After Create bill (W-3048)", () => {
     expect(
       screen.getByText("Bill saved. Its purchase order moves the stock, not this bill."),
     ).toBeInTheDocument();
+  });
+});
+
+describe("the same lines as a scanned bill of another date (W-3053)", () => {
+  const looksLike = {
+    id: "b0",
+    billNumber: "BILL-0012",
+    billDate: "2026-12-03T00:00:00.000Z",
+    totalOwed: 30,
+  };
+  const saved = { id: "b1", billNumber: "BILL-0031", status: "DRAFT", looksLike };
+  const text = (amount: string) =>
+    `BILL-0031 has the same lines as BILL-0012 of ${DAY}${amount}. If it is the same paper, delete BILL-0031. If it is a new delivery, leave it.`;
+  // The year is left out only in the year of the bill.
+  const DAY = new Date().getFullYear() === 2026 ? "Dec 3" : "Dec 3, 2026";
+
+  it("one press saves, and the message names the earlier bill with date, amount and a way to it", async () => {
+    answer(saved);
+    await create(productLine);
+    expect(mockPost.mock.calls.filter(([url]) => url === "/vendor-bills")).toHaveLength(1);
+    expect(screen.queryByRole("dialog", { name: /New supplier bill/ })).not.toBeInTheDocument();
+    expect(screen.getByText(STOCK)).toBeInTheDocument();
+    expect(screen.getByText(text(", $30.00"))).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "View BILL-0012" }));
+    expect(mockPush).toHaveBeenCalledWith("/vendor-bills/b0");
+  });
+
+  it("costs hidden: no amount", async () => {
+    answer(saved);
+    const hidden = { shown: false, canToggle: false, toggle: () => {} };
+    await create(
+      productLine,
+      <CostDisplayContext.Provider value={hidden}>
+        <VendorBillsPage />
+      </CostDisplayContext.Provider>,
+    );
+    expect(screen.getByText(text(""))).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("30.00");
+  });
+
+  it("nothing like it: the message is as before", async () => {
+    answer({ ...saved, looksLike: undefined });
+    await create(productLine);
+    expect(screen.queryByText(/the same lines as/)).not.toBeInTheDocument();
   });
 });

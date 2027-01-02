@@ -607,6 +607,8 @@ export class VendorBillsService {
       },
       purchaseOrder: { select: { id: true, poNumber: true, status: true } },
     };
+    const named = (bill: any) =>
+      dto.allowDuplicate || notDuplicateOf ? bill : this.withLookalike(bill);
     // W-3004: a replay answers first, before any check the first try's own bill would trip.
     const replay = createReplay({
       prisma: this.prisma,
@@ -632,7 +634,7 @@ export class VendorBillsService {
         const bill = await this.prisma
           .forTenant()
           .vendorBill.findUnique({ where: { id }, include: billInclude });
-        return bill && bill.status !== "VOID" ? bill : null;
+        return bill && bill.status !== "VOID" ? named(bill) : null;
       },
     });
     const saved = await replay.before();
@@ -884,7 +886,28 @@ export class VendorBillsService {
       throw this.translateLinkRace(e, wantsPurchaseOrder || !!dto.purchaseOrderId);
     });
 
-    return "twin" in bill ? replay.replay(bill.twin) : bill;
+    return "twin" in bill ? replay.replay(bill.twin) : named(bill);
+  }
+
+  /** W-3053: a draft entered by hand names the scanned bill with the same lines. A look that fails names none. */
+  private async withLookalike<T extends Record<string, any>>(bill: T): Promise<T> {
+    const print = lineFingerprint(bill.items, Number(bill.totalOwed));
+    if (bill.status !== "DRAFT" || !bill.supplierId || !print) return bill;
+    try {
+      const own = { where: { vendorBillId: bill.id } };
+      if (await this.prisma.forTenant().invoiceScan.count(own)) return bill;
+      const scan = await this.duplicateMatch.findScanDuplicate({
+        lineFingerprint: print,
+        supplierId: bill.supplierId,
+        onBill: {},
+      });
+      const like = scan && (await this.vendorBillMatchById(scan.vendorBillId!, 0));
+      if (!like) return bill;
+      const { id, billNumber, billDate, totalOwed } = like;
+      return { ...bill, looksLike: { id, billNumber, billDate, totalOwed } };
+    } catch {
+      return bill;
+    }
   }
 
   /**
@@ -2953,7 +2976,8 @@ export class VendorBillsService {
     for (const p of bill.payments ?? [])
       (p as { correctable?: boolean }).correctable =
         isCashBillPayment(p) && !shared.has(p.paymentGroupId ?? "");
-    return markTakenOut(withSupplierNumber(bill), await takenOutOfStock(this.prisma, [bill]));
+    const named = await this.withLookalike(withSupplierNumber(bill));
+    return markTakenOut(named, await takenOutOfStock(this.prisma, [bill]));
   }
 
   // ─── Product Mapping Memory ───────────────────────────────────────────────────

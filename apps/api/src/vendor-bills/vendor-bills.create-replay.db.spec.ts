@@ -260,6 +260,14 @@ describeDb("W-3004 a lost answer on a bill or expense create — real Postgres",
     const sent = (w: BillUnitWorld, line: object, extra = {}) =>
       billBody(w, { billDate: "2026-02-15", items: [rig.line(w, { qty: 3, ...line })], ...extra });
     const refusal = (p: Promise<unknown>) => p.then(String, (e: any) => e.getResponse());
+    const open = (w: BillUnitWorld, id: string) =>
+      rig.inTenant(w, () => rig.bills.findOne(id) as Promise<any>);
+    const named = (bill: any) => ({
+      id: bill.id,
+      billNumber: bill.billNumber,
+      billDate: new Date(bill.billDate),
+      totalOwed: Number(bill.totalOwed),
+    });
     const SAME = { billDate: "2026-01-15" };
     const FILL = { unitCost: 10, fillCost: 9.5 };
 
@@ -281,17 +289,56 @@ describeDb("W-3004 a lost answer on a bill or expense create — real Postgres",
       expect((await counts(w)).bills).toBe(1);
     });
 
-    it("A2 the same on another day: saves", async () => {
+    it("A2, A3 the same on another day: saves and names the earlier bill, twice with one key", async () => {
       const w = await world("a2");
-      await scanned(w);
+      const earlier = await scanned(w);
       const bill = await post(w, sent(w, FILL), "f");
       expect([Number(bill.totalOwed), bill.status]).toEqual([30, "DRAFT"]);
+      expect(bill.looksLike).toEqual(named(earlier)); // exactly these four keys
       const again = await post(w, sent(w, FILL), "f");
-      expect(again).toMatchObject({ id: bill.id, replayed: true });
-      expect(JSON.stringify([bill, again])).not.toMatch(/fillCost|9\.5/);
+      expect(again).toMatchObject({ id: bill.id, replayed: true, looksLike: named(earlier) });
+      expect(JSON.stringify([bill, again, await open(w, bill.id)])).not.toMatch(/fillCost|9\.5/);
       expect((await counts(w)).bills).toBe(2);
       const audit = await rig.prisma.auditLog.findMany({ where: { tenantId: w.tenantId } });
       expect(JSON.stringify(audit)).not.toMatch(/fillCost|9\.5/);
+    });
+
+    it("the scanned bill was corrected after its scan: the note gives the amount it has now", async () => {
+      const w = await world("fixed");
+      const earlier = await scanned(w);
+      const items = [rig.line(w, { qty: 3, unitCost: 11 })];
+      await rig.inTenant(w, () => rig.bills.update(earlier.id, { items }, w.userId));
+      const bill = await post(w, sent(w, FILL), "f");
+      expect([Number(bill.totalOwed), Number(bill.looksLike.totalOwed)]).toEqual([30, 33]);
+    });
+
+    it("the same invoice number from another supplier, and the same total on other lines: no note", async () => {
+      const w = await world("other");
+      const other = await rig.prisma.supplier.create({
+        data: { name: "Acme Other", tenantId: w.tenantId },
+      });
+      await scanned(w, { supplierId: other.id, supplierInvoiceNumber: "INV-1001" });
+      const a = await post(w, sent(w, FILL, { supplierInvoiceNumber: "INV-1001" }), "a");
+      await scanned(w);
+      const b = await post(w, sent(w, { qty: 2, unitCost: 15, fillCost: 14 }), "b");
+      for (const bill of [a, b]) {
+        expect([Number(bill.totalOwed), bill.status]).toEqual([30, "DRAFT"]);
+        expect(bill).not.toHaveProperty("looksLike");
+      }
+      expect(await open(w, b.id)).not.toHaveProperty("looksLike");
+    });
+
+    it("A4 answer lost, then another quantity: key conflict, and the saved bill names the earlier", async () => {
+      const w = await world("a4");
+      const earlier = await scanned(w);
+      const bill = await post(w, sent(w, FILL), "f");
+      expect(await refusal(post(w, sent(w, { ...FILL, qty: 2 }), "f"))).toMatchObject({
+        code: "VENDOR_BILL_KEY_CONFLICT",
+        savedBillId: bill.id,
+      });
+      expect((await open(w, bill.id)).looksLike).toEqual(named(earlier));
+      // The scanned bill itself is the paper: it names nothing.
+      expect(await open(w, earlier.id)).not.toHaveProperty("looksLike");
     });
 
     it("A7 two scans, 01-15 and 01-22: names the one of its own day", async () => {
@@ -314,19 +361,37 @@ describeDb("W-3004 a lost answer on a bill or expense create — real Postgres",
       });
     });
 
-    it.each(["create anyway", "void", "another supplier"])("A8, A9 %s: saves", async (how) => {
-      const w = await world(`quiet-${how.slice(0, 4).trim()}`);
-      const other = await rig.prisma.supplier.create({
-        data: { name: "Acme Other", tenantId: w.tenantId },
-      });
-      const earlier = await scanned(w, how === "another supplier" ? { supplierId: other.id } : {});
-      if (how === "void") await rig.inTenant(w, () => rig.bills.voidBill(earlier.id, w.userId));
-      const extra = { ...SAME, ...(how === "create anyway" ? { allowDuplicate: true } : {}) };
-      for (let n = 0; n < 2; n++) {
-        const bill = await post(w, sent(w, FILL, extra), "q");
-        expect(Number(bill.totalOwed)).toBe(30);
-      }
-      expect((await counts(w)).bills).toBe(2);
+    it.each(["create anyway", "void", "another supplier"])(
+      "A8, A9 %s: saves, says nothing",
+      async (how) => {
+        const w = await world(`quiet-${how.slice(0, 4).trim()}`);
+        const other = await rig.prisma.supplier.create({
+          data: { name: "Acme Other", tenantId: w.tenantId },
+        });
+        const earlier = await scanned(
+          w,
+          how === "another supplier" ? { supplierId: other.id } : {},
+        );
+        if (how === "void") await rig.inTenant(w, () => rig.bills.voidBill(earlier.id, w.userId));
+        const extra = { ...SAME, ...(how === "create anyway" ? { allowDuplicate: true } : {}) };
+        for (let n = 0; n < 2; n++) {
+          const bill = await post(w, sent(w, FILL, extra), "q");
+          expect(Number(bill.totalOwed)).toBe(30);
+          expect(bill).not.toHaveProperty("looksLike");
+        }
+        expect((await counts(w)).bills).toBe(2);
+      },
+    );
+
+    it.each(["edited to 11.00", "received"])("A11 %s: names nothing any more", async (how) => {
+      const w = await world(`a11-${how.slice(0, 4)}`);
+      await scanned(w);
+      const bill = await post(w, sent(w, FILL), "f");
+      expect(await open(w, bill.id)).toHaveProperty("looksLike");
+      const items = [rig.line(w, { qty: 3, unitCost: 11 })];
+      if (how === "received") await rig.receive(w, bill.id);
+      else await rig.inTenant(w, () => rig.bills.update(bill.id, { items }, w.userId));
+      expect(await open(w, bill.id)).not.toHaveProperty("looksLike");
     });
   });
 

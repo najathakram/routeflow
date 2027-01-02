@@ -88,7 +88,7 @@ import {
   useOrderItems,
   type CaseRow,
 } from "../_components/CasePackHint";
-import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
+import { fmt, fmtCalendarDate, fmtCalendarDay, fmtDate } from "@/lib/formatting";
 import { usePreferences, useSavePreferences } from "@/lib/api/users";
 import {
   SELECTABLE_PAYMENT_METHODS,
@@ -1487,6 +1487,17 @@ export default function VendorBillDetailPage() {
             </p>
           </div>
         )}
+
+      {bill.looksLike && (
+        <p className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          This bill has the same lines as{" "}
+          <Link href={`/vendor-bills/${bill.looksLike.id}`} className="font-semibold underline">
+            {bill.looksLike.billNumber}
+          </Link>
+          {bill.looksLike.billDate && ` of ${fmtCalendarDay(bill.looksLike.billDate)}`},{" "}
+          <Cost>{fmt(bill.looksLike.totalOwed)}</Cost>. If it is the same paper, delete this one.
+        </p>
+      )}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         {/* ── Bill detail (2/3) ── */}

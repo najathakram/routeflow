@@ -1,10 +1,13 @@
 import { useRouter } from "next/navigation";
 import { useToast } from "@routeflow/ui/web";
 import { PREF } from "@routeflow/types";
+import { useCostDisplay } from "@/components/cost/CostDisplay";
 import { useSavePreferences } from "@/lib/api/users";
+import type { VendorBill } from "@/lib/api/vendor-bills";
+import { fmt, fmtCalendarDay } from "@/lib/formatting";
 
 type Items = ReadonlyArray<{ productId?: string }>;
-type Saved = { id?: string; status?: string; receivedDate?: string | null } | undefined;
+type Saved = Partial<VendorBill> | undefined;
 
 /** W-3048: the stock sentence only when receiving this bill would move stock. */
 const billSavedToast = (
@@ -33,8 +36,23 @@ export function useBillSaved() {
   const { toast } = useToast();
   const router = useRouter();
   const savePrefs = useSavePreferences();
+  const { shown } = useCostDisplay();
   return (supplierId: string, purchaseOrderId: string, items: Items, bill: Saved) => {
     savePrefs.mutate({ [PREF.billLastSupplierId]: supplierId });
-    toast(billSavedToast(purchaseOrderId, items, bill, router.push));
+    // W-3053: stays until closed, because only a person can tell the same paper from a new delivery.
+    const like = bill?.looksLike;
+    const day = like?.billDate ? ` of ${fmtCalendarDay(like.billDate)}` : "";
+    toast({
+      ...billSavedToast(purchaseOrderId, items, bill, router.push),
+      ...(like && {
+        description: `${bill.billNumber} has the same lines as ${like.billNumber}${day}${shown ? `, ${fmt(like.totalOwed)}` : ""}. If it is the same paper, delete ${bill.billNumber}. If it is a new delivery, leave it.`,
+        variant: "warning",
+        duration: Infinity,
+        secondaryAction: {
+          label: `View ${like.billNumber}`,
+          onClick: () => router.push(`/vendor-bills/${like.id}`),
+        },
+      }),
+    });
   };
 }

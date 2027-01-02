@@ -82,6 +82,7 @@ export interface VendorBill {
   id: string;
   /** W-3320: put back to draft and not received since: its goods are out of stock. */
   takenOutOfStock?: boolean;
+  looksLike?: Pick<VendorBill, "id" | "billNumber" | "billDate" | "totalOwed">; // W-3053
   billNumber: string;
   supplierId: string;
   supplier?: { id: string; name: string; contactName?: string; address?: string };
