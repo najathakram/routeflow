@@ -82,6 +82,7 @@ export interface ProductIdsFilters {
   search?: string;
   scanCode?: string;
   category?: string;
+  uncategorized?: boolean;
   isActive?: boolean;
   stockStatus?: "IN_STOCK" | "LOW" | "OUT_OF_STOCK";
   section?: string;

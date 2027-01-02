@@ -531,6 +531,14 @@ const config = defineConfig({
       use: { ...devices["Desktop Chrome"], storageState: path.join(AUTH_DIR, "operator.json") },
     },
 
+    // W-4026: the add box on Edit order is on screen without scrolling (20 lines, 1440 and 390).
+    {
+      name: "order-add-box-in-view",
+      testMatch: /order-add-box-in-view\.spec\.ts/,
+      dependencies: ["setup"],
+      use: { ...devices["Desktop Chrome"], storageState: path.join(AUTH_DIR, "operator.json") },
+    },
+
     // ── units_v1 deploy gate: order → edit → invoice lane (#2233, spec 53) ────
     // SA-390: a Case line survives create (server truth in base pieces, SA-388),
     // order-detail display ("3 Cases"), a price-only edit through the web UI

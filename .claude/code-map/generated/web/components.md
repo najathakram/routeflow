@@ -142,6 +142,7 @@
 - `apps/web/components/VariantSplitModal.tsx`: `VariantSplitModal({…})`
 - `apps/web/components/dialog-mobile-fit.ts`: `DIALOG_FIT`, `DIALOG_FOOTER_BUTTON`
 - `apps/web/components/line-price-tag.ts`: `interface LinePriceTag`, `linePriceTag(input)`
+- `apps/web/components/sticky-add.ts`: `STICKY_ADD_BOTTOM`, `useAddBoxRoom(ref)`
 - `apps/web/components/tenant-provider.tsx`: `interface TenantBranding`, `TenantProvider({…})`, `useTenant()`
 - `apps/web/components/use-held-qty.ts`: `interface QtyEntry`, `interface HeldQtyProps`, `useHeldQty(committed, commit, entry?)`, `heldNote(...boxes)`
 - `apps/web/components/use-sum-qty.tsx`: `SUM_QTY_MAX`, `SUM_QTY_COPY`, `interface PlainQtyField`, `useSumQty(on, o)`
