@@ -91,6 +91,7 @@ describe("a flavor under its family: the printed name without what the family sa
       "Acme Bar 5000 10ct",
       "Mint",
     ],
+    ["a number flavor inside a size", whole("Acme Dye 1 12oz", "1"), "Acme Dye 2oz", "1 12oz"],
     ["an old short product", { name: "Mint" }, "Acme Bar 5ct", "Mint"],
     [
       "an old short product with another flavor",
@@ -128,6 +129,9 @@ describe("a flavor under its family: the printed name without what the family sa
     ["1lb", "2lb"],
     ["5%", "2%"],
     ["1 1/2 oz", "2 1/2 oz"],
+    ["1 ½ oz", "½ oz"],
+    ["½ oz", "1 ½ oz"],
+    ["5 %", "2 %"],
     ["Small", "Large"],
   ])("%s and %s stay apart, and a family that says the size drops it", (a, b) => {
     const label = (size: string, family: string) =>

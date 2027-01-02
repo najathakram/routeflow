@@ -65,7 +65,8 @@ function afterFamily(name: string, family: string): string | null {
 }
 
 /** A word of a name. A bare number keeps its unit ("5 ct", "1 1/2 oz"), so "5 ct" is "(5-CT)", never "10/5ct". */
-const WORD = /(?:[^\s\p{L}]*\p{N}(?:\S*\p{N})?\s+(?:([x×*]|fl\.?)\s+|(?=\p{L}|\d+\/)))*\S+/giu;
+const WORD =
+  /(?:[^\s\p{L}]*\p{N}(?:\S*\p{N})?\s+(?:([x×*]|fl\.?)\s+|(?=\p{L}|\d+\/|\p{No}|[%"])))*\S+/giu;
 const wordKey = ([word]: RegExpMatchArray) =>
   (word.toLowerCase().match(/\p{N}[^\p{L}]*\p{N}|[^\s\-–—|:,()[\]]/gu) ?? []).join("");
 const wordsOf = (text: string) => [...text.matchAll(WORD)].filter(wordKey);
@@ -79,7 +80,9 @@ export function flavorLabel(
   const flavor = parentPattern(afterFamily(stored, family ?? "") ?? stored);
   if (!family?.trim() || !flavor) return null;
   const printed = product.nameIsWhole ? product.name : stored;
-  const kept = [...printed.matchAll(new RegExp(`(?<!\\p{L})${flavor}(?!\\p{L})`, "giu"))].at(-1);
+  const kept = [
+    ...printed.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])${flavor}(?![\\p{L}\\p{N}])`, "giu")),
+  ].at(-1);
   const said = wordsOf(family).map(wordKey);
   const head = wordsOf(printed.slice(0, kept?.index));
   const first = head.findIndex((w, i) => wordKey(w) !== said[i]);
