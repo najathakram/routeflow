@@ -81,14 +81,17 @@ describe("decrementStockForSale SETs the marker from its own result", () => {
     const a: StockLine = { productId: "p1", qty: 3, position: 0 };
     const b: StockLine = { productId: "p1", qty: 3, position: 1 };
     const out = await decrementStockForSale(deps, tx, [a, b], true, sale);
-    expect([...out.entries()]).toEqual([[b, 2]]);
+    expect([...out.entries()]).toEqual([
+      [a, { backorderedPieces: 0, outPieces: 3, packAtSale: 1 }],
+      [b, { backorderedPieces: 2, outPieces: 3, packAtSale: 1 }],
+    ]);
     expect(writes).toEqual([]); // nothing to write yet: no rows
   });
 
-  it("a fully covered create returns nothing and writes nothing", async () => {
+  it("a fully covered create has no marker and writes nothing", async () => {
     const { tx, writes } = fakeTx([prod(10)], []);
     const out = await decrementStockForSale(deps, tx, [{ productId: "p1", qty: 3 }], true, sale);
-    expect(out.size).toBe(0);
+    expect([...out.values()]).toEqual([{ backorderedPieces: 0, outPieces: 3, packAtSale: 1 }]);
     expect(writes).toEqual([]);
   });
 

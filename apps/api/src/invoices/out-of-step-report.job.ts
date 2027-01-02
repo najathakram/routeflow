@@ -22,6 +22,7 @@ const CODES = {
   LINE_MONEY_DIFF: ["line amount not the same on order and invoice", "order"],
   TOTALS_DIFF: ["order total not the sum of its invoices", "order"],
   PIECES_OUT: ["pieces out of stock not what the order says", "order"],
+  LINE_STOCK: ["pieces kept on the lines not what the stock rows say", "order"],
   STOCK_DRIFT: ["stock count not the sum of its movements", "product"],
   PAID_WITH_BALANCE: ["marked paid with money still owed", "invoice"],
   UNPAID_WITH_PAYMENTS: ["money paid on it but marked unpaid", "invoice"],
