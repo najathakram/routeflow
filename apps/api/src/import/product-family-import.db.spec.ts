@@ -1225,7 +1225,7 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
         expect(row(out, 1)).toEqual(row(plan, 1));
         await page(id, "Page");
         await add(id, "Table");
-        const got = [];
+        const got: unknown[] = [];
         for (const variantName of ["File", "Page", "Table"]) {
           got.push(await mark({ parentProductId: id, variantName }));
         }
