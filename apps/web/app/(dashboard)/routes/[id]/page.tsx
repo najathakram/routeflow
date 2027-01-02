@@ -1093,7 +1093,7 @@ export default function RouteRunDetailPage() {
             </span>
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {/* Edit — SCHEDULED only */}
             {canEdit && (
               <Button variant="secondary" size="sm" onClick={() => setShowEditModal(true)}>
