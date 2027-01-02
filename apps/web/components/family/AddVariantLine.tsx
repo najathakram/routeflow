@@ -80,16 +80,19 @@ export function AddVariantLine({ familyId, main }: { familyId: string; main?: Ma
       const unknown = outcomeUnknown(err);
       if (unknown && qc) invalidateProductSet(qc);
       const said = refusalMessages(err);
-      if (untouched(latest.current)) {
+      const box = Object.keys(said)[0];
+      const { name, sku, barcode, pricePerUnit: own } = sent;
+      const codes = [sku && `SKU ${sku}`, barcode && `barcode ${barcode}`, own && `price ${own}`];
+      // With the cursor in Name, the next name would take over this one's codes and price.
+      const comesBack = box === "sku" || box === "barcode" || !codes.some(Boolean);
+      if (comesBack && untouched(latest.current)) {
         flushSync(() => put(sent, said));
         if (!form.current?.contains(document.activeElement)) return;
-        focus(Object.keys(said)[0]);
+        focus(box);
         // Selected, so that the next scan replaces the old text instead of joining it.
         if (document.activeElement instanceof HTMLInputElement) document.activeElement.select();
         return;
       }
-      const { name, sku, barcode, pricePerUnit: own } = sent;
-      const codes = [sku && `SKU ${sku}`, barcode && `barcode ${barcode}`, own && `price ${own}`];
       const who = [name, ...codes].filter(Boolean).join(", ");
       const why = Object.values(said).map((m) => m?.message).join(" "); // prettier-ignore
       const not = `${who}${who === name ? "" : ","} wasn't added: ${why.charAt(0).toLowerCase()}${why.slice(1)}`;

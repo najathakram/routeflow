@@ -412,20 +412,60 @@ describe("one save after another", () => {
     expect(sent()[1]).toMatchObject({ name: "Lime" });
   });
 
-  it("a refused line whose own price was typed brings that price back, or names it", async () => {
+  it("a refused SKU brings the line's own price back too; typed on, the message names it", async () => {
     const calls = slow();
     const user = userEvent.setup();
     await mount();
-    for (const next of ["", "Lime"]) {
-      await user.clear(box("Name"));
-      await user.type(box("Name"), "Mint");
-      await user.clear(box("Price"));
-      await user.type(box("Price"), "5{Enter}");
-      if (next) await user.keyboard(next);
-      await calls[calls.length - 1].fail(refuse("name", "Mint", "NAME_TAKEN"));
-      if (!next) expect(box("Price")).toHaveValue("5");
-    }
-    expect(line().getByRole("alert")).toHaveTextContent(/^Mint, price 5, wasn't added: a product/);
+    await user.type(box("Name"), "Mint{Tab}1042");
+    await user.clear(box("Price"));
+    await user.type(box("Price"), "5{Enter}");
+    await calls[0].fail(refuse("sku", "1042", "CODE_TAKEN"));
+    expect(box("Price")).toHaveValue("5");
+    await user.click(line().getByRole("button", { name: "Add" }));
+    await user.keyboard("Lime");
+    await calls[1].fail(refuse("name", "Mint", "NAME_TAKEN"));
+    expect(line().getByRole("alert")).toHaveTextContent(
+      /^Mint, SKU 1042, price 5, wasn't added: a product/,
+    );
+    expect(box("Name")).toHaveValue("Lime");
+  });
+
+  const TAKEN = refuse("name", "Mint", "NAME_TAKEN");
+  const LOST = `: ${UNCONFIRMED_COPY}`;
+  const NOT = ', wasn\'t added: a product named "Mint" already exists.';
+  it.each([
+    [
+      "lost answer, both codes",
+      "1042{Enter}0400{Enter}",
+      { request: {} },
+      "SKU 1042, barcode 0400",
+      LOST,
+    ],
+    ["taken name, both codes", "1042{Enter}0400{Enter}", TAKEN, "SKU 1042, barcode 0400", NOT],
+    ["lost answer, own price", "{Tab}{Tab}5{Enter}", { request: {} }, "price 5", LOST],
+    ["taken name, own price", "{Tab}{Tab}5{Enter}", TAKEN, "price 5", NOT],
+  ])("%s: the next name takes nothing over, and the message stays", async (...row) => {
+    const [, typed, err, what, why] = row;
+    const calls = slow();
+    const user = userEvent.setup();
+    await mount();
+    await user.type(box("Name"), "Mint{Tab}");
+    await user.keyboard(typed);
+    await calls[0].fail(err);
+    expect([box("Name"), box("SKU"), box("Barcode"), box("Price")].map((b) => b.value)).toEqual([
+      "",
+      "",
+      "",
+      "3.00",
+    ]);
+    expect(box("Name")).toHaveFocus();
+    await user.keyboard("Lime{Enter}");
+    expect(sent()[1]).toEqual({ name: "Lime", pricePerUnit: "3.00" });
+    await calls[1].ok();
+    expect(line().getByRole("status")).toHaveTextContent(/^Lime added$/);
+    expect(line().getByRole("alert").textContent).toContain(`Mint, ${what}${why}`);
+    await user.click(line().getByRole("button", { name: "Dismiss Mint" }));
+    expect(line().queryByRole("alert")).toBeNull();
   });
 
   it("the cursor is elsewhere when the refusal comes: it stays there", async () => {
