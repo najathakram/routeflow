@@ -463,6 +463,17 @@ export async function createUnitLine(
   });
 }
 
+/** W-2973: a held line's pieces when its product is on no other live line (two lines wait for W-3154). */
+function soleLineQty(ctx: Pick<UnitWriteContext, "held">, lineId: string): number | undefined {
+  const live = [...(ctx.held?.values() ?? [])].filter(
+    (l: any) => l.status !== "CANCELLED",
+  ) as any[];
+  const own = live.find((l) => l.id === lineId);
+  return own && live.every((l) => l === own || l.productId !== own.productId)
+    ? Number(own.qty)
+    : undefined;
+}
+
 /**
  * SUBSTITUTE + the qty/price UPDATE of an existing line — same product or a new one.
  *
@@ -525,6 +536,7 @@ export async function updateUnitLine(
     stored: isSubstitute ? null : (ctx.held?.get(lineId) as StoredUnitLine | undefined),
     lineDiscount: isSubstitute ? 0 : orderLineDiscount(ctx.held?.get(lineId)),
     repriceTierOnQtyOnly: ctx.repriceTierOnQtyOnly,
+    raisedFrom: isSubstitute ? undefined : soleLineQty(ctx, lineId),
     // units P0b: a SUBSTITUTE is a different product: the old line's snapshot says nothing about it
     existing: isSubstitute ? undefined : (ctx.held?.get(lineId) as UnitSnapshotLine | undefined),
     keptSplit: isSubstitute

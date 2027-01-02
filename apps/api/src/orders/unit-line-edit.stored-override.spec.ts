@@ -257,6 +257,22 @@ describe("per-line updateUnitLine — the stored line by id", () => {
     expect(updated(manual)).toMatchObject({ unitPrice: 24, subtotal: 120, priceType: "MANUAL" });
   });
 
+  it.each([
+    ["raised, the tier price rose", 19, 5, {}, 19],
+    ["raised, the tier price fell", 21, 5, {}, 20],
+    ["lowered", 19, 2, {}, 20],
+    ["raised, the product on two lines", 19, 5, { id: "L2" }, 20],
+    ["raised, the product's other line is cancelled", 19, 5, { id: "L2", status: "CANCELLED" }, 19],
+  ])("the buyer's count diff, %s (W-2973)", async (_what, was, qty, second, price) => {
+    const line = { ...storedSpecial, unitPrice: was, qty: 864 };
+    const ctx = {
+      ...makeCtx([line, ...("id" in second ? [{ ...line, ...second }] : [])]),
+      repriceTierOnQtyOnly: true,
+    };
+    await updateUnitLine(ctx, "L1", product, resolved(), item({ id: "L1", qty }), false);
+    expect(updated(ctx)).toMatchObject({ unitPrice: price, subtotal: price * qty });
+  });
+
   it("a qty-only edit that CHANGES the unit leaves the stored price behind and prices the new unit from the ladder", async () => {
     const ctx = makeCtx();
     await updateUnitLine(

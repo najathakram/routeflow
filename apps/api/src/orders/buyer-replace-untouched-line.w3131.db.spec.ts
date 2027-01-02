@@ -330,13 +330,133 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
     },
   );
 
-  it("a changed quantity: every box costs today's price, the free box stays", async () => {
-    const x = await ENDED();
-    await product(x, { pricePerUnit: 15 });
-    await page(x, { qtys: [4] });
-    expect(await read(x)).toEqual(["4 @15 free 1 STANDARD =45"]);
+  // W-2973 (owner: "All 3 at $35.00"): [what, the stored line, pieces after, price now, deal now, the line as saved]
+  const SPECIAL = { unitPrice: 9, priceType: "SPECIAL", originalPrice: 12 };
+  const PACKS = { qty: 3, boxes: null, pieces: null, unitsPerBox: null, unitPrice: 60 };
+  it.each<[string, Line, number, number, any[], string]>([
+    ["the price rose", boxes(3), 48, 15, [], "4 @12 STANDARD =48"],
+    ["the price fell", boxes(3), 48, 11, [], "4 @11 STANDARD =44"],
+    ["loose pieces added, the price rose", boxes(2), 30, 15, [], "2 @12 STANDARD =30"],
+    ["sold in packs without a split", boxes(3, PACKS), 4, 75, [], "null @60 STANDARD =240"],
+    [
+      "an ended free-box deal, the price rose",
+      boxes(3, { ...PROMO, promoFreeUnits: 1 }),
+      48,
+      15,
+      [],
+      "4 @12 free 1 PROMO =36",
+    ],
+    [
+      "an ended free-box deal, 25% off now",
+      boxes(3, { ...PROMO, promoFreeUnits: 1 }),
+      72,
+      15,
+      PERCENT,
+      "6 @12 free 1 PROMO =60",
+    ],
+    [
+      "a free-box deal still running",
+      boxes(3, { ...PROMO, promoFreeUnits: 1 }),
+      72,
+      15,
+      BUY2GET1,
+      "6 @12 free 2 PROMO =48",
+    ],
+    ["a deal the new count reaches", boxes(3), 48, 15, FROM4, "4 @11.25 PROMO =45"],
+    [
+      "a 25% deal ended",
+      boxes(3, { ...PROMO, unitPrice: 9, originalPrice: 12 }),
+      48,
+      12,
+      [],
+      "4 @9 PROMO =36",
+    ],
+    ["the customer's own price was removed", boxes(3, SPECIAL), 48, 12, [], "4 @9 SPECIAL =36"],
+    // not this change, as before it
+    ["an agreed price", boxes(3, STAFF), 48, 5, [], "4 @8 DISCOUNTED =32"],
+    ["a count that went down", boxes(3), 24, 15, [], "2 @15 STANDARD =30"],
+    [
+      "an unmarked price above the list",
+      boxes(3, { unitPrice: 14 }),
+      48,
+      12,
+      [],
+      "4 @12 STANDARD =48",
+    ],
+    [
+      "an old split that can't say its pack",
+      boxes(0, { qty: 6, pieces: 6, unitsPerBox: null, subtotal: 6 }),
+      24,
+      15,
+      [],
+      "2 @15 STANDARD =30",
+    ],
+  ])("a changed count, %s", async (_what, line, pieces, price, deals, want) => {
+    const x = await sell([line]);
+    await product(x, { pricePerUnit: price });
+    state.promos = deals;
+    await page(x, { qtys: [pieces / BOX] });
+    expect(await read(x)).toEqual([want]);
     await page(x, { other: 2 });
-    expect(await read(x)).toEqual(["4 @15 free 1 STANDARD =45"]);
+    expect(await read(x)).toEqual([want]);
+  });
+
+  it("a raised line of a product packed differently since keeps its own rule (W-3100)", async () => {
+    const x = await sell([boxes(3, { ...PROMO, unitPrice: 9, originalPrice: 12 })]);
+    await product(x, { unitsPerBox: 24, pricePerUnit: 30 });
+    await page(x, { qtys: [4] });
+    expect(await read(x)).toEqual(["4 @12 STANDARD =48"]);
+  });
+
+  it("a raise that a changed category tax splits in two is priced as before", async () => {
+    const c = await w.prisma.trackedCategory.create({
+      data: { ...T, name: `c${++seq}`, taxType: "EXCISE_PER_UNIT", rate: 0.2 } as any,
+    });
+    const x = await sell([
+      boxes(3, {
+        trackedCategoryId: c.id,
+        categoryTaxType: "EXCISE_PER_UNIT",
+        categoryTaxRate: 0.1,
+        categoryPriceIncludesTax: false,
+      }),
+    ]);
+    await product(x, { pricePerUnit: 15, trackedCategoryId: c.id });
+    await page(x, { qtys: [4] });
+    expect(await read(x)).toEqual(["3 @15 STANDARD =45", "1 @15 STANDARD =15"]);
+    await w.prisma.orderItem.deleteMany({ where: { orderId: x.id } });
+    await product(x, { trackedCategoryId: null });
+    await w.prisma.trackedCategory.delete({ where: { id: c.id } });
+  });
+
+  it("the sent invoice of the order follows a raised line at its own price", async () => {
+    const x = await sell([boxes(3)]);
+    await w.inTenant(() => invoices.createInvoiceFromOrder(x.id));
+    const inv = await w.prisma.invoice.findFirstOrThrow({ where: { orderId: x.id } });
+    await w.prisma.invoice.update({ where: { id: inv.id }, data: { status: "SENT" } });
+    await product(x, { pricePerUnit: 15 });
+    for (const change of [{ qtys: [4] }, { other: 1 }]) {
+      await page(x, change);
+      expect(await read(x)).toEqual(["4 @12 STANDARD =48"]);
+      const items = await w.prisma.invoiceItem.findMany({
+        where: { invoice: { orderId: x.id, status: { not: "VOID" } }, productId: x.p },
+      });
+      expect(items.reduce((n, i) => n + Number(i.subtotal), 0)).toBe(48);
+    }
+  });
+
+  it("a save that is tried again starts from the list as sent (W-3055, cured by W-3803)", async () => {
+    const x = await sell([boxes(1, { qty: 18, pieces: 6, subtotal: 18 })]);
+    const spy = jest.spyOn(w.orders as any, "syncCompositions").mockImplementationOnce(async () => {
+      throw Object.assign(new Error("deadlock detected"), { code: "40P01" });
+    });
+    try {
+      await page(x, { other: 2 });
+      expect(spy).toHaveBeenCalledTimes(2);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await read(x)).toEqual(["1 @12 STANDARD =18"]);
+    expect(Number((await header(x)).total)).toBe(28);
   });
 
   it("today's deals apply as before: a running free-box deal, or a price deal that gives more", async () => {

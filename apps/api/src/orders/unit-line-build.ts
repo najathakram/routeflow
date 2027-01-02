@@ -396,6 +396,8 @@ export function buildUnitLine(input: {
    * branch. An override is kept either way.
    */
   repriceTierOnQtyOnly?: boolean;
+  /** W-2973: the pieces a buyer's line held. A raise from them keeps its price, unless the tier's is lower. Absent: re-priced. */
+  raisedFrom?: number;
   /** The line being rewritten, when one exists (see {@link UnitSnapshotLine}). */
   existing?: UnitSnapshotLine | null;
   /** W-2801: the stored quantity this rewrite keeps ({@link keptLooseSplit}); null counts `item.qty` whole units. */
@@ -500,10 +502,14 @@ export function buildUnitLine(input: {
     (held.priceType === PriceType.DISCOUNTED ||
       held.priceType === PriceType.MANUAL ||
       (held.priceType === PriceType.SPECIAL && !!held.overrideReason?.trim()));
+  const raiseKeeps =
+    input.raisedFrom != null &&
+    split.qty > input.raisedFrom &&
+    Number(held?.unitPrice) <= tierPrice;
   const echoesHeld =
     held != null &&
     (item.unitPrice == null
-      ? !input.repriceTierOnQtyOnly || heldIsOverride
+      ? !input.repriceTierOnQtyOnly || heldIsOverride || raiseKeeps
       : withinStaffOverrideTolerance(Number(item.unitPrice), Number(held.unitPrice)));
   const decision =
     item.unitPrice != null && !echoesHeld
