@@ -232,7 +232,7 @@ describe("invoices/[id]: Unvoid asks why (W-1504 PR-8a)", () => {
     const u = user();
     const dialog = await openUnvoid(u);
     expect(dialog).toHaveTextContent(
-      "The order comes back too, with the stock it took. Money the customer paid goes back on the invoice when you send it.",
+      "The order comes back too, with the stock it took. Any money or credit that paid it goes back on the invoice when you send it, unless it was used since or the customer changed.",
     );
     await u.click(confirmIn(dialog, "Unvoid"));
     await waitFor(() => expect(mockPost.mock.calls).toEqual([["/invoices/inv-1/restore-sale"]]));
@@ -240,16 +240,17 @@ describe("invoices/[id]: Unvoid asks why (W-1504 PR-8a)", () => {
     expect(mockToast.mock.calls[0][0]).toMatchObject({
       variant: "success",
       description:
-        "The sale is back, delivered as before. $38.00 goes back on the invoice when you send it. $12.00 was used elsewhere.",
+        "The sale is back, delivered as before. $38.00 of the customer's credit goes back on the invoice when you send it. $12.00 was used or paid out since.",
     });
   });
 
-  it("W-3626: nothing was paid: the box doesn't speak of money", async () => {
-    mockOrderStatus = "CANCELLED";
+  it("W-3998: no cancelled order, no payment shown: the box says the same of money", async () => {
     render();
     const dialog = await openUnvoid(user());
-    expect(dialog).toHaveTextContent("The order comes back too, with the stock it took.");
-    expect(dialog).not.toHaveTextContent("Money the customer paid");
+    expect(dialog).not.toHaveTextContent("comes back too");
+    expect(dialog).toHaveTextContent(
+      "Any money or credit that paid it goes back on the invoice when you send it, unless it was used since or the customer changed.",
+    );
   });
 
   it("after a restriction warning, Sell anyway re-sends the SAME reason with the ack", async () => {

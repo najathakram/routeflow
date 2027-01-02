@@ -55,11 +55,11 @@ describe("unvoidedNote: W-3626, the credit memos of the invoice", () => {
     [{ credit: none }, ""],
     [
       { credit: { ...none, back: 100, goesBack: 100 }, saleRestored: sale },
-      "The sale is back, delivered as before. $100.00 credit is back. $100.00 goes back on the invoice when you send it.",
+      "The sale is back, delivered as before. $100.00 credit is back. $100.00 of the customer's credit goes back on the invoice when you send it.",
     ],
     [
       { credit: { ...none, goesBack: 380, usedElsewhere: 120 }, saleRestored: sale },
-      "The sale is back, delivered as before. $380.00 goes back on the invoice when you send it. $120.00 was used elsewhere.",
+      "The sale is back, delivered as before. $380.00 of the customer's credit goes back on the invoice when you send it. $120.00 was used or paid out since.",
     ],
     [
       { credit: { ...none, atSend: 100 } },

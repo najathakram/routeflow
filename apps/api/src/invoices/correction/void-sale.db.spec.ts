@@ -54,6 +54,7 @@ import { createAdvanceInTx, debitAdvanceBalanceInTx } from "../../customers/adva
 import { unvoidedNote } from "@routeflow/types";
 import { InvoicesController } from "../invoices.controller";
 import { InvoiceIssueSaleController } from "../../orders/invoice-issue-sale.controller";
+import { PickupCompleteService } from "../../orders/counter-sale/pickup-complete.service";
 import {
   cancelBlockers,
   lockOrderForCancel,
@@ -3182,7 +3183,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
         await h.prisma.creditNote.update({ where: { id: cn.id }, data: { amountUsed: 70 } });
         const out = await restore(s);
         expect(unvoidedNote(out, (n) => `$${n.toFixed(2)}`)).toBe(
-          "The sale is back, delivered as before. $30.00 goes back on the invoice when you send it. $70.00 was used elsewhere.",
+          "The sale is back, delivered as before. $30.00 of the customer's credit goes back on the invoice when you send it. $70.00 was used or paid out since.",
         );
       }, 90_000);
 
@@ -3750,7 +3751,9 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
             await voidSale(d);
             const out = await restore(d.s);
             expect([round, await money(d)]).toEqual([round, ["DRAFT", 500, 500, 0]]);
-            expect(words(out)).toContain("$500.00 goes back on the invoice when you send it.");
+            expect(words(out)).toContain(
+              "$500.00 of the customer's credit goes back on the invoice when you send it.",
+            );
             await saveMovesNothing(d.s);
             if (door === "Email") expect([round, await email(d)]).toEqual([round, 0]);
             else await send(d);
@@ -3874,9 +3877,14 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
           "120.00 used elsewhere",
           [120],
           ["PARTIAL", 120, 0, 2],
-          "$380.00 goes back on the invoice when you send it. $120.00 was used elsewhere.",
+          "$380.00 of the customer's credit goes back on the invoice when you send it. $120.00 was used or paid out since.",
         ],
-        ["all used elsewhere", [300, 200], ["SENT", 500, 0, 0], "$500.00 was used elsewhere."],
+        [
+          "all used elsewhere",
+          [300, 200],
+          ["SENT", 500, 0, 0],
+          "$500.00 was used or paid out since.",
+        ],
       ])(
         "%s since: the other invoice keeps it",
         async (_n, spent, right, said) => {
@@ -3914,7 +3922,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
         await olderCredit(d, 100);
         await voidSale(d);
         expect(words(await restore(d.s))).toContain(
-          "$500.00 goes back on the invoice when you send it.",
+          "$500.00 of the customer's credit goes back on the invoice when you send it.",
         );
         await send(d);
         expect(await money(d)).toEqual(["PAID", 0, 0, 2]);
@@ -4460,7 +4468,9 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
           const d = await plain({}, "here");
           await olderCredit(d, 200);
           await voidPlain(d);
-          expect(words(await unvoidPlain(d))).toContain("$200.00 goes back on the invoice");
+          expect(words(await unvoidPlain(d))).toContain(
+            "$200.00 of the customer's credit goes back",
+          );
           await send(d);
           expect(await money(d)).toEqual(["PARTIAL", 250, 0, 2]);
           const { creditNotes } = h.invoicesService as any;
@@ -4507,6 +4517,111 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
           ["SENT", 500, 0, 0],
           ["VOID", 100, 0],
         ]);
+      }, 120_000);
+
+      it("a memo voided by hand between two voids: the second Unvoid says nothing of it", async () => {
+        const d = await sale();
+        const cn = await memoOf(d.s, { invoiceId: d.id });
+        await run(d.s, answer(d.s, "CAME_BACK"));
+        await restore(d.s);
+        expect(await memoNow(cn)).toEqual(["ISSUED", 100, 0]);
+        const { creditNotes } = h.invoicesService as any;
+        await as(d.s, () => creditNotes.voidWithReversal(cn, d.s.principal.sub, "typo"));
+        await send(d);
+        await run(d.s, answer(d.s, "CAME_BACK"));
+        const out = await restore(d.s);
+        expect([out.credit, await memoNow(cn)]).toEqual([NONE, ["VOID", 100, 0]]);
+      }, 120_000);
+
+      // "Picked up" on an order not delivered yet: the box asked for what the draft shows as due, so what is taken is recorded
+      it.each<[string, Parameters<typeof seed>[0], object, unknown[], unknown[]]>([
+        [
+          "a check 500.00 after 500.00 paid: recorded, the credit stays",
+          CASH,
+          { method: "CHECK", amount: 500, reference: "1042" },
+          ["PAID", 0, 500, 1],
+          [["CHECK", 500]],
+        ],
+        [
+          "a card 500.00 after 500.00 paid: recorded, the credit stays",
+          CASH,
+          { method: "CARD", amount: 500 },
+          ["PAID", 0, 500, 1],
+          [["CREDIT_CARD", 500]],
+        ],
+        [
+          "a check 500.00 after 200.00 paid: taken in full, the credit stays",
+          { paid: 200 },
+          { method: "CHECK", amount: 500, reference: "1042" },
+          ["PAID", 0, 200, 1],
+          [["CHECK", 500]],
+        ],
+        [
+          "cash 500.00 after 500.00 paid: one payment, no change",
+          CASH,
+          { method: "CASH", amount: 500 },
+          ["PAID", 0, 500, 1],
+          [["CASH", 500]],
+        ],
+        [
+          "nothing taken: the money goes back",
+          CASH,
+          { method: "ON_ACCOUNT" },
+          ["PAID", 0, 0, 2],
+          [
+            ["ADVANCE", 300],
+            ["ADVANCE", 200],
+          ],
+        ],
+      ])(
+        "Picked up, %s; the same key twice changes nothing",
+        async (_n, paid, payment, right, rows) => {
+          const d = await sale({ ...paid, shipped: false });
+          await run(d.s, await takeBack(d.s, null));
+          await restore(d.s);
+          const pickup = new PickupCompleteService(h.orders, h.invoicesService, h.prisma, {
+            get: async () => ({ methods: ["ROUTE", "SHIP", "PICKUP"], counter: "off" }),
+          } as any);
+          const key = randomUUID();
+          const answers: any[] = [];
+          for (const round of [1, 2]) {
+            /* eslint-disable no-await-in-loop -- the second press repeats the first */
+            const body = { payment, emailInvoice: false } as any;
+            answers.push(
+              await as(d.s, () => pickup.complete(d.s.order.id, body, d.s.principal, key)),
+            );
+            const live = await h.prisma.invoicePayment.findMany({
+              where: { invoiceId: d.id, status: "PAID", amount: { gt: 0 } },
+              orderBy: { amount: "desc" },
+            });
+            expect([round, await money(d), live.map((p) => [p.method, Number(p.amount)])]).toEqual([
+              round,
+              right,
+              rows,
+            ]);
+            expect(answers.at(-1)).toMatchObject({ paymentRecorded: true, balanceDue: 0 });
+            await ownStockAgrees(d.s);
+            /* eslint-enable no-await-in-loop */
+          }
+          expect(answers.map((a) => a.change ?? 0)).toEqual([0, 0]);
+        },
+        120_000,
+      );
+
+      it("no order: the memo back at Send, voided by hand, void again: the second Unvoid says nothing of it", async () => {
+        const s = (await sale()).s;
+        const inv = await other(s, 500);
+        const d = { s, id: inv.id };
+        const cn = await memoOf(s, { invoiceId: d.id });
+        await voidPlain(d);
+        await unvoidPlain(d);
+        await send(d);
+        expect(await memoNow(cn)).toEqual(["ISSUED", 100, 0]);
+        const { creditNotes } = h.invoicesService as any;
+        await as(s, () => creditNotes.voidWithReversal(cn, s.principal.sub, "typo"));
+        await voidPlain(d);
+        const out = await unvoidPlain(d);
+        expect([out.credit, await memoNow(cn)]).toEqual([NONE, ["VOID", 100, 0]]);
       }, 120_000);
     });
   });

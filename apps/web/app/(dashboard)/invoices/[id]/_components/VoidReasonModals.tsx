@@ -95,10 +95,8 @@ export function UnvoidConfirmModal({
   invoiceNumber,
   isPending,
   saleWord,
-  paid,
 }: ConfirmProps & {
   saleWord?: string | null; // W-3626: what comes back with the invoice ("order" or "sale"), when it was cancelled
-  paid?: boolean;
 }) {
   const [reason, setReason] = useReasonText(isOpen);
   return (
@@ -122,9 +120,9 @@ export function UnvoidConfirmModal({
       <p className="mb-3 text-sm text-navy/70">
         Are you sure you want to unvoid this invoice? It will return to Draft status and can be
         edited and re-sent.
-        {saleWord
-          ? ` The ${saleWord} comes back too, with the stock it took.${paid ? " Money the customer paid goes back on the invoice when you send it." : ""}`
-          : null}
+        {saleWord ? ` The ${saleWord} comes back too, with the stock it took.` : null} Any money or
+        credit that paid it goes back on the invoice when you send it, unless it was used since or
+        the customer changed.
       </p>
       <ReasonField
         question="Why are you unvoiding this invoice?"

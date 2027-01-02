@@ -75,8 +75,9 @@ const SITES: Site[] = [
     file: "credit-notes/credit-notes.service.ts",
     fn: "applyCreditInTx",
     gate: "GATED",
-    why: "applies stored value to an invoice. The manual apply (applyToInvoice) refuses; the two system callers (send-time sweep, order-intent settle) skip a flagged order before reaching it.",
-    caller: "applyToInvoice, autoApplyOldestCreditsInTx, settleOrderCreditsInTx",
+    why: "applies stored value to an invoice. The manual apply (applyToInvoice) refuses; the three system callers (send-time sweep, order-intent settle, the Send after an Unvoid) skip a flagged order before reaching it.",
+    caller:
+      "applyToInvoice, autoApplyOldestCreditsInTx, settleOrderCreditsInTx, putVoidedMoneyBackInTx (W-3998)",
   },
   {
     file: "customers/customers.service.ts",

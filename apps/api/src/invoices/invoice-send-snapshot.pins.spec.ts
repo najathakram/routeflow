@@ -42,7 +42,7 @@ describe("W-702 the email snapshot (SA-860)", () => {
     // and it runs the SAME credit helper the real commit runs
     expect(dryRun).toMatch(/runSendCredits\(creditNotes, tx, id, true, locked\)/);
     expect(region("private async markSent(", "sendEmail(...args")).toMatch(
-      /runSendCredits\(this\.creditNotes, tx, id, issuing, updated\)/,
+      /runSendCredits\(this\.creditNotes, tx, id, issuing, updated, opts\)/,
     );
   });
 
@@ -112,6 +112,7 @@ describe("W-702 the email snapshot (SA-860)", () => {
     );
     const { seen, hits } = walkClass(credits, [
       "settleOrderCreditsInTx",
+      "putVoidedMoneyBackInTx",
       "autoApplyOldestCreditsInTx",
       "applyCreditInTx",
     ]);

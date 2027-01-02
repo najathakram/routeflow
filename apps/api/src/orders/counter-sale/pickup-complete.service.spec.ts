@@ -315,7 +315,7 @@ describe("PickupCompleteService.complete", () => {
           handOver: true, // W-2168
         });
         expect(decrementStockForSale).not.toHaveBeenCalled();
-        expect(send).toHaveBeenCalledWith("inv-1", { suppressNotify: true }); // I-120: quiet for everyone
+        expect(send).toHaveBeenCalledWith("inv-1", { suppressNotify: true, keepCredit: true }); // I-120: quiet for everyone
         expect(calls).toEqual(["claim", "changeStatus", "send", "recordPayment"]);
         expect(recordPayment).toHaveBeenCalledWith(
           "inv-1",
@@ -408,7 +408,7 @@ describe("PickupCompleteService.complete", () => {
     it("a walk-in's invoice is sent without the INVOICE_SENT message", async () => {
       order = orderRow("CONFIRMED", { customer: { isWalkIn: true } });
       await run();
-      expect(send).toHaveBeenCalledWith("inv-1", { suppressNotify: true });
+      expect(send).toHaveBeenCalledWith("inv-1", { suppressNotify: true, keepCredit: true });
     });
   });
 

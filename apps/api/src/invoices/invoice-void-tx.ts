@@ -207,17 +207,18 @@ export async function reopenSourcedNotesInTx(
   const credit = { back: 0, notBack: 0, atSend: 0 };
   for (const cn of notes) {
     const rows = ended.filter((r) => r.entityId === cn.id);
+    const last = rows[0];
     const was = rows.find((r) => r.meta?.extra?.cause === "invoice-void")?.meta; // the last void's
     const isVoid = cn.status === CreditNoteStatus.VOID;
-    const last = rows[0];
     const asLeft =
       last?.meta === was &&
       cn.customerId === inv.customerId &&
       isVoid === (was?.after.status === CreditNoteStatus.VOID) &&
       Number(cn.amount) === was?.after.amount;
     // no row of this void's: named, unless a row says a person voided it before the invoice
+    const byVoid = last?.meta === was || lastVoid?.meta?.refs?.some((r: any) => r.id === cn.id);
     const taken = was
-      ? was.before.remaining
+      ? byVoid && was.before.remaining
       : isVoid && !rows.length && !lastVoid?.meta?.refs
         ? Number(cn.amount)
         : 0;

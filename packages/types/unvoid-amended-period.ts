@@ -27,7 +27,7 @@ export interface UnvoidedCredit {
   back: number;
   atSend: number;
   notBack: number;
-  /** W-3998: of what had paid the invoice, what the next Send puts back, and what was used elsewhere since. */
+  /** W-3998: of what had paid the invoice, what the next Send puts back, and what was used or paid out since. */
   goesBack: number;
   usedElsewhere: number;
   /** Free credit of the customer the invoice had before. */
@@ -76,8 +76,10 @@ function saleRestoredNotes(
     credit?.atSend
       ? `${money(credit.atSend)} of credit memos comes back when you send the invoice, unless you lower it first.`
       : "",
-    credit?.goesBack ? `${money(credit.goesBack)} goes back on the invoice when you send it.` : "",
-    credit?.usedElsewhere ? `${money(credit.usedElsewhere)} was used elsewhere.` : "",
+    credit?.goesBack
+      ? `${money(credit.goesBack)} of the customer's credit goes back on the invoice when you send it.`
+      : "",
+    credit?.usedElsewhere ? `${money(credit.usedElsewhere)} was used or paid out since.` : "",
     credit?.withEarlierCustomer
       ? `${money(credit.withEarlierCustomer)} stays as credit with the earlier customer.`
       : "",

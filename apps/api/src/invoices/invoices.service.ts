@@ -3045,7 +3045,7 @@ export class InvoicesService {
           if (issuing) await du.writeIssueBaseLabels(tx, id, this.prisma.getTenantId(), words); // SA-1029: never gated on a pieces line (D-R2)
           if (issuing && !emailSent)
             await invAudit.auditInvoiceMarkedSent(tx, { id, tenantId: this.prisma.getTenantId() });
-          const auto = await runSendCredits(this.creditNotes, tx, id, issuing, updated);
+          const auto = await runSendCredits(this.creditNotes, tx, id, issuing, updated, opts);
           // A credit pre-applied at order time can already cover this invoice. Auto-apply
           // returns {applied:0, invoiceStatus:null} on a zero balance, which used to leave
           // a fully-credited invoice stuck SENT — recompute from the payments it has.
