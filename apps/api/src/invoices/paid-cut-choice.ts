@@ -47,13 +47,16 @@ export async function paidCutAnswerOf(
   return { ...choice, mayCorrect };
 }
 
+const creditOf = (moves: ReadonlyArray<Pick<PlannedExcessMove, "excess">>) =>
+  roundMoney(moves.reduce((sum, m) => sum + m.excess, 0));
+
 /** What can be done with the excess the judge collected. It already left out run, till, unconfirmed and walk-in money. */
 export async function paidCutChoices(
   db: any,
   moves: ReadonlyArray<Pick<PlannedExcessMove, "invoiceId" | "excess">>,
   mayCorrect: boolean,
 ): Promise<PaidCutChoices> {
-  const credit = roundMoney(moves.reduce((sum, m) => sum + m.excess, 0));
+  const credit = creditOf(moves);
   const only = (why: keyof typeof WHY_PAYMENT_STAYS) => ({
     credit,
     whyNot: WHY_PAYMENT_STAYS[why],
@@ -91,10 +94,9 @@ export async function correctsPayment(
 ): Promise<boolean> {
   const first = asks && !answer?.answer;
   const credit = answer?.answer === "CREDIT";
-  if (pending.length === 0 || (credit && answer.credit == null) || (!answer?.answer && !first))
-    return false;
+  if (pending.length === 0 || (!answer?.answer && !first)) return false;
+  if (credit && (answer.credit == null || answer.credit === creditOf(pending))) return false;
   const choices = await paidCutChoices(tx, pending, !!answer?.mayCorrect);
-  if (credit && answer.credit === choices.credit) return false;
   const now = choices.correctPayment;
   const same = (key: "paymentId" | "from" | "to") => now?.[key] === answer?.[key];
   if (!first && !credit && same("paymentId") && same("from") && same("to")) return true;
