@@ -1241,4 +1241,98 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
     },
     90_000,
   );
+
+  const to = (status: string): Press => {
+    return (s) =>
+      s.run(() =>
+        h.orders.changeStatus(s.order.id, { status, reason: "typo" } as any, s.principal()),
+      );
+  };
+  const at340: Press = (s) => byOrder(s, { qty: 24, unitPrice: 3.4 });
+  const retype: Press = (s) => onOrderPage(s, 20);
+  it.each<[string, string, Press[], number[][]]>([
+    // [what, the order's status, the presses, after each: pieces, total, stock on hand, pieces the order took]
+    [
+      "20, 20 again, 18, 24, 30",
+      "DELIVERED",
+      [20, 20, 18, 24, 30].map(
+        (n): Press =>
+          (s) =>
+            onOrderPage(s, n),
+      ),
+      [
+        [20, 70, 480, 20],
+        [20, 70, 480, 20],
+        [18, 63, 482, 18],
+        [24, 84, 476, 24],
+        [30, 105, 470, 30],
+      ],
+    ],
+    [
+      "20, then cancelled",
+      "CONFIRMED",
+      [retype, to("CANCELLED")],
+      [
+        [20, 70, 480, 20],
+        [20, 70, 500, 0],
+      ],
+    ],
+    [
+      "a draft placed, 3.40, cancelled",
+      "DRAFT",
+      [to("PENDING"), at340, to("CANCELLED")],
+      [
+        [24, 84, 476, 24],
+        [24, 81.6, 476, 24],
+        [24, 81.6, 500, 0],
+      ],
+    ],
+    [
+      "3.40, then 20 boxes, cancelled: the order says 120 pieces, and all of them come back",
+      "CONFIRMED",
+      [at340, retype, to("CANCELLED")],
+      [
+        [24, 81.6, 476, 24],
+        [120, 68, 380, 120],
+        [120, 68, 500, 0],
+      ],
+    ],
+    [
+      "guard, as live: delivered, 3.40, then 20 boxes",
+      "DELIVERED",
+      [at340, retype],
+      [
+        [24, 81.6, 476, 24],
+        [120, 68, 476, 24],
+      ],
+    ],
+  ])(
+    "the order page after Pieces at 6, %s (%s): saved, and the stock",
+    async (...row) => {
+      const [, status, presses, right] = row;
+      const s = await seed({}, status === "DRAFT" ? 0 : 24);
+      if (status !== "DRAFT") await bill(s);
+      await size(s, "piece", 6);
+      if (status === "DELIVERED") {
+        await deliver(s);
+        await db.orderItem.update({ where: { id: s.item.id }, data: { deliveredQty: 24 } });
+      } else await db.order.update({ where: { id: s.order.id }, data: { status } });
+      const got: number[][] = [];
+      for (const press of presses) {
+        await press(s);
+        const line = await db.orderItem.findUniqueOrThrow({ where: { id: s.item.id } });
+        const order = await db.order.findUniqueOrThrow({ where: { id: s.order.id } });
+        const product = await db.product.findUniqueOrThrow({ where: { id: s.productId } });
+        const { _sum } = await db.stockMovement.aggregate({
+          where: { reference: `ORDER:${s.order.id}`, type: "SALE" },
+          _sum: { quantity: true },
+        });
+        got.push(
+          [line.qty, order.total, product.currentStock, 0 - Number(_sum.quantity)].map(Number),
+        );
+      }
+      expect(got).toEqual(right);
+    },
+    90_000,
+  );
 });
