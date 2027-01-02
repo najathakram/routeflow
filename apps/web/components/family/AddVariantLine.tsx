@@ -39,7 +39,19 @@ function refusalMessages(err: unknown): CellMessage[] {
 export type MainPrice = { pricePerUnit: string | number; unitsPerBox?: number | null };
 
 /** W-4027: Enter clears the line at once; the saves go out in turn. Key it by the family: a waiting save stays its own. */
-export function AddVariantLine({ familyId, main }: { familyId: string; main?: MainPrice }) {
+export function AddVariantLine({
+  familyId,
+  main,
+  save,
+  under,
+}: {
+  familyId: string;
+  main?: MainPrice;
+  /** W-4040: a sold product's own save; its route stores a typed price, so the box stays. */
+  save?: (row: GridRow) => Promise<unknown>;
+  /** What stands under the boxes; gets the name being typed. */
+  under?: (name: string) => React.ReactNode;
+}) {
   const { mutateAsync } = useUpdateFamilyVariants(familyId);
   const qc = React.useContext(QueryClientContext);
   const form = React.useRef<HTMLFormElement>(null);
@@ -56,7 +68,7 @@ export function AddVariantLine({ familyId, main }: { familyId: string; main?: Ma
   const perPack = pack && `, ${pack} per ${unitWords().pack.lower}`;
   const familyPrices = useTenantFeatures().data?.modes?.mixed_packs;
   // While family pricing is on, a typed price is dropped. Until that is read, the family's price is right either way.
-  const fixedPrice = familyPrices === "on" || (familyPrices !== "off" && filled !== "");
+  const fixedPrice = !save && (familyPrices === "on" || (familyPrices !== "off" && filled !== ""));
 
   const focus = (box: string) =>
     form.current?.querySelector<HTMLInputElement>(`[name="${box}"]`)?.focus();
@@ -67,7 +79,7 @@ export function AddVariantLine({ familyId, main }: { familyId: string; main?: Ma
     const codes = [sku && `SKU ${sku}`, barcode && `barcode ${barcode}`, own && `price ${own}`];
     const who = [name, ...codes].filter(Boolean).join(", ");
     try {
-      await mutateAsync(diffVariantUpdates([], [row]));
+      await (save ? save(row) : mutateAsync(diffVariantUpdates([], [row])));
       const same = sku && sku === barcode ? " (SKU and barcode are the same)" : "";
       setAdded((all) => [...all, name + same]);
       setRefused((all) => all.filter((r) => r.who !== who));
@@ -193,6 +205,7 @@ export function AddVariantLine({ familyId, main }: { familyId: string; main?: Ma
           Add
         </Button>
       </div>
+      {under?.(words.name)}
       {doing && <output className="block break-words text-sm text-navy/70">{doing}</output>}
     </form>
   );
