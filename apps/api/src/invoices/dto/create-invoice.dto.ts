@@ -197,8 +197,9 @@ export class RecordInvoicePaymentDto {
 }
 
 export class UpdatePaymentDto {
-  @IsNumber() @Min(0.01) amount: number;
-  @IsEnum(PaymentMethod) method: PaymentMethod;
+  /** W-3635: omit the amount or the method to keep the stored one. */
+  @IsOptionalNotNull() @IsNumber() @Min(0.01) amount?: number;
+  @IsOptionalNotNull() @IsEnum(PaymentMethod) method?: PaymentMethod;
   /** W-663: omit to keep the stored reference; send null to clear it (an emptied edit field). */
   @IsOptional() @IsString() reference?: string | null;
   /** W-1474 R2: a CHECK's details (payment-check-fields.ts): the check number is the reference; a post-dated date is stored. */

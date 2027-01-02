@@ -102,6 +102,8 @@ export const doorLinesOf = (orderId: string) =>
       subtotal: true, // W-2610: so the credit floor sees a money-only cut
       invoicedQty: true, // W-2667: was the order fully billed before this change?
       unitPrice: true,
+      pricedAt: true, // W-3985
+      createdAt: true,
       lineDiscount: true,
       ...LINE_DISCOUNT_INCLUDE,
     },

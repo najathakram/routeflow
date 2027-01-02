@@ -5,7 +5,7 @@ import type { PurchaseOrderReconciliation } from "@routeflow/types";
 import type { PrismaService } from "../prisma/prisma.service";
 
 /**
- * W-1477 three-way match read: the PO (ordered, received) against its live linked bill (billed).
+ * W-1477 three-way match read: the PO (ordered, received) against its live linked bills (billed).
  * Every figure comes from `reconcilePoLines`; this file only loads and maps rows. Both reads go
  * through `forTenant()`, so another tenant's PO is a 404 and its bill rows can never reach the totals.
  */
@@ -34,8 +34,9 @@ export async function loadPoReconciliation(
   });
   if (!po) throw new NotFoundException("Purchase order not found");
 
-  const bill = await db.vendorBill.findFirst({
+  const live = await db.vendorBill.findMany({
     where: { purchaseOrderId: po.id, status: { not: VendorBillStatus.VOID } },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     select: {
       id: true,
       billNumber: true,
@@ -57,23 +58,27 @@ export async function loadPoReconciliation(
       packSize: i.packSize,
     })),
     // no live bill (none, or VOID): reconcile the PO lines against nothing, so received-not-billed shows
-    (bill?.items ?? []).map((i) => ({
-      productId: i.productId,
-      qty: i.qty.toString(),
-      unitCost: i.unitCost.toString(),
-      packSize: i.packSize,
-      unitLabel: i.unitLabel,
-    })),
+    live
+      .flatMap((b) => b.items)
+      .map((i) => ({
+        productId: i.productId,
+        qty: i.qty.toString(),
+        unitCost: i.unitCost.toString(),
+        packSize: i.packSize,
+        unitLabel: i.unitLabel,
+      })),
   );
+  const bills = live.map((b) => ({
+    id: b.id,
+    billNumber: b.billNumber,
+    status: b.status,
+    taxAmount: b.taxAmount == null ? null : Number(b.taxAmount),
+  }));
   return {
     poId: po.id,
     poNumber: po.poNumber,
-    bill: bill && {
-      id: bill.id,
-      billNumber: bill.billNumber,
-      status: bill.status,
-      taxAmount: bill.taxAmount == null ? null : Number(bill.taxAmount),
-    },
+    bill: bills[0] ?? null,
+    bills,
     rows,
     notOnPo,
     totals,

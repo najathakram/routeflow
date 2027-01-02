@@ -1,3 +1,5 @@
+import { afterCommit } from "../prisma/prisma.service";
+import type { StockLineUnits } from "@routeflow/pricing";
 import { Prisma } from "@prisma/client";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 
@@ -59,3 +61,36 @@ export async function writeLineFigures(db: any, figures: LineFigures): Promise<v
     ) AS v(id, pieces, pack)
     WHERE i.id = v.id`;
 }
+
+type SavedLine = StockLineUnits & {
+  id?: string;
+  productId: string | null;
+  qty: unknown;
+  deliveredQty?: unknown;
+  status?: string;
+  outPieces?: unknown;
+  packAtSale?: number | null;
+};
+/** One save as the stock settle saw it, for the comparison with the new rule (line-stock-compare.ts). */
+export interface StockSave {
+  tenantId?: string | null;
+  order: { id: string; status: string };
+  held: SavedLine[];
+  final: SavedLine[];
+  /** Pieces that left the shelf per product, by today's rule. */
+  moved: ReadonlyMap<string, number>;
+  event: string;
+  recreated: boolean;
+  /** A delivered count restated in the same save: an answer the rule isn't told. */
+  answered: boolean;
+  kept?: ReadonlySet<unknown>;
+  reopened: boolean;
+}
+/** By the save's queue: its lines of which a person answered that the customer keeps the goods. */
+export const goodsKept = new WeakMap<object, ReadonlySet<unknown>>();
+export function markGoodsKept(lineIds: Iterable<unknown>): void {
+  const save = afterCommit.getStore();
+  if (save) goodsKept.set(save, new Set(lineIds));
+}
+/** Set by the comparison once the API is up; it only queues for after the commit, so a save never waits for it. */
+export const stockSaves: { note?: (save: StockSave) => void } = {};
