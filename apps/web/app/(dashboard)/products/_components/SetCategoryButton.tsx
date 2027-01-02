@@ -1,0 +1,158 @@
+"use client";
+
+import * as React from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { lineNameKey as nameKey } from "@routeflow/pricing";
+import type { BulkSetCategoryResult, UndoSetCategoryResult } from "@routeflow/types";
+import { Button, Modal, useToast } from "@routeflow/ui/web";
+import { CategoryCombobox } from "@/components/CategoryCombobox";
+import { apiClient } from "@/lib/api-client";
+import { useProductCategories as useLabels } from "@/lib/api/product-labels";
+import { invalidateProductSet } from "@/lib/api/product-set";
+import { promotionStatus, usePromotions } from "@/lib/api/promotions";
+import { setCategoryCopy, undoCategoryCopy } from "@/lib/bulk-category";
+import { outcomeUnknown } from "@/lib/credit-note-error-copy";
+import { LONG_TOAST_MS as duration, genericToastCopy } from "@/lib/generic-toast-copy";
+import { newClientId } from "@/lib/new-client-id";
+import { WriteButton } from "@/lib/read-only-gate";
+import { ownedErrorLine, ownedErrorToast } from "@/lib/read-only-refusal";
+import { RESTRICT_MAX, RESTRICT_TOO_MANY, productsText } from "@/lib/rule-chooser";
+
+const PATH = "/products/bulk-category";
+const TAP = "max-sm:h-11";
+/** A product of this page; none for one that "Select all matching" ticked on another. */
+type Row = { category?: string | null; trackedSubcategoryId?: string | null } | undefined;
+type Props = { selected: Set<string>; rows: ReadonlyMap<string, Row>; onDone: () => void };
+
+/** W-4027: "Set category…" in the products bulk bar: one press for the ticked products, with one Undo. */
+export function SetCategoryButton({ selected, rows, onDone }: Props) {
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const [open, setOpen] = React.useState(false);
+  const [value, setValue] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  // the same products and category keep their id, so sending them again after a lost answer changes nothing
+  const press = React.useRef({ key: "", id: "" });
+  const field = React.useId();
+  const ids = Array.from(selected);
+  const category = value.trim();
+  const ready = !!category && ids.length <= RESTRICT_MAX && !busy;
+
+  const refresh = () => {
+    invalidateProductSet(qc);
+    qc.invalidateQueries({ queryKey: ["product-categories"] });
+  };
+
+  // Plain calls: the toast outlives this button, which goes with the selection.
+  const undo = async (pressId: string) => {
+    try {
+      const { data } = await apiClient.post<UndoSetCategoryResult>(`${PATH}/undo`, { pressId });
+      refresh();
+      toast({ ...undoCategoryCopy(data), variant: "success", duration });
+    } catch (err) {
+      const action = { label: "Try again", onClick: () => undo(pressId) };
+      const copy = { title: "Couldn't undo", description: genericToastCopy(err) };
+      ownedErrorToast(toast, err, () => ({ ...copy, variant: "error", duration, action }));
+    }
+  };
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ready) return;
+    const key = JSON.stringify([category, ids]);
+    if (press.current.key !== key) press.current = { key, id: newClientId() };
+    const pressId = press.current.id;
+    setBusy(true);
+    setError(null);
+    try {
+      const body = { pressId, ids, category };
+      const { data } = await apiClient.post<BulkSetCategoryResult>(PATH, body);
+      press.current.key = "";
+      refresh();
+      const variant = data.changed ? "success" : "info";
+      const action = data.changed ? { label: "Undo", onClick: () => undo(pressId) } : undefined;
+      toast({ ...setCategoryCopy(data), variant, duration, action });
+      setOpen(false);
+      onDone();
+    } catch (err) {
+      const unsure =
+        "We couldn't confirm that it was saved. Press Set category again: nothing is set twice.";
+      setError(ownedErrorLine(err, () => (outcomeUnknown(err) ? unsure : genericToastCopy(err))));
+    }
+    setBusy(false);
+  };
+
+  const close = () => setOpen(false);
+  return (
+    <>
+      <WriteButton variant="secondary" className={TAP} onClick={() => setOpen(true)}>
+        Set category…
+      </WriteButton>
+      <Modal
+        open={open}
+        onClose={close}
+        title="Set category"
+        description={`${productsText(ids.length)} selected`}
+        closeClassName="max-sm:min-h-11 max-sm:min-w-11"
+        footer={
+          <>
+            <Button variant="secondary" className={TAP} onClick={close}>
+              Cancel
+            </Button>
+            <Button
+              form={`${field}f`}
+              type="submit"
+              className={TAP}
+              disabled={!ready}
+              loading={busy}
+            >
+              Set category
+            </Button>
+          </>
+        }
+      >
+        <form id={`${field}f`} onSubmit={save} className="space-y-3 text-sm text-navy">
+          <label htmlFor={field} className="block font-medium">
+            Category
+          </label>
+          <CategoryCombobox id={field} value={value} onChange={setValue} className={TAP} />
+          {ids.length > RESTRICT_MAX && <p className="text-danger">{RESTRICT_TOO_MANY}</p>}
+          {category && <Consequences category={category} picked={ids.map((id) => rows.get(id))} />}
+          {error && (
+            <p role="alert" className="text-danger">
+              {error}
+            </p>
+          )}
+        </form>
+      </Modal>
+    </>
+  );
+}
+
+/** What else the press changes, said before it and only when it is so. A product this page doesn't hold may be any. */
+function Consequences({ category, picked }: { category: string; picked: Row[] }) {
+  const { data: promotions = [], isError } = usePromotions(); // not everyone may read the deals
+  const { data: labels = [] } = useLabels();
+  const moving = picked.filter((r) => !r || (r.category !== category && !r.trackedSubcategoryId));
+  const dealMoves = promotions.some(
+    (d) =>
+      d.scope === "CATEGORY" &&
+      promotionStatus(d) === "ACTIVE" &&
+      (d.category === category || moving.some((r) => !r || r.category === d.category)),
+  );
+  const key = nameKey(category); // as the server matches a category to a label
+  const relabelled = moving.some((r) => !r || nameKey(r.category ?? "") !== key);
+  const label = labels.find((l) => relabelled && !l.archivedAt && nameKey(l.name) === key);
+  const rules = label?.activeRestrictionCount ?? 0;
+  const use = rules === 1 ? "rule uses" : "rules use";
+  return (
+    <>
+      {moving.length > 0 && (isError || dealMoves) && (
+        <p>Running category deals follow the category.</p>
+      )}
+      {label && <p>{`The label “${label.name}” is added too, and stays after Undo.`}</p>}
+      {rules > 0 && <p>{`${rules} selling ${use} this label and will cover these products.`}</p>}
+    </>
+  );
+}
