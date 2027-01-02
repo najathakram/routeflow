@@ -95,6 +95,7 @@ import {
 } from "./ProductEditActions";
 import { useDraftEditLeaveGuard } from "../../orders/[id]/edit-leave-guard";
 import { LegacyVariantsActions, variantModalTitle } from "./LegacyVariantsActions";
+import { KEEPS_COPY, SoldVariantLine, newVariantBody, newVariantForm } from "./SoldVariantLine";
 import { useDeleteProductFlow } from "./useDeleteProductFlow";
 import { DeleteProductConfirm } from "./DeleteProductConfirm";
 import { DemandCard } from "./DemandCard";
@@ -748,17 +749,7 @@ export default function ProductDetailPage() {
       setVariantForm(form);
     } else {
       setEditingVariant(null);
-      setVariantForm({
-        variantName: "",
-        sku: "",
-        unitSku: "",
-        price: String(priceNumber),
-        unit: product.unit,
-        priceTier2: String(parseFloat(String((product as any).priceTier2 ?? priceNumber))),
-        priceTier3: String(parseFloat(String((product as any).priceTier3 ?? priceNumber))),
-        priceTier4: String(parseFloat(String((product as any).priceTier4 ?? priceNumber))),
-        priceTier5: String(parseFloat(String((product as any).priceTier5 ?? priceNumber))),
-      });
+      setVariantForm(newVariantForm(product));
     }
     setVariantModalOpen(true);
   };
@@ -824,39 +815,21 @@ export default function ProductDetailPage() {
       // same frame would POST again and come back 409; the ref drops it until this attempt settles.
       if (variantSubmittingRef.current) return;
       variantSubmittingRef.current = true;
-      createProduct.mutate(
-        {
-          // `name` stores only the variant name; parent context comes from
-          // `parentProductId`. UI composes the display name when needed.
-          name: variantForm.variantName,
-          parentProductId: product.id,
-          variantName: variantForm.variantName,
-          sku: variantForm.sku || undefined,
-          unitSku: variantForm.unitSku || undefined,
-          unit: variantForm.unit || product.unit,
-          pricePerUnit: variantForm.price || String(product.pricePerUnit),
-          priceTier2: variantForm.priceTier2 || variantForm.price || undefined,
-          priceTier3: variantForm.priceTier3 || variantForm.price || undefined,
-          priceTier4: variantForm.priceTier4 || variantForm.price || undefined,
-          priceTier5: variantForm.priceTier5 || variantForm.price || undefined,
-          category: product.category || undefined,
+      createProduct.mutate(newVariantBody(product, variantForm), {
+        onSuccess: () => {
+          toast({ title: "Variant created", variant: "success" });
+          closeVariantModal();
         },
-        {
-          onSuccess: () => {
-            toast({ title: "Variant created", variant: "success" });
-            closeVariantModal();
-          },
-          onError: (e: unknown) =>
-            toast({
-              title: "Failed to create variant",
-              description: codedToastCopy(e) ?? undefined,
-              variant: "error",
-            }),
-          onSettled: () => {
-            variantSubmittingRef.current = false;
-          },
+        onError: (e: unknown) =>
+          toast({
+            title: "Failed to create variant",
+            description: codedToastCopy(e) ?? undefined,
+            variant: "error",
+          }),
+        onSettled: () => {
+          variantSubmittingRef.current = false;
         },
-      );
+      });
     }
   };
 
@@ -2482,6 +2455,9 @@ export default function ProductDetailPage() {
                         </table>
                       </div>
                     )}
+                    {isStaff && product.isActive && (
+                      <SoldVariantLine key={product.id} product={product} />
+                    )}
                   </div>
                 )}
 
@@ -2657,7 +2633,7 @@ export default function ProductDetailPage() {
         <div className="space-y-4">
           <p className="text-sm text-navy/70">
             Link <span className="font-medium text-navy">{product.name}</span> as a variant (flavor,
-            size, etc.) of another product. The product keeps its name, price and stock.
+            size, etc.) of another product. {KEEPS_COPY}
           </p>
 
           {/* Parent selection */}

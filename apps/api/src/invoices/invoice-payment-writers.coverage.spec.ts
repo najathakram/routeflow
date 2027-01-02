@@ -35,7 +35,7 @@ const TABLE: Record<string, Row> = {
   // SA-824: recordPayment / recordStandalonePayment are the Idempotency-Key entry points; the bodies are these.
   "invoices/invoice-payments.ts::<fn>.writeInvoicePayment": T,
   // W-2591: a raise uses the invoice's own credit; its `restatusInTx` is the Invoice update.
-  "invoices/own-credit.ts::<fn>.useOwnCreditInTx": T,
+  "invoices/own-credit.ts::<fn>.drawCreditsInTx": T,
   "returns/cash-on-older-invoice.ts::<fn>.payFromOlderInvoiceInTx": T, // W-3361
   "invoices/standalone-payment-writer.ts::StandalonePaymentWriter.writeStandalonePayment": T,
   // #2262 / SA-424: the bulk import now writes payments and the Invoice row in one tx.

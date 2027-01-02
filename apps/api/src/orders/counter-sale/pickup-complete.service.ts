@@ -367,7 +367,8 @@ export class PickupCompleteService {
       }
     }
     // I-120 (SA-861 rule 5): no INVOICE_SENT on this path for anyone; a named customer gets the ONE completion email.
-    const sendOpts = [{ suppressNotify: true }];
+    const paying = !!sent && sent.method !== "ON_ACCOUNT"; // W-3626 1b
+    const sendOpts = [{ suppressNotify: true, paying }];
     let issued = false;
     for (const inv of invoices) {
       if (inv.status !== "DRAFT") continue;

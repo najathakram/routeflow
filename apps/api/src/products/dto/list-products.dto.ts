@@ -67,6 +67,8 @@ export class ListProductsDto {
   // @Min(1)@Max(200) rejected all of those with 400, leaving pickers empty.
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(10000) limit?: number;
   @IsOptional() @Transform(({ value }) => value === "true") @IsBoolean() includeVariants?: boolean;
+  /** W-4027: one row per main product, its variants inside (`top-level-list.ts`). `GET /products` only. */
+  @IsOptional() @Transform(({ value }) => value === "true") @IsBoolean() topLevel?: boolean;
   /** Staff "Hidden from portal" filter: false = hidden only, true = visible only, absent = all. */
   @IsOptional()
   @Transform(({ value }) =>

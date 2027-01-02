@@ -84,6 +84,8 @@ import * as cnAudit from "./credit-audit"; // W-1504 PR-3b: the note's own audit
 import { requestAuditActor } from "../audit/request-actor";
 import { auditPaymentEdit } from "../invoices/payment-audit";
 import { releasePaymentRowInTx } from "../invoices/payment-row-writer";
+import { drawCreditsInTx } from "../invoices/own-credit";
+import type { voidedMoneyOf } from "../invoices/unvoided-money";
 import { IdempotencyService } from "../common/idempotency.service";
 import { assertInvoiceCurrent } from "../invoices/invoice-current";
 import {
@@ -1270,6 +1272,26 @@ export class CreditNotesService {
       if (next) inv = next;
     }
     return { applied: totalApplied, invoiceStatus };
+  }
+
+  /** W-3626 1b: the Send puts `back` on the invoice, in its transaction, under `lockCreditsForSend`. Returns its status. */
+  async putBackInTx(
+    tx: any,
+    invoiceId: string,
+    back: Awaited<ReturnType<typeof voidedMoneyOf>>,
+    by: PaymentRecorder,
+  ): Promise<InvoiceStatus> {
+    const tz = await tenantTimeZone(this.prisma);
+    const fresh = () =>
+      tx.invoice.findUnique({ where: { id: invoiceId }, include: { payments: true } });
+    for (const { memo, balance } of back.filter((c) => c.memo))
+      await this.applyCreditInTx(tx, tz, memo, await fresh(), by, balance, {
+        skipWhenUnreviewed: true,
+      });
+    const credits = back.filter((c) => !c.memo);
+    const sum = credits.reduce((s, c) => roundMoney(s + c.balance), 0);
+    if (sum > 0) await drawCreditsInTx(tx, await fresh(), credits, sum, by, tz);
+    return (await fresh()).status;
   }
 
   /**

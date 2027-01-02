@@ -14,7 +14,7 @@ export interface FiledPeriod {
   trackedCategoryId: string;
 }
 
-/** W-3626: what came back with an invoice whose order was cancelled. Money is never put on the invoice: it stays credit. */
+/** W-3626: what came back with an invoice whose order was cancelled. Nothing is paid on the draft yet. */
 export interface SaleRestored {
   /** "as-was": as the void found it. Else reopened only, nothing delivered: changed since the void, or no record of it. */
   order: "as-was" | "changed" | "no-record";
@@ -24,6 +24,9 @@ export interface SaleRestored {
   creditLeft: number;
   /** Of the older credit and credit memos used on the sale, what is free now. */
   otherCredit: number;
+  /** What the void took off the invoice, and how much of it the Send puts back if nothing changes before. */
+  taken: number;
+  goesBack: number;
 }
 
 /** POST /invoices/:id/unvoid: the restored DRAFT invoice plus the filed month of the void it undid. */
@@ -77,6 +80,14 @@ function saleRestoredNotes(
       "The sale is open again. How it was before isn't on record, so it isn't marked delivered.",
   }[s.order];
   const left = s.creditLeft < s.creditMade ? `, ${money(s.creditLeft)} of it unused` : "";
+  if (s.goesBack > 0) {
+    const part = s.goesBack < s.taken ? `${money(s.goesBack)} of ` : "";
+    return [
+      order,
+      ...memos,
+      `Send it as it is, with no new payment, and ${part}the ${money(s.taken)} that paid it goes back on the invoice.`,
+    ];
+  }
   return [
     order,
     ...memos,
