@@ -89,16 +89,9 @@ describe("W-3624: a refusal says the true reason and a step that exists", () => 
     );
   });
 
-  it.each([
-    ["no order", undefined, "This invoice is void. Restore it first, then edit it."],
-    ["a live order", "CONFIRMED", "This invoice is void. Restore it first, then edit it."],
-    [
-      "a cancelled order",
-      "CANCELLED",
-      "This invoice is void and its order is cancelled. Make a new invoice instead.",
-    ],
-  ])("a void invoice with %s", (_name, orderStatus, copy) => {
-    expect(invoiceLockedCopy("VOID", orderStatus)).toBe(copy);
-    expect(invoiceEditHint("VOID", "VOID", orderStatus)).toBe(copy);
+  it("a void invoice names Unvoid, the button on its page", () => {
+    const copy = "This invoice is void. Unvoid it first, then edit it.";
+    expect(invoiceLockedCopy("VOID")).toBe(copy);
+    expect(invoiceEditHint("VOID", "VOID")).toBe(copy);
   });
 });

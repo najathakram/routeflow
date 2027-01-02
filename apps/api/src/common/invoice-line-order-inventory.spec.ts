@@ -37,6 +37,8 @@ const NOT_SHOWN: Record<string, string> = {
   "estimates/estimates.service.ts": "matches lines for a conversion",
   "invoices/invoice-follow-order.ts":
     "re-ranks stored positions after an order reorder; shows no list",
+  "invoices/correction/restore-sale.ts":
+    "W-3626: line ids and products, to match a reason to its line; shows no list",
   "invoices/invoice-display-unit.ts": "maps the array it receives, in order",
   "invoices/invoice-edit-policy.ts":
     "reads line ids and unit labels to judge an edit; shows no list",
