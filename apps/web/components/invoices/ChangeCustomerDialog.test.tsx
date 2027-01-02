@@ -2176,6 +2176,12 @@ describe("W-3910: the whole sale moves", () => {
     ["an older order nobody knows the source of", { source: "APP", sourceRecorded: false }, {}, []],
     ["an office sale", { source: "PHONE", sourceRecorded: true }, {}, []],
     ["a standing order's order", { templateId: "t-1" }, {}, [STANDING]],
+    [
+      "a standing order's daily order, stored as the customer's own channel",
+      { source: "APP", sourceRecorded: true, templateId: "t-1" },
+      {},
+      [STANDING],
+    ],
     ["a recurring invoice", {}, { recurringInvoiceId: "r-1" }, [RECURRING]],
   ])("says before the press what stays: %s", async (_what, ofOrder, ofInvoice, said) => {
     mockOrder = order({ ...one, ...ofOrder });
@@ -2189,12 +2195,12 @@ describe("W-3910: the whole sale moves", () => {
   });
 
   it("moved once before: no note names the customer it leaves as the one it was set up for", async () => {
-    // The standing order, the recurring invoice and the online order are a third customer's; the sale is now Acme Old's.
+    // The standing order and the recurring invoice are a third customer's; the sale is now Acme Old's.
     mockOrder = order({ ...one, source: "APP", sourceRecorded: true, templateId: "t-1" });
     await show({ ...sale, recurringInvoiceId: "r-1" }, false);
     const [terms, ...said] = notes();
     expect(terms).toBe(TERMS);
-    expect(said).toEqual([PORTAL, STANDING, RECURRING]);
+    expect(said).toEqual([STANDING, RECURRING]);
     expect(said.join(" ")).not.toContain("Acme Old");
   });
 

@@ -108,9 +108,12 @@ export function SaleSourceNotes({
   recurring: boolean;
   newName: string;
 }) {
+  // A standing order's daily run is stored as APP too, and nobody ordered that one online.
+  const online = order?.source === "APP" && order.sourceRecorded;
   const notes = [
-    order?.source === "APP" && order.sourceRecorded && invoiceCustomerMovePortalNote(newName),
-    order?.templateId && INVOICE_CUSTOMER_MOVE_STANDING_ORDER_NOTE,
+    order?.templateId
+      ? INVOICE_CUSTOMER_MOVE_STANDING_ORDER_NOTE
+      : online && invoiceCustomerMovePortalNote(newName),
     recurring && INVOICE_CUSTOMER_MOVE_RECURRING_NOTE,
   ].filter(Boolean);
   return notes.map((n) => (
