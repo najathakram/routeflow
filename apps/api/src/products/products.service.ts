@@ -902,6 +902,8 @@ export class ProductsService {
       reparentVia?: FamilyAssignVia;
       /** The catalog copy: `name` is a complete name already, taken over with its flavor (or none) as it is. */
       nameIsWhole?: boolean;
+      /** W-4027: the import this belongs to. Its Undo leaves the product on its own. */
+      linkId?: string;
     },
   ) {
     // SA-823 R11: a product born under a parent is audited with its door; refuse before any read or write.
@@ -1220,6 +1222,20 @@ export class ProductsService {
           toParentId: dto.parentProductId,
           variantName: row.variantName ?? null,
           via: options.reparentVia,
+          link: options.linkId
+            ? {
+                linkId: options.linkId,
+                labelIds: [],
+                before: {
+                  name: row.name,
+                  variantName: null,
+                  nameIsWhole: false,
+                  kind: "STANDARD",
+                  parentProductId: null,
+                },
+                after: linkState(row),
+              }
+            : undefined,
         });
       }
       return row;

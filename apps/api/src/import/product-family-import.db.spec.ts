@@ -26,6 +26,7 @@ import { ProductsService } from "../products/products.service";
 import { FamilyJoinService } from "../products/family-join.service";
 import { ProductFamilyLinksService } from "../products/product-family-links.service";
 import { ProductFamiliesService } from "../products/product-families.service";
+import { ProductLabelsService } from "../product-labels/product-labels.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { EntitlementAuthority } from "../billing/entitlement-authority.service";
 import { FeatureOverrideService } from "../billing/feature-override.service";
@@ -124,6 +125,12 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
   afterAll(async () => {
     if (tenantId) {
       await prisma.auditLog.deleteMany({ where: { tenantId } }).catch(() => {});
+      await prisma.sellingRestriction.deleteMany({ where: { tenantId } }).catch(() => {});
+      await prisma.productCategoryLabel.deleteMany({ where: { tenantId } }).catch(() => {});
+      await prisma.systemConfig.deleteMany({ where: { tenantId } }).catch(() => {});
+      await prisma.customerAddress.deleteMany({ where: { tenantId } }).catch(() => {});
+      await prisma.customer.deleteMany({ where: { tenantId } }).catch(() => {});
+      await prisma.user.deleteMany({ where: { tenantId } }).catch(() => {});
       // variants first (parent FK), then everything else of the throwaway tenant
       await prisma.product
         .deleteMany({ where: { tenantId, parentProductId: { not: null } } })
@@ -614,6 +621,77 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
         category,
         [categoryId],
       ]);
+    });
+
+    it("a selling rule on a label of the family: who may buy before the import, after it, and after Undo", async () => {
+      const F = fresh();
+      const family = await fam(F);
+      const { rows, lines } = await two(F);
+      const name = `Snacks ${F}`;
+      const { id: categoryId } = await prisma.productCategory.create({ data: { tenantId, name } });
+      await prisma.productCategoryLabel.create({
+        data: { tenantId, productId: family.id, categoryId, mode: "INCLUDE" },
+      });
+      await prisma.systemConfig.create({
+        data: { tenantId, key: "selling_restrictions.enabled", value: "true" },
+      });
+      await prisma.sellingRestriction.create({
+        data: {
+          tenantId,
+          categoryId,
+          jurisdiction: "STATE",
+          states: ["CA"],
+          reason: "Acme",
+          effectiveFrom: new Date("2026-01-01T00:00:00Z"),
+        },
+      });
+      const buyers: string[] = [];
+      for (const state of ["CA", "TX"]) {
+        const email = `${randomUUID()}@acme.test`;
+        // eslint-disable-next-line no-await-in-loop
+        const user = await prisma.user.create({
+          data: { tenantId, email, username: email, password: "x", role: "CUSTOMER" },
+        });
+        // eslint-disable-next-line no-await-in-loop
+        const customer = await prisma.customer.create({
+          data: { tenantId, userId: user.id, businessName: `Acme ${state}`, contactName: "A" },
+        });
+        const at = { line1: "1 Test St", city: "Testville", state, stateCode: state, zip: "00000" };
+        // eslint-disable-next-line no-await-in-loop
+        await prisma.customerAddress.create({
+          data: {
+            tenantId,
+            customerId: customer.id,
+            ...at,
+            isDefault: true,
+            addressType: "BILLING",
+          },
+        });
+        buyers.push(customer.id);
+      }
+      const engine = new SellingRestrictionsService(prisma, new ProductLabelsService(prisma));
+      /** [to CA, to TX] */
+      const mayBuy = (productId: string) =>
+        tenantCtx.run(tenantId, () =>
+          Promise.all(
+            buyers.map(async (customerId) => {
+              const lines = [{ productId, qtyDelta: 1 }];
+              const sale = { channel: "STAFF", fulfilmentKind: "DELIVERY" } as const;
+              return (await engine.checkLinesSellable({ tenantId, customerId, lines, ...sale }))
+                .outcome;
+            }),
+          ),
+        );
+      const before = await mayBuy(rows[0].id);
+      const out = await run(HEAD + lines);
+      const after = await mayBuy(rows[0].id);
+      await undo(out);
+      const undone = await mayBuy(rows[0].id);
+      expect({ before, after, undone }).toEqual({
+        before: ["ALLOW", "ALLOW"],
+        after: ["BLOCK", "ALLOW"],
+        undone: ["ALLOW", "ALLOW"],
+      });
     });
 
     it("the preview writes nothing, and a row that fails has no link row", async () => {

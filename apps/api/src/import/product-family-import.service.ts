@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import {
   BadRequestException,
   ConflictException,
@@ -8,6 +9,7 @@ import {
 } from "@nestjs/common";
 import type { Prisma, Product } from "@prisma/client";
 import type {
+  FamilyJoinDto,
   ImportFamilyMatchKey,
   ImportFamilyRowInfo,
   ImportFamilySummary,
@@ -103,6 +105,9 @@ export interface FamilyPlan {
   decisions: Map<number, FamilyDecision>;
   newFamilies: Map<string, NewFamily>;
   created: Map<string, { id: string; name: string; assigned: number }>;
+  /** W-4027: the one Undo of the import, and the products that came into a family. */
+  linkId: string;
+  joined: FamilyJoinDto["joined"];
 }
 
 type RegClass = { isTobacco: boolean; tracked: string | null };
@@ -293,7 +298,13 @@ export class ProductFamilyImportService {
   ): Promise<FamilyPlan> {
     const tenantId = this.tenant();
     const db = this.prisma.forTenant().product;
-    const plan: FamilyPlan = { decisions: new Map(), newFamilies: new Map(), created: new Map() };
+    const plan: FamilyPlan = {
+      decisions: new Map(),
+      newFamilies: new Map(),
+      created: new Map(),
+      linkId: randomUUID(),
+      joined: [],
+    };
     const familyCache = new Map<string, Promise<FamilyResolution>>();
     const parentNames = new Map<string, string>();
 
@@ -817,9 +828,33 @@ export class ProductFamilyImportService {
   }
 
   /** A row was written under `target`: the family this run created is not empty. */
-  markAssigned(plan: FamilyPlan, target: FamilyTarget): void {
-    const made = plan.created.get(target.key);
+  markAssigned(
+    plan: FamilyPlan,
+    { key, name }: FamilyTarget,
+    familyId: string,
+    product: { id: string; name: string; from?: string | null },
+  ): void {
+    const made = plan.created.get(key);
     if (made) made.assigned++;
+    const { from, ...joined } = product;
+    if (from !== familyId) plan.joined.push({ ...joined, family: { id: familyId, name } });
+  }
+
+  /** W-4027: one press row a family, as "Find product families" writes them: `undo` and `last` find the import by it. */
+  async recordLinks({ linkId, joined, created }: FamilyPlan, userId: string): Promise<void> {
+    const made = new Set([...created.values()].map((f) => f.id));
+    for (const familyId of new Set(joined.map((p) => p.family.id))) {
+      const productIds = joined.filter((p) => p.family.id === familyId).map((p) => p.id);
+      // eslint-disable-next-line no-await-in-loop
+      await this.audit.log({
+        tenantId: this.tenant(),
+        userId,
+        action: AUDIT_ACTIONS.PRODUCT_FAMILY_LINKED,
+        entityType: "ProductLink",
+        entityId: linkId,
+        meta: { familyId, made: made.has(familyId), productIds },
+      });
+    }
   }
 
   /**
