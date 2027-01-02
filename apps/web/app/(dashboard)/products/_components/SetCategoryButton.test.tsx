@@ -3,7 +3,7 @@ import * as React from "react";
 import { MutationCache, QueryClient } from "@tanstack/react-query";
 import { handleMutationError } from "@/lib/mutation-error-toast";
 import { act, fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
-import { undoCategoryCopy } from "@/lib/bulk-category";
+import { setCategoryCopy, undoCategoryCopy } from "@/lib/bulk-category";
 import { SetCategoryButton } from "./SetCategoryButton";
 
 /** W-4027: one category for the ticked products, with one Undo. */
@@ -39,7 +39,15 @@ let labels: unknown[];
 const appToast = jest.fn();
 let tick: (ids: string[]) => void;
 const answer = (over = {}) => ({
-  data: { changed: 2, unchanged: 0, regulated: [], gone: 0, ...over },
+  data: {
+    category: "New",
+    isNew: false,
+    changed: 2,
+    unchanged: 0,
+    regulated: [],
+    gone: 0,
+    ...over,
+  },
 });
 const lost = { isAxiosError: true, code: "ERR_NETWORK", message: "Network Error" };
 
@@ -97,7 +105,7 @@ describe("SetCategoryButton", () => {
     const user = await open();
     expect(save()).toBeDisabled();
     await user.type(field(), " New one {Enter}");
-    expect(await screen.findByText("Category set on 2 products.")).toBeInTheDocument();
+    expect(await screen.findByText("Category “New” set on 2 products.")).toBeInTheDocument();
     const [url, body] = mockPost.mock.calls[0];
     expect([url, body]).toEqual([
       "/products/bulk-category",
@@ -176,7 +184,7 @@ describe("SetCategoryButton", () => {
     act(() => tick(["b", "c"]));
     reopen();
     await act(async () => answered.resolve(answer()));
-    expect(await screen.findByText("Category set on 2 products.")).toBeInTheDocument();
+    expect(await screen.findByText("Category “New” set on 2 products.")).toBeInTheDocument();
     ticked("c");
     expect(screen.getByRole("dialog", { name: "Set category" })).toBeInTheDocument();
     expect(mockPost.mock.calls[0][1].ids).toEqual(["a", "b"]);
@@ -211,43 +219,19 @@ describe("SetCategoryButton", () => {
     await waitFor(() => expect(mockPost.mock.calls[0]?.[1].category).toBe("in"));
   });
 
-  it("takes the name there is when only capitals or outer spaces differ, by Enter and by the button", async () => {
-    mockPost.mockResolvedValue(answer());
+  it("sends the name as typed in any capitals, and the message shows the one that was saved", async () => {
+    mockPost.mockResolvedValue(answer({ category: "Mint" }));
     const user = await open();
-    await user.type(field(), "mint{Enter}");
-    await waitFor(() => expect(mockPost.mock.calls[0]?.[1].category).toBe("Mint"));
-    act(() => tick(["a"]));
-    reopen();
-    await user.clear(field());
-    await user.type(field(), " SNACKS ");
-    await user.click(save());
-    await waitFor(() => expect(mockPost.mock.calls[1]?.[1].category).toBe("Snacks"));
+    await user.type(field(), " MINT {Enter}");
+    expect(await screen.findByText("Category “Mint” set on 2 products.")).toBeInTheDocument();
+    expect(mockPost.mock.calls[0][1].category).toBe("MINT");
   });
 
-  it("two spellings: a running deal's comes first, since the deal needs it to the letter", async () => {
-    mockPost.mockResolvedValue(answer());
-    deals = () => [deal("MINT"), deal("SNACKS", { isActive: false })];
-    const user = await open();
-    await user.type(field(), "mint{Enter}");
-    await waitFor(() => expect(mockPost.mock.calls[0]?.[1].category).toBe("MINT"));
-    act(() => tick(["a"]));
-    reopen();
-    await user.clear(field());
-    await user.type(field(), "snacks{Enter}");
-    await waitFor(() => expect(mockPost.mock.calls[1]?.[1].category).toBe("Snacks"));
-  });
-
-  it("names a category that is new, and only then", async () => {
-    mockPost.mockResolvedValue(answer());
-    const user = await open();
-    await user.type(field(), "Sna{Enter}");
-    expect(await screen.findByText("New category “Sna”.")).toBeInTheDocument();
-    act(() => tick(["a"]));
-    reopen();
-    await user.clear(field());
-    await user.type(field(), "mint{Enter}");
-    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.queryByText(/New category “/)).toBeNull());
+  it("says that a category is new, and only when it is and something changed", () => {
+    const title = (over: object) => setCategoryCopy(answer(over).data).title;
+    expect(title({ isNew: true })).toBe("New category “New” set on 2 products.");
+    expect(title({})).toBe("Category “New” set on 2 products.");
+    expect(title({ isNew: true, changed: 0 })).toBe("No category changed.");
   });
 
   it("an Undo that fails can be tried again, for the same press", async () => {
@@ -275,10 +259,10 @@ describe("SetCategoryButton", () => {
     mockPost.mockResolvedValue(answer({ changed: 188, unchanged: 3, regulated, gone: 2 }));
     const user = await open();
     await user.type(field(), "New{Enter}");
-    expect(await screen.findByText("Category set on 188 products.")).toBeInTheDocument();
+    expect(await screen.findByText("Category “New” set on 188 products.")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "New category “New”. 3 had it already. 17 kept theirs, because it comes from their regulated type: Widget 1, Widget 2, Widget 3, Widget 4, Widget 5 and 12 more. 2 are no longer in your list.",
+        "3 had it already. 17 kept theirs, because it comes from their regulated type: Widget 1, Widget 2, Widget 3, Widget 4, Widget 5 and 12 more. 2 are no longer in your list.",
       ),
     ).toBeInTheDocument();
   });
@@ -319,6 +303,30 @@ describe("SetCategoryButton", () => {
     expect(
       screen.getByText("2 selling rules use this label and will cover these products."),
     ).toBeInTheDocument();
+  });
+
+  it("a deal on the name in other capitals may be joined, also by a product that has the typed one", async () => {
+    deals = () => [deal("MINT")];
+    const user = await open(["a"]);
+    await user.type(field(), "Mint");
+    expect(await screen.findByText(DEALS)).toBeInTheDocument();
+  });
+
+  it("who may not read the deals is told that they follow", async () => {
+    deals = () => {
+      throw new Error("403");
+    };
+    const user = await open();
+    await user.type(field(), "snacks");
+    expect(await screen.findByText(DEALS)).toBeInTheDocument();
+  });
+
+  it("a product that has the deal's own category stays in it: nothing to say", async () => {
+    deals = () => [deal("Mint")];
+    const user = await open(["a"]);
+    await user.type(field(), "Mint");
+    await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/promotions"));
+    expect(screen.queryByText(DEALS)).toBeNull();
   });
 
   it("a label without rules names no rule, and none is added to a product that has the category", async () => {

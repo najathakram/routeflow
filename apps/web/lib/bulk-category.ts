@@ -7,14 +7,15 @@ const named = (names: string[]) =>
 
 const text = (parts: unknown[]) => parts.filter(Boolean).join(" ") || undefined;
 
-/** What the press did, in the toast's words. `made`: a category that wasn't there. */
-export function setCategoryCopy(data: BulkSetCategoryResult, made?: string) {
-  const { changed, unchanged, regulated, gone } = data;
+/** What the press did, in the toast's words. */
+export function setCategoryCopy(data: BulkSetCategoryResult) {
+  const { category, isNew, changed, unchanged, regulated, gone } = data;
   const why = "because it comes from their regulated type";
   return {
-    title: changed ? `Category set on ${productsText(changed)}.` : "No category changed.",
+    title: changed
+      ? `${isNew ? "New category" : "Category"} “${category}” set on ${productsText(changed)}.`
+      : "No category changed.",
     description: text([
-      changed && made && `New category “${made}”.`,
       unchanged && `${unchanged} had it already.`,
       regulated.length && `${regulated.length} kept theirs, ${why}: ${named(regulated)}.`,
       gone && `${gone} ${gone === 1 ? "is" : "are"} no longer in your list.`,
