@@ -45,6 +45,8 @@ describe("a family in the product search (W-4049)", () => {
     const drawn = option.querySelector('[aria-hidden="true"]');
     expect(drawn).toHaveTextContent(/^Blue Razz Ice$/);
     expect(screen.getByText(FULL)).toHaveClass("sr-only");
+    // the drawn flavor is hidden from a screen reader: the option is named once
+    expect(option).not.toHaveAccessibleName(/Blue Razz Ice.*Blue Razz Ice/);
     expect(option.querySelector(".truncate")).toBeNull();
   });
 

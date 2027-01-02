@@ -293,7 +293,7 @@ describe("PKG-4 product search keyboard reaches variants and Create new product"
     await user.type(prod(), "juice");
     await rowBtn(/Sample Juice/);
     await user.keyboard("{ArrowDown}{Enter}"); // expands the parent, highlight stays on it
-    await rowBtn(/1L/);
+    await screen.findByRole("option", { name: /^Sample Juice 1L/ });
     expect(active()).toHaveTextContent("Sample Juice");
     for (const o of options()) expect(o.id).not.toBe("");
     await user.keyboard("{ArrowDown}");
@@ -321,7 +321,7 @@ describe("PKG-4 product search keyboard reaches variants and Create new product"
     await user.type(prod(), "sample");
     await rowBtn(/Sample Soda/);
     await user.keyboard("{ArrowDown}{Enter}"); // expand the first parent (v-1, v-2 appear)
-    await rowBtn(/1L/);
+    await screen.findByRole("option", { name: /^Sample Juice 1L/ });
     const ids = options().map((o) => o.id);
     expect(ids.every((i) => i !== "")).toBe(true);
     expect(new Set(ids).size).toBe(ids.length);
@@ -348,7 +348,7 @@ describe("PKG-4 product search keyboard reaches variants and Create new product"
     await user.type(prod(), "sample");
     await rowBtn(/Sample Soda/);
     await user.keyboard("{ArrowDown}{Enter}");
-    await rowBtn(/1L/);
+    await screen.findByRole("option", { name: /^Sample Juice 1L/ });
     await user.pointer({ target: await rowBtn(/Sample Soda/), coords: { clientX: 1, clientY: 1 } });
     expect(active()).toHaveTextContent("Sample Soda");
     await user.keyboard("{Enter}");
