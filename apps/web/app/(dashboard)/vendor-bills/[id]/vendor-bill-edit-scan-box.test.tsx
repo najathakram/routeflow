@@ -838,6 +838,7 @@ describe("a scanner that sends no end key", () => {
     fireEvent.focus(screen.getAllByPlaceholderText(/Search products/).at(-1)!);
     await wait(1_000);
     fireEvent.mouseDown(screen.getByRole("option", { name: /Acme Crate/ }));
+    fireEvent.mouseUp(document.body); // a message waits while the mouse is down
     pressSave();
     await replyAll();
     expect(lines()).toEqual([COLA_1, CRATE_1]);
