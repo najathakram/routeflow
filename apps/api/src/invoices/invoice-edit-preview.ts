@@ -50,7 +50,7 @@ import { mayEditIssuedInvoice } from "./issued-edit-permission";
 import { assertNoCustomerChangeInEdit } from "./invoice-customer-move";
 import { statusFromPayments } from "./invoice-status";
 import { planOrderlessCut } from "./orderless-cut";
-import { correctsPayment, paidCutAnswerOf } from "./paid-cut-choice";
+import { correctsPayment, paidCutAnswerOf, paidCutChoices } from "./paid-cut-choice";
 import { sumConfirmed } from "./payment-predicates";
 import {
   guardItemsEditTaxState,
@@ -261,7 +261,7 @@ export async function previewInvoiceEdit(
     invoice.status === InvoiceStatus.DRAFT
       ? null
       : await wouldRefuseOf(deps, db, {
-          locked: { invoice, storedRows, payments, recompute },
+          locked: { invoice, storedRows, payments, recompute, isTaxExempt },
           edit: {
             mayEdit: true, // asked and answered above: only a caller the save lets edit gets this far
             tenantId,
@@ -285,7 +285,9 @@ export async function previewInvoiceEdit(
     where: { invoiceId: id, status: { not: "VOID" } },
     select: { amount: true },
   });
-  const raw = correctionRoute({ orderId: null, filedPeriodKey, paid, newTotal: figures.total });
+  // W-3638: a credit memo is no way around a payment still waiting
+  const newTotal = refused?.reason === "PENDING_PAYMENT" ? null : figures.total;
+  const raw = correctionRoute({ orderId: null, filedPeriodKey, paid, newTotal });
   // W-2600: the save keeps the part paid over the new total as customer credit, so nothing is left to memo.
   // W-3415: judged on what stays on this invoice; what goes on its own invoice is owed there.
   const own = split?.own?.total ?? figures.total;
@@ -309,6 +311,10 @@ export async function previewInvoiceEdit(
   const route = move
     ? { ...raw, route: "in_place" as const, excess: 0, ...move.said }
     : { ...raw, excess: uncreditedExcess({ payments, total: figures.total, ownNotes }) };
+  // the question Save answers, from the same function; `{}` reads the person's Finance right
+  const cut = move?.move;
+  const asker = cut ? await paidCutAnswerOf(deps.prisma, actor as any, {}) : undefined;
+  const choices = asker ? await paidCutChoices(db, [cut!], asker.mayCorrect) : undefined;
   // What this invoice becomes; the goods' own invoice is said beside it. A save sent another way is judged on both.
   const two = route.route === "in_place" ? split?.own : undefined;
   const shown = two ?? figures;
@@ -325,6 +331,7 @@ export async function previewInvoiceEdit(
   return {
     ...base,
     ...route,
+    ...(choices ? { choices } : {}),
     creditedBefore: roundMoney(ownNotes.reduce((s: number, n: any) => s + Number(n.amount), 0)),
     wouldRefuse: refusal?.reason ?? null,
     refusal,
@@ -424,6 +431,8 @@ function saleEditPreview(
       balanceAfter: f ? f.balance : null,
       stock: f ? f.stock : [],
       ...(f?.creditCreated ? { creditCreated: f.creditCreated } : {}),
+      ...(f?.creditInAll ? { creditInAll: f.creditInAll } : {}),
+      ...(f?.choices ? { choices: f.choices } : {}),
       ...(f?.creditReturned ? { creditReturned: f.creditReturned } : {}),
       ...(f?.creditUsed ? { creditUsed: f.creditUsed } : {}),
       ...(f?.memoUsed ? { memoUsed: f.memoUsed } : {}),
