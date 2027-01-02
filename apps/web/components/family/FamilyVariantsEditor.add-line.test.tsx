@@ -65,6 +65,7 @@ const mount = async (...args: Parameters<typeof ui>) => {
 };
 const line = () => within(screen.getByRole("form", { name: "Add a variant" }));
 const box = (label: string) => line().getByLabelText(`New variant ${label}`) as HTMLInputElement;
+const values = () => [box("Name"), box("SKU"), box("Barcode"), box("Price")].map((b) => b.value);
 const sent = () => patch.mock.calls.map(([, body]) => body.add[0]);
 const refuse = (field: string, value: string, reason: string) => ({
   response: {
@@ -153,6 +154,7 @@ describe("one short line adds a variant", () => {
     const user = userEvent.setup();
     await mount();
     await user.type(box("SKU"), "1042{Enter}{Enter}");
+    expect(box("Name")).toHaveAccessibleDescription("Enter a name.");
     expect(line().getByText("Enter a name.")).toBeInTheDocument();
     expect(box("Name")).toHaveFocus();
     expect(patch).not.toHaveBeenCalled();
@@ -246,7 +248,7 @@ describe("the line says what it is doing", () => {
     expect(status()).toHaveTextContent(/^Adding Mint…$/);
     await calls[0].fail(refuse("name", "Mint", "NAME_TAKEN"));
     expect(line().queryByRole("status")).toBeNull();
-    await user.type(box("Name"), " 2{Enter}");
+    await user.type(box("Name"), "Mint 2{Enter}");
     await calls[1].fail({ request: {} });
     expect(line().queryByRole("status")).toBeNull();
   });
@@ -347,7 +349,7 @@ describe("one save after another", () => {
       'Lime, SKU 1042, wasn\'t added: the SKU "1042" is already used by another product.',
     );
     await user.clear(box("Name"));
-    await user.type(box("Name"), "Lime{Enter}");
+    await user.type(box("Name"), "Lime{Tab}1042{Enter}{Enter}");
     await calls[3].ok();
     expect(line().queryByRole("alert")).toBeNull();
   });
@@ -366,43 +368,24 @@ describe("one save after another", () => {
     expect(sent()).toHaveLength(2);
   });
 
-  it("refused with the boxes still empty: the words come back, the message and the cursor at the right box", async () => {
-    const calls = slow();
-    const user = userEvent.setup();
-    await mount();
-    await user.type(box("Name"), "Mint");
-    await user.type(box("SKU"), "1042{Enter}{Enter}");
-    expect(box("Name")).toHaveValue("");
-    await calls[0].fail(refuse("sku", "1042", "CODE_TAKEN"));
-    expect([box("Name").value, box("SKU").value]).toEqual(["Mint", "1042"]);
-    expect(box("SKU")).toHaveFocus();
-    expect(box("SKU")).toHaveAttribute("aria-invalid", "true");
-    expect(box("SKU")).toHaveAccessibleDescription(/^The SKU "1042" is already used/);
-    await user.type(box("SKU"), "3");
-    expect(line().queryByRole("alert")).toBeNull();
-    await user.keyboard("{Enter}{Enter}");
-    expect(sent()[1]).toMatchObject({ name: "Mint", sku: "10423" });
-  });
-
   it.each([
-    ["sku", "SKU", "1042", "0400"],
-    ["barcode", "Barcode", "0400", "1042"],
-  ])("a refused %s: the next scan replaces it", async (field, label, code, other) => {
+    ["SKU", "{Tab}1042{Enter}{Enter}", "sku", "1042", "SKU 1042"],
+    ["barcode", "{Tab}{Tab}0400{Enter}", "barcode", "0400", "barcode 0400"],
+  ])("a refused %s: the next keys belong to the next variant", async (...row) => {
+    const [, typed, field, code, named] = row;
     const calls = slow();
     const user = userEvent.setup();
     await mount();
-    const typed = field === "sku" ? `${code}{Enter}{Enter}` : `${other}{Enter}${code}{Enter}`;
-    await user.type(box("Name"), "Mint{Tab}");
-    await user.keyboard(typed);
+    await user.type(box("Name"), `Mint${typed}`);
     await calls[0].fail(refuse(field, code, "CODE_TAKEN"));
-    expect(box(label)).toHaveFocus();
-    await user.keyboard("7777{Enter}");
-    if (field === "sku") await user.keyboard("{Enter}");
-    expect(sent()).toHaveLength(2);
-    expect(sent()[1]).toMatchObject({ name: "Mint", [field]: "7777" });
+    expect(values()).toEqual(["", "", "", "3.00"]);
+    expect(box("Name")).toHaveFocus();
+    await user.keyboard("Lime{Tab}1043{Enter}{Enter}");
+    expect(sent()[1]).toEqual({ name: "Lime", sku: "1043", pricePerUnit: "3.00" });
+    expect(line().getByRole("alert").textContent).toContain(`Mint, ${named}, wasn't added: the`);
   });
 
-  it("refused for another reason: the next name replaces the one that came back", async () => {
+  it("a server error: the next name is its own, and the message stays", async () => {
     const calls = slow();
     const user = userEvent.setup();
     await mount();
@@ -410,24 +393,70 @@ describe("one save after another", () => {
     await calls[0].fail({ response: { status: 500, data: {} } });
     await user.keyboard("Lime{Enter}");
     expect(sent()[1]).toMatchObject({ name: "Lime" });
+    expect(line().getByRole("alert")).toHaveTextContent(`Mint: ${UNCONFIRMED_COPY}`);
   });
 
-  it("a refused SKU brings the line's own price back too; typed on, the message names it", async () => {
+  it("a refused line whose own price was typed names it, typed on or not", async () => {
     const calls = slow();
     const user = userEvent.setup();
     await mount();
-    await user.type(box("Name"), "Mint{Tab}1042");
-    await user.clear(box("Price"));
-    await user.type(box("Price"), "5{Enter}");
+    for (const next of ["", "Lime"]) {
+      await user.type(box("Name"), "Mint");
+      await user.clear(box("Price"));
+      await user.type(box("Price"), "5{Enter}");
+      if (next) await user.keyboard(next);
+      await calls[calls.length - 1].fail(refuse("name", "Mint", "NAME_TAKEN"));
+      expect(values()).toEqual([next, "", "", "3.00"]);
+    }
+    for (const alert of line().getAllByRole("alert"))
+      expect(alert).toHaveTextContent(/^Mint, price 5, wasn't added: a product/);
+  });
+
+  it("only a name, no answer: the next name is its own, and the message stays", async () => {
+    const calls = slow();
+    const user = userEvent.setup();
+    await mount();
+    await user.type(box("Name"), "Mint{Enter}");
+    await calls[0].fail({ request: {} });
+    await user.keyboard("Lime{Enter}");
+    await calls[1].ok();
+    expect(sent()[1]).toEqual({ name: "Lime", pricePerUnit: "3.00" });
+    expect(line().getByRole("alert")).toHaveTextContent(`Mint: ${UNCONFIRMED_COPY}`);
+  });
+
+  it("two refused under one name: each its own message and Dismiss; a save closes only its own", async () => {
+    const calls = slow();
+    const user = userEvent.setup();
+    await mount();
+    await user.type(box("Name"), "Mint{Tab}1042{Enter}{Enter}Mint{Tab}1043{Enter}{Enter}");
     await calls[0].fail(refuse("sku", "1042", "CODE_TAKEN"));
-    expect(box("Price")).toHaveValue("5");
-    await user.click(line().getByRole("button", { name: "Add" }));
-    await user.keyboard("Lime");
-    await calls[1].fail(refuse("name", "Mint", "NAME_TAKEN"));
+    await calls[1].fail({ request: {} });
+    await user.keyboard("Mint{Tab}1043{Enter}{Enter}");
+    await calls[2].ok();
+    expect(line().getByRole("alert")).toHaveTextContent(/^Mint, SKU 1042, wasn't added/);
+    await user.keyboard("Mint{Tab}1044{Enter}{Enter}");
+    await calls[3].fail(refuse("name", "Mint", "NAME_TAKEN"));
+    expect(line().getAllByRole("alert")).toHaveLength(2);
+    await user.click(line().getByRole("button", { name: "Dismiss Mint, SKU 1042" }));
+    expect(line().getByRole("alert")).toHaveTextContent(/^Mint, SKU 1044, wasn't added/);
+  });
+
+  it("several conflicts: every sentence, each with the product it is about", async () => {
+    const calls = slow();
+    const user = userEvent.setup();
+    await mount();
+    await user.type(box("Name"), "Mint{Tab}1042{Enter}{Enter}");
+    const both = refuse("name", "Mint", "NAME_TAKEN");
+    both.response.data.rows = [
+      { ...both.response.data.rows[0], conflictProductId: "p1" },
+      { row: 0, field: "sku", value: "1042", reason: "CODE_TAKEN", conflictProductId: "p2" },
+    ] as never;
+    await calls[0].fail(both);
     expect(line().getByRole("alert")).toHaveTextContent(
-      /^Mint, SKU 1042, price 5, wasn't added: a product/,
+      'Mint, SKU 1042, wasn\'t added: a product named "Mint" already exists. View product The SKU "1042" is already used by another product. View product',
     );
-    expect(box("Name")).toHaveValue("Lime");
+    const links = line().getAllByRole("link", { name: "View product" });
+    expect(links.map((a) => a.getAttribute("href"))).toEqual(["/products/p1", "/products/p2"]);
   });
 
   const TAKEN = refuse("name", "Mint", "NAME_TAKEN");
@@ -452,19 +481,14 @@ describe("one save after another", () => {
     await user.type(box("Name"), "Mint{Tab}");
     await user.keyboard(typed);
     await calls[0].fail(err);
-    expect([box("Name"), box("SKU"), box("Barcode"), box("Price")].map((b) => b.value)).toEqual([
-      "",
-      "",
-      "",
-      "3.00",
-    ]);
+    expect(values()).toEqual(["", "", "", "3.00"]);
     expect(box("Name")).toHaveFocus();
     await user.keyboard("Lime{Enter}");
     expect(sent()[1]).toEqual({ name: "Lime", pricePerUnit: "3.00" });
     await calls[1].ok();
     expect(line().getByRole("status")).toHaveTextContent(/^Lime added$/);
     expect(line().getByRole("alert").textContent).toContain(`Mint, ${what}${why}`);
-    await user.click(line().getByRole("button", { name: "Dismiss Mint" }));
+    await user.click(line().getByRole("button", { name: `Dismiss Mint, ${what}` }));
     expect(line().queryByRole("alert")).toBeNull();
   });
 
@@ -476,7 +500,7 @@ describe("one save after another", () => {
     const edit = screen.getByRole("button", { name: "Edit variants" });
     edit.focus();
     await calls[0].fail(refuse("name", "Mint", "NAME_TAKEN"));
-    expect(box("Name")).toHaveValue("Mint");
+    expect(line().getByRole("alert")).toHaveTextContent(/^Mint wasn't added/);
     expect(edit).toHaveFocus();
   });
 
@@ -498,13 +522,13 @@ describe("one save after another", () => {
     expect(listRead).toHaveBeenCalledTimes(1);
     await calls[0].fail({ request: {} });
     await waitFor(() => expect(listRead).toHaveBeenCalledTimes(2));
-    expect(line().getByRole("alert")).toHaveTextContent(UNCONFIRMED_COPY);
-    expect(box("Name")).toHaveValue("Mint");
-    await user.type(box("Name"), "{Enter}");
+    expect(line().getByRole("alert")).toHaveTextContent(`Mint: ${UNCONFIRMED_COPY}`);
+    expect(values()).toEqual(["", "", "", "3.00"]);
+    await user.keyboard("Mint{Enter}");
     await calls[1].fail(refuse("name", "Mint", "NAME_TAKEN"));
-    expect(box("Name")).toHaveValue("Mint");
-    expect(box("Name")).toHaveAttribute("aria-invalid", "true");
-    expect(line().getByRole("alert")).toHaveTextContent('A product named "Mint" already exists.');
+    expect(line().getAllByRole("alert")[1]).toHaveTextContent(
+      'Mint wasn\'t added: a product named "Mint" already exists.',
+    );
     expect(sent()).toHaveLength(2);
   });
 
@@ -512,21 +536,22 @@ describe("one save after another", () => {
     const calls = slow();
     const user = userEvent.setup();
     await mount();
-    await user.type(box("Name"), "Mint{Enter}Li");
+    await user.type(box("Name"), "Mint{Enter}Li{Tab}10");
     await calls[0].fail({ request: {} });
     expect(line().getByRole("alert")).toHaveTextContent(`Mint: ${UNCONFIRMED_COPY}`);
-    expect(box("Name")).toHaveValue("Li");
+    expect(values()).toEqual(["Li", "10", "", "3.00"]);
+    expect(box("SKU")).toHaveFocus();
   });
 
-  it("any other refusal is said under the line, never with the server's own text", async () => {
+  it("any other refusal is said in the list, never with the server's own text", async () => {
     patch.mockRejectedValue({ response: { status: 400, data: { message: "raw text" } } });
     const user = userEvent.setup();
     await mount();
     await user.type(box("Name"), "Mint{Enter}");
     expect(await line().findByRole("alert")).toHaveTextContent(
-      "Something went wrong. Please try again.",
+      "Mint wasn't added: something went wrong. Please try again.",
     );
-    expect(box("Name")).toHaveValue("Mint");
+    expect(box("Name")).toHaveValue("");
   });
 
   it("a save still waiting goes to the family it was typed under", async () => {

@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import { flushSync } from "react-dom";
 import Link from "next/link";
 import { QueryClientContext } from "@tanstack/react-query";
 import { unitWords } from "@routeflow/pricing";
@@ -24,18 +23,16 @@ const BOXES = [
 ] as const;
 /** A null price is the main product's own, and follows it. */
 type Words = { name: string; sku: string; barcode: string; pricePerUnit: string | null };
-type Messages = { [box: string]: CellMessage | undefined };
+type Messages = { [box: string]: string | undefined };
 const EMPTY: Words = { name: "", sku: "", barcode: "", pricePerUnit: null };
 const untouched = (w: Words) => !w.name && !w.sku && !w.barcode && w.pricePerUnit === null;
 
-/** Why a save was refused, by box; `line` is what no box can answer for. */
-function refusalMessages(err: unknown): Messages {
+/** Why a save was refused, a sentence for each conflict. */
+function refusalMessages(err: unknown): CellMessage[] {
   const conflicts = getFamilyConflicts(err);
-  const cells = conflicts?.kind === "ROWS" ? Object.entries(conflicts.cells) : [];
-  if (cells.length)
-    return Object.fromEntries(cells.map(([key, said]) => [key.split(":")[1], said]));
+  const cells = conflicts?.kind === "ROWS" ? Object.values(conflicts.cells) : [];
   const other = codedToastCopy(err) ?? "Something went wrong. Please try again.";
-  return { line: { message: outcomeUnknown(err) ? UNCONFIRMED_COPY : other } };
+  return cells.length ? cells : [{ message: outcomeUnknown(err) ? UNCONFIRMED_COPY : other }];
 }
 
 /** What the line takes from the main product: its list price, and the box that price is for. */
@@ -48,9 +45,8 @@ export function AddVariantLine({ familyId, main }: { familyId: string; main?: Ma
   const form = React.useRef<HTMLFormElement>(null);
   const chain = React.useRef(Promise.resolve());
   const [words, setWords] = React.useState(EMPTY);
-  const latest = React.useRef(words);
   const [messages, setMessages] = React.useState<Messages>({});
-  const [refused, setRefused] = React.useState<Array<{ name: string; text: string }>>([]);
+  const [refused, setRefused] = React.useState<Array<{ who: string; said: CellMessage[] }>>([]);
   const [waiting, setWaiting] = React.useState<string[]>([]);
   /** The names saved since the line was last idle. */
   const [added, setAdded] = React.useState<string[]>([]);
@@ -62,41 +58,26 @@ export function AddVariantLine({ familyId, main }: { familyId: string; main?: Ma
   // While family pricing is on, a typed price is dropped. Until that is read, the family's price is right either way.
   const fixedPrice = familyPrices === "on" || (familyPrices !== "off" && filled !== "");
 
-  const put = (next: Words, said: Messages) => {
-    latest.current = next;
-    setWords(next);
-    setMessages(said);
-  };
   const focus = (box: string) =>
     form.current?.querySelector<HTMLInputElement>(`[name="${box}"]`)?.focus();
 
+  // A refused one is named in the list and never comes back into the boxes: those are the next variant's.
   const send = async (sent: Words, row: GridRow) => {
+    const { name, sku, barcode, pricePerUnit: own } = sent;
+    const codes = [sku && `SKU ${sku}`, barcode && `barcode ${barcode}`, own && `price ${own}`];
+    const who = [name, ...codes].filter(Boolean).join(", ");
     try {
       await mutateAsync(diffVariantUpdates([], [row]));
-      const same = sent.sku && sent.sku === sent.barcode ? " (SKU and barcode are the same)" : "";
-      setAdded((all) => [...all, sent.name + same]);
-      setRefused((all) => all.filter((r) => r.name !== sent.name));
+      const same = sku && sku === barcode ? " (SKU and barcode are the same)" : "";
+      setAdded((all) => [...all, name + same]);
+      setRefused((all) => all.filter((r) => r.who !== who));
     } catch (err) {
       const unknown = outcomeUnknown(err);
       if (unknown && qc) invalidateProductSet(qc);
-      const said = refusalMessages(err);
-      const box = Object.keys(said)[0];
-      const { name, sku, barcode, pricePerUnit: own } = sent;
-      const codes = [sku && `SKU ${sku}`, barcode && `barcode ${barcode}`, own && `price ${own}`];
-      // With the cursor in Name, the next name would take over this one's codes and price.
-      const comesBack = box === "sku" || box === "barcode" || !codes.some(Boolean);
-      if (comesBack && untouched(latest.current)) {
-        flushSync(() => put(sent, said));
-        if (!form.current?.contains(document.activeElement)) return;
-        focus(box);
-        // Selected, so that the next scan replaces the old text instead of joining it.
-        if (document.activeElement instanceof HTMLInputElement) document.activeElement.select();
-        return;
-      }
-      const who = [name, ...codes].filter(Boolean).join(", ");
-      const why = Object.values(said).map((m) => m?.message).join(" "); // prettier-ignore
-      const not = `${who}${who === name ? "" : ","} wasn't added: ${why.charAt(0).toLowerCase()}${why.slice(1)}`;
-      setRefused((all) => [...all, { name, text: unknown ? `${who}: ${why}` : not }]);
+      const [{ message, ...first }, ...rest] = refusalMessages(err);
+      const not = `${who === name ? "" : ","} wasn't added: ${message.charAt(0).toLowerCase()}${message.slice(1)}`;
+      const lead = { ...first, message: who + (unknown ? `: ${message}` : not) };
+      setRefused((all) => [...all, { who, said: [lead, ...rest] }]);
     } finally {
       setWaiting((all) => all.slice(1));
     }
@@ -104,17 +85,18 @@ export function AddVariantLine({ familyId, main }: { familyId: string; main?: Ma
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    const { name, sku, barcode, pricePerUnit } = latest.current;
-    if (untouched(latest.current)) return focus("name");
+    const { name, sku, barcode, pricePerUnit } = words;
+    if (untouched(words)) return focus("name");
     const sent = { name: name.trim(), sku: sku.trim(), barcode: barcode.trim(), pricePerUnit };
     const listPrice = fixedPrice ? filled || "0" : (pricePerUnit ?? filled);
     const row = { ...blankRow("line"), ...sent, pricePerUnit: listPrice, unitsPerBox: pack };
     const wrong = Object.entries(validateRows([row]).rows[0] ?? {});
     if (wrong.length) {
-      setMessages(Object.fromEntries(wrong.map(([box, message]) => [box, { message }])));
+      setMessages(Object.fromEntries(wrong));
       return focus(wrong[0][0]);
     }
-    put(EMPTY, {});
+    setWords(EMPTY);
+    setMessages({});
     focus("name");
     if (!waiting.length) setAdded([]);
     setWaiting((all) => [...all, sent.name]);
@@ -124,7 +106,7 @@ export function AddVariantLine({ familyId, main }: { familyId: string; main?: Ma
   // A scanner ends each code with Enter: after the SKU comes the barcode. The button never passes here.
   const afterSku = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
-    if (e.currentTarget.name !== "sku" || latest.current.barcode.trim()) return;
+    if (e.currentTarget.name !== "sku" || words.barcode.trim()) return;
     e.preventDefault();
     focus("barcode");
   };
@@ -138,13 +120,24 @@ export function AddVariantLine({ familyId, main }: { familyId: string; main?: Ma
     <form ref={form} onSubmit={submit} aria-label="Add a variant" className="space-y-2 pt-1">
       {refused.map((r, i) => (
         <div key={i} role="alert" className="flex items-center gap-2 text-sm text-danger">
-          <p className="min-w-0 flex-1 break-words">{r.text}</p>
+          <p className="min-w-0 flex-1 break-words">
+            {r.said.map(({ message, productId }) => (
+              <React.Fragment key={message}>
+                {message}{" "}
+                {productId && (
+                  <Link href={`/products/${productId}`} className="underline underline-offset-2">
+                    View product
+                  </Link>
+                )}{" "}
+              </React.Fragment>
+            ))}
+          </p>
           <Button
             type="button"
             size="sm"
             variant="ghost"
             className="min-h-11"
-            aria-label={`Dismiss ${r.name}`}
+            aria-label={`Dismiss ${r.who}`}
             onClick={() => {
               setRefused((all) => all.filter((other) => other !== r));
               focus("name");
@@ -176,12 +169,11 @@ export function AddVariantLine({ familyId, main }: { familyId: string; main?: Ma
                   aria-invalid={messages[box] ? "true" : undefined}
                   aria-describedby={messages[box] && id + box}
                   onKeyDown={afterSku}
-                  onChange={(e) =>
-                    put(
-                      { ...latest.current, [box]: e.target.value },
-                      { ...messages, [box]: undefined, line: undefined },
-                    )
-                  }
+                  onChange={(e) => {
+                    const { value } = e.target;
+                    setWords((all) => ({ ...all, [box]: value }));
+                    setMessages((all) => ({ ...all, [box]: undefined }));
+                  }}
                   className={cn(
                     "min-h-11 w-full rounded border bg-white px-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500",
                     box === "pricePerUnit" && "text-right tabular-nums",
@@ -189,7 +181,11 @@ export function AddVariantLine({ familyId, main }: { familyId: string; main?: Ma
                   )}
                 />
               </label>
-              <Said id={id + box} message={messages[box]} />
+              {messages[box] && (
+                <p id={id + box} role="alert" className="mt-1 text-xs text-danger">
+                  {messages[box]}
+                </p>
+              )}
             </div>
           ),
         )}
@@ -197,22 +193,7 @@ export function AddVariantLine({ familyId, main }: { familyId: string; main?: Ma
           Add
         </Button>
       </div>
-      <Said message={messages.line} />
       {doing && <output className="block break-words text-sm text-navy/70">{doing}</output>}
     </form>
-  );
-}
-
-function Said({ id, message: said }: { id?: string; message?: CellMessage }) {
-  if (!said) return null;
-  return (
-    <p id={id} role="alert" className="mt-1 text-xs text-danger">
-      {said.message}{" "}
-      {said.productId && (
-        <Link href={`/products/${said.productId}`} className="underline underline-offset-2">
-          View product
-        </Link>
-      )}
-    </p>
   );
 }
