@@ -906,8 +906,8 @@ export class ProductsService {
       nameIsWhole?: boolean;
       /** W-4027: the import this belongs to. Its Undo leaves the product on its own. */
       linkId?: string;
-      /** W-4043: the import's preview worked the mark out already. */
-      mark?: FamilyMark;
+      /** W-4043: the mark an import's preview worked out; null = the file says No, and the variants give none. */
+      mark?: FamilyMark | null;
     },
   ) {
     // SA-823 R11: a product born under a parent is audited with its door; refuse before any read or write.
@@ -998,10 +998,10 @@ export class ProductsService {
     if (dto.parentProductId && !parent) {
       throw parentInvalid(PRODUCT_PARENT_REASONS.NOT_FOUND, "Parent product not found");
     }
-    const isInherited = !!parent && dto.trackedCategoryId === undefined;
-    if (parent && options?.mark) parent = { ...parent, ...options.mark };
-    else if (parent && isInherited && dto.isTobacco !== true) {
-      parent = await withFamilyMark(this.prisma.forTenant(), this.prisma.getTenantId(), parent);
+    const isInherited = dto.trackedCategoryId === undefined && options?.mark !== null;
+    if (parent && isInherited && dto.isTobacco !== true) {
+      const tenant = this.prisma.getTenantId();
+      parent = await withFamilyMark(this.prisma.forTenant(), tenant, parent, options?.mark);
     }
     // Phase 4: regulated section + subcategory. Explicit DTO wins; when the DTO
     // omits the section entirely, a variant inherits the parent family's pair

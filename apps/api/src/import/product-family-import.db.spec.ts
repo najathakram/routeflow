@@ -1181,7 +1181,6 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
           }),
         ),
       blank: (F) => byFile(F, ""),
-      no: (F) => byFile(F, "No"),
       yes: (F) => byFile(F, "Yes"),
     };
     /** What a new variant gets by each door, each in a family of its own; no door changes the main or the others. */
@@ -1197,11 +1196,11 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
       }
       return got;
     };
-    const roads = (all: string, file: Partial<Record<"blank" | "no" | "yes", string>> = {}) => ({
-      ...{ page: all, table: all, split: all, scan: all, blank: all, no: all, yes: all },
+    const roads = (all: string, file: Partial<Record<"blank" | "yes", string>> = {}) => ({
+      ...{ page: all, table: all, split: all, scan: all, blank: all, yes: all },
       ...file,
     });
-    const allFile = (v: string) => ({ blank: v, no: v, yes: v });
+    const allFile = (v: string) => ({ blank: v, yes: v });
 
     const ROWS: [Mark, Mark[], ReturnType<typeof roads>][] = [
       // the main's own mark comes first; a file's row still has to match the variants, as on master
@@ -1229,6 +1228,92 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
     it.each(ROWS)("main %s, variants %j", async (own, variants, want) => {
       expect(await byDoor(own, variants)).toEqual(want);
     });
+
+    // on master's code these give the same: a No is skipped where it is skipped there, else saved as it is there
+    const HINT = "Set Tobacco to Yes to add this to a tobacco family.";
+    const NO: [Mark, Mark[], string][] = [
+      ["T", [], "T"],
+      ["T", ["T"], "T"],
+      ["T", ["P"], CLASS],
+      ["T", ["T", "P"], "T"],
+      ["V", ["V"], "V"],
+      ["L", [], "L0"],
+      ["L", ["L"], HINT],
+      ["L", ["L0"], "L0"],
+      ["P", ["T"], HINT],
+      ["P", ["V"], CLASS],
+      ["P", ["L"], HINT],
+      ["P", ["L", "L0"], "P"],
+      ["P", ["O"], HINT],
+      ["P", [], "P"],
+      ["P", ["P"], "P"],
+      ["P", ["T", "P"], "P"],
+      ["P", ["T", "V"], "P"],
+    ];
+    it.each(NO)("a No goes as on master: main %s, variants %j: %s", async (own, variants, want) => {
+      const { F } = await family(own, variants);
+      const out = await both(H + line(F, "New", "No"));
+      const isSaved = want.length < 3;
+      expect(out.skippedRows.map((r) => r.reason)).toEqual(isSaved ? [] : [want]);
+      if (!isSaved) return;
+      expect(await mark({ sku: `${F}-New` })).toBe(want);
+      expect(row(out, 1).changes).toMatchObject({ isTobacco: { from: null, to: false } });
+      expect(row(out, 1).notes).toBeUndefined();
+    });
+
+    it("a No goes as on master, also beside other rows", async () => {
+      const plain = await family("P", ["P"]);
+      await run(`${H},${plain.F}-0,,Yes,,\n${line(plain.F, "New", "No")}`);
+      expect(await mark({ sku: `${plain.F}-New` })).toBe("P");
+
+      // all set to No: the plan judges by the marks from before the file
+      const { F } = await family("P", ["T"]);
+      const all = `${H},${F}-0,,No,,\n${line(F, "New", "No")}`;
+      expect((await run(all)).skippedRows.map((r) => r.reason)).toEqual([HINT]);
+      const main = await family("T", ["T"]);
+      await prisma.product.update({ where: { id: main.id }, data: { sku: `${main.F}-MAIN` } });
+      const rows = `,${main.F}-MAIN,,No,,\n,${main.F}-0,,No,,\n${line(main.F, "New", "No")}`;
+      expect((await run(H + rows)).skippedRows).toEqual([]);
+      expect(await mark({ sku: `${main.F}-New` })).toBe("P");
+
+      // the same file twice, one more row the second time
+      const twice = await family("P", ["T"]);
+      const csv = H + line(twice.F, "New", "No");
+      expect((await run(csv)).skippedRows).toHaveLength(1);
+      const again = await run(csv + line(twice.F, "Next", "No"));
+      expect(again.skippedRows.map((r) => r.reason)).toEqual([HINT, HINT]);
+
+      // after a product that leaves the type named Tobacco, and after a blank row under a renamed type
+      const G = fresh();
+      await product(G, 1);
+      const left = await both(`${H},${G}-1,,No,${G},V1\n${line(G, "New", "No")}`);
+      expect(left.skippedRows.map((r) => r.reason)).toEqual([CLASS]);
+      const leaf = await family("L", []);
+      const two = await both(H + line(leaf.F, "One") + line(leaf.F, "New", "No"));
+      expect(two.skippedRows).toEqual([]);
+      expect(await mark({ sku: `${leaf.F}-New` })).toBe("L0");
+    });
+
+    it.each<[Mark, string, Mark]>([
+      ["P", "Yes", "T"],
+      ["T", "No", "P"],
+      ["P", "", "P"],
+      ["T", "", "T"],
+    ])(
+      "an empty family the file switches on again, main %s, its cell %j: a blank new row gets %s",
+      async (own, cell, want) => {
+        const F = fresh();
+        await product(F, 1, "P");
+        const made = await run(move(F, 1));
+        await as(() => links.undo({ linkId: made.familyJoin!.linkId }, actor));
+        const { id } = await main(F);
+        await prisma.product.update({ where: { id }, data: { sku: `${F}-MAIN`, ...M[own] } });
+        const out = await run(H + (cell && `,${F}-MAIN,,${cell},,\n`) + line(F, "New"));
+        expect(out.skippedRows).toEqual([]);
+        expect(await main(F)).toMatchObject({ id, isActive: true });
+        expect(await mark({ sku: `${F}-New` })).toBe(want);
+      },
+    );
 
     describe("without the tobacco add-on", () => {
       let addon: jest.SpyInstance;
@@ -1285,6 +1370,12 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
       expect(await mark({ parentProductId: b.id, variantName: "New" })).toBe("P");
     });
 
+    it("a client that sends isTobacco false gets the siblings' mark: only a file's No gives none", async () => {
+      const { id } = await family("P", ["T"]);
+      await page(id, { isTobacco: false });
+      expect(await mark({ parentProductId: id, variantName: "New" })).toBe("T");
+    });
+
     it("the table gives a new variant all its main has: type, subcategory and the report fields", async () => {
       const { F, id } = await family("T", []);
       const { trackedCategoryId } = M.T;
@@ -1299,32 +1390,30 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
       expect(v).toMatchObject(all);
     });
 
-    it("the file's note: on a row whose cell says another thing than what is saved, and its advice holds", async () => {
+    it("the file's note: on a blank row that is saved with a mark, and its advice holds", async () => {
       const next =
         "If that is wrong, fill in Tobacco and give the row another Family, then import again.";
       for (const isImported of [false, true]) {
         const { F } = await family("P", ["T"]);
         const G = fresh();
-        const plan = JSON.stringify(row(await run(H + line(F, "New", "No"), !isImported), 1));
+        const plan = JSON.stringify(row(await run(H + line(F, "New"), !isImported), 1));
         for (const s of [NOTE, next, '"isTobacco":{"from":null,"to":true}'])
           expect(plan).toContain(s);
         await run(H + line(F, "New", "No", G));
         expect([await mark({ sku: `${F}-New` }), await mark({ name: G })]).toEqual(["P", "P"]);
       }
       const { F } = await family("P", ["P"]);
-      expect(JSON.stringify(await run(H + line(F, "New", "No")))).not.toContain(NOTE);
+      expect(JSON.stringify(await run(H + line(F, "New")))).not.toContain(NOTE);
     });
 
     // each row is saved in turn, so a new row sees what the rows above it did to a family that is there
-    it.each<[Mark, Mark, string, string, string, Mark]>([
-      ["P", "P", "Yes", "", "", "T"],
-      ["T", "T", "No", "No", "No", "P"],
-      ["T", "T", "No", "No", "", "P"],
-      ["P", "T", "", "No", "No", "P"],
-      ["P", "T", "", "No", "", "P"],
+    it.each<[Mark, Mark, string, string, Mark]>([
+      ["P", "P", "Yes", "", "T"],
+      ["T", "T", "No", "No", "P"],
+      ["P", "T", "", "No", "P"],
     ])(
-      "a file that changes the marks of a family that is there (main %s, variants %s; cells %j, %j) and adds one (%j) below: %s",
-      async (own, variant, mainCell, cell, newCell, want) => {
+      "a file that changes the marks of a family that is there (main %s, variants %s; cells %j, %j) and adds a blank one below: %s",
+      async (own, variant, mainCell, cell, want) => {
         const change = async () => {
           const { F, id } = await family(own, [variant, variant]);
           await prisma.product.update({ where: { id }, data: { sku: `${F}-MAIN` } });
@@ -1332,7 +1421,7 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
           return { F, rows: of("MAIN", mainCell) + of("0", cell) + of("1", cell) };
         };
         const below = await change();
-        const out = await run(H + below.rows + line(below.F, "New", newCell));
+        const out = await run(H + below.rows + line(below.F, "New"));
         expect(out.skippedRows).toEqual([]);
         expect(await mark({ sku: `${below.F}-New` })).toBe(want);
         // above them it gets what the family has then
@@ -1341,18 +1430,6 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
         expect(await mark({ sku: `${above.F}-New` })).toBe(own === "T" ? "T" : variant);
       },
     );
-
-    it("the same file with No twice: No takes the mark off the saved product, as the note says", async () => {
-      const { F } = await family("P", ["T"]);
-      const csv = `Item Name,SKU,Rate,Tobacco,Family\n${F} New,${F}-New,4,No,${F}\n`;
-      expect(JSON.stringify(await run(csv))).toContain(
-        "Set Tobacco to Yes before you import this file again: on a saved product, No takes the mark off.",
-      );
-      expect(await mark({ sku: `${F}-New` })).toBe("T");
-      const again = await run(csv);
-      expect([again.updated, again.skippedRows]).toEqual([1, []]);
-      expect(await mark({ sku: `${F}-New` })).toBe("P");
-    });
 
     it("a new family whose first row says Yes: its blank rows are tobacco too, a No is skipped, the main has no mark", async () => {
       const F = fresh();
