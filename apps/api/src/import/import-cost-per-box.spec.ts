@@ -66,6 +66,7 @@ describe("products import: Cost per box column (W-2407)", () => {
         created: new Map(),
       }),
       deactivateEmpty: jest.fn().mockResolvedValue([]),
+      recordLinks: jest.fn().mockResolvedValue(undefined),
       summarize: jest.fn().mockReturnValue({}),
       recordApplied: jest.fn().mockResolvedValue(undefined),
     };

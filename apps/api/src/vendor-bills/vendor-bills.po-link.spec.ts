@@ -365,7 +365,8 @@ describe("VendorBillsService — PO-linked bills (units/PO step 7)", () => {
       const [tx, input] = inventory.createDraftPurchaseOrderInTx.mock.calls[0];
       expect(tx).toBeDefined();
       expect(input.supplierId).toBe("sup-1");
-      expect(input.notes).toBe("Dock 3");
+      expect(input.notes).toBeNull(); // W-2994: the note stays on the bill
+      expect(createdData().notes).toBe("Dock 3");
       expect(input.lines).toHaveLength(2);
       expect(input.lines[0].productId).toBe("prod-1");
       expect(input.lines[0].qtyOrdered.toString()).toBe("24"); // 1 case × 24
@@ -381,6 +382,19 @@ describe("VendorBillsService — PO-linked bills (units/PO step 7)", () => {
       expect(inventory.createDraftPurchaseOrderInTx.mock.invocationCallOrder[0]).toBeLessThan(
         prisma.vendorBill.create.mock.invocationCallOrder[0],
       );
+    });
+
+    it("names the supplier invoice on the order; the bill keeps its own note (W-2994)", async () => {
+      await service.create({
+        supplierId: "sup-1",
+        createPurchaseOrder: true,
+        notes: "Dock 3",
+        supplierInvoiceNumber: "INV-9",
+        items: [billLine()],
+      });
+      const input = inventory.createDraftPurchaseOrderInTx.mock.calls[0][1];
+      expect(input.notes).toBe("Supplier invoice #INV-9");
+      expect(createdData().notes).toBe("Dock 3");
     });
 
     it("refuses when a line is not mapped to a product", async () => {

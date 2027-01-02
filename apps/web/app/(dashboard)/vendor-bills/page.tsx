@@ -60,6 +60,9 @@ import { poStatusBadge } from "../inventory/_components/PurchaseOrdersTab";
 import { billablePurchaseOrders, PO_STATUS_FILTERS } from "./po-status";
 import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
+import { PoRefusalNote } from "./_components/PoRefusalNote";
+import { RaisePoToggle } from "@/components/RaisePoToggle";
+import { raisePoBlocker } from "@/lib/raise-po";
 import { BillScanBox } from "./_components/BillScanBox";
 import { withScanned } from "./_components/bill-scan";
 import { useBillScans } from "./_components/use-bill-scans";
@@ -144,15 +147,17 @@ const fillLine = (row: LineItemRow, product: ProductOption) =>
 function CreateBillModal({
   isOpen,
   onClose,
+  scanOpen,
   fromPo = null,
 }: {
   isOpen: boolean;
+  scanOpen: boolean;
   onClose: () => void;
   /** SA-1207 P2b: fill the bill from this purchase order (a "From PO" chip, quantities editable). */
   fromPo?: PurchaseOrder | null;
 }) {
   const { toast } = useToast();
-  const billSaved = useBillSaved(isOpen);
+  const billSaved = useBillSaved(isOpen || scanOpen);
   const createBill = useCreateVendorBill();
   const keys = React.useRef(newKeySet()); // W-3004: renewed for every new form
   const [saved, setSaved] = React.useState<SavedTry | null>(null);
@@ -212,9 +217,13 @@ function CreateBillModal({
     return withScanned<LineItemRow>(blank ? [] : rows, product, (fresh) => fresh);
   };
   const [purchaseOrderId, setPurchaseOrderId] = React.useState("");
+  const [raisePo, setRaisePo] = React.useState(false);
+  // W-2994: a linked order, or one raised from these lines, never both.
+  React.useEffect(() => void (purchaseOrderId && setRaisePo(false)), [purchaseOrderId]);
   // W-3053: the lines as shown and sent, at this supplier's last prices; `lineItems` never holds one.
   const last = useLastPrices(isOpen ? supplierId : "", lineItems, lineProducts, !!purchaseOrderId);
   const { shown, isLast } = last;
+  const blocker = raisePoBlocker(supplierId, shown.map(billItemFromRow), lineProducts);
   const busy = createBill.isPending;
   const lines = useLineScans(scans, lineItems, setLineItems, add, fillLine, busy, isLast);
   const lineItemsRef = React.useRef(lineItems);
@@ -247,6 +256,7 @@ function CreateBillModal({
       termsPicked: termsPickedRef.current,
       invoiceNumber: supplierInvoiceNumber,
       notes,
+      raisePo,
       lines: lineItems,
     },
     startForm,
@@ -269,6 +279,7 @@ function CreateBillModal({
     last.restore(was);
     setSupplierId(sid);
     setPurchaseOrderId(keptPoRef.current?.id ?? "");
+    setRaisePo(!!was?.raisePo);
     setBillDate(date);
     setDueDate(due);
     setTermsLabel(terms);
@@ -395,6 +406,7 @@ function CreateBillModal({
       {
         supplierId,
         purchaseOrderId: purchaseOrderId || undefined,
+        ...(raisePo && !purchaseOrderId && !blocker ? { createPurchaseOrder: true } : {}),
         billDate,
         dueDate,
         termsLabel: termsLabel || undefined,
@@ -407,7 +419,7 @@ function CreateBillModal({
       {
         onSuccess: (bill) => {
           kept.clear(bill);
-          billSaved(supplierId, purchaseOrderId, items, bill);
+          billSaved(supplierId, purchaseOrderId, items, bill, raisePo ? blocker : null);
           scans.sayLeftOut();
           onClose();
         },
@@ -571,22 +583,7 @@ function CreateBillModal({
             invoiceNumber={supplierInvoiceNumber}
             onCreateAnyway={createAnyway}
           />
-          {poRefusal && (
-            <div
-              role="alert"
-              className="rounded-lg border border-danger/40 bg-danger/5 px-3 py-2.5 text-sm text-navy"
-            >
-              <p className="font-medium text-danger">
-                This bill is more than {poRefusal.poNumber} authorised
-              </p>
-              <ul className="mt-1 list-disc space-y-0.5 pl-5 text-navy/80">
-                {poRefusal.lines.map((l) => (
-                  <li key={l}>{l}</li>
-                ))}
-              </ul>
-              <p className="mt-1.5 text-navy/70">{poRefusal.advice}</p>
-            </div>
-          )}
+          {poRefusal && <PoRefusalNote refusal={poRefusal} />}
           <BillScanBox
             key={scans.formNo}
             scans={scans}
@@ -663,6 +660,9 @@ function CreateBillModal({
               ))}
             </select>
           </div>
+          {!purchaseOrderId && !fromPo && (
+            <RaisePoToggle checked={raisePo} blocker={blocker} onChange={setRaisePo} />
+          )}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1.5 block text-sm font-medium text-navy/80">Bill date</label>
@@ -1553,6 +1553,7 @@ function InventoryPurchasesTab() {
 
       <CreateBillModal
         isOpen={isCreateOpen}
+        scanOpen={scanOpen}
         fromPo={fromPo}
         onClose={() => {
           setIsCreateOpen(false);
