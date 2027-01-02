@@ -686,12 +686,14 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
   );
 
   it.each([
-    ["the customer, 20", 20],
-    ["the office, 6", 6],
-    ["another product, 20", 20],
+    // the customer saw 24 pieces at 3.50 (84.00): 20 of them are 70.00, never 20 boxes at 14.00 (W-2973 keeps the 3.50)
+    ["the customer, 20: still pieces at 3.50", 20, 3.5, 1],
+    ["the customer, 28: still pieces at 3.50", 28, 3.5, 1],
+    ["the office, 6: 14.00 a box, counted in boxes", 6, 14, 4],
+    ["another product, 20: 14.00 a box, counted in boxes", 20, 14, 4],
   ])(
-    "row 25: priced at 14.00 a box after the answer by %s: counted in boxes",
-    async (who, qty) => {
+    "row 25: changed after the answer by %s",
+    async (who, qty, price, pack) => {
       const s = await seed();
       const goods = { name: "Acme gadget", unit: "ea", pricePerUnit: 3.5, currentStock: 500 };
       const other = await db.product.create({ data: { ...goods, tenantId: s.tenantId } });
@@ -713,9 +715,9 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
           ...(sold === s ? {} : { substituteProductId: other.id }),
         });
       await bill(s);
-      const all = qty * 14;
-      expect([await lines(s), await returned(sold, qty * 4)]).toEqual([
-        [[qty, 4, all]],
+      const all = qty * price;
+      expect([await lines(s), await returned(sold, qty * pack)]).toEqual([
+        [[qty, pack, all]],
         [3.5, all, all],
       ]);
     },
