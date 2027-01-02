@@ -33,6 +33,9 @@ describe("the discount of an order line", () => {
   ])("%s", (_name, held, discount) => expect(orderLineDiscount(held)).toBe(discount));
 });
 
+/** A bill with a free unit on it. */
+const FREE_BILL = (qty: number) => ({ ...bill(qty, 10, 10), promoFreeUnits: 1 }) as never;
+
 describe("the one question: does the line keep its discount?", () => {
   it.each([
     ["no bill", line(10), true],
@@ -42,7 +45,14 @@ describe("the one question: does the line keep its discount?", () => {
     ["two bills", line(10, bill(6, 6, 6), bill(4, 4, 4)), false],
     ["one bill of all of it, voided", line(10, bill(10, 10, 10, "VOID")), false],
     ["the same, and billed again", line(10, bill(10, 0, 0, "VOID"), bill(10, 10, 10)), false],
-    ["a free unit on it", { ...line(10), promoFreeUnits: 1 }, false],
+    ["a free unit on it, no bill (W-3856)", { ...line(10), promoFreeUnits: 1 }, true],
+    ["a free unit, one bill of all of it", { ...line(10, FREE_BILL(10)), promoFreeUnits: 1 }, true],
+    ["a free unit, one bill of a part", { ...line(10, FREE_BILL(6)), promoFreeUnits: 1 }, false],
+    [
+      "a free unit, two bills",
+      { ...line(10, FREE_BILL(6), FREE_BILL(4)), promoFreeUnits: 1 },
+      false,
+    ],
   ])("%s", (_name, held, keeps) => expect(keepsDiscount(held as never)).toBe(keeps));
 });
 

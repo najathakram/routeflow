@@ -106,8 +106,9 @@ export async function settleSplitFreeUnits(
     baseline,
   });
   for (const c of changes) {
-    // the row as written, with what the locked read knows of its discount
-    const held = { ...pre.find((l) => l.id === c.key), ...postById.get(c.key) };
+    // the row as written, with what the locked read knows of its discount: its bill still has the old count
+    const was = pre.find((l) => l.id === c.key);
+    const held = { ...was, ...postById.get(c.key), ...(was && { qty: was.qty }) };
     const { subtotal, lineDiscount } = lessDiscount(c.subtotal, orderLineDiscount(held));
     if (look) {
       asBefore!.set(c.key, { ...asBefore!.get(c.key), subtotal, lineDiscount });
