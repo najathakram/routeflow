@@ -20,6 +20,7 @@ import {
   buyerCategoryWhere,
   buyerSearchWhere,
   buyerWordsWhere,
+  withoutDashes,
 } from "./buyer-catalog-where";
 import { pageByFamily } from "./buyer-catalog-family";
 import { displayCategory, productDisplayName } from "../products/product-display-name";
@@ -234,12 +235,16 @@ export class BuyerCatalogService {
           page: fetchAll ? 1 : page,
           limit: fetchAll ? 0 : limit,
         },
-        { ...opts, andWhere: [...andWhere, ...found] },
+        { ...opts, andWhere: [...andWhere, ...found], thumbnails: false },
       );
     let result = await read(search ? [buyerSearchWhere(search)] : []);
     // judged by the total, not the page: every page of one search makes the same choice
-    if (search && /\s/.test(search) && !result.meta.total)
+    if (search && /\s/.test(search) && !result.meta.total) {
       result = await read([buyerWordsWhere(search)]);
+      const words = withoutDashes(search);
+      if (words && words !== search && !result.meta.total)
+        result = await read([buyerWordsWhere(words)]);
+    }
 
     // Load customer's pricing tier
     const customer = await this.prisma
@@ -263,41 +268,33 @@ export class BuyerCatalogService {
     const priceHist = await this.getRememberedPrices(customerId);
 
     // Map to buyer-safe objects with resolved pricing
-    let products: BuyerProduct[] = await Promise.all(
-      result.data.map(async (p: any) => {
-        const effectiveTier = cpMap.get(p.id) ?? defaultTier;
-        const buyerPrice = buyerShownPrice(pc.layer(p), p, effectiveTier, priceHist);
+    let products: BuyerProduct[] = result.data.map((p: any) => {
+      const effectiveTier = cpMap.get(p.id) ?? defaultTier;
+      const buyerPrice = buyerShownPrice(pc.layer(p), p, effectiveTier, priceHist);
 
-        // Dot pager: presign up to the first 4 images (HMAC-local, no network).
-        // First entry corresponds to thumbnailUrl (same key, first image).
-        // #2533: only keys under this product's own prefix are listed or signed.
-        const ownKeys = signableImageKeys(p.id, p.imageKeys);
-        const tileKeys = ownKeys.slice(0, MAX_TILE_IMAGES);
-        const imageUrls = tileKeys.length > 0 ? await this.storage.presignedUrls(tileKeys) : [];
-
-        return {
-          id: p.id,
-          name: productDisplayName(p, p.parent?.name),
-          description: p.description,
-          sku: p.sku,
-          barcode: p.barcode,
-          unit: p.unit,
-          category: displayCategory(p, p.parent),
-          buyerPrice,
-          unitsPerBox: p.unitsPerBox ?? null,
-          isFeatured: p.isFeatured ?? false,
-          isNew: p.isNew ?? false,
-          isDeal: p.isDeal ?? false,
-          thumbnailUrl: p.thumbnailUrl ?? null,
-          imageKeys: ownKeys,
-          imageUrls,
-          ...this.deriveStock(p, backorder),
-          ...(byFamily
-            ? { family: { id: p.parentProductId ?? p.id, name: p.parent?.name ?? p.name } }
-            : {}),
-        };
-      }),
-    );
+      return {
+        id: p.id,
+        name: productDisplayName(p, p.parent?.name),
+        description: p.description,
+        sku: p.sku,
+        barcode: p.barcode,
+        unit: p.unit,
+        category: displayCategory(p, p.parent),
+        buyerPrice,
+        unitsPerBox: p.unitsPerBox ?? null,
+        isFeatured: p.isFeatured ?? false,
+        isNew: p.isNew ?? false,
+        isDeal: p.isDeal ?? false,
+        // #2533: only keys under this product's own prefix are listed, and `signPictures` signs from this list.
+        imageKeys: signableImageKeys(p.id, p.imageKeys),
+        thumbnailUrl: null,
+        imageUrls: [],
+        ...this.deriveStock(p, backorder),
+        ...(byFamily
+          ? { family: { id: p.parentProductId ?? p.id, name: p.parent?.name ?? p.name } }
+          : {}),
+      };
+    });
 
     // Apply sorting
     if (query.sort === "price_asc") {
@@ -328,7 +325,10 @@ export class BuyerCatalogService {
     }
     // name_asc is the default from ProductsService — no additional sort needed
 
-    if (byFamily) return { ...pageByFamily(products, page, limit), hiddenCategories: locked };
+    if (byFamily) {
+      const { data, meta } = pageByFamily(products, page, limit);
+      return { data: await this.signPictures(data), meta, hiddenCategories: locked };
+    }
 
     // For price/best sorts, manually paginate the fully-sorted result
     if (fetchAll) {
@@ -336,7 +336,7 @@ export class BuyerCatalogService {
       const start = (page - 1) * limit;
       products = products.slice(start, start + limit);
       return {
-        data: products,
+        data: await this.signPictures(products),
         meta: {
           total,
           page,
@@ -347,11 +347,28 @@ export class BuyerCatalogService {
       };
     }
 
-    return { data: products, meta: result.meta, hiddenCategories: locked };
+    return {
+      data: await this.signPictures(products),
+      meta: result.meta,
+      hiddenCategories: locked,
+    };
+  }
+
+  /** Signs a page's pictures, after sorting and paging: signing every match took seconds on a large catalog. */
+  private signPictures(rows: BuyerProduct[]): Promise<BuyerProduct[]> {
+    return Promise.all(
+      rows.map(async (p, i) => {
+        // the dot pager shows up to 4; in a family's window only the main picture, the first member, has a pager
+        const inFamily = !!p.family && rows[i - 1]?.family?.id === p.family.id;
+        const keys = p.imageKeys.slice(0, inFamily ? 1 : MAX_TILE_IMAGES);
+        const imageUrls = keys.length > 0 ? await this.storage.presignedUrls(keys) : [];
+        return { ...p, thumbnailUrl: imageUrls[0] ?? null, imageUrls };
+      }),
+    );
   }
 
   /**
-   * Category-rail data: total + per-category product counts + smart-collection
+   * Category-rail data: total + per-category counts of main products + smart-collection
    * counts + the locked regulated categories. Every count applies the W7
    * visibility gate so a locked category's products are never countable.
    */
@@ -370,49 +387,54 @@ export class BuyerCatalogService {
       gateOr.length > 0 ? { OR: gateOr } : undefined,
     );
 
-    const [total, byCategory, inherited, newCount, favRows, estimates, promos] = await Promise.all([
-      this.prisma.forTenant().product.count({ where: baseWhere }),
-      this.prisma.forTenant().product.groupBy({
-        by: ["category"],
-        where: { ...baseWhere, category: { not: null } },
-        _count: { _all: true },
+    const db = this.prisma.forTenant();
+    const [shown, favRows, estimates, promos] = await Promise.all([
+      db.product.findMany({
+        where: baseWhere,
+        select: {
+          id: true,
+          parentProductId: true,
+          category: true,
+          isNew: true,
+          parent: { select: { category: true } },
+        },
       }),
-      // H6 / B1608: family variants with no category of their own (null or '') count under
-      // the family's category, matching the buyer category filter.
-      this.prisma.forTenant().product.findMany({
-        where: { AND: [baseWhere, BUYER_INHERITS_FAMILY_CATEGORY] },
-        select: { parent: { select: { category: true } } },
-      }),
-      this.prisma.forTenant().product.count({ where: { ...baseWhere, isNew: true } }),
-      this.prisma.forTenant().buyerFavorite.findMany({
+      db.buyerFavorite.findMany({
         where: { buyerAccountId, customerId },
         select: { productId: true },
       }),
       this.replenishment.estimates(customerId, undefined, countsVis),
       this.promotions.activeForCatalog(),
     ]);
+    const onDeal = await db.product.findMany({
+      where: { AND: [baseWhere, this.dealsWhere(promos)] },
+      select: { id: true, parentProductId: true },
+    });
 
-    const usualIds = estimates.filter((e) => e.orderCount >= 2).map((e) => e.productId);
-    const favIds = favRows.map((f) => f.productId);
-    const [usuals, favorites, deals] = await Promise.all([
-      usualIds.length > 0
-        ? this.prisma.forTenant().product.count({ where: { ...baseWhere, id: { in: usualIds } } })
-        : Promise.resolve(0),
-      favIds.length > 0
-        ? this.prisma.forTenant().product.count({ where: { ...baseWhere, id: { in: favIds } } })
-        : Promise.resolve(0),
-      this.prisma
-        .forTenant()
-        .product.count({ where: { AND: [baseWhere, this.dealsWhere(promos)] } }),
-    ]);
+    /** Rows as the shop shows them: a main product with its variants is one (`group=family`). */
+    const main = (p: { id: string; parentProductId: string | null }) => p.parentProductId ?? p.id;
+    const rows = (list: Parameters<typeof main>[0][]) => new Set(list.map(main)).size;
+    const byCategory = new Map<string, Set<string>>();
+    for (const p of shown) {
+      // H6 / B1608: a variant with no category of its own (null or '') stands under its family's, as in the filter
+      const name = p.category || p.parent?.category;
+      if (name) byCategory.set(name, (byCategory.get(name) ?? new Set()).add(main(p)));
+    }
+    const usuals = new Set(estimates.filter((e) => e.orderCount >= 2).map((e) => e.productId));
+    const favorites = new Set(favRows.map((f) => f.productId));
 
     return {
-      total,
-      categories: mergeCategoryCounts(
-        byCategory as Array<{ category: string | null; _count: { _all: number } }>,
-        inherited.map((r) => r.parent?.category ?? null),
-      ),
-      collections: { usuals, favorites, new: newCount, deals },
+      total: rows(shown),
+      categories: [...byCategory]
+        .map(([name, mains]) => ({ name, count: mains.size }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+      collections: {
+        usuals: rows(shown.filter((p) => usuals.has(p.id))),
+        favorites: rows(shown.filter((p) => favorites.has(p.id))),
+        new: rows(shown.filter((p) => p.isNew)),
+        deals: rows(onDeal),
+        allOnDeal: onDeal.length === shown.length,
+      },
       lockedCategories: locked,
     };
   }
@@ -656,21 +678,4 @@ export class BuyerCatalogService {
     if (deleted.count === 0) throw new NotFoundException("Favorite not found");
     return { productId, message: "Removed from favorites" };
   }
-}
-
-/** Own-category group counts plus variants counted under their family's category. */
-function mergeCategoryCounts(
-  own: Array<{ category: string | null; _count: { _all: number } }>,
-  inheritedCategories: Array<string | null>,
-): Array<{ name: string; count: number }> {
-  const counts = new Map<string, number>();
-  for (const c of own) {
-    if (c.category) counts.set(c.category, (counts.get(c.category) ?? 0) + c._count._all);
-  }
-  for (const cat of inheritedCategories) {
-    if (cat) counts.set(cat, (counts.get(cat) ?? 0) + 1);
-  }
-  return [...counts.entries()]
-    .map(([name, count]) => ({ name, count }))
-    .sort((a, b) => a.name.localeCompare(b.name));
 }
