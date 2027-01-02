@@ -2136,6 +2136,62 @@ describeDb("W-3620: the customer was wrong, and the person can still finish the 
       expect(page.notes).toBe("a-order");
     }, 60_000); // prettier-ignore
 
+    describe("a merged order keeps its own notes", () => {
+      /** The customer's newest order, 2 Widgets, and the one the merge leaves. */
+      const newer = async (t: Biz, customerId: string) => {
+        const dto = { customerId, items: [{ productId: t.product, qty: 2 }] };
+        return ((await t.run(() => h.orders.create(dto, t.user))) as any).id as string;
+      };
+      const left = async (t: Biz) => {
+        const orders = await h.prisma.order.findMany({
+          where: { tenantId: t.tenantId },
+          include: { lineItems: { orderBy: { position: "asc" } } },
+        });
+        return orders.map((o) => ({
+          id: o.id,
+          money: [Number(o.subtotal), Number(o.total)],
+          lines: o.lineItems.map((l) => [Number(l.qty), Number(l.unitPrice), Number(l.subtotal)]),
+          notes: o.lineItems.map((l) => l.notes),
+        }));
+      };
+      const NOTE = " a-line \n\n two  words ";
+
+      it.each([
+        ["by hand", "never moved", NOTE],
+        ["by hand", "moved", null],
+        ["by itself", "never moved", NOTE],
+        ["by itself", "moved", null],
+      ])("%s, %s: the same lines, counts and prices", async (road, past, note) => {
+        const t = await business("orders-first");
+        const s = await portal(t, { notes: "a-order", line: "a-line", lines: 2, open: true });
+        await h.prisma.orderItem.updateMany({ where: { orderId: s.orderId }, data: { notes: NOTE } });
+        const owner = past === "moved" ? t.b : t.a;
+        if (past === "moved") await t.move(s, t.b);
+        if (road === "by itself") {
+          await t.run(() => h.invoicesService.deleteInvoice(s.invoiceId, t.user));
+          await h.prisma.order.update({ where: { id: s.orderId }, data: { skipAutoMerge: false } });
+        }
+        const id = await newer(t, owner);
+        await t.run(() =>
+          road === "by hand" ? h.orders.forceConsolidateCustomer(owner) : h.orders.mergeAllPendingForCustomer(owner),
+        );
+        expect(await left(t)).toEqual([
+          { id, money: [150, 150], lines: [[7, 20, 140], [1, 10, 10]], notes: [null, note] },
+        ]);
+      }, 60_000);
+
+      it("moved and back by Undo: a line the office added in between stays out", async () => {
+        const t = await business("orders-first");
+        const s = await portal(t, { line: "a-line", lines: 2, open: true });
+        const { customerMoveId } = await t.move(s, t.b);
+        await h.prisma.orderItem.updateMany({ where: { orderId: s.orderId }, data: { notes: "a-line\noffice" } });
+        await t.move(s, t.a, { undoOf: customerMoveId });
+        const id = await newer(t, t.a);
+        await t.run(() => h.orders.forceConsolidateCustomer(t.a));
+        expect(await left(t)).toMatchObject([{ id, notes: [null, "a-line"] }]);
+      }, 60_000);
+    }); // prettier-ignore
+
     it("an office order reads as before the move, and its audit row holds no notes", async () => {
       const t = await business("orders-first");
       const { s, to } = await noted(t);
