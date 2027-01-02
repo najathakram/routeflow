@@ -580,12 +580,6 @@ it("one read per supplier choice, and Create never waits for it", async () => {
   expect(reads()).toBe(3);
 });
 
-it("no read while an order is linked", async () => {
-  const reads = () => mockGet.mock.calls.filter((c) => c[0] === "/vendor-bills/last-prices").length;
-  await walk([...START, "order", "cancel", "reopen"], 10);
-  expect(reads()).toBe(1); // the one before the order was linked
-});
-
 it("the filled line sends what it replaced; a typed line beside it does not", async () => {
   const { items } = await walk([...START, "scanBag", "bagCost11"], 10);
   expect(items).toMatchObject([{ unitCost: 10, fillCost: 9.9996 }, { unitCost: 11 }]);

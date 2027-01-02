@@ -15,10 +15,11 @@ jest.mock("next/navigation", () => ({
 }));
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
 const mockPost = jest.fn();
+const mockGet = jest.fn(async (..._: unknown[]) => ({ data: {} }));
 const mockPatch = jest.fn(async (..._: unknown[]) => ({ data: {} }));
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
-    get: jest.fn(async () => ({ data: {} })),
+    get: (...a: unknown[]) => mockGet(...a),
     post: (...a: unknown[]) => mockPost(...a),
     patch: (...a: unknown[]) => mockPatch(...a),
   },
@@ -231,4 +232,12 @@ describe("the same numbers as the paper of a scanned bill (W-3053)", () => {
     await create(productLine);
     expect(screen.queryByText(/the paper scanned for/)).not.toBeInTheDocument();
   });
+});
+
+it("New bill opened from an order reads no last prices (W-3053)", async () => {
+  mockQuery = "fromPo=po1";
+  renderWithProviders(<VendorBillsPage />);
+  const d = await screen.findByRole("dialog", { name: /New supplier bill/ });
+  await waitFor(() => expect(within(d).getByLabelText("Supplier")).toHaveValue("s1"));
+  expect(mockGet.mock.calls.map(([url]) => url)).not.toContain("/vendor-bills/last-prices");
 });
