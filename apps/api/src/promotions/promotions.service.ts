@@ -277,12 +277,11 @@ export class PromotionsService {
   }
 
   /**
-   * W-2973: every quantity break that ran at some time since `since`, ended or switched off included: it tells what an
+   * W-2973: every promotion that ran at some time since `since`, ended or switched off included: it tells what an
    * order's line was sold at, never what a new sale costs (so promotions switched off since don't matter here).
    */
-  breaksSince(since: Date) {
+  ranSince(since: Date) {
     return this.withProductIds({
-      type: "QTY_BREAK",
       startsAt: { lte: new Date() },
       endsAt: { gte: since },
       OR: [{ isActive: true }, { updatedAt: { gte: since } }],

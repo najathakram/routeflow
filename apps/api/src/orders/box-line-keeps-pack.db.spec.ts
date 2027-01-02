@@ -85,7 +85,7 @@ async function buildBoxLineWorld(label: string, specFile: string) {
     systemConfig: config,
     promotionsService: {
       activeForCatalog: async () => state.promos,
-      breaksSince: async () => state.promos.filter((p) => p.type === "QTY_BREAK"),
+      ranSince: async () => state.promos,
     },
     oversellReader: { read: async () => ({ allowOversell: true }) },
   });

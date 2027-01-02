@@ -10,6 +10,7 @@ import { assertSafeTextCell } from "../common/safe-text-cell";
 import { rescaleBogoFreeUnits, resolveBuyerLinePrice } from "./buyer-merge-pricing";
 import { isDriverCaller, linesPriceAtCustomerTier } from "./driver-line-price";
 import type { PromotionRule } from "@routeflow/pricing";
+import { pricedAtOf, type PricedLine } from "./priced-at";
 import type { SalePromos } from "./promotion-rules";
 import { planSplitPromos, type SplitPromoGroup } from "./split-promo-group";
 
@@ -32,7 +33,7 @@ import { planSplitPromos, type SplitPromoGroup } from "./split-promo-group";
  */
 
 /** The columns of a LOCKED stored line this rule reads (all in the diff branch's held-line select). */
-export interface HeldPriceLine {
+export interface HeldPriceLine extends Pick<PricedLine, "pricedAt" | "createdAt"> {
   productId?: string | null;
   unitLabel?: string | null;
   /** The sale-time box size snapshot on a box-split line; null on a box-unaware (selling-unit) line. */
@@ -391,11 +392,14 @@ function soldPriceOf(a: ReplacedLineArgs, own: HeldPriceLine, lowered: boolean) 
       qtyPieces,
       qtyUnits: 1,
     });
-  // the running ones too: a save that landed meanwhile may have given this line its first break
+  // none loaded (a save that landed meanwhile gave this line its first promotion): the running ones
+  const ran: NonNullable<SalePromos["ran"]> = a.buyerPromos.ran ?? a.buyerPromos;
   const isBreak = (p: PromotionRule) => p.type === "QTY_BREAK";
-  const breaks = [...a.buyerPromos.filter(isBreak), ...(a.buyerPromos.breaks ?? [])];
+  const breaks = ran.filter(isBreak);
   const was = Number(own.qty) * (own.boxes == null ? Math.max(1, a.denomination.unitsPerBox) : 1);
-  const others = a.buyerPromos.filter((p) => !isBreak(p));
+  // a flat deal that ran when this price was chosen gives it at any count; one of another day didn't give it
+  const chosen = pricedAtOf(own)!;
+  const others = ran.filter((p) => !isBreak(p) && !(p.from! > chosen || p.to! < chosen));
   const byBreak = breaks.some((p) => at(was, [p]).unitPrice === unitPrice);
   if (!byBreak || at(a.qtyPieces, others).unitPrice === unitPrice) return sold;
   const { appliedPromoId, ...price } = at(a.qtyPieces, breaks);
