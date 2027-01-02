@@ -64,30 +64,30 @@ function afterFamily(name: string, family: string): string | null {
   return words && start.test(text) ? text.replace(start, "") : null;
 }
 
-/** A word of a name. A bare number keeps what follows it ("5 ct", "1 1/2 oz"), so "5 ct" is "(5-CT)", never "10/5ct". */
-const WORD = /(?:[^\s\p{L}]*\p{N}(?:\S*\p{N})?\s+(?:(?:[x×*]|fl\.?)\s+)?)*\S+/giu;
-const wordKey = (word: string) =>
-  word.toLowerCase().replace(/(?<!\p{N})[\s\-–—|:,()[\]]+|[\s\-–—|:,()[\]]+(?!\p{N})/gu, "");
+/** A word of a name. A bare number keeps its unit ("5 ct", "1 1/2 oz"), so "5 ct" is "(5-CT)", never "10/5ct". */
+const WORD = /(?:[^\s\p{L}]*\p{N}(?:\S*\p{N})?\s+(?:([x×*]|fl\.?)\s+|(?=\p{L}|\d+\/)))*\S+/giu;
+const wordKey = ([word]: RegExpMatchArray) =>
+  (word.toLowerCase().match(/\p{N}[^\p{L}]*\p{N}|[^\s\-–—|:,()[\]]/gu) ?? []).join("");
+const wordsOf = (text: string) => [...text.matchAll(WORD)].filter(wordKey);
 
-/**
- * W-4049: a flavor right under its family: the name as printed, without the words the family says at its beginning and
- * end. So a size stays, and nothing unprinted shows. The flavor itself is never cut. Null = show the full name.
- */
+/** W-4049: a flavor under its family: the printed name without the family's words at its two ends. Null = full name. */
 export function flavorLabel(
   product: { name: string; variantName?: string | null; nameIsWhole?: boolean },
   family: string | null | undefined,
 ): string | null {
   const stored = product.variantName?.trim() || (product.nameIsWhole ? "" : product.name);
-  if (!family?.trim()) return null;
-  const flavor = parentPattern(afterFamily(stored, family) ?? stored);
-  if (!flavor) return null;
+  const flavor = parentPattern(afterFamily(stored, family ?? "") ?? stored);
+  if (!family?.trim() || !flavor) return null;
   const printed = product.nameIsWhole ? product.name : stored;
   const kept = [...printed.matchAll(new RegExp(`(?<!\\p{L})${flavor}(?!\\p{L})`, "giu"))].at(-1);
-  const said = new Set(["", ...(family.match(WORD) ?? []).map(wordKey)]);
-  const newIn = (text: string) => [...text.matchAll(WORD)].filter(([w]) => !said.has(wordKey(w)));
-  const from = newIn(printed.slice(0, kept?.index))[0]?.index ?? kept?.index ?? printed.length;
+  const said = wordsOf(family).map(wordKey);
+  const head = wordsOf(printed.slice(0, kept?.index));
+  const first = head.findIndex((w, i) => wordKey(w) !== said[i]);
+  const unused = said.slice(first < 0 ? head.length : first).reverse();
+  const from = head[first]?.index ?? kept?.index ?? printed.length;
   const tail = kept ? kept.index + kept[0].length : from;
-  const last = newIn(printed.slice(tail)).at(-1);
+  const end = wordsOf(printed.slice(tail)).reverse();
+  const last = end.find((w, i) => wordKey(w) !== unused[i]);
   const label = printed.slice(from, last ? tail + last.index + last[0].length : tail);
   return label.replace(/^[\s\-–—|:,]+|[\s\-–—|:,]+$/g, "") || null;
 }
