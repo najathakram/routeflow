@@ -2,12 +2,14 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { ChevronDown, ChevronRight, Plus, Sparkles } from "lucide-react";
 import { buttonVariants, cn } from "@routeflow/ui/web";
 
 /** W-4027: the staff list shows main products; a row with variants unfolds and shows them as rows of their own. */
 interface ListRow<T> {
   id: string;
+  name: string;
   kind?: string;
   /** False: the search or filters didn't match this product itself. */
   matches?: boolean;
@@ -23,11 +25,13 @@ const opensItself = (p: ListRow<ListRow<unknown>>) => {
   return hits > 0 && (p.matches === false || hits < p.variants!.length);
 };
 
-const toggleId = (id: string) => `variants-of-${id}`;
-
 export function useVariantRows<T extends ListRow<T>>(list: T[], selected: ReadonlySet<string>) {
-  /** What the person opened or closed by hand, by main product. */
-  const [pressed, setPressed] = React.useState<Record<string, boolean>>({});
+  // Opened or closed (`-id`) by hand. Kept in `?open=`, as the page and search are, so Back finds the rows open.
+  const kept = useSearchParams().get("open");
+  const [pressed, setPressed] = React.useState<Record<string, boolean>>(() => {
+    const ids = kept?.split(",") ?? [];
+    return Object.fromEntries(ids.map((id) => [id.replace(/^-/, ""), !id.startsWith("-")]));
+  });
   // a variant comes without its main product, which its name and "Hidden by parent" need
   const mains = React.useMemo(
     () => list.map((p) => ({ ...p, variants: p.variants?.map((v) => ({ ...v, parent: p })) }) as T),
@@ -43,12 +47,16 @@ export function useVariantRows<T extends ListRow<T>>(list: T[], selected: Readon
     /** Every product the page holds, closed rows too. */
     loaded,
     open,
-    /** The rows in view. */
     shown: mains.flatMap((p) => (open[p.id] ? [p, ...(p.variants ?? [])] : [p])),
     toggle: (id: string) => {
-      setPressed((now) => ({ ...now, [id]: !open[id] }));
+      const next = { ...pressed, [id]: !open[id] };
+      setPressed(next);
+      const ids = Object.keys(next).map((k) => (next[k] ? k : `-${k}`));
+      const query = new URLSearchParams(window.location.search);
+      query.set("open", ids.join());
+      window.history.replaceState(window.history.state, "", `?${query}`);
       // the table draws its cells again, so the pressed button is a new one: give it the keyboard back
-      requestAnimationFrame(() => document.getElementById(toggleId(id))?.focus());
+      requestAnimationFrame(() => document.getElementById(`variants-of-${id}`)?.focus());
     },
     reset: () => setPressed({}),
   };
@@ -84,22 +92,28 @@ export function VariantTools({
       {count > 0 && (
         <button
           type="button"
-          id={toggleId(product.id)}
+          id={`variants-of-${product.id}`}
           aria-expanded={open}
           aria-disabled={held}
-          title={held ? "Untick the variants to close this" : undefined}
+          aria-describedby={held ? `held-${product.id}` : undefined}
           onClick={() => !held && onToggle()}
           className={cn(TOOL, "font-medium text-brand-600")}
         >
           <Chevron className="h-3.5 w-3.5" />
           {`${count} variant${count === 1 ? "" : "s"}`}
           {hits > 0 && hits < count && `, ${hits} match${hits === 1 ? "es" : ""}`}
+          <span className="sr-only"> in {product.name}</span>
         </button>
+      )}
+      {held && (
+        <span id={`held-${product.id}`} className="px-3 text-xs text-navy/70">
+          Untick the variants to close this
+        </span>
       )}
       {onAdd && (
         <button type="button" onClick={onAdd} className={TOOL}>
           <Plus className="h-3.5 w-3.5" />
-          Add variant
+          Add variant <span className="sr-only">to {product.name}</span>
         </button>
       )}
     </div>

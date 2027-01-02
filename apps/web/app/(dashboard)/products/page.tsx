@@ -1236,6 +1236,12 @@ export default function ProductsPage() {
     hiddenOnly,
   ]);
 
+  // The rows opened by hand close on a real change only, so Back finds them open.
+  useResetPageOnChange(
+    () => variantRows.reset(),
+    [page, debouncedSearch, categoryFilter, stockFilter, sectionFilter, pageSize, hiddenOnly],
+  );
+
   // REG-B154: the selection Set used to accumulate across page/search/category/
   // section changes (toggleAll only ever concatenated — see toggleAll below), so
   // a selection made on one page silently carried into another page's bulk
@@ -1246,7 +1252,6 @@ export default function ProductsPage() {
   // stale selection pointing at rows that are no longer visible.
   React.useEffect(() => {
     setSelected(new Set());
-    variantRows.reset();
     setShowBulkDeleteConfirm(false);
     setShowAssignToSection(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps

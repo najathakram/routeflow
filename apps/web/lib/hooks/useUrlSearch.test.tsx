@@ -63,4 +63,12 @@ describe("useUrlSearch: the queried term is trimmed", () => {
     expect(q.get("status")).toBe("PENDING");
     expect(q.get("search")).toBe("acme");
   });
+
+  it("the page and the rows opened by hand go in the same write (W-4027)", () => {
+    window.history.replaceState(null, "", "/orders?page=3&open=f1,-f2");
+    const { result } = renderHook(() => useUrlSearch());
+    act(() => result.current[1]("acme"));
+    settle();
+    expect(window.location.search).toBe("?search=acme");
+  });
 });

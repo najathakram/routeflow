@@ -22,9 +22,25 @@ jest.mock("@/lib/hooks/useBusinessColumns", () => ({
   useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
 }));
 jest.mock("next/navigation", () => ({
-  useRouter: () => ({ push: mockPush, replace: jest.fn() }),
+  useRouter: () => ({
+    push: mockPush,
+    replace: (url: string) => {
+      window.history.replaceState(null, "", url);
+      window.dispatchEvent(new PopStateEvent("popstate")); // the page draws again, as Next does
+    },
+  }),
   usePathname: () => "/products",
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => {
+    const { useMemo, useSyncExternalStore } = jest.requireActual("react");
+    const query = useSyncExternalStore(
+      (draw: () => void) => {
+        window.addEventListener("popstate", draw);
+        return () => window.removeEventListener("popstate", draw);
+      },
+      () => window.location.search,
+    );
+    return useMemo(() => new URLSearchParams(query), [query]);
+  },
 }));
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
 jest.mock("@/lib/auth-context", () => ({
@@ -114,6 +130,7 @@ const names = () =>
 
 beforeEach(() => {
   jest.clearAllMocks();
+  window.history.replaceState(null, "", "/products");
   mockLimited = false;
   mockRows = [P("s1", "Acme Cola"), FAMILY()];
   mockMeta = { total: 2, page: 1, limit: 50, totalPages: 1, products: 4 };
@@ -134,7 +151,7 @@ describe("main products with their variants (W-4027)", () => {
     async (view) => {
       const user = await start(view);
       expect(screen.queryByText("Acme Wraps - Mint")).toBeNull();
-      const toggle = screen.getByRole("button", { name: "2 variants" });
+      const toggle = screen.getByRole("button", { name: "2 variants in Acme Wraps" });
       expect(toggle).toHaveAttribute("aria-expanded", "false");
       expect(toggle.className).toContain("min-h-[44px]");
       await user.click(toggle);
@@ -144,7 +161,7 @@ describe("main products with their variants (W-4027)", () => {
       );
       expect(screen.getAllByText(/SKU-v1/)[0]).toBeVisible();
       expect(screen.getByText(/\$13\.00/)).toBeInTheDocument();
-      await user.click(screen.getByRole("button", { name: "2 variants" }));
+      await user.click(screen.getByRole("button", { name: "2 variants in Acme Wraps" }));
       expect(screen.queryByText("Acme Wraps - Mint")).toBeNull();
       expect(mockPush).not.toHaveBeenCalled();
     },
@@ -160,7 +177,7 @@ describe("main products with their variants (W-4027)", () => {
   ])("main %s, mint %s, grape %s: open %s", async (main, mint, grape, open, label) => {
     mockRows = [FAMILY({ matches: main }, { matches: mint }, { matches: grape })];
     await start("table");
-    expect(screen.getByRole("button", { name: label })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: `${label} in Acme Wraps` })).toHaveAttribute(
       "aria-expanded",
       String(open),
     );
@@ -169,7 +186,7 @@ describe("main products with their variants (W-4027)", () => {
 
   it("the keyboard opens and closes a row and stays on its button", async () => {
     const user = await start("table");
-    const toggle = () => screen.getByRole("button", { name: "2 variants" });
+    const toggle = () => screen.getByRole("button", { name: "2 variants in Acme Wraps" });
     toggle().focus();
     for (const rows of [4, 2]) {
       await user.keyboard("{Enter}");
@@ -178,9 +195,60 @@ describe("main products with their variants (W-4027)", () => {
     }
   });
 
+  describe("Back from a product", () => {
+    const toggle = () => screen.getByRole("button", { name: /^2 variants/ });
+    const openOnPage3 = async () => {
+      window.history.replaceState(null, "", "/products?page=3");
+      mockMeta = { total: 250, page: 3, limit: 50, totalPages: 5, products: 400 };
+      const user = userEvent.setup();
+      const first = renderWithProviders(<ProductsPage />);
+      await user.click(toggle());
+      expect(screen.getByText("Acme Wraps - Mint")).toBeInTheDocument();
+      return { user, first };
+    };
+
+    it("the opened family is still open, on the same page", async () => {
+      const { user, first } = await openOnPage3();
+      first.unmount();
+      const second = renderWithProviders(<ProductsPage />);
+      expect(mockParams.page).toBe(3);
+      expect(screen.getByText("Acme Wraps - Mint")).toBeInTheDocument();
+      // closed by hand stays closed too
+      await user.click(toggle());
+      second.unmount();
+      renderWithProviders(<ProductsPage />);
+      expect(screen.queryByText("Acme Wraps - Mint")).toBeNull();
+    });
+
+    it("a row that opens by itself stays closed when it was closed by hand", async () => {
+      mockRows = [FAMILY({ matches: false }, {}, { matches: false })];
+      const user = userEvent.setup();
+      const first = renderWithProviders(<ProductsPage />);
+      await user.click(toggle());
+      first.unmount();
+      renderWithProviders(<ProductsPage />);
+      expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    });
+
+    it.each(["page", "stock", "search"])(
+      "a new %s closes it, and Back keeps it closed",
+      async (by) => {
+        const { user, first } = await openOnPage3();
+        if (by === "page") await user.click(screen.getByRole("button", { name: "Next" }));
+        if (by === "stock") await user.click(screen.getByRole("radio", { name: "Low stock" }));
+        if (by === "search") await user.type(screen.getByPlaceholderText(/^Name, SKU/), "acme");
+        await waitFor(() => expect(mockParams.page).toBe(by === "page" ? 4 : 1));
+        await waitFor(() => expect(screen.queryByText("Acme Wraps - Mint")).toBeNull());
+        first.unmount();
+        renderWithProviders(<ProductsPage />);
+        expect(screen.queryByText("Acme Wraps - Mint")).toBeNull();
+      },
+    );
+  });
+
   it("a sort keeps the variants under their main product", async () => {
     const user = await start("table");
-    await user.click(screen.getByRole("button", { name: "2 variants" }));
+    await user.click(screen.getByRole("button", { name: "2 variants in Acme Wraps" }));
     const price = screen.getByRole("columnheader", { name: "Price" });
     await user.click(price);
     const one = names();
@@ -198,7 +266,7 @@ describe("main products with their variants (W-4027)", () => {
   it("a variant's price edit moves its own tiers by the ladder rule", async () => {
     mockRows = [FAMILY({}, { priceTier2: "13" })];
     const user = await start("table");
-    await user.click(screen.getByRole("button", { name: "2 variants" }));
+    await user.click(screen.getByRole("button", { name: "2 variants in Acme Wraps" }));
     const row = screen.getByRole("row", { name: /Wraps - Mint/ });
     await user.click(within(row).getByTitle("Edit price"));
     const box = screen.getByDisplayValue("13.00");
@@ -241,8 +309,10 @@ describe("main products with their variants (W-4027)", () => {
       expect(mockMatching.mock.lastCall[0].filters).not.toHaveProperty("topLevel");
       await user.click(screen.getByRole("button", { name: "Matching" }));
       expect(names()).toHaveLength(4);
-      const toggle = screen.getByRole("button", { name: "2 variants" });
+      const toggle = screen.getByRole("button", { name: "2 variants in Acme Wraps" });
       expect(toggle).toHaveAttribute("aria-disabled", "true");
+      expect(screen.getByText("Untick the variants to close this")).toBeVisible();
+      expect(toggle).toHaveAccessibleDescription("Untick the variants to close this");
       await user.click(toggle);
       expect(names()).toHaveLength(4);
       expect(await ticks(user)).toEqual(["f1", "v1", "v2"]);
@@ -251,7 +321,7 @@ describe("main products with their variants (W-4027)", () => {
 
   it("Add variant in the table opens the new product form under that main product", async () => {
     const user = await start("table");
-    await user.click(screen.getByRole("button", { name: "Add variant" }));
+    await user.click(screen.getByRole("button", { name: "Add variant to Acme Wraps" }));
     expect(mockCreate).toHaveBeenLastCalledWith("f1");
     expect(mockPush).not.toHaveBeenCalled();
   });
@@ -259,15 +329,15 @@ describe("main products with their variants (W-4027)", () => {
   it("a look-only person opens variants and adds nothing", async () => {
     mockLimited = true;
     await start("table");
-    expect(screen.getByRole("button", { name: "2 variants" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Add variant" })).toBeNull();
+    expect(screen.getByRole("button", { name: "2 variants in Acme Wraps" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add variant to Acme Wraps" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Find product families" })).toBeNull();
   });
 
   it("an empty family can get its first variant; a single product shows neither button", async () => {
     mockRows = [P("s1", "Acme Cola"), FAMILY({ variants: [] })];
     await start("table");
-    expect(screen.getAllByRole("button", { name: "Add variant" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Add variant to Acme Wraps" })).toHaveLength(1);
     expect(screen.queryByRole("button", { name: /\d variant/ })).toBeNull();
   });
 

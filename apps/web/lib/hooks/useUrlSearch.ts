@@ -72,6 +72,7 @@ export function useUrlSearch(
     else params.delete(key);
     // A changed query re-ranks everything, so any page cursor is meaningless.
     params.delete("page");
+    params.delete("open"); // here, or the page reset's own router.replace would cancel a row click
     const qs = params.toString();
     // Shallow replaceState, NOT router.replace: this write lands up to `delay`
     // ms after the last keystroke, and a router.replace fired in that window
