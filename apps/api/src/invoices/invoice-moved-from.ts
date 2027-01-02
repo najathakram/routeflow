@@ -48,10 +48,7 @@ export async function lastCustomerMove(
   });
 }
 
-/**
- * W-3910: an order's change requests, for the customer it has now: those made while it was theirs. The first move after a
- * request says whose the order was then (`before`). Older moves have only their invoices' rows.
- */
+/** W-3910: an order's change requests made while it was this customer's: the next move's `before` says whose it was. */
 export async function requestsOfCustomer<T extends { createdAt: Date }>(
   db: any,
   order: { id: string; customerId: string },

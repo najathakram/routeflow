@@ -1222,15 +1222,6 @@ export class InvoiceCustomerMove {
             skipAutoMerge: now.facts.order?.status !== "DELIVERED" ? true : undefined,
           },
         });
-        await writeAuditEvent(tx, {
-          tenantId,
-          action: "order.customer-moved",
-          entity: { type: "Order", id: orderId },
-          actor: auditActorOf(user),
-          before: { customerId: fromCustomerId },
-          after: { customerId: now.targetId },
-          refs: [],
-        });
       }
       const undelivered = !!now.inv.orderId && now.facts.order?.status !== "DELIVERED";
       const stays = !!now.facts.order && keepsStop(now.facts.order);
@@ -1315,6 +1306,16 @@ export class InvoiceCustomerMove {
           ],
         });
       }
+      if (orderId)
+        await writeAuditEvent(tx, {
+          tenantId,
+          action: "order.customer-moved",
+          entity: { type: "Order", id: orderId },
+          actor: auditActorOf(user),
+          before: { customerId: fromCustomerId },
+          after: { customerId: now.targetId },
+          refs: [],
+        });
       // W-3620: delivery bills from the order's lines, so they carry what was said for the new customer, not for the old one.
       if (orderId && undelivered) {
         // CLEARED_OVERRIDE_STAMP, column by column: the order-line pins read the names.
