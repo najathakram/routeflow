@@ -409,8 +409,10 @@ export class ProductFamilyImportService {
       let cls = existing
         ? await this.existingClass(r, existing, cache)
         : await this.newVariantClass(r, isUnmarked ? { ...d.target, id: null } : d.target, cache);
-      // a new product takes its family's mark; only in a family this file makes does a filled-in cell still count
-      let takes = !existing && !!ref && (!!id || typeof cell !== "boolean");
+      // a new product takes its family's mark; only in a family this file makes does a filled-in cell still count, and
+      // a Yes never joins plain variants
+      let takes =
+        !existing && !!ref && (id ? cell !== true || ref.isTobacco : typeof cell !== "boolean");
       if (takes && (ref!.isTobacco || ref!.tracked) && !isSame(ref!, cls)) takes = await allowed();
       if (takes) cls = ref!;
       if (ref && !isSame(ref, cls)) {
@@ -780,7 +782,7 @@ export class ProductFamilyImportService {
       name: fam.name,
       id: fam.id,
       state: "existing" as const,
-      ownMark: fam.trackedCategoryId ? (await this.importMark(fam))?.ownMark : undefined,
+      ownMark: fam.trackedCategoryId ? await this.givenMark(fam) : undefined,
     };
     if (fam.kind === "FAMILY") return { target: existingTarget };
     const kids = await db.count({ where: { parentProductId: fam.id } });
@@ -797,6 +799,16 @@ export class ProductFamilyImportService {
     if ((await scoped.product.count({ where: { parentProductId: old.id } })) > 0) return null;
     if ((await scoped.orderItem.count({ where: { productId: old.id } })) > 0) return null;
     return this.importMark(old);
+  }
+
+  /** A main's mark, while it is the one that its import or "Find product families" gave it, not a person. */
+  private async givenMark(fam: Product): Promise<FamilyMark | undefined> {
+    const { id: familyId, isTobacco, trackedCategoryId } = fam;
+    const says = Object.entries({ familyId, isTobacco, trackedCategoryId });
+    const AND = says.map(([key, equals]) => ({ meta: { path: [key], equals: equals! } }));
+    const where = { tenantId: this.tenant(), action: AUDIT_ACTIONS.PRODUCT_FAMILY_LINKED, AND };
+    const found = await this.prisma.auditLog.findFirst({ where, select: { id: true } });
+    return found ? fam : (await this.importMark(fam))?.ownMark;
   }
 
   /** null = no import made this family; `ownMark` = its mark, when it is still the one an import gave it. */

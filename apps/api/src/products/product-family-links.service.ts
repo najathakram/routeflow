@@ -101,15 +101,18 @@ export class ProductFamilyLinksService {
       ? { id: dto.parentProductId, made: false }
       : await this.families.findOrMakeFamily(tx, dto.familyName as string, productIds, actorId);
     await assertValidParent(tx, { tenantId, id: null, parentId: familyId });
-    const { kind, _count, ...family } = await tx.product.findFirstOrThrow({
-      where: { id: familyId, tenantId },
-      select: {
-        id: true,
-        name: true,
-        kind: true,
-        _count: { select: { variants: { where: { isActive: true } } } },
-      },
-    });
+    const { kind, _count, isTobacco, trackedCategoryId, ...family } =
+      await tx.product.findFirstOrThrow({
+        where: { id: familyId, tenantId },
+        select: {
+          id: true,
+          name: true,
+          kind: true,
+          isTobacco: true,
+          trackedCategoryId: true,
+          _count: { select: { variants: { where: { isActive: true } } } },
+        },
+      });
     // as a heading it could not be picked on an order any more
     if (kind !== "FAMILY" && !_count.variants) {
       throw new ConflictException({
@@ -118,7 +121,8 @@ export class ProductFamilyLinksService {
       });
     }
     const labels = await effectiveCategoryIdsUnder(tx, tenantId, familyId, null);
-    const meta: Press = { familyId, made, productIds, ...(via && { via }) };
+    const mark = made && trackedCategoryId && { isTobacco, trackedCategoryId }; // given here, not by a person
+    const meta: Press = { familyId, made, productIds, ...(via && { via }), ...(mark || {}) };
     await tx.auditLog.create({
       data: {
         tenantId,
