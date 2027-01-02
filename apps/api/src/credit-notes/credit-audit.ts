@@ -26,6 +26,7 @@ export type CreditNoteAction =
   | "credit-note.cancelled"
   | "credit-note.voided"
   | "credit-note.capped"
+  | "credit-note.reopened"
   | "credit-note.reissued"
   | "credit-note.superseded";
 

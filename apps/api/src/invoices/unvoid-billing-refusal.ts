@@ -19,12 +19,12 @@ export type UnvoidRefusalReason =
 export const UNVOID_REFUSAL_COPY: Record<UnvoidRefusalReason, string> = {
   OTHER_INVOICE: "Another invoice now bills these items. Void it first.",
   LINE_REDUCED:
-    "The order line now holds less than this invoice bills. Raise the order line, or create a new invoice from the order.",
+    "The order line now holds less than this invoice bills. Raise the order line, or create a new invoice from the order. If the order is cancelled, reopen it first.",
 };
 
-/** B693 (SA-839): the 409 UNVOID_ORDER_CANCELLED copy — an invoice of a cancelled order is not restored. */
+/** B693 (SA-839): the 409 UNVOID_ORDER_CANCELLED copy. W-3626: the page's Unvoid brings the order back with it (restore-sale). */
 export const UNVOID_ORDER_CANCELLED_MESSAGE =
-  "This invoice's order was cancelled, so the invoice can't be restored. Create a new invoice instead.";
+  "This invoice's order is cancelled, so the two come back together. Refresh the page, then press Unvoid again.";
 
 /**
  * B693 (SA-839): read under the unvoid's Order lock, BEFORE the B299 re-claim, so a refusal writes

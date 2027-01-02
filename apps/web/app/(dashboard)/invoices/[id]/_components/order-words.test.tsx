@@ -289,7 +289,7 @@ describe("invoice page: order words for an invoice-first business", () => {
     mockPost.mockRejectedValue(refusal(409, { code: API_ERROR_CODES.ORDER_CUSTOMER_CHANGED }));
     await settled(await show());
     fireEvent.click(screen.getByRole("button", { name: "Unvoid" }));
-    fireEvent.change(screen.getByLabelText("Why are you unvoiding this invoice?"), {
+    fireEvent.change(screen.getByLabelText("Why are you unvoiding this invoice? (optional)"), {
       target: { value: "Voided by mistake" },
     });
     const buttons = screen.getAllByRole("button", { name: "Unvoid" });
@@ -302,13 +302,13 @@ describe("invoice page: order words for an invoice-first business", () => {
     [
       "invoice-first",
       INVOICE_FIRST,
-      "This cancels the sale and voids invoice INV-0014 in one step. You can't undo this.",
+      "This cancels the sale and voids invoice INV-0014 in one step. Unvoid brings both back.",
       "Invoice INV-0014 is void.",
     ],
     [
       "orders first",
       { invoiceLed: false },
-      "This cancels the order and voids invoice INV-0014 in one step. You can't undo this.",
+      "This cancels the order and voids invoice INV-0014 in one step. Unvoid brings both back.",
       "Invoice INV-0014 is void and its order is cancelled.",
     ],
   ])("Void sale wording, %s", async (_n, s, warning, done) => {

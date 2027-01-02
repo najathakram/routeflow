@@ -193,7 +193,7 @@ const PLACES: Row[] = [
     { status: "VOID" },
     async () => {
       fireEvent.click(screen.getByRole("button", { name: "Unvoid" }));
-      fireEvent.change(screen.getByLabelText("Why are you unvoiding this invoice?"), {
+      fireEvent.change(screen.getByLabelText("Why are you unvoiding this invoice? (optional)"), {
         target: { value: "Voided by mistake" },
       });
       fireEvent.click(last("Unvoid"));
