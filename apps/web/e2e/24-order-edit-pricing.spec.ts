@@ -218,7 +218,8 @@ test.describe("Order-edit pricing readiness (F06)", () => {
     // can never collide with the identically-named line the click is about
     // to create just below it.
     const addRow = addInput.locator("xpath=ancestor::div[contains(@class,'sticky')][1]");
-    const dropdownOption = addRow.getByRole("button").filter({ hasText: tierProduct.name });
+    // first(): the "Create new product" row under the results repeats the typed name.
+    const dropdownOption = addRow.getByRole("button").filter({ hasText: tierProduct.name }).first();
     await expect(dropdownOption).toBeVisible({ timeout: 10_000 });
     await dropdownOption.click();
     // The dropdown unmounts entirely on selection — wait for it to be gone
