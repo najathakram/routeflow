@@ -60,6 +60,7 @@ import { poStatusBadge } from "../inventory/_components/PurchaseOrdersTab";
 import { billablePurchaseOrders, PO_STATUS_FILTERS } from "./po-status";
 import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
+import { BillOrderField, raiseBlocker } from "./_components/BillOrderField";
 import { BillScanBox } from "./_components/BillScanBox";
 import { withScanned } from "./_components/bill-scan";
 import { useBillScans } from "./_components/use-bill-scans";
@@ -212,9 +213,11 @@ function CreateBillModal({
     return withScanned<LineItemRow>(blank ? [] : rows, product, (fresh) => fresh);
   };
   const [purchaseOrderId, setPurchaseOrderId] = React.useState("");
+  const [raisePo, setRaisePo] = React.useState(false); // W-2994
   // W-3053: the lines as shown and sent, at this supplier's last prices; `lineItems` never holds one.
   const last = useLastPrices(isOpen ? supplierId : "", lineItems, lineProducts, !!purchaseOrderId);
   const { shown, isLast } = last;
+  const blocker = raiseBlocker(supplierId, shown, lineProducts);
   const busy = createBill.isPending;
   const lines = useLineScans(scans, lineItems, setLineItems, add, fillLine, busy, isLast);
   const lineItemsRef = React.useRef(lineItems);
@@ -247,6 +250,7 @@ function CreateBillModal({
       termsPicked: termsPickedRef.current,
       invoiceNumber: supplierInvoiceNumber,
       notes,
+      raisePo,
       lines: lineItems,
     },
     startForm,
@@ -269,6 +273,7 @@ function CreateBillModal({
     last.restore(was);
     setSupplierId(sid);
     setPurchaseOrderId(keptPoRef.current?.id ?? "");
+    setRaisePo(!!was?.raisePo);
     setBillDate(date);
     setDueDate(due);
     setTermsLabel(terms);
@@ -395,6 +400,7 @@ function CreateBillModal({
       {
         supplierId,
         purchaseOrderId: purchaseOrderId || undefined,
+        ...(raisePo && !purchaseOrderId && !blocker ? { createPurchaseOrder: true } : {}),
         billDate,
         dueDate,
         termsLabel: termsLabel || undefined,
@@ -645,24 +651,13 @@ function CreateBillModal({
               <p className="mt-1 text-xs text-navy/60">The number printed on their invoice</p>
             </div>
           </div>
-          <div>
-            <label className="mb-1.5 block text-sm font-medium text-navy/80">
-              PO # <span className="text-navy/70 font-normal">(optional)</span>
-            </label>
-            <select
-              value={purchaseOrderId}
-              onChange={(e) => setPurchaseOrderId(e.target.value)}
-              disabled={!supplierId || !!fromPo}
-              className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500 disabled:opacity-50"
-            >
-              <option value="">No linked PO</option>
-              {withOrders(purchaseOrders, [fromPo, kept.order]).map((po) => (
-                <option key={po.id} value={po.id}>
-                  {po.poNumber}
-                </option>
-              ))}
-            </select>
-          </div>
+          <BillOrderField
+            orders={withOrders(purchaseOrders, [fromPo, kept.order])}
+            value={purchaseOrderId}
+            onPick={setPurchaseOrderId}
+            disabled={!supplierId || !!fromPo}
+            raise={fromPo ? undefined : { checked: raisePo, blocker, onChange: setRaisePo }}
+          />
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1.5 block text-sm font-medium text-navy/80">Bill date</label>

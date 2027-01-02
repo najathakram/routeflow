@@ -5,6 +5,7 @@ import { useCostDisplay } from "@/components/cost/CostDisplay";
 import { useSavePreferences } from "@/lib/api/users";
 import type { VendorBill } from "@/lib/api/vendor-bills";
 import { fmt, fmtCalendarDay } from "@/lib/formatting";
+import { RAISED_PO_NOTE } from "@/lib/raise-po";
 
 type Items = ReadonlyArray<{ productId?: string }>;
 type Saved = Partial<VendorBill> | undefined;
@@ -16,15 +17,18 @@ const billSavedToast = (
   bill: Saved,
   go: (href: string) => void,
 ) => ({
-  title: purchaseOrderId
-    ? "Bill saved. Its purchase order moves the stock, not this bill."
-    : items.some((i) => !!i.productId) &&
-        bill &&
-        !bill.receivedDate &&
-        bill.status !== "RECEIVED" &&
-        bill.status !== "VOID"
-      ? "Bill saved. Stock goes up when you mark it received."
-      : "Bill saved.",
+  title:
+    !purchaseOrderId && bill?.purchaseOrder?.status === "DRAFT"
+      ? `Bill saved. ${RAISED_PO_NOTE}`
+      : purchaseOrderId || bill?.purchaseOrderId
+        ? "Bill saved. Its purchase order moves the stock, not this bill."
+        : items.some((i) => !!i.productId) &&
+            bill &&
+            !bill.receivedDate &&
+            bill.status !== "RECEIVED" &&
+            bill.status !== "VOID"
+          ? "Bill saved. Stock goes up when you mark it received."
+          : "Bill saved.",
   variant: "success" as const,
   action: bill?.id
     ? { label: "View bill", onClick: () => go(`/vendor-bills/${bill.id}`) }

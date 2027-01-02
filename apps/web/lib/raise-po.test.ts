@@ -15,6 +15,13 @@ describe("raisePoBlocker", () => {
     );
   });
 
+  it("names a negative price before the unmatched lines: matching a discount would not help", () => {
+    const reason = "A purchase order can't hold a line with a negative price, such as a discount.";
+    expect(raisePoBlocker("s1", [{ productId: "p1", unitCost: 2 }, { unitCost: -5 }])).toBe(reason);
+    expect(raisePoBlocker("s1", [{ productId: "p1", unitCost: -5 }])).toBe(reason);
+    expect(raisePoBlocker("s1", [{ productId: "p1", unitCost: 0 }])).toBeNull();
+  });
+
   it("is null when the PO can be raised", () => {
     expect(raisePoBlocker("s1", [{ productId: "p1" }, { productId: "p2" }])).toBeNull();
   });
