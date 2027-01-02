@@ -166,7 +166,7 @@ describe("invoices/[id]: an emptied reference is cleared (W-663)", () => {
   beforeEach(() => jest.clearAllMocks());
   afterEach(() => seedSession(null));
 
-  it("the PATCH sends reference: null and notes: null for emptied fields", async () => {
+  it("the PATCH sends reference: null for an emptied field, and leaves out the untouched notes", async () => {
     seedSession("OPERATOR");
     mockPatch.mockResolvedValueOnce({ data: { id: "inv-1" } });
     renderWithProviders(<InvoiceDetailPage />, {
@@ -178,6 +178,6 @@ describe("invoices/[id]: an emptied reference is cleared (W-663)", () => {
     await waitFor(() => expect(mockPatch).toHaveBeenCalled());
     const body = mockPatch.mock.calls[0][1];
     expect(body.reference).toBeNull();
-    expect(body.notes).toBeNull();
+    expect(body.notes).toBeUndefined();
   });
 });

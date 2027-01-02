@@ -209,6 +209,9 @@ async function markInside<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
+/** W-3345: what runs once the `tenantTransaction` it was queued in is committed. One that is undone drops it. */
+export const afterCommit = new AsyncLocalStorage<Array<() => void>>();
+
 @Injectable()
 export class PrismaService
   extends PrismaClient<RfClientOptions>
@@ -284,7 +287,9 @@ export class PrismaService
     options?: Parameters<PrismaClient["$transaction"]>[1],
   ): Promise<T> {
     const tenantId = this.getTenantId();
-    return this.$transaction(async (rawTx: any) => {
+    const queued: Array<() => void> = [];
+    const run = async (rawTx: any) => {
+      queued.length = 0; // a second attempt starts anew
       // Layer 3: set PostgreSQL session variable for RLS policies
       if (tenantId) {
         await rawTx.$executeRaw`SELECT set_config('app.current_tenant_id', ${tenantId}, true)`;
@@ -295,7 +300,14 @@ export class PrismaService
       if (!tenantId)
         return markInside(() => fn(this._observeTx(rawTx, this.tenantCtx?.kind() ?? "NONE")));
       return markInside(() => fn(this._wrapTxWithTenant(rawTx, tenantId)));
-    }, options as any);
+    };
+    const around = insideTx.getStore();
+    const outer = afterCommit.getStore();
+    const done = await afterCommit.run(queued, () => this.$transaction(run, options as any));
+    // Inside another transaction it waits for that one. Else the save is in: nothing queued can fail it or hold it up.
+    if (around?.open && outer) outer.push(...queued);
+    else void Promise.allSettled(queued.map(async (next) => next()));
+    return done;
   }
 
   /**

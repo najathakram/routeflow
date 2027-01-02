@@ -38,6 +38,7 @@ import {
 } from "./packing-slip-data";
 import { PackingSlipPdfTemplate } from "./packing-slip-pdf-template";
 import { ORDER_LINE_ORDER_BY } from "./line-position";
+import { ownNotes } from "../invoices/invoice-moved-from";
 import { readInvoiceLayout } from "../invoices/invoice-layout";
 import { SystemConfigService } from "../system-config/system-config.service";
 
@@ -81,6 +82,7 @@ export class PackingSlipService {
           where: { id: { in: ids } },
           select: {
             id: true,
+            customerId: true,
             orderNumber: true,
             status: true,
             fulfillPath: true,
@@ -171,6 +173,8 @@ export class PackingSlipService {
       this.policies &&
       (await this.policies.resolve(tenantId, "orders.packingSlipNotes", {}));
     const notes = notesMode === "show";
+    const noted = include.map((d) => (d.kind === "order" ? d.order : d.invoice.order));
+    await ownNotes(this.prisma.forTenant(), ...noted.filter(Boolean));
     const pages = buildSlipPages(include, cfg ?? {}, { ...totals, notes });
     let pdf: Buffer;
     try {
@@ -204,7 +208,9 @@ export class PackingSlipService {
         shippingCarrier: true,
         shippingTrackingNumber: true,
         shipTo: true,
-        order: { select: { fulfillPath: true, status: true, notes: true } },
+        order: {
+          select: { id: true, customerId: true, fulfillPath: true, status: true, notes: true },
+        },
         customer: {
           select: {
             businessName: true,

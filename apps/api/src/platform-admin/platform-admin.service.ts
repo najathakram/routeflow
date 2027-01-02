@@ -196,6 +196,7 @@ import {
 } from "../billing/price-override";
 import { resolvePlanPrice } from "../billing/plan-price";
 import { underTenantPriceLock } from "../billing/price-lock";
+import { ORDER_MOVE_ACTION } from "../invoices/invoice-moved-from";
 import { clearNeedsReconcile } from "../billing/needs-reconcile";
 import { activationClaimRefusal } from "../billing/catchup-claim";
 import { isLinkPending, writeUnlinkedMarker } from "../billing/link-pending";
@@ -3656,6 +3657,7 @@ export class PlatformAdminService {
       const t = log.tenantId ? tenantMap.get(log.tenantId) : undefined;
       return {
         ...log,
+        ...(log.action === ORDER_MOVE_ACTION && { meta: null }), // W-3910: it holds the notes
         actionLabel: adminAuditActionLabel(log.action),
         actor: u
           ? { id: u.id, username: u.username, email: u.email, isPlatform: u.role === "SUPER_ADMIN" }

@@ -196,6 +196,8 @@ export interface InvoiceItem extends Partial<OverrideStampView> {
   pieces?: number | null;
   /** Sale-time box-size snapshot. Recompute this line with THIS, never the live product. */
   unitsPerBox?: number | null;
+  /** W-3985: billed in single pieces; the box size this line takes once its price changes (staff reads). */
+  packAtNewPrice?: number | null;
   /** units_v1: the non-pack unit this line was sold by ("Case"); null/absent = the pack. When set,
    *  `boxes` counts THAT unit (not boxes) and `unitsPerBox` is the unit's pieces. */
   unitLabel?: string | null;
@@ -521,9 +523,12 @@ export function useInvoiceKpiSummary(today: string) {
   });
 }
 
+export const fetchInvoice = (id: string): Promise<Invoice> =>
+  apiClient.get(`/invoices/${id}`).then((r) => r.data);
+
 const invoiceQuery = (id: string) => ({
   queryKey: ["invoices", id],
-  queryFn: (): Promise<Invoice> => apiClient.get(`/invoices/${id}`).then((r) => r.data),
+  queryFn: () => fetchInvoice(id),
 });
 
 export function useInvoice(id: string) {
@@ -723,9 +728,11 @@ export function useChangeInvoiceCustomer() {
     meta: { localErrorToast: true },
     mutationFn: ({ id, ...dto }) =>
       apiClient.post(`/invoices/${id}/change-customer`, dto).then((r) => r.data),
-    // W-3910: someone changed the sale meanwhile: read it again, so the next press sends what is on the screen.
+    // W-3910: someone changed the sale meanwhile, or no answer came back (it may have moved): read it again, so the next
+    // press sends what is on the screen.
     onError: (e, { id }) => {
-      if (saleChangedMeanwhile(e)) invalidateInvoiceMoney(qc, id);
+      if (saleChangedMeanwhile(e) || !("response" in e && e.response))
+        invalidateInvoiceMoney(qc, id);
     },
     onSuccess: (_, { id }) => {
       invalidateInvoiceMoney(qc, id);
@@ -1163,8 +1170,9 @@ export function useRecordInvoicePayment() {
 export interface UpdateInvoicePaymentDto {
   invoiceId: string;
   paymentId: string;
-  method: SelectablePaymentMethod;
-  amount: number;
+  /** W-3635: omit the method or the amount to keep the stored one. */
+  method?: SelectablePaymentMethod;
+  amount?: number;
   paidAt?: string;
   /** Omit to keep the stored bank date; send null to clear it. */
   settledAt?: string | null;

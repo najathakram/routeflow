@@ -25,6 +25,7 @@ export const ORDER_INVOICES_SELECT = {
   invoiceNumber: true,
   status: true,
   total: true,
+  customerId: true, // W-3910: a void invoice stays with the customer it was made for
   updatedAt: true, // W-3910: the token each invoice of the sale is moved by
   deliveryBatchId: true, // the invoice stage (pdfVariant) keys on it
   items: { select: { taxRate: true } },

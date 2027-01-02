@@ -11,6 +11,7 @@ import { usePageTitle } from "@/lib/page-title-context";
 import { useAuth } from "@/lib/auth-context";
 import { useShipSlotReserve } from "@/lib/ship-caps-hint";
 import { getTenantCookie } from "@/lib/tenant-cookie";
+import { isInvoicesOnlyBusiness } from "@/lib/invoice-first-business";
 import { useTenantFeatures } from "@/lib/tenant-features";
 import {
   TIME_ZONE_SETTINGS_HREF,
@@ -158,6 +159,10 @@ export default function DashboardPage() {
     enabled: isOperator,
   });
 
+  // W-2923: the office view only; a person in driver mode keeps their own routes.
+  const invoicesOnly = isOperator && isInvoicesOnlyBusiness(settingsData);
+  const showRoutes = routesAccess && !invoicesOnly;
+
   const greeting = useGreeting(useTenantTimeZoneQuery(isOperator), user?.tenantId);
 
   const ownerName = settingsData?.ownerName;
@@ -186,7 +191,7 @@ export default function DashboardPage() {
   const arState = tileState("ar-aging", principal, permsState);
   const overdueState = tileState("overdue-invoices", principal, permsState);
   const lowStockState = tileState("low-stock", principal, permsState);
-  const ordersState = tileState("recent-orders", principal, permsState);
+  const ordersState = invoicesOnly ? "hide" : tileState("recent-orders", principal, permsState);
   // W-1497 B1: the sections are widgets. With nothing saved a role's list is exactly the sections the page had before;
   // a widget is drawn when the list has it, the role reaches it and its tile is not hidden. Every read below follows that.
   const gate: DashboardGateCtx = {
@@ -194,8 +199,9 @@ export default function DashboardPage() {
     isDriver,
     isCustomer,
     readsBusinessData,
-    routesAccess,
-    reserveRoutesSlot,
+    routesAccess: showRoutes,
+    reserveRoutesSlot: reserveRoutesSlot && !invoicesOnly,
+    invoicesOnly,
   };
   const edit = useLayoutEdit({ user, isDriver, gate, principal, permsState });
   const drawn = edit.drawn;
@@ -204,7 +210,7 @@ export default function DashboardPage() {
     isOperator,
     isCustomer,
     readsBusinessData,
-    routesAccess,
+    routesAccess: showRoutes,
     arState,
     overdueState,
     lowStockState,
@@ -232,7 +238,7 @@ export default function DashboardPage() {
       <GettingStartedBanner onboarding={onboardingQuery.data?.onboarding} />
 
       {/* ── The first question on a new account (W1) ── */}
-      {firstRunEnabled && <FirstRunCard status={firstRun} />}
+      {firstRunEnabled && <FirstRunCard status={firstRun} invoicesOnly={invoicesOnly} />}
 
       {/* ── Install-the-app nudge (row 559; never for drivers) ── */}
       {!firstRunOpen && <GetTheAppStrip isDriver={baseIsDriver} />}
@@ -311,7 +317,7 @@ export default function DashboardPage() {
               <FileMinus className="mr-1.5 h-3.5 w-3.5" />
               New invoice
             </WriteButton>
-            {routesAccess && (
+            {showRoutes && (
               <Button href="/routes/create" size="sm" variant="secondary">
                 <Truck className="mr-1.5 h-3.5 w-3.5" />
                 New route

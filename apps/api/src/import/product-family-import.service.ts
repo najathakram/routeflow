@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import {
   BadRequestException,
   ConflictException,
@@ -8,6 +9,7 @@ import {
 } from "@nestjs/common";
 import type { Prisma, Product } from "@prisma/client";
 import type {
+  FamilyJoinDto,
   ImportFamilyMatchKey,
   ImportFamilyRowInfo,
   ImportFamilySummary,
@@ -103,6 +105,9 @@ export interface FamilyPlan {
   decisions: Map<number, FamilyDecision>;
   newFamilies: Map<string, NewFamily>;
   created: Map<string, { id: string; name: string; assigned: number }>;
+  /** W-4027: the one Undo of the import, and the products that came into a family. */
+  linkId: string;
+  joined: FamilyJoinDto["joined"];
 }
 
 type RegClass = { isTobacco: boolean; tracked: string | null };
@@ -293,7 +298,13 @@ export class ProductFamilyImportService {
   ): Promise<FamilyPlan> {
     const tenantId = this.tenant();
     const db = this.prisma.forTenant().product;
-    const plan: FamilyPlan = { decisions: new Map(), newFamilies: new Map(), created: new Map() };
+    const plan: FamilyPlan = {
+      decisions: new Map(),
+      newFamilies: new Map(),
+      created: new Map(),
+      linkId: randomUUID(),
+      joined: [],
+    };
     const familyCache = new Map<string, Promise<FamilyResolution>>();
     const parentNames = new Map<string, string>();
 
@@ -816,10 +827,31 @@ export class ProductFamilyImportService {
     return family.id;
   }
 
-  /** A row was written under `target`: the family this run created is not empty. */
-  markAssigned(plan: FamilyPlan, target: FamilyTarget): void {
-    const made = plan.created.get(target.key);
+  /** A row was written under its family: one this run created is not empty. */
+  markAssigned(plan: FamilyPlan, fam: Extract<FamilyDecision, { shown: string }>, id: string) {
+    const made = plan.created.get(fam.target.key);
     if (made) made.assigned++;
+    const family = { id: made?.id ?? (fam.target.id as string), name: fam.target.name };
+    if (fam.existing?.parentProductId === family.id) return; // renamed in its own family
+    plan.joined.push({ id, name: fam.shown, family });
+  }
+
+  /** W-4027: a press row a family, by which `undo` and `last` find the import. One that isn't written offers no Undo. */
+  async recordLinks(plan: FamilyPlan, userId: string): Promise<void> {
+    const made = new Set([...plan.created.values()].map((f) => f.id));
+    const action = AUDIT_ACTIONS.PRODUCT_FAMILY_LINKED;
+    const row = { action, entityType: "ProductLink", entityId: plan.linkId };
+    for (const familyId of new Set(plan.joined.map((p) => p.family.id))) {
+      const productIds = plan.joined.filter((p) => p.family.id === familyId).map((p) => p.id);
+      const meta = { familyId, made: made.has(familyId), productIds };
+      const tenantId = this.tenant();
+      // eslint-disable-next-line no-await-in-loop
+      await this.audit.log({ ...row, tenantId, userId, meta });
+      const where = { ...row, tenantId, meta: { path: ["familyId"], equals: familyId } };
+      // eslint-disable-next-line no-await-in-loop -- `log` never says that it failed
+      const isWritten = await this.prisma.auditLog.findFirst({ where }).catch(() => null);
+      if (!isWritten) plan.joined = plan.joined.filter((p) => p.family.id !== familyId);
+    }
   }
 
   /**

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { resolveInvoiceStartMode } from "@routeflow/types";
+import { startsOnSale } from "@routeflow/types";
 import { apiClient } from "./api-client";
 
 type Settings = { invoiceLed?: unknown; invoiceStartMode?: unknown };
@@ -10,7 +10,14 @@ type Settings = { invoiceLed?: unknown; invoiceStartMode?: unknown };
  * A missing field, a failed read or settings still loading = false, so nothing is hidden by mistake.
  */
 export const isInvoiceFirstBusiness = (s: Settings | null | undefined): boolean =>
-  s?.invoiceLed === true && resolveInvoiceStartMode(s.invoiceStartMode) === "sale";
+  s?.invoiceLed === true && startsOnSale(s.invoiceStartMode);
+
+/**
+ * W-2923: the admin chose "Invoices only": orders and dispatch leave the menu, search, dashboard and customer page.
+ * Display only, and apart from `isInvoiceFirstBusiness`, which also decides what people may do. Unknown = false.
+ */
+export const isInvoicesOnlyBusiness = (s: Settings | null | undefined): boolean =>
+  s?.invoiceStartMode === "invoices_only";
 
 type ReadOptions = { enabled?: boolean };
 
@@ -34,6 +41,9 @@ const useSettingsAnswer = (select: (s: Settings) => boolean, o: ReadOptions) =>
 
 export const useInvoiceFirstBusiness = (o: ReadOptions = {}) =>
   useSettingsAnswer(isInvoiceFirstBusiness, o);
+
+export const useInvoicesOnlyBusiness = (o: ReadOptions = {}): boolean =>
+  useSettingsAnswer(isInvoicesOnlyBusiness, o) === true;
 
 /** W-2627: the same answer, with "still reading" told apart from "the read failed" (both undefined above). */
 export function useInvoiceFirstRead(): { invoiceFirst: boolean; loading: boolean } {

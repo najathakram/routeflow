@@ -143,4 +143,13 @@ describe("OrderChangeCustomer (W-1854)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Change customer" }));
     expect(screen.getByLabelText("Reason (optional)")).toBeInTheDocument();
   });
+
+  it("W-3910: the window stays on its invoice when that one is issued meanwhile", () => {
+    const { rerender } = renderWithProviders(<OrderChangeCustomer order={order()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Change customer" }));
+    rerender(
+      <OrderChangeCustomer order={order({ invoices: [{ id: "inv-1", status: "SENT" }] })} />,
+    );
+    expect(screen.getByText("Now billed to Acme Old.")).toBeInTheDocument();
+  });
 });
