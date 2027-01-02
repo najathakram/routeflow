@@ -285,6 +285,7 @@ function ProductSearchInput({
           setQuery(e.target.value);
           if (!keepWording) onChange(e.target.value, undefined, undefined);
           setOpen(true);
+          e.target.scrollIntoView?.({ block: "nearest" }); // a mouse press scrolls nothing
         }}
         onFocus={() => {
           before.current = query;

@@ -38,7 +38,7 @@ export function LastLineNotice({ invoice, onDone }: { invoice: Invoice; onDone: 
   return (
     <div
       role="status"
-      className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-navy"
+      className="scroll-mb-14 space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-navy [&_:is(a,button)]:scroll-mb-14"
     >
       <p>
         {voidItem
@@ -96,7 +96,7 @@ export function EmptyDraftNotice({ invoice, onDone }: { invoice: Invoice; onDone
       role="status"
       ref={focusOnMount}
       tabIndex={-1}
-      className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-navy"
+      className="scroll-mb-14 space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-navy [&_:is(a,button)]:scroll-mb-14"
     >
       <p>
         {limited

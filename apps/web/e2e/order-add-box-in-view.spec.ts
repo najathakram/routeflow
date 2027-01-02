@@ -45,13 +45,13 @@ async function makeCatalog(
     expect(res.ok(), `POST ${path} returned ${res.status()}`).toBe(true);
     return res.json();
   };
-  const run = `${Date.now()}-${size.width}x${size.height}`;
+  const run = `${Date.now().toString(36)}${size.width}`; // short: three products fit in a list
   const products: { id: string; name: string }[] = [];
   for (let n = 1; n <= 21; n++) {
     products.push(
       await post("/products", {
         name: `E2E Add Box ${n} ${run}`,
-        sku: `AB${n}-${run}`, // the made-up one can be taken already
+        sku: `${n}${run}`, // the made-up one can be taken already
         unit: "unit",
         pricePerUnit: "5.00",
       }),
@@ -246,5 +246,79 @@ for (const size of [
       expect((await edges(row)).bottom).toBeLessThanOrEqual((await edges(add)).top + 1);
       await expect(row).toBeInViewport({ ratio: 1 });
     });
+
+    test("a click on a line low on the screen: what is typed shows its results", async ({
+      page,
+      context,
+      request,
+    }) => {
+      const { post, run, products, customer } = await makeCatalog(page, context, request, size);
+      const invoice = await post("/invoices", {
+        customerId: customer.id,
+        items: products.slice(0, 20).map((p) => ({
+          productId: p.id,
+          description: p.name,
+          qty: 1,
+          unitPrice: 5,
+        })),
+      });
+      await page.goto(`/invoices/${invoice.id}/edit`);
+      const add = page.getByRole("button", { name: "Add line item" });
+      await expect(add).toBeEnabled();
+      const main = page.locator("#main-content");
+      const field = page.getByPlaceholder("Search for a product").nth(9);
+      await expect(field).toBeEnabled();
+      await field.evaluate((el) => el.scrollIntoView({ block: "center" }));
+      // Down to 4 px above the add row, then a real press there: it scrolls nothing by itself.
+      const low = (await edges(add)).top - (await edges(field)).bottom - 4;
+      await main.evaluate((el, by) => el.scrollBy(0, -by), low);
+      const at = (await field.boundingBox())!;
+      await page.mouse.click(at.x + 20, at.y + at.height / 2);
+      await expect(field).toBeFocused();
+
+      await page.keyboard.press("ControlOrMeta+A");
+      await page.keyboard.type(run[0]);
+      const scrolled = () => main.evaluate((el) => el.scrollTop);
+      const first = await scrolled();
+      await page.keyboard.type(run.slice(1));
+      const list = field.locator("xpath=..").locator("ul");
+      const results = list.getByRole("button");
+      await expect(results.nth(5)).toBeAttached();
+      // The whole list is above the Save bar, and its third product shows (these take two lines each).
+      const floor = (await edges(page.getByTestId("edit-save-bar"))).top;
+      expect((await edges(list)).bottom).toBeLessThanOrEqual(floor);
+      await expect(results.nth(2)).toBeInViewport();
+      await expect(field).toBeInViewport({ ratio: 1 });
+      expect(await scrolled()).toBe(first); // still while the next letters are typed
+    });
   });
 }
+
+test.describe("Edit invoice, the last line of an undelivered order, 390 x 740", () => {
+  const size = { width: 390, height: 740 }; // the line stands just above the add row
+  test.use({ viewport: size });
+
+  test("the message's Void invoice button is not under the add row", async ({
+    page,
+    context,
+    request,
+  }) => {
+    const { post, products, customer } = await makeCatalog(page, context, request, size);
+    const order = await post("/orders", {
+      customerId: customer.id,
+      status: "PENDING",
+      items: [{ productId: products[0].id, qty: 1 }],
+    });
+    const [invoice] = await post(`/invoices/from-order/${order.id}`, {});
+    await page.goto(`/invoices/${invoice.id}/edit`);
+    const add = page.getByRole("button", { name: "Add line item" });
+    await expect(add).toBeEnabled();
+    await page.getByRole("button", { name: "Remove line" }).click();
+
+    const voidIt = page.getByRole("button", { name: "Void invoice" });
+    await expect(page.getByRole("status").filter({ has: voidIt })).toBeFocused();
+    await expect
+      .poll(async () => (await edges(voidIt)).bottom - (await edges(add)).top)
+      .toBeLessThanOrEqual(0);
+  });
+});
