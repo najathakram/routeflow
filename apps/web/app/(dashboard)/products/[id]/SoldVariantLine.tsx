@@ -18,10 +18,10 @@ export function newVariantForm(product: ApiProduct) {
     unitSku: "",
     price: String(price),
     unit: product.unit,
-    priceTier2: tier(product.priceTier2),
-    priceTier3: tier(product.priceTier3),
-    priceTier4: tier(product.priceTier4),
-    priceTier5: tier(product.priceTier5),
+    priceTier2: tier((product as any).priceTier2),
+    priceTier3: tier((product as any).priceTier3),
+    priceTier4: tier((product as any).priceTier4),
+    priceTier5: tier((product as any).priceTier5),
   };
 }
 
@@ -53,17 +53,10 @@ export function SoldVariantLine({ product }: { product: ApiProduct }) {
       <AddVariantLine
         familyId={product.id}
         main={{ pricePerUnit: open.price, unitsPerBox: product.unitsPerBox }}
-        save={({ name, sku, barcode, pricePerUnit }) =>
-          mutateAsync({
-            ...newVariantBody(product, {
-              ...open,
-              variantName: name,
-              sku,
-              price: pricePerUnit.trim(),
-            }),
-            barcode: barcode || undefined,
-          })
-        }
+        save={({ name, sku, barcode, pricePerUnit }) => {
+          const typed = { ...open, variantName: name, sku, price: pricePerUnit.trim() };
+          return mutateAsync({ ...newVariantBody(product, typed), barcode: barcode || undefined });
+        }}
         under={(name) => (
           <>
             <NameAfterSave family={product.name} flavor={name} />
