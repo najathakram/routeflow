@@ -14,6 +14,8 @@ import { SystemConfigService } from "../system-config/system-config.service";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { FeatureOverrideService } from "../billing/feature-override.service";
 import { entitlementAuthorityFromEntitlements } from "../testing/entitlement-authority-provider";
+import { FeatureConfigService } from "../billing/feature-config.service";
+import { PromotionsService } from "../promotions/promotions.service";
 import { PlanCatalogService } from "../billing/plan-catalog.service";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { AuditService } from "../audit/audit.service";
@@ -51,6 +53,8 @@ describeDb("W-4027: no category, and one category for many products (real Postgr
       providers: [
         ProductsService,
         ProductCategoryPressService,
+        PromotionsService,
+        { provide: FeatureConfigService, useValue: { getEffectiveMode: jest.fn() } },
         { provide: PrismaService, useValue: prisma },
         {
           provide: StorageService,

@@ -18,6 +18,7 @@ import { RecipesController } from "./recipes.controller";
 import { RecipesService } from "./recipes.service";
 import { ProductsExportService } from "./products-export.service";
 import { ProductOpenOrdersService } from "./product-open-orders.service";
+import { PromotionsModule } from "../promotions/promotions.module";
 import { SalesFactsModule } from "../sales-facts/sales-facts.module";
 import { AuthModule } from "../auth/auth.module";
 import { StorageModule } from "../storage/storage.module";
@@ -33,6 +34,7 @@ import { GatewaysModule } from "../gateways/gateways.module";
     SystemConfigModule,
     GatewaysModule,
     SalesFactsModule,
+    PromotionsModule,
   ],
   controllers: [
     ProductPortalVisibilityController,

@@ -6,6 +6,7 @@ import { requestAuditActor } from "../audit/request-actor";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { assertSafeProductCategory } from "../common/text-cell-guards";
 import { PrismaService } from "../prisma/prisma.service";
+import { PromotionsService } from "../promotions/promotions.service";
 import {
   labelIdForText,
   labelNameKey,
@@ -46,6 +47,7 @@ export class ProductCategoryPressService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly products: ProductsService,
+    private readonly promotions: PromotionsService,
   ) {}
 
   async set({ pressId, ids: sent, category: typed }: BulkSetCategoryDto, user: JwtPayload) {
@@ -85,17 +87,18 @@ export class ProductCategoryPressService {
 
   /** Of the spellings of one name: the one with a deal (it matches to the letter), the typed one in use, the most used. */
   private async spelling(tx: CatalogTx, tenantId: string, typed: string) {
-    const alike = (rows: { category: string | null }[]) =>
+    const same = (rows: { category: string | null }[]) =>
       rows.flatMap((r) => (labelNameKey(r.category) === labelNameKey(typed) ? [r.category!] : []));
-    // active as where a sale takes its deal (PromotionsService.activeForCatalog), or still to start
-    const live = { tenantId, scope: "CATEGORY", isActive: true, endsAt: { gte: new Date() } };
+    // active as where a sale takes its deal (activeForCatalog), or still to start
+    const live = (await this.promotions.findAll(tx)).filter(
+      (d) => d.scope === "CATEGORY" && d.isActive && d.endsAt >= new Date(),
+    );
+    const dealt = [...new Set(same(live))];
     const orderBy = [{ _count: { category: "desc" } }, { category: "asc" }];
-    const spellings = { by: ["category"], orderBy };
-    const dealt = alike(await tx.promotion.groupBy({ ...spellings, where: live }));
-    const inUse = alike(await tx.product.groupBy({ ...spellings, where: { tenantId } }));
-    const typedIsThere = [...dealt, ...inUse].includes(typed);
-    const to = dealt.length === 1 ? dealt[0] : typedIsThere ? typed : (inUse[0]?.trim() ?? typed);
-    return { to, isNew: !inUse.length };
+    const used = same(await tx.product.groupBy({ by: ["category"], where: { tenantId }, orderBy }));
+    const typedIsThere = [...dealt, ...used].includes(typed);
+    const to = dealt.length === 1 ? dealt[0] : typedIsThere ? typed : (used[0]?.trim() ?? typed);
+    return { to, isNew: !used.length };
   }
 
   /** Puts back what each product had, if it still has what the press wrote. Any other one stays and is named. */

@@ -144,11 +144,9 @@ function Consequences({ category, picked }: { category: string; picked: Row[] })
   const key = nameKey(category); // as the server matches a category to a label, and to the other spellings of it
   const free = picked.filter((r) => !r?.trackedSubcategoryId);
   // a deal matches to the letter: one on this name may be joined by any other spelling, one on another name is left
-  const dealMoves = promotions.some(
-    (d) =>
-      d.scope === "CATEGORY" &&
-      promotionStatus(d) === "ACTIVE" &&
-      free.some((r) => !r || (r.category === d.category) !== (nameKey(d.category ?? "") === key)),
+  const live = promotions.filter((d) => d.scope === "CATEGORY" && promotionStatus(d) === "ACTIVE");
+  const dealMoves = live.some((d) =>
+    free.some((r) => !r || (r.category === d.category) !== (nameKey(d.category ?? "") === key)),
   );
   const relabelled = free.some((r) => !r || nameKey(r.category ?? "") !== key);
   const label = labels.find((l) => relabelled && !l.archivedAt && nameKey(l.name) === key);

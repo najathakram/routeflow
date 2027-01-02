@@ -196,8 +196,8 @@ export class PromotionsService {
     });
   }
 
-  async findAll() {
-    return this.prisma.forTenant().promotion.findMany({
+  async findAll(db = this.prisma.forTenant()) {
+    return db.promotion.findMany({
       include: { products: { select: { productId: true } } },
       orderBy: { createdAt: "desc" },
     });
