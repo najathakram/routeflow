@@ -54,6 +54,45 @@ describe("a message never goes up under a press", () => {
     expect(shown()).toEqual(["Failed", "Saved"]);
   });
 
+  it.each([80, 160])(
+    "a finger down for %i ms when a message arrives: it waits for the click",
+    (ms) => {
+      fireEvent.touchStart(button());
+      act(() => void jest.advanceTimersByTime(ms));
+      raise("Failed", "error"); // a slow save answers
+      expect(shown()).toEqual([]);
+      fireEvent.touchEnd(button()); // the phone sends the mouse events a moment after the finger lifts
+      act(() => void jest.advanceTimersByTime(100));
+      fireEvent.mouseDown(button());
+      raise("Removed");
+      act(() => void jest.advanceTimersByTime(400));
+      expect(shown()).toEqual([]);
+      fireEvent.mouseUp(button());
+      expect(shown()).toEqual(["Failed", "Removed"]);
+    },
+  );
+
+  it.each(["touchCancel", "pointerCancel"] as const)(
+    "a scroll (%s) ends the press at once",
+    (end) => {
+      fireEvent.touchStart(button());
+      raise("Saved");
+      fireEvent[end](button());
+      expect(shown()).toEqual(["Saved"]);
+      raise("Removed");
+      expect(shown()).toEqual(["Saved", "Removed"]);
+    },
+  );
+
+  it("a touch without a click (a long press) lets the message go shortly after the lift", () => {
+    fireEvent.touchStart(button());
+    raise("Saved");
+    fireEvent.touchEnd(button());
+    expect(shown()).toEqual([]);
+    act(() => void jest.advanceTimersByTime(300));
+    expect(shown()).toEqual(["Saved"]);
+  });
+
   it("a drag ends the press, and a message taken back during the press never shows", () => {
     fireEvent.mouseDown(button());
     raise("Saved");

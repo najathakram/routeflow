@@ -104,15 +104,21 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     else setToasts(live.current);
   }, [released]);
   React.useEffect(() => {
-    const press = () => void (pressed.current = true);
-    window.addEventListener("mousedown", press, true); // a tap sends it too, right before the focus moves
-    window.addEventListener("mouseup", released, true);
-    window.addEventListener("dragend", released, true);
-    return () => {
-      window.removeEventListener("mousedown", press, true);
-      window.removeEventListener("mouseup", released, true);
-      window.removeEventListener("dragend", released, true);
+    let lift: ReturnType<typeof setTimeout>;
+    const press = () => {
+      clearTimeout(lift);
+      pressed.current = true;
     };
+    // a phone sends mousedown, mouseup and click a moment after the finger lifts, or not at all
+    const lifted = () => void (lift = setTimeout(released, 300));
+    const on = [
+      ...["touchstart", "mousedown"].map((name) => [name, press] as const),
+      ["touchend", lifted] as const,
+      ...["mouseup", "dragend", "touchcancel", "pointercancel"].map((n) => [n, released] as const),
+    ];
+    const options = { capture: true, passive: true };
+    on.forEach(([name, run]) => window.addEventListener(name, run, options));
+    return () => on.forEach(([name, run]) => window.removeEventListener(name, run, options));
   }, [released]);
 
   const removeToast = React.useCallback(
