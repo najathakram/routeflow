@@ -391,12 +391,12 @@ model PurchaseOrder {
   updatedAt    DateTime            @updatedAt
   tenantId     String?
 
-  supplier   Supplier            @relation(fields: [supplierId], references: [id])
-  tenant     Tenant?             @relation(fields: [tenantId], references: [id])
-  items      PurchaseOrderItem[]
-  vendorBill VendorBill?
-  receipts   PurchaseOrderReceipt[]
-  charges    PurchaseOrderCharge[]
+  supplier    Supplier               @relation(fields: [supplierId], references: [id])
+  tenant      Tenant?                @relation(fields: [tenantId], references: [id])
+  items       PurchaseOrderItem[]
+  vendorBills VendorBill[]
+  receipts    PurchaseOrderReceipt[]
+  charges     PurchaseOrderCharge[]
 
   @@unique([tenantId, poNumber])
   @@index([supplierId])

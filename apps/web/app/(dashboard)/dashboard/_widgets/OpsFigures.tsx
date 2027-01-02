@@ -68,9 +68,9 @@ export function OpsFiguresSlot({ ctx, ready }: { ctx: DashboardWidgetCtx; ready:
         pos: a["ops.open-pos"],
         stock: a["ops.stock-value"],
         fill: a["ops.fill-rate"] && ctx.routesAccess,
-        due: a["ops.due-today"],
+        due: a["ops.due-today"] && !ctx.invoicesOnly,
       }
-    : { pos: true, stock: true, fill: ctx.routesAccess, due: true };
+    : { pos: true, stock: true, fill: ctx.routesAccess, due: !ctx.invoicesOnly };
   const pos = useOpsFigure("ops.open-pos", ready && show.pos);
   const stock = useOpsFigure("ops.stock-value", ready && show.stock);
   const fill = useOpsFigure("ops.fill-rate", ready && show.fill);

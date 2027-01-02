@@ -132,6 +132,18 @@ describeDb("PO reconciliation read — tenant isolation — real Postgres", () =
     });
   });
 
+  it("adds up every live bill of the PO and leaves a VOID one out (W-3633)", async () => {
+    const a = await seedTenant("two");
+    const first = await addBill(a, a.poId, 6);
+    const second = await addBill(a, a.poId, 4);
+    await addBill(a, a.poId, 5, "VOID");
+    const out = await as(a.tenantId, () => loadPoReconciliation(prisma, a.poId));
+    expect(out.bill?.id).toBe(first.id);
+    expect(out.bills?.map((b) => b.id)).toEqual([first.id, second.id]);
+    expect(out.rows[0].billed).toEqual({ qty: 10, value: 25 });
+    expect(out.totals).toMatchObject({ ordered: 25, received: 15, billed: 25, variance: 10 });
+  });
+
   it("returns bill null for a PO whose only bill is VOID", async () => {
     const a = await seedTenant("void");
     await addBill(a, a.poId, 10, "VOID");

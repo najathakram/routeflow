@@ -47,6 +47,7 @@ describe("products import: pack and cost warnings (PR-4a: C6, S8, S2)", () => {
         created: new Map(),
       }),
       deactivateEmpty: jest.fn().mockResolvedValue([]),
+      recordLinks: jest.fn().mockResolvedValue(undefined),
       summarize: jest.fn().mockReturnValue({}),
       recordApplied: jest.fn().mockResolvedValue(undefined),
     };

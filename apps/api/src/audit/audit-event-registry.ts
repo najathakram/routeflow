@@ -49,6 +49,7 @@ export const AUDIT_ENTITY_TYPE_VALUES = [
   "SurfaceLayout",
   "stock-count",
   "route-stop",
+  "Order",
   "Customer",
   "SalesAgent",
 ] as const satisfies readonly AuditEntityType[]; // compile-time half of the parity pin
@@ -137,6 +138,7 @@ export const AUDIT_EVENT_REGISTRY = {
   // W-1913 PR-B: a delivered route order moved to another customer marks its stop (the guard reads this row).
   ...area("INVOICES", "route-stop", FINANCE, [
     ["route-stop.customer-moved", "optional", "Delivery stop moved to another customer"],
+    ["order.customer-moved", "none", "Order moved to another customer", { entityType: "Order" }],
   ]),
   // Credit notes: the adopted rows keep SA-442's stored words.
   ...area("CREDIT", "CreditNote", FINANCE, [

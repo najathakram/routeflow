@@ -162,6 +162,7 @@ import {
   useDeleteOrderTemplate,
   type OrderTemplate,
 } from "@/lib/api/order-templates";
+import { useInvoicesOnlyBusiness } from "@/lib/invoice-first-business";
 import { StandingOrderModal } from "./StandingOrderModal";
 import { CustomerStatementCard } from "./customer-statement-card";
 import { CustomerInvoiceHistory } from "./_components/CustomerInvoiceHistory";
@@ -1892,7 +1893,8 @@ function CustomerDetailPageInner({ id }: { id: string }) {
   // /routes 403s without a dispatch addon, so hide the entry point and keep the
   // modal's query off (this page is not behind the shell's RouteGuard).
   const { enabled: routesAccess } = useRoutesAccess();
-  const { fleet } = useFleetAccess(); // no fleet module: no route assignment surfaces
+  const invoicesOnly = useInvoicesOnlyBusiness();
+  const fleet = useFleetAccess().fleet && !invoicesOnly; // no fleet module or Invoices only: no route assignment surfaces
   const statusLabel = useOrderStatusLabel();
   const currentAgent = useCustomerCurrentAgent(id, { enabled: hasSalesAgents });
   const [agentModalOpen, setAgentModalOpen] = React.useState(false);
@@ -2014,7 +2016,13 @@ function CustomerDetailPageInner({ id }: { id: string }) {
   // it — including a query-string entry (`?tab=addresses`) so the SAME link works
   // when the modal was opened from the customers LIST page and lands here fresh.
   const searchParams = useSearchParams();
-  const [activeTab, setActiveTab] = React.useState("profile");
+  const [pickedTab, setActiveTab] = React.useState("profile");
+  // W-2923: no order tabs for an "Invoices only" business; a link to a hidden one opens the first tab. Standing orders
+  // still run, so that tab goes only when this customer's list was read and is empty.
+  const hiddenTabs = invoicesOnly
+    ? ["orders", ...(orderTemplates?.length === 0 ? ["standing-orders"] : [])]
+    : [];
+  const activeTab = hiddenTabs.includes(pickedTab) ? "profile" : pickedTab;
   React.useEffect(() => {
     const tab = searchParams.get("tab");
     if (tab) setActiveTab(tab);
@@ -2282,7 +2290,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
           isRemoved={isRemoved}
           status={currentStatus}
           tierLabel={tierLabel(tierLabels, customer.pricingTier ?? 1)}
-          routeName={customerRoutes?.[0]?.name}
+          routeName={fleet ? customerRoutes?.[0]?.name : undefined}
           toCollect={statement?.toCollect}
         />
         <CustomerHeaderActions
@@ -2301,12 +2309,16 @@ function CustomerDetailPageInner({ id }: { id: string }) {
           className="flex overflow-x-auto border-b border-surface-border"
         >
           <TabTrigger value="profile">Profile</TabTrigger>
-          <TabTrigger value="orders">Orders{orderCount > 0 ? ` (${orderCount})` : ""}</TabTrigger>
+          {!invoicesOnly && (
+            <TabTrigger value="orders">Orders{orderCount > 0 ? ` (${orderCount})` : ""}</TabTrigger>
+          )}
           <TabTrigger value="addresses">Addresses ({addresses.length})</TabTrigger>
-          <TabTrigger value="standing-orders">
-            Standing orders
-            {templates.length > 0 ? ` (${templates.length})` : ""}
-          </TabTrigger>
+          {!hiddenTabs.includes("standing-orders") && (
+            <TabTrigger value="standing-orders">
+              Standing orders
+              {templates.length > 0 ? ` (${templates.length})` : ""}
+            </TabTrigger>
+          )}
           <TabTrigger value="invoices">
             Invoices
             {(invoiceCount?.meta?.total ?? 0) > 0 ? ` (${invoiceCount?.meta?.total})` : ""}
@@ -2363,11 +2375,13 @@ function CustomerDetailPageInner({ id }: { id: string }) {
                     )}
                     <InfoRow icon={Phone} label="Phone" value={customer.phone ?? "\u2014"} />
                     {/* R-454: the order count sits with the other facts, not as a lone stat card in a 3-column grid. */}
-                    <InfoRow
-                      icon={FileText}
-                      label="Orders"
-                      value={ordersError ? "—" : String(orderCount)}
-                    />
+                    {!invoicesOnly && (
+                      <InfoRow
+                        icon={FileText}
+                        label="Orders"
+                        value={ordersError ? "—" : String(orderCount)}
+                      />
+                    )}
                     <InfoRow
                       icon={FileText}
                       label="Customer Since"

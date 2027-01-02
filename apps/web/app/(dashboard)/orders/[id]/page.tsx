@@ -183,7 +183,7 @@ export default function OrderDetailPage() {
   const params = useParams();
   const id = params.id as string;
   const { setTitle } = usePageTitle();
-  const { data: order, isLoading, isError } = useOrder(id);
+  const { data: order, isLoading, error: readError } = useOrder(id);
   // `order_ui_v2` (dark): card-list lines instead of the table.
   const orderUiV2 = useOrderUiV2();
   const OrderLines = orderLines(orderUiV2.enabled);
@@ -352,6 +352,7 @@ export default function OrderDetailPage() {
     const edit = { editItems, editShippingFee, editCredits, creditsTouched };
     const set = { setEditItems, setPendingDeletes, setEditShippingFee, setEditCredits };
     const deps = { seed: buildEditItemFromLine };
+    overpay.reset(); // W-3353: its question was about the order as it was
     const title = rebaseOnReload({ ...edit, ...set, setCreditsTouched, deps }, fresh, base);
     for (const id of undoToastIds.current.splice(0)) dismiss(id); // their rows are from before
     if (title) toast({ title, variant: "error" });
@@ -481,7 +482,9 @@ export default function OrderDetailPage() {
     );
   }
 
-  if (!order || (isError && !isEditing)) {
+  const readStatus = (readError as { response?: { status?: number } } | null)?.response?.status;
+  // W-3910: a re-read that failed for another reason keeps the order on the screen.
+  if (!order || ((readStatus === 403 || readStatus === 404) && !isEditing)) {
     return (
       <div className="flex flex-col items-center gap-4 p-12 text-center">
         <p className="text-base font-medium text-navy">Order not found.</p>
@@ -695,10 +698,11 @@ export default function OrderDetailPage() {
       const saved = orderEditSavedToast(title, res, router, order, inlineReturn && editItems);
       toast(withMovedNote(saved, stale.movedNote())); // r4 F16 toast; B1659 N3 warns when the invoice stayed as it was
     };
+    const kept = overpay.ack(body);
     updateItems.mutate(
       rw.attach({
         ...body,
-        ...{ ...sentEdit.ack(), ...overpay.ack() }, // B1372 N2 revert; B1659 C2 invoiceUpdate
+        ...{ ...sentEdit.ack(), ...kept }, // B1372 N2 revert; B1659 C2 invoiceUpdate
         ...(inlineReturn ? { inlineReturn } : {}),
       }),
       {
@@ -718,7 +722,7 @@ export default function OrderDetailPage() {
           void stale
             .isOwnReplay(err, updates, {
               fee: feeChanged ? editShippingFee : undefined,
-              unverifiable: creditsTouched || !!inlineReturn,
+              unverifiable: creditsTouched || !!inlineReturn || "paidCut" in kept, // W-3353: the lines don't say which answer was kept
             })
             .then((mine) => (mine ? onSaved() : fail(err)))
             .finally(() => {

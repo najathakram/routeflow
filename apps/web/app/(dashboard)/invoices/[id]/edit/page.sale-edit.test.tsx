@@ -1,5 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
+import { PAYMENTS_CHANGED } from "@routeflow/types";
 import { act, fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import { PRICE_RIGHTS_COPY } from "@/lib/price-rights-copy";
 import EditInvoicePage from "./page";
@@ -15,11 +16,16 @@ const previewMutate = jest.fn();
 const toast = jest.fn();
 const push = jest.fn();
 let mockPriceAllowed = true;
+let mockLimited = false;
 const createdProduct = { id: "p-new", name: "New soda", pricePerUnit: 3, unitsPerBox: null };
 
 jest.mock("@/lib/api/my-permissions", () => ({
   ...jest.requireActual("@/lib/api/my-permissions"),
   usePriceEditAllowed: () => mockPriceAllowed,
+}));
+jest.mock("@/lib/staff-access", () => ({
+  ...jest.requireActual("@/lib/staff-access"),
+  useStaffAccess: () => ({ limited: mockLimited, pricesOpen: mockLimited }),
 }));
 jest.mock("next/navigation", () => ({
   useParams: () => ({ id: "inv-1" }),
@@ -123,6 +129,7 @@ beforeEach(() => {
   mockFresh = undefined;
   mockError = false;
   mockPriceAllowed = true;
+  mockLimited = false;
   mockRefetch.mockReset().mockImplementation(async () => {
     if (mockFresh) mockInvoice = mockFresh;
     return { data: mockInvoice, isError: false };
@@ -154,7 +161,7 @@ describe("W-2583 sent sale edit", () => {
     renderWithProviders(<EditInvoicePage />);
     expect(screen.getByLabelText("Tax %")).toBeDisabled();
     expect(screen.queryByText(/is fixed once/i)).toBeNull();
-    expect(screen.getByText(/wording and tax stay/i)).toBeInTheDocument();
+    expect(screen.getByText("Tax stays as billed on a sent sale.")).toBeInTheDocument();
   });
 
   it("W-3150: the discount and the shipping are open, and go to the check as typed", async () => {
@@ -449,7 +456,7 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     });
     expect(
       screen.getByText(
-        "A payment of $50.00 came in. Your changes are kept. Check them and save again.",
+        "Nothing was saved yet. A payment of $50.00 came in. Your changes are kept. Check them and save again.",
       ),
     ).toBeInTheDocument();
     expect(toast).not.toHaveBeenCalled();
@@ -571,7 +578,7 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     expect(toast).not.toHaveBeenCalled();
     expect(
       screen.getByText(
-        "Orange juice already has this change. Check the new total, then save again.",
+        "Nothing was saved yet. Orange juice already has this change. Check the new total, then save again.",
       ),
     ).toBeInTheDocument();
   });
@@ -594,7 +601,7 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     await reviewedAgain();
     expect(
       screen.getByText(
-        "This invoice changed while you were editing. You see the newest version, with what you typed.",
+        "Nothing was saved yet. This invoice changed while you were editing. You see the newest version, with what you typed.",
       ),
     ).toBeInTheDocument();
   });
@@ -730,7 +737,7 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     expect(
       await screen.findByText(
-        "Orange juice is already lowered to 1 Case, and what went back on the shelf is already chosen.",
+        "Nothing was saved yet. Orange juice is already lowered to 1 Case, and what went back on the shelf is already chosen.",
       ),
     ).toBeInTheDocument();
   });
@@ -752,7 +759,7 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     expect(
       await screen.findByText(
-        "The due date and Orange juice changed while you were editing. Yours is kept. Check the new total, then save again.",
+        "Nothing was saved yet. The due date and Orange juice changed while you were editing. Yours is kept. Check the new total, then save again.",
       ),
     ).toBeInTheDocument();
   });
@@ -788,7 +795,7 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     expect(
       await screen.findByText(
-        "Orange juice is already taken off, and what went back on the shelf is already chosen.",
+        "Nothing was saved yet. Orange juice is already taken off, and what went back on the shelf is already chosen.",
       ),
     ).toBeInTheDocument();
   });
@@ -813,7 +820,7 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     expect(
       await screen.findByText(
-        "Orange juice is already taken off. Check the new total, then save again.",
+        "Nothing was saved yet. Orange juice is already taken off. Check the new total, then save again.",
       ),
     ).toBeInTheDocument();
   });
@@ -882,7 +889,7 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     ]);
     expect(
       screen.getByText(
-        "This invoice changed while you were editing. You see the newest version, with what you typed.",
+        "Nothing was saved yet. This invoice changed while you were editing. You see the newest version, with what you typed.",
       ),
     ).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole("button", { name: "Back to editing" }));
@@ -1190,11 +1197,45 @@ describe("W-2653 a charge on a sent sale", () => {
     expect(screen.queryByRole("button", { name: "Add a charge" })).not.toBeInTheDocument();
   });
 
-  it("a stored charge keeps its name", () => {
-    mockInvoice = invoice({ items: [caseLine, stored] });
+  it("a fee only the invoice holds keeps its name", () => {
+    mockInvoice = invoice({ items: [caseLine, { ...stored, orderItemId: null }] });
     renderWithProviders(<EditInvoicePage />);
     expect(screen.getByText("Delivery")).toBeInTheDocument();
     expect(screen.queryByDisplayValue("Delivery")).not.toBeInTheDocument();
+  });
+
+  it("W-3164: a stored charge's name is open, without the focus, and comes back when left empty", async () => {
+    mockInvoice = invoice({ items: [caseLine, stored] });
+    renderWithProviders(<EditInvoicePage />);
+    const name = screen.getByLabelText("Charge name");
+    expect(name).toHaveValue("Delivery");
+    expect(name).not.toHaveFocus();
+    const user = userEvent.setup();
+    await user.clear(name);
+    expect(name).toHaveValue("");
+    await user.tab();
+    expect(name).toHaveValue("Delivery");
+    await user.type(name, " to dock 4");
+    const dto = await review();
+    expect(dto.items[1]).toMatchObject({ id: "li-9", description: "Delivery to dock 4" });
+  });
+
+  it("W-3164: a product line's words wait behind a link, and go to the check with its product and count", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Change the wording, Orange juice" }));
+    const words = screen.getByLabelText("Wording, Orange juice");
+    expect(words).toHaveFocus();
+    await user.clear(words);
+    await user.type(words, "Orange juice, no pulp");
+    const dto = await review();
+    expect(dto.items[0]).toMatchObject({
+      id: "li-1",
+      productId: "p-oj",
+      description: "Orange juice, no pulp",
+      qty: 2,
+      unitLabel: "Case",
+    });
   });
 });
 
@@ -1214,5 +1255,270 @@ describe("W-2956 a line the save leaves", () => {
         expect.objectContaining({ description: `Saved. ${notice}` }),
       ),
     );
+  });
+});
+
+describe("W-3353: what the save sends for money left over", () => {
+  const correctPayment = { invoiceId: "inv-1", paymentId: "pay-1", from: 100, to: 80 };
+  const choices = { credit: 20, correctPayment };
+  const answer = { ...preview, creditCreated: 20, totalAfter: 80, stock: [], retryable: false };
+  const asking = {
+    ...preview,
+    paid: 100,
+    totalAfter: 80,
+    saleEdit: {
+      shippedCuts: [],
+      byAnswer: { KEPT: { ...answer, choices }, CAME_BACK: { ...answer, choices } },
+    },
+  };
+  const save = () => userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
+  const sent = () => updateMutate.mock.calls.at(-1)![0];
+  const open = async (checked: object) => {
+    previewMutate.mockImplementation((_d, o) => o.onSuccess(checked));
+    renderWithProviders(<EditInvoicePage />);
+    await review();
+  };
+
+  it.each<[string, Record<string, unknown>, object, boolean[]]>([
+    ["saved only a note: the payment stays chosen", { notes: "gate code" }, {}, [false, true]],
+    [
+      "lowered the payment: nothing stays chosen",
+      { payments: [{ id: "pay-1", amount: 90, status: "PAID" }] },
+      { credit: 10, correctPayment: { ...correctPayment, from: 90 } },
+      [false, false],
+    ],
+    [
+      "recorded a payment: nothing stays chosen",
+      { payments: [{ id: "pay-2", amount: 10, status: "PAID" }] },
+      { credit: 30 },
+      [false, false],
+    ],
+  ])("someone else %s", async (_n, fresh, moved, chosen) => {
+    await open(asking);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("radio", { name: /typed wrong/ }));
+    const next = { ...answer, choices: { ...choices, ...moved } };
+    const saleEdit = { shippedCuts: [], byAnswer: { KEPT: next, CAME_BACK: next } };
+    previewMutate.mockImplementation((_d, o) => o.onSuccess({ ...asking, saleEdit }));
+    updateMutate.mockImplementationOnce((_d, o) =>
+      o.onError({ response: { status: 409, data: { code: "INVOICE_STALE" } } }),
+    );
+    mockFresh = invoice({ updatedAt: "2026-12-02T00:00:00.000Z", ...fresh });
+    await save();
+    await waitFor(() => expect(previewMutate).toHaveBeenCalledTimes(2));
+    const group = await screen.findByRole("radiogroup", { name: /customer paid/ });
+    const on = within(group).getAllByRole<HTMLInputElement>("radio");
+    expect(on.map((r) => r.checked)).toEqual(chosen);
+    expect(screen.getByRole("alert")).toHaveTextContent(/^Nothing was saved yet\. /);
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+  });
+
+  it("the review's question goes with the save, beside the checked body", async () => {
+    await open(asking);
+    await save();
+    expect(sent()).toStrictEqual({
+      ...previewMutate.mock.calls[0][0],
+      paidCut: { answer: "CREDIT", credit: 20 },
+    });
+  });
+
+  it("no question: the save is the checked body, as before", async () => {
+    await open(preview);
+    await save();
+    expect(sent()).toStrictEqual(previewMutate.mock.calls[0][0]);
+  });
+
+  it.each<[string, object]>([
+    ["a sale", { code: "ORDER_EDIT_WOULD_OVERPAY", projectedTotal: 80 }],
+    ["no order", { code: "INVOICE_TOTAL_BELOW_PAID", newTotal: 80 }],
+  ])("%s refused with new figures: asks again, then sends that answer", async (_n, refusal) => {
+    const now = { credit: 10, correctPayment: { ...correctPayment, from: 90 }, changed: true };
+    const more = { paid: 90, excess: 10, choices: now };
+    const data = { ...refusal, ...more };
+    updateMutate.mockImplementationOnce((_d, o) => o.onError({ response: { status: 409, data } }));
+    await open(asking);
+    await save();
+    const group = await screen.findByRole("radiogroup", {
+      name: "The customer paid $90.00. The new total is $80.00.",
+    });
+    expect(group).toHaveAccessibleDescription(PAYMENTS_CHANGED);
+    expect(screen.getByRole("button", { name: /save changes/i })).toBeDisabled();
+    expect(toast).not.toHaveBeenCalled();
+    await userEvent.setup().click(within(group).getByRole("radio", { name: /typed wrong/ }));
+    await save();
+    expect(updateMutate).toHaveBeenCalledTimes(2);
+    expect(sent().paidCut).toStrictEqual({
+      answer: "PAYMENT",
+      paymentId: "pay-1",
+      from: 90,
+      to: 80,
+    });
+  });
+
+  /** The money left over, as the review says it, and the save that follows. */
+  const saysThenSaves = async (checked: object) => {
+    previewMutate.mockImplementation((_d, o) => o.onSuccess(checked));
+    renderWithProviders(<EditInvoicePage />);
+    // a limited person's button on an invoice with no order reads "Review changes"
+    const toReview = screen.getByRole("button", { name: /^(save|review) changes$/i });
+    await userEvent.setup().click(toReview);
+    const review = screen.getByTestId("issued-edit-review");
+    const said = within(review).getByTestId(/^(credit-created|paid-cut-credit)$/);
+    expect(screen.queryByRole("radiogroup")).toBeNull();
+    const words = [...(said.querySelectorAll("p").length ? said.querySelectorAll("p") : [said])];
+    await save();
+    expect(sent()).toStrictEqual(previewMutate.mock.calls[0][0]);
+    return words.map((p) => p.textContent);
+  };
+  // the server's answer to a ready-made access: the amount, that credit moves, no choice (open-answers.ts)
+  const limitedAnswer = { ...answer, creditMoved: true };
+
+  const plainLine = { id: "li-1", productId: "p-mint", description: "Mint", qty: 2, unitPrice: 50 };
+  it.each<[string, Record<string, unknown>, object, string]>([
+    [
+      "a sale",
+      {},
+      {
+        saleEdit: { shippedCuts: [], byAnswer: { KEPT: limitedAnswer, CAME_BACK: limitedAnswer } },
+      },
+      "$20.00 becomes credit for the customer",
+    ],
+    [
+      "no order",
+      { orderId: null, items: [plainLine] },
+      { creditCreated: 20 },
+      "$20.00 becomes customer credit.",
+    ],
+  ])(
+    "limited staff, %s: the words, no question, the save as checked",
+    async (_n, own, more, words) => {
+      mockLimited = true;
+      mockInvoice = invoice(own);
+      expect(await saysThenSaves({ ...preview, paid: 100, totalAfter: 80, ...more })).toEqual([
+        words,
+      ]);
+    },
+  );
+
+  it("money over on a second invoice: the amount that becomes credit, and no question", async () => {
+    const over = { ...answer, creditCreated: undefined, creditInAll: 10, totalAfter: 120 };
+    const saleEdit = { shippedCuts: [], byAnswer: { KEPT: over, CAME_BACK: over } };
+    expect(await saysThenSaves({ ...preview, paid: 100, totalAfter: 120, saleEdit })).toEqual([
+      "$10.00 becomes credit for Acme",
+      "After you save, find it on Acme's Billing tab to hand it back or use it.",
+    ]);
+  });
+});
+
+/** Every kind of edit on the invoice page: the exact body saved and the words of the review. Only a paid one asks. */
+describe("W-3353: each kind of edit on a paid, part paid and unpaid invoice", () => {
+  const type = (field: HTMLElement, value: string) =>
+    fireEvent.change(field, { target: { value } });
+  type Line = Record<string, unknown>;
+  const EDITS: Record<string, { does: () => void; total: number; head?: Line; line?: Line }> = {
+    price: {
+      does: () => type(screen.getByLabelText("Unit price"), "15"),
+      total: 30,
+      line: { unitPrice: 15 },
+    },
+    quantity: { does: () => type(screen.getByLabelText("Qty"), "1"), total: 20, line: { qty: 1 } },
+    note: {
+      does: () => type(screen.getByPlaceholderText(/add any notes/i), "gate code 4"),
+      total: 40,
+      head: { notes: "gate code 4" },
+    },
+    discount: {
+      does: () => type(screen.getByLabelText(/invoice discount/i), "10"),
+      total: 30,
+      head: { discount: 10 },
+    },
+    "no change": { does: () => {}, total: 40 },
+  };
+  const STATES = { paid: [40, "PAID"], "part paid": [10, "PARTIAL"], unpaid: [0, "SENT"] } as const;
+  const WORD = { paid: "Paid", "part paid": "Part paid", unpaid: "Issued" };
+  const BODY = {
+    id: "inv-1",
+    expectedUpdatedAt: "2026-12-01T10:00:00.000Z",
+    issueDate: "2026-09-20",
+    dueDate: undefined,
+    discount: 0,
+    shippingFee: 0,
+    notes: "",
+    terms: "",
+    paymentTermsLabel: "",
+    referenceNumber: "",
+    subject: "",
+    items: [
+      {
+        id: "li-1",
+        productId: "p-oj",
+        description: "Orange juice",
+        qty: 2,
+        unitLabel: "Case",
+        unitPrice: 20,
+        taxRate: 0,
+        discount: 0, // W-3164: a sale line sends its discount
+      },
+    ],
+  };
+  const ROWS = (Object.keys(STATES) as Array<keyof typeof STATES>).flatMap((state) =>
+    Object.keys(EDITS).map((kind) => [state, kind] as const),
+  );
+
+  it.each(ROWS)("%s, %s", async (state, kind) => {
+    const { does, total, head, line } = EDITS[kind];
+    const [paid, status] = STATES[state];
+    const over = paid - total;
+    // the server's part: money left over only where the paid total went down
+    const choices = {
+      credit: over,
+      correctPayment: { invoiceId: "inv-1", paymentId: "pay-1", from: paid, to: total },
+    };
+    const answer = {
+      ...preview,
+      paid,
+      totalAfter: total,
+      balanceAfter: Math.max(total - paid, 0),
+      statusBefore: status,
+      statusAfter: over >= 0 && paid ? "PAID" : status,
+      stock: [],
+      retryable: false,
+      ...(over > 0 ? { creditCreated: over, choices } : {}),
+    };
+    mockInvoice = invoice({
+      status,
+      payments: paid ? [{ id: "pay-1", amount: paid, method: "CASH", status: "PAID" }] : [],
+    });
+    previewMutate.mockImplementation((_d, o) =>
+      o.onSuccess({
+        ...answer,
+        saleEdit: { shippedCuts: [], byAnswer: { KEPT: answer, CAME_BACK: answer } },
+      }),
+    );
+    renderWithProviders(<EditInvoicePage />);
+    does();
+    await review();
+    const money = (n: number) => `$${n}.00`;
+    const asks = over > 0;
+    const question = asks
+      ? `The customer paid $40.00. The new total is ${money(total)}.Leave ${money(over)} as credit` +
+        `After you save, find it on Acme's Billing tab to hand it back or use it.` +
+        `The payment was typed wrong. Change it to ${money(total)}`
+      : "";
+    expect(screen.getByTestId("issued-edit-review").textContent).toBe(
+      `What changes${question}Total$40.00 → ${money(total)}Paid${money(paid)}` +
+        `New balance${money(Math.max(total - paid, 0))}Status${WORD[state]}Stock doesn't change.` +
+        `Why are you changing this? (optional)0/500Save changesBack to editing`,
+    );
+    expect(screen.queryAllByRole("radiogroup")).toHaveLength(asks ? 1 : 0);
+    await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
+    expect(updateMutate.mock.calls.map((c) => c[0])).toStrictEqual([
+      {
+        ...BODY,
+        ...head,
+        items: [{ ...BODY.items[0], ...line }],
+        ...(asks ? { paidCut: { answer: "CREDIT", credit: over } } : {}),
+      },
+    ]);
   });
 });

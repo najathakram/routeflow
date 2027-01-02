@@ -428,3 +428,14 @@ describe("FirstRunCard screen setup offer", () => {
     expect(screen.getByRole("button", { name: "Use this" })).toHaveFocus();
   });
 });
+
+it("W-2923: an Invoices only business gets no order, driver or route step", () => {
+  const status = { ...base, state: "answered", delivery: true, counter: true } as FirstRunStatus;
+  const links = () => screen.getAllByRole("link").map((a) => a.getAttribute("href"));
+  const { rerender } = renderWithProviders(<FirstRunCard status={status} />);
+  const before = links();
+  rerender(<FirstRunCard status={status} invoicesOnly />);
+  const gone = ["/orders/new", "/drivers", "/routes/create"];
+  expect(before).toEqual(expect.arrayContaining(gone));
+  expect(links()).toEqual(before.filter((href) => !gone.includes(href ?? "")));
+});

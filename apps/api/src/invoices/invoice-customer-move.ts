@@ -41,7 +41,6 @@ import { retryRouteTx } from "../common/tx-retry";
 import { TERMINAL_ORDER_STATUSES } from "../common/terminal-order-statuses";
 import { DISCOUNT_SOURCE_SELECT } from "../common/discount-tax-mode";
 import { defaultSaleFulfilmentKind } from "../orders/default-sale-fulfilment";
-import { creationChannelOf } from "../orders/line-author-channel";
 import { isAdminInTenant } from "../common/admin-in-tenant";
 import { PrismaService } from "../prisma/prisma.service";
 import { findFiledPeriod, findGeneratedTobaccoReport } from "../regulated/filed-periods";
@@ -59,7 +58,7 @@ import { returnToDraftInTx } from "./invoice-draft-return";
 import { externalPaidOn, lockInvoiceRow, REVERTABLE_STATUSES } from "./invoice-send-guard";
 import { isNsfLine, type NsfLineFacts } from "./nsf-line";
 import { changedMeanwhile, movedSaleOf, readMoveSet, type MoveSet } from "./customer-move-set";
-import { lastCustomerMove } from "./invoice-moved-from";
+import { lastCustomerMove, notesAtMove } from "./invoice-moved-from";
 import { movedLines } from "./moved-prices";
 import {
   lockMoveRun,
@@ -159,11 +158,6 @@ export const MOVE_REFUSAL_COPY: Record<
   LINKED_DOCUMENT: {
     message:
       "This invoice is linked to another document. Void it and create a new one for the right customer.",
-    nextStep: "VOID_INVOICE",
-  },
-  COMMISSION_CLAIMED: {
-    message:
-      "A sales commission on this invoice was already claimed. Void it and create a new one for the right customer.",
     nextStep: "VOID_INVOICE",
   },
   TARGET_INVALID: {
@@ -274,10 +268,7 @@ export interface MoveOrderFacts {
   routeRunId: string | null;
   routeRunStopId: string | null;
   fulfillPath?: string;
-  templateId: string | null;
   counterSale: boolean;
-  source: string | null;
-  sourceRecorded: boolean | null;
   taxRateSource: string | null;
   /** Live invoices of the order that would stay behind (W-3910: those of the set move too). */
   otherLiveInvoices: number;
@@ -287,7 +278,7 @@ export interface MoveOrderFacts {
   returns: number;
   orderCreditNotes: number;
   transactions: number;
-  /** PENDING change requests plus unresolved review flags. */
+  /** PENDING change requests. */
   openReviews: number;
   /** This invoice's delivery batch, when it has one: one tied to another route stop or shared with another invoice is refused. */
   batch: { routeRunStopId: string | null; otherInvoices: number } | null;
@@ -320,9 +311,8 @@ const keepsStop = (o: MoveOrderFacts): boolean =>
 /**
  * The admission set for a New-sale (office, single-invoice) order, delivered or not (W-3620): the invoice moves with its order only when
  * ALL of these hold. Returns the FIRST rule that fails (the screen words its next step by it), or null when the order is
- * admitted; anything else is `ORDER_LINKED`. The buyer-portal test is the one predicate the line-author channel uses
- * (`creationChannelOf`): a legacy row with `sourceRecorded` false is not the portal. The names are pinned to the shared
- * `INVOICE_CUSTOMER_MOVE_ORDER_DETAIL_VALUES` by invoice-customer-move.order-admission.spec.ts.
+ * admitted; anything else is `ORDER_LINKED`. Where the order came from (portal, standing order) is no rule (W-3910). The names
+ * are pinned to the shared `INVOICE_CUSTOMER_MOVE_ORDER_DETAIL_VALUES` by invoice-customer-move.order-admission.spec.ts.
  */
 export function orderRefusalDetail(
   o: MoveOrderFacts,
@@ -350,8 +340,6 @@ export function orderRefusalDetail(
   if (o.orderCreditNotes !== 0) return "CREDIT_NOTE";
   if (o.transactions !== 0) return "TRANSACTION";
   if (o.openReviews !== 0) return "OPEN_REVIEW";
-  if (o.templateId != null) return "TEMPLATE";
-  if (creationChannelOf(o) === "BUYER_PORTAL") return "BUYER_PORTAL";
   if ((o.taxRateSource === "CUSTOMER_EXEMPT") !== targetExempt) return "TAX_EXEMPTION";
   return null;
 }
@@ -408,10 +396,6 @@ export interface CustomerMoveFacts {
   invoiceGroupId: string | null;
   feeForPaymentId: string | null;
   legacyDocumentId: string | null;
-  recurringInvoiceId: string | null;
-  estimateLinks: number;
-  /** Commission accruals on this invoice that carry a claim or an adjustment. */
-  claimedCommission: number;
   /** W-2616: invoice-led and the invoice has an order. Read only for a sent or paid one; absent = no. */
   saleInvoice?: boolean;
   /** The order's facts when the invoice has one (PR-2); null for an order-less invoice. */
@@ -529,12 +513,9 @@ export function customerMoveRefusal(f: CustomerMoveFacts): InvoiceCustomerMoveRe
   if (
     (f.invoiceGroupId && !f.orderId) || // W-3910: with an order the whole group is in the set
     f.feeForPaymentId ||
-    f.legacyDocumentId ||
-    f.recurringInvoiceId ||
-    f.estimateLinks > 0
+    f.legacyDocumentId
   )
     return "LINKED_DOCUMENT";
-  if (f.claimedCommission > 0) return "COMMISSION_CLAIMED";
   if (f.target.sameCustomer || !billableCustomerFacts(f.target)) return "TARGET_INVALID";
   if (f.target.inactive) return "TARGET_INACTIVE";
   if (f.totalsWouldChange) return "TOTALS_WOULD_CHANGE";
@@ -716,10 +697,7 @@ async function readOrderFacts(
       routeRunId: true,
       routeRunStopId: true,
       fulfillPath: true,
-      templateId: true,
       counterSale: true,
-      source: true,
-      sourceRecorded: true,
       taxRateSource: true,
       createdAt: true, // the order-loader census: every order read selects it
     },
@@ -768,9 +746,7 @@ async function readOrderFacts(
     ),
     orderCreditNotes: n(await db.orderCreditNote.count({ where: { orderId } })),
     transactions: n(await db.transaction.count({ where: { orderId } })),
-    openReviews:
-      n(await db.changeRequest.count({ where: { orderId, status: "PENDING" } })) +
-      n(await db.orderReviewFlag.count({ where: { orderId, resolvedAt: null } })),
+    openReviews: n(await db.changeRequest.count({ where: { orderId, status: "PENDING" } })),
     batch:
       inv.deliveryBatchId && batch
         ? {
@@ -980,16 +956,6 @@ async function readMoveFacts(
     invoiceGroupId: inv.invoiceGroupId ?? null,
     feeForPaymentId: inv.feeForPaymentId ?? null,
     legacyDocumentId: inv.legacyDocumentId ?? null,
-    recurringInvoiceId: inv.recurringInvoiceId ?? null,
-    estimateLinks: count(await db.estimate.count({ where: { invoiceId: id } })),
-    claimedCommission: count(
-      await db.commissionAccrual.count({
-        where: {
-          invoiceId: id,
-          OR: [{ claimedAmount: { gt: 0 } }, { adjustments: { some: {} } }],
-        },
-      }),
-    ),
     order: await readOrderFacts(db, inv, target.id, set),
     target: {
       targetExempt: !!target.isTaxExempt,
@@ -1253,7 +1219,7 @@ export class InvoiceCustomerMove {
           data: {
             customerId: now.targetId,
             // W-3620: else the new customer's next order is added to this one, and Undo can't part them.
-            skipAutoMerge: now.facts.order?.status !== "DELIVERED" ? true : undefined,
+            skipAutoMerge: true,
           },
         });
       }
@@ -1309,8 +1275,8 @@ export class InvoiceCustomerMove {
         }
         await restriction?.stamp(tx, inv.id); // row 510: the staff override of a restricted line, as a duplicate stamps its copy
         await this.restampMsrp(tx, now.targetId, inv.items);
-        // An unclaimed accrual row keeps the customer it was stamped with (the sync only re-targets its money), so the
-        // stamp follows the invoice; a claimed or adjusted one refused the move above (COMMISSION_CLAIMED).
+        // An accrual row keeps the customer it was stamped with (the sync only re-targets its money), so the stamp follows the
+        // invoice; what was already paid out on it the sync takes back with an adjustment (W-3910).
         await tx.commissionAccrual.updateMany({
           where: { invoiceId: inv.id },
           data: { customerId: now.targetId },
@@ -1340,6 +1306,17 @@ export class InvoiceCustomerMove {
           ],
         });
       }
+      if (orderId)
+        await writeAuditEvent(tx, {
+          tenantId,
+          action: "order.customer-moved",
+          entity: { type: "Order", id: orderId },
+          actor: auditActorOf(user),
+          before: { customerId: fromCustomerId },
+          after: { customerId: now.targetId },
+          extra: { notes: await notesAtMove(tx, orderId) },
+          refs: [],
+        });
       // W-3620: delivery bills from the order's lines, so they carry what was said for the new customer, not for the old one.
       if (orderId && undelivered) {
         // CLEARED_OVERRIDE_STAMP, column by column: the order-line pins read the names.

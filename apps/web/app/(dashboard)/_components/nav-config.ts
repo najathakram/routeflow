@@ -31,7 +31,14 @@ import { activeNavGroup, activeNavLeaf } from "./nav-index";
 
 // ─── Nav types & structure ────────────────────────────────────────────────────
 
-export type NavLeaf = { kind: "leaf"; label: string; href: string; icon: LucideIcon };
+export type NavLeaf = {
+  kind: "leaf";
+  label: string;
+  href: string;
+  icon: LucideIcon;
+  /** The sidebar adds " · 12 open" to the label; 0 or unknown adds nothing. */
+  openCount?: number;
+};
 export type NavGroup = {
   kind: "group";
   /** Stable id the stored layout names (never the label, which can be renamed or translated). */

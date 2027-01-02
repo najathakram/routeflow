@@ -1,7 +1,8 @@
 import { BadRequestException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { billLinePieceView } from "@routeflow/pricing";
-import type { LastBilledUnit } from "@routeflow/types";
+import type { LastBilledPrice, LastBilledUnit } from "@routeflow/types";
+import { tenantTimeZone } from "../common/tenant-time-zone";
 import type { PrismaService } from "../prisma/prisma.service";
 
 export const LAST_UNITS_MAX_PRODUCTS = 200;
@@ -29,30 +30,15 @@ export async function lastBilledUnits(
   if (ids.length > LAST_UNITS_MAX_PRODUCTS) {
     throw new BadRequestException(`Ask for at most ${LAST_UNITS_MAX_PRODUCTS} products at a time.`);
   }
-  const tenantId = prisma.getTenantId();
-  if (!tenantId) throw new BadRequestException("No tenant in this request.");
+  const received = receivedLines(prisma, supplierId);
   const rows = await prisma.$queryRaw<
     { productId: string; packSize: number | null; unitLabel: string | null; unitCost: unknown }[]
   >(Prisma.sql`
     SELECT DISTINCT ON (i."productId") i."productId", i."packSize", i."unitLabel", i."unitCost"
     FROM "VendorBillItem" i
     JOIN "VendorBill" b ON b."id" = i."vendorBillId"
-    WHERE b."tenantId" = ${tenantId}
-      AND b."supplierId" = ${supplierId}
-      AND b."status" <> 'VOID'
-      AND b."receivedDate" IS NOT NULL
+    WHERE ${received}
       AND i."productId" IN (${Prisma.join(ids)})
-      AND i."familyGroupId" IS NULL
-      AND (
-        i."qtyReceived" > 0
-        OR (
-          i."qtyReceived" IS NULL
-          AND NOT EXISTS (
-            SELECT 1 FROM "VendorBillItem" s
-            WHERE s."vendorBillId" = b."id" AND s."qtyReceived" IS NOT NULL
-          )
-        )
-      )
       AND (
         (i."unitLabel" IS NULL AND i."packSize" > 1)
         OR (i."unitLabel" IS NOT NULL AND (i."packSize" IS NULL OR i."packSize" <= 1))
@@ -65,4 +51,53 @@ export async function lastBilledUnits(
     unitLabel: r.unitLabel,
     pieceCost: billLinePieceView({ ...r, qty: 1, unitCost: Number(r.unitCost) }).pieceCost,
   }));
+}
+
+/**
+ * W-3053: what this supplier last charged per product and case size, exactly as billed. "Last" is by the bill's date,
+ * never later than the business's day of its receipt, so an old paper entered late or a wrong year does not win; on
+ * one bill, the larger quantity. Free, discount and lot lines do not count.
+ */
+export async function lastBilledPrices(
+  prisma: PrismaService,
+  supplierId: string,
+): Promise<LastBilledPrice[]> {
+  const zone = (await tenantTimeZone(prisma)) ?? "UTC";
+  return prisma.$queryRaw<LastBilledPrice[]>(Prisma.sql`
+    SELECT DISTINCT ON (i."productId", k.pack) i."productId", k.pack AS "packSize", i."unitCost"::float8 AS "unitCost",
+      LEAST(b."billDate", date_trunc('day', b."receivedDate" AT TIME ZONE 'UTC' AT TIME ZONE ${zone}::text))::date::text AS "billedOn"
+    FROM "VendorBillItem" i
+    JOIN "VendorBill" b ON b."id" = i."vendorBillId"
+    CROSS JOIN LATERAL (SELECT CASE WHEN i."packSize" >= 1 THEN i."packSize"
+      WHEN i."unitLabel" IS NOT NULL THEN 1 END AS pack) k
+    WHERE ${receivedLines(prisma, supplierId)}
+      AND i."productId" IS NOT NULL
+      AND i."unitCost" > 0 AND i."qty" > 0
+      AND NOT (i."unitLabel" IS NOT NULL AND COALESCE(i."packSize", 0) > 1)
+    ORDER BY i."productId", k.pack, "billedOn" DESC, b."receivedDate" DESC, i."qty" DESC, i."id" DESC
+  `);
+}
+
+/** The lines `i` of bills `b` both reads count: this tenant's and supplier's, received, not void, no split line. */
+function receivedLines(prisma: PrismaService, supplierId: string) {
+  const tenantId = prisma.getTenantId();
+  if (!tenantId || !supplierId)
+    throw new BadRequestException("No tenant or no supplierId in this request.");
+  return Prisma.sql`
+      b."tenantId" = ${tenantId}
+      AND b."supplierId" = ${supplierId}
+      AND b."status" <> 'VOID'
+      AND b."receivedDate" IS NOT NULL
+      AND i."familyGroupId" IS NULL
+      AND (
+        i."qtyReceived" > 0
+        OR (
+          i."qtyReceived" IS NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM "VendorBillItem" s
+            WHERE s."vendorBillId" = b."id" AND s."qtyReceived" IS NOT NULL
+          )
+        )
+      )
+  `;
 }

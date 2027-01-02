@@ -83,7 +83,7 @@ import { documentStockDate, type DocumentStockDate } from "../inventory/stock-wr
 import { qtyUsedSinceReceipt } from "../inventory/po-use-since-receipt";
 import { assertBillWithinPo, type BillLinePieces } from "./po-bill-match";
 import { assertPackSizeKnownOrLog } from "./pack-size-gate";
-import { lastBilledUnits } from "./last-bill-units";
+import { lastBilledPrices, lastBilledUnits } from "./last-bill-units";
 import { billLineUnit, roundMoney, toCents } from "@routeflow/pricing";
 import {
   billItemData,
@@ -97,7 +97,7 @@ import {
   resolveEditIdentities,
 } from "./bill-line-identity";
 import { assertMoneyInvariantsOrThrow } from "../common/money-invariants.util";
-import { calendarFieldStamp } from "../common/calendar-date";
+import { calendarDateFromIso, calendarDayRange, calendarFieldStamp } from "../common/calendar-date";
 import { periodBucketOf } from "../regulated/period";
 import Anthropic from "@anthropic-ai/sdk";
 import sharp from "sharp";
@@ -150,7 +150,7 @@ export interface VendorBillDuplicatePayload {
   receivedDate: Date | null;
   supplierName: string | null;
   itemCount: number;
-  matchedBy: "number" | "fuzzy" | "lines";
+  matchedBy: "number" | "fuzzy" | "lines" | "quantities";
   totalMatches: boolean;
 }
 
@@ -387,9 +387,8 @@ export class VendorBillsService {
   }
 
   /**
-   * Two requests racing for the same PO (the bill link is unique) or the same next
-   * PO number lose on a unique constraint — surface that as a retryable 409 instead
-   * of a 500. Anything else passes through untouched.
+   * Two requests racing for the same next bill or PO number lose on a unique constraint:
+   * surface that as a retryable 409 instead of a 500. Anything else passes through untouched.
    */
   private translateLinkRace(e: unknown, linking: boolean): unknown {
     if (linking && e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
@@ -586,6 +585,10 @@ export class VendorBillsService {
     return lastBilledUnits(this.prisma, supplierId, productIds);
   }
 
+  lastBilledPrices(supplierId: string) {
+    return lastBilledPrices(this.prisma, supplierId);
+  }
+
   // `notDuplicateOf` is for batch import only: bills a person said this one is not. Passing it (even
   // empty) also frees the row's key once the bill it made is deleted or voided. `lookAround`: where to look
   // for a duplicate, in that order, instead of the bill's day (an undated row).
@@ -602,6 +605,14 @@ export class VendorBillsService {
         include: { product: { select: { id: true, name: true, sku: true, unit: true } } },
       },
       purchaseOrder: { select: { id: true, poNumber: true, status: true } },
+    };
+    // W-3053: the lines at the costs the last prices replaced, when one of them differs.
+    const filled = dto.items?.some((i: any) => (i.fillCost ?? i.unitCost) !== i.unitCost);
+    const was = filled && dto.items.map((i: any) => ({ ...i, unitCost: i.fillCost ?? i.unitCost }));
+    const named = async (bill: any) => {
+      if (dto.allowDuplicate || notDuplicateOf || !dto.items?.length) return bill;
+      const own = await this.withLookalike(bill);
+      return own.looksLike || !was ? own : this.withLookalike(bill, was);
     };
     // W-3004: a replay answers first, before any check the first try's own bill would trip.
     const replay = createReplay({
@@ -628,7 +639,7 @@ export class VendorBillsService {
         const bill = await this.prisma
           .forTenant()
           .vendorBill.findUnique({ where: { id }, include: billInclude });
-        return bill && bill.status !== "VOID" ? bill : null;
+        return bill && bill.status !== "VOID" ? named(bill) : null;
       },
     });
     const saved = await replay.before();
@@ -769,7 +780,15 @@ export class VendorBillsService {
     if (!dto.allowDuplicate) {
       // A batch row is compared without its tax, as before W-3478: a repeat order asks nothing new.
       const compared = notDuplicateOf ? preTaxOwed : totalOwed;
-      await this.assertNoPostedLineMatch(dto, compared, supplierId ?? null, notDuplicateOf);
+      // W-3053: a filled bill stops only for one of its own day: as sent, then at the costs the last prices replaced.
+      const day = was && calendarDateFromIso(billDate);
+      const onBill = day ? { billDate: calendarDayRange(day, day) } : undefined;
+      await this.assertNoPostedLineMatch(dto, compared, supplierId, notDuplicateOf, onBill);
+      if (was) {
+        const total = roundMoney(billLinesTotal(was) + billTaxAmount);
+        const old = { ...dto, items: was };
+        await this.assertNoPostedLineMatch(old, total, supplierId, undefined, onBill, true);
+      }
     }
 
     // Wrapped in a transaction (not the plain forTenant() write this used to
@@ -783,7 +802,7 @@ export class VendorBillsService {
       if (wantsPurchaseOrder) {
         const po = await this.inventory.createDraftPurchaseOrderInTx(tx, {
           supplierId: supplierId!,
-          notes: dto.notes ?? null,
+          notes: supplierInvoiceNumber && `Supplier invoice #${supplierInvoiceNumber}`,
           lines: (dto.items as any[]).map((i, n) => {
             const l = this.billLineToPieces(i);
             return {
@@ -871,7 +890,35 @@ export class VendorBillsService {
       throw this.translateLinkRace(e, wantsPurchaseOrder || !!dto.purchaseOrderId);
     });
 
-    return "twin" in bill ? replay.replay(bill.twin) : bill;
+    return "twin" in bill ? replay.replay(bill.twin) : named(bill);
+  }
+
+  /** W-3053: a draft entered by hand names the scanned bill whose paper has its (or `was`) numbers. A failed look: none. */
+  private async withLookalike<T extends Record<string, any>>(bill: T, was?: any[]): Promise<T> {
+    try {
+      const total = was ? billLinesTotal(was) + Number(bill.taxAmount ?? 0) : bill.totalOwed;
+      const print = lineFingerprint(was ?? bill.items, Number(total));
+      if (bill.status !== "DRAFT" || !bill.supplierId || !print) return bill;
+      const own = { where: { vendorBillId: bill.id } };
+      const ids: string[] = bill.items.map((i: any) => i.productId); // other products: other paper
+      const has = (productId: string | null) => ({ items: { some: { productId } } });
+      const only = { items: { every: { productId: { in: ids } } } };
+      if (await this.prisma.forTenant().invoiceScan.count(own)) return bill;
+      const scan = await this.duplicateMatch.findScanDuplicate({
+        lineFingerprint: print,
+        supplierId: bill.supplierId,
+        onBill: ids.every(Boolean) ? { OR: [has(null), { AND: [only, ...ids.map(has)] }] } : {},
+      });
+      const like = scan && (await this.vendorBillMatchById(scan.vendorBillId!, 0));
+      if (!like) return bill;
+      const { id, billNumber, billDate, totalOwed } = like;
+      return {
+        ...bill,
+        looksLike: { id, billNumber, billDate, totalOwed, costsDiffer: was && true },
+      };
+    } catch {
+      return bill;
+    }
   }
 
   /**
@@ -1060,6 +1107,8 @@ export class VendorBillsService {
     totalOwed: number,
     supplierId: string | null,
     notDuplicateOf?: string[],
+    onBill?: Prisma.VendorBillWhereInput,
+    costsDiffer?: boolean,
   ): Promise<void> {
     const fingerprint = await this.resolveLineFingerprint(dto, totalOwed);
     if (!fingerprint) return;
@@ -1068,6 +1117,7 @@ export class VendorBillsService {
       lineFingerprint: fingerprint,
       supplierId,
       excludeBillIds: notDuplicateOf,
+      onBill,
     });
     if (
       !priorScan ||
@@ -1081,6 +1131,7 @@ export class VendorBillsService {
 
     const match = await this.vendorBillMatchById(priorScan.vendorBillId, totalOwed);
     if (!match) return;
+    if (costsDiffer) match.matchedBy = "quantities";
     throw new ConflictException({
       code: API_ERROR_CODES.DUPLICATE_VENDOR_BILL,
       message: this.duplicateMessage(priorScan.supplierInvoiceNumber, match),
@@ -1360,11 +1411,14 @@ export class VendorBillsService {
    * `response.data.message` verbatim, so the sentence has to stand alone.
    */
   private duplicateMessage(number: string | null, match: VendorBillDuplicateMatch): string {
-    const document = number
-      ? `Supplier invoice ${number}`
-      : match.matchedBy === "lines"
-        ? "An invoice with identical quantities and unit costs"
-        : "This supplier invoice";
+    const document =
+      match.matchedBy === "quantities"
+        ? "An invoice with the same quantities"
+        : number
+          ? `Supplier invoice ${number}`
+          : match.matchedBy === "lines"
+            ? "An invoice with identical quantities and unit costs"
+            : "This supplier invoice";
     return match.status === "DRAFT"
       ? `${document} is already saved as draft bill ${match.billNumber} — open it to finish receiving instead of creating a second bill.`
       : `${document} was already recorded as bill ${match.billNumber} — creating it again would double stock and amounts owed.`;
@@ -2798,10 +2852,7 @@ export class VendorBillsService {
   }
 
   /**
-   * A voided bill lets go of its purchase order. The link is unique (one bill per PO),
-   * so a VOID bill that kept it would leave the PO permanently unbillable — and the
-   * operator's only way to bill the delivery again would be an UNLINKED bill, which
-   * posts stock of its own on top of what the PO already received (a double count).
+   * A voided bill lets go of its purchase order, so the order never lists it as billed.
    * The old link is kept in the bill's notes so the audit trail isn't lost.
    */
   private async unlinkPurchaseOrderOnVoid(
@@ -2938,7 +2989,8 @@ export class VendorBillsService {
     for (const p of bill.payments ?? [])
       (p as { correctable?: boolean }).correctable =
         isCashBillPayment(p) && !shared.has(p.paymentGroupId ?? "");
-    return markTakenOut(withSupplierNumber(bill), await takenOutOfStock(this.prisma, [bill]));
+    const named = await this.withLookalike(withSupplierNumber(bill));
+    return markTakenOut(named, await takenOutOfStock(this.prisma, [bill]));
   }
 
   // ─── Product Mapping Memory ───────────────────────────────────────────────────

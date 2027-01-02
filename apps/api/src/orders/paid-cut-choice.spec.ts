@@ -10,12 +10,16 @@ import { ConflictException } from "@nestjs/common";
 import type { UserRole } from "@prisma/client";
 import { plainToInstance } from "class-transformer";
 import { validateSync } from "class-validator";
+import { PAYMENTS_CHANGED } from "@routeflow/types";
+import { withAccess, withPrices } from "../auth/access/invoices-only";
+import { editPreview } from "../auth/access/open-answers";
 import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
 import { InvoiceSaleEditor } from "../invoices/correction/invoice-line-to-order-edit";
 import { UpdateInvoiceDto } from "../invoices/dto/update-invoice.dto";
 import { INVOICE_EDIT_MOVES_STOCK_KEY } from "../invoices/invoice-led";
 import { newExcessMoves } from "../invoices/excess-to-credit";
 import {
+  correctsPayment,
   paidCutAnswerOf,
   WHY_PAYMENT_STAYS,
   paidCutChoices,
@@ -211,6 +215,65 @@ describe("W-3353: paid 100.00, the price goes down to 80.00", () => {
 });
 
 describe("W-3353: the figures changed since the page asked", () => {
+  const SHOWN = { answer: "CREDIT", credit: 20 };
+  it.each(DOORS)(
+    "%s, switch %s: credit 20.00 picked, then another price: no payment is said to have changed",
+    async (door, led) => {
+      const w = await world({ ...PAID, led });
+      const { said, body } = await save(w, door, 7, SHOWN);
+      expect(said).toBe(OVERPAY);
+      expect(body.message).toBe("The amounts changed, so nothing was saved. Choose again.");
+      expect(body.choices).toMatchObject({ credit: 30, changed: true });
+    },
+  );
+
+  it.each(DOORS)(
+    "%s, switch %s: the credit shown was 20.00 and the payment is now another amount",
+    async (door, led) => {
+      for (const [now, credit] of [
+        [90, 10],
+        [150, 70],
+      ]) {
+        const w = await world({ ...PAID, led });
+        const [{ id }] = await payments(w);
+        await w.p.invoicePayment.update({ where: { id }, data: { amount: now } });
+        const { said, body } = await save(w, door, 8, SHOWN);
+        expect([said, body.message, body.paid]).toEqual([OVERPAY, PAYMENTS_CHANGED, now]);
+        expect(body.choices).toEqual({
+          ...{ credit, changed: true },
+          correctPayment: { invoiceId: w.invoice.id, paymentId: id, from: now, to: 80 },
+        });
+        expect((await save(w, door, 8, { ...SHOWN, credit })).said).toBe("saved");
+        const after = `order 80.00 | PAID 80.00 paid 80.00 owes 0.00 | payments 80.00 | credit ${credit}.00`;
+        expect(await money(w)).toBe(after);
+        // saved again as it is, with the same answer: nothing is over any more
+        expect((await save(w, door, 8, { ...SHOWN, credit })).said).toBe("saved");
+        expect(await money(w)).toBe(after);
+
+        const old = await world({ ...PAID, led, payments: [{ amount: now }] });
+        expect((await save(old, door, 8, CREDIT)).said).toBe("saved"); // a page that sends no amount: as before
+        expect(await money(old)).toBe(after);
+      }
+    },
+  );
+
+  it("credit that still fits is taken without one more read", async () => {
+    const answer = { answer: "CREDIT" as const, credit: 20, mayCorrect: true };
+    const moves = [{ invoiceId: "a", rowId: "p", excess: 20, body: {} }];
+    const noStore = {}; // any read throws
+    expect(await correctsPayment(noStore, { answer, pending: moves, asks: false })).toBe(false);
+  });
+
+  it("the reason stands in for the general words when the payment can't be changed any more", async () => {
+    const w = await world({ ...PAID, led: false });
+    const choice = await correct(w, 80);
+    expect((await save(w, "order page", 8, { ...choice, from: 90 })).body.message).toBe(
+      PAYMENTS_CHANGED,
+    );
+    await check("DEPOSITED")(w);
+    expect((await save(w, "order page", 8, choice)).body.message).toBe(WHY_PAYMENT_STAYS.AT_BANK);
+  });
+
   it.each(DOORS)(
     "%s, switch %s: nothing is saved and the new figures come back",
     async (door, led) => {
@@ -222,7 +285,7 @@ describe("W-3353: the figures changed since the page asked", () => {
         expect(body.invoiceId).toBe(w.invoice.id);
         expect(body.heldBy).toBeUndefined();
         expect(body.choices).toEqual({
-          credit: 20,
+          ...{ credit: 20, changed: true },
           correctPayment: { invoiceId: w.invoice.id, paymentId: p.id, from: 100, to: 80 },
         });
       }
@@ -298,6 +361,75 @@ describe("W-3353: what the invoice page shows before it is saved", () => {
   });
 });
 
+/** The invoice page's question, as its preview carries it. */
+describe("W-3353: the preview says what can be chosen", () => {
+  const ask = async (w: World, unitPrice = 8) => {
+    const [item] = (await w.rows()).invoiceItem;
+    const expectedUpdatedAt = (await w.rows()).invoice[0].updatedAt.toISOString();
+    const items = [{ id: item.id, description: "cola", qty: 10, unitPrice }];
+    const before = await w.rows();
+    const now: any = await run(w.tenantId, () =>
+      invoicesService.previewEdit(w.invoice.id, { expectedUpdatedAt, items }, w.as("TENANT_ADMIN")),
+    );
+    expect(await w.rows()).toEqual(before);
+    return now;
+  };
+  const both = async (w: World) => {
+    const [{ id }] = await payments(w);
+    return {
+      credit: 20,
+      correctPayment: { invoiceId: w.invoice.id, paymentId: id, from: 100, to: 80 },
+    };
+  };
+  const answers = (now: any) => [now.saleEdit.byAnswer.KEPT, now.saleEdit.byAnswer.CAME_BACK];
+
+  it.each<[string, WorldOptions]>([
+    ["delivered, switch on", PAID],
+    ["delivered, switch off", { ...PAID, led: false }],
+    ["not delivered, switch on", { ...PAID, delivered: false }],
+  ])("%s: both choices, with the figures Save would take", async (_name, options) => {
+    const w = await world(options);
+    for (const answer of answers(await ask(w))) expect(answer.choices).toEqual(await both(w));
+  });
+
+  it.each<[string, WorldOptions, number]>([
+    ["an unchanged price", PAID, 10],
+    ["a higher price", PAID, 12],
+    ["cash on a run", { ...PAID, onRun: true }, 8],
+    ["nothing paid", { delivered: true, led: true }, 8],
+    ["part paid, still under the new total", { ...PAID, payments: [{ amount: 50 }] }, 8],
+  ])("%s: no question", async (_name, options, price) => {
+    const now = await ask(await world(options), price);
+    expect([now.choices, ...answers(now).map((a) => a.choices)]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it("an invoice with no order: both choices beside the credit", async () => {
+    const w = await world(PAID);
+    await w.p.invoice.update({ where: { id: w.invoice.id }, data: { orderId: null } });
+    const [item] = await w.p.invoiceItem.findMany({ where: { invoiceId: w.invoice.id } });
+    await w.p.invoiceItem.update({ where: { id: item.id }, data: { orderItemId: null } });
+    const [{ id }] = await w.p.invoicePayment.findMany({ where: { invoiceId: w.invoice.id } });
+    const invoice = await w.p.invoice.findUnique({ where: { id: w.invoice.id } });
+    const now: any = await run(w.tenantId, () =>
+      invoicesService.previewEdit(
+        w.invoice.id,
+        {
+          expectedUpdatedAt: invoice.updatedAt.toISOString(),
+          items: [{ id: item.id, description: "cola", qty: 10, unitPrice: 8 }],
+        },
+        w.as("TENANT_ADMIN"),
+      ),
+    );
+    const correctPayment = { invoiceId: w.invoice.id, paymentId: id, from: 100, to: 80 };
+    const choices = { credit: 20, correctPayment };
+    expect([now.route, now.creditCreated, now.choices]).toEqual(["in_place", 20, choices]);
+  });
+});
+
 /** What stands in the way of changing the payment, set up on a paid sale. */
 type Setup = (w: World) => Promise<unknown>;
 const nothing: Setup = async () => undefined;
@@ -344,6 +476,7 @@ const noFinance: Setup = async (w) =>
 
 describe("W-3353: when only credit can be left", () => {
   const { ONLINE, AT_BANK, SPREAD, MORE, LEFT_CREDIT, NO_RIGHT, TO_ZERO } = WHY_PAYMENT_STAYS;
+  const { SPREAD_NO_RIGHT, MORE_NO_RIGHT } = WHY_PAYMENT_STAYS;
   it.each<[string, string, Setup, UserRole?, number?]>([
     ["paid online", ONLINE, (w) => request(w, "CARD", "SETTLED")],
     ["a deposited check", AT_BANK, check("DEPOSITED")],
@@ -351,6 +484,15 @@ describe("W-3353: when only credit can be left", () => {
     ["one payment over two invoices", SPREAD, alsoOnAnother],
     ["a payment that left credit", LEFT_CREDIT, (w) => kept(w, null)],
     ["no Finance permission", NO_RIGHT, noFinance, "OPERATOR"],
+    [
+      "one payment over two invoices, no Finance permission",
+      SPREAD_NO_RIGHT,
+      async (w) => {
+        await noFinance(w);
+        await alsoOnAnother(w);
+      },
+      "OPERATOR",
+    ],
     ["a new total of 0.00", TO_ZERO, nothing, "TENANT_ADMIN", 0],
   ])("%s", async (_name, whyNot, setup, who = "TENANT_ADMIN", price = 8) => {
     for (const led of [true, false]) {
@@ -380,8 +522,12 @@ describe("W-3353: when only credit can be left", () => {
 
   it.each(SWITCH)("two payments of 50.00 (switch %s)", async (led) => {
     const w = await world({ ...PAID, led, payments: [{ amount: 50 }, { amount: 50 }] });
-    const { body } = await save(w, "order page", 8, await correct(w, 30));
+    const choice = await correct(w, 30);
+    const { body } = await save(w, "order page", 8, choice);
     expect(body.choices).toEqual({ credit: 20, whyNot: MORE });
+    await noFinance(w);
+    const limited = await save(w, "order page", 8, choice, { who: "OPERATOR" });
+    expect(limited.body.choices).toEqual({ credit: 20, whyNot: MORE_NO_RIGHT });
     expect((await save(w, "order page", 8, CREDIT)).said).toBe("saved");
   });
 
@@ -401,6 +547,13 @@ describe("W-3353: when only credit can be left", () => {
     const [a, b] = [await world(PAID), await world(PAID)];
     const moves = [a, b].map((w) => ({ invoiceId: w.invoice.id, excess: 20 }));
     expect(await paidCutChoices(prisma, moves, true)).toEqual({ credit: 40, whyNot: MORE });
+    // the page's sentence: what was paid, less the new total, is the credit it offers
+    const body = { code: "ORDER_EDIT_WOULD_OVERPAY", paid: 50, projectedTotal: 30, excess: 20 };
+    const pending = moves.map((m) => ({ ...m, rowId: "p", body }));
+    const asked = correctsPayment(prisma, { answer: undefined, pending, asks: true });
+    await expect(asked).rejects.toMatchObject({
+      response: { paid: 100, projectedTotal: 60, excess: 40, choices: { credit: 40 } },
+    });
   });
 
   it.each<[string, Setup, UserRole?]>([
@@ -712,6 +865,22 @@ describe("W-3353: answers that stay as they are", () => {
     expect((await w.rows()).advancePayment.map((a) => Number(a.balance))).toEqual([20]);
   });
 
+  it("money left over that nobody was asked about becomes credit, whatever amount the answer names", async () => {
+    const w = await world({ ...PAID, payments: [{ amount: 120 }] });
+    const user = w.as("TENANT_ADMIN");
+    const answer: PaidCutAnswer = { answer: "CREDIT", credit: 5, mayCorrect: true };
+    const { said } = await answerOf(
+      run(w.tenantId, () =>
+        settleLeftOverInTx(prisma, [w.invoice], {
+          ...{ deps: {}, orderId: w.order.id, tenantId: w.tenantId, user },
+          excess: { ...newExcessMoves(user), answer },
+        }),
+      ),
+    );
+    expect(said).toBe("saved");
+    expect((await w.rows()).advancePayment.map((a) => Number(a.balance))).toEqual([20]);
+  });
+
   it("notes a money refusal holds back are saved on their own, unless the choice itself is asked again", async () => {
     const w = await world({ ...PAID, led: false });
     const items = [{ id: w.line.id, action: "UPDATE", notes: "Back door" }];
@@ -738,11 +907,106 @@ describe("W-3353: what the two pages may send", () => {
     );
   it.each([UpdateOrderItemsDto, UpdateInvoiceDto])("%p", (dto) => {
     expect(wrong(dto, CREDIT)).toBe(false);
+    expect(wrong(dto, { ...CREDIT, credit: 20 })).toBe(false);
+    for (const credit of [null, "20"]) expect(wrong(dto, { ...CREDIT, credit })).toBe(true);
     expect(wrong(dto, { answer: "PAYMENT", paymentId: id, from: 100, to: 80 })).toBe(false);
     expect(wrong(dto, { answer: "REFUND" })).toBe(true);
     for (const less of [{ paymentId: undefined }, { from: undefined }, { to: "80" }])
       expect(wrong(dto, { answer: "PAYMENT", paymentId: id, from: 100, to: 80, ...less })).toBe(
         true,
       );
+  });
+});
+
+/** The invoice page's review says what Save then does with the money left over. */
+describe("W-3353: the review's credit is the credit Save makes", () => {
+  /** A second invoice of the same sale, with its own line of 5 at 10.00 and this much paid on it. */
+  const split = async (w: World, paid: number) => {
+    const own = { tenantId: w.tenantId };
+    const [a] = (await w.rows()).invoice;
+    const [item] = (await w.rows()).invoiceItem;
+    const { id: _id, ...line }: any = await w.p.orderItem.findUnique({ where: { id: w.line.id } });
+    const five = { qty: 5, unitPrice: 10, subtotal: 50 };
+    const two = await w.p.orderItem.create({ data: { ...line, ...five } });
+    await w.p.order.update({ where: { id: w.order.id }, data: { subtotal: 150, total: 150 } });
+    await w.p.invoice.update({ where: { id: a.id }, data: { invoiceGroupId: "g1" } });
+    const b = await w.p.invoice.create({
+      data: {
+        ...{ ...own, customerId: a.customerId, orderId: w.order.id, invoiceGroupId: "g1" },
+        ...{ status: "PAID", invoiceNumber: "INV-b", subtotal: 50, total: 50 },
+        ...{ taxAmount: 0, shippingFee: 0 },
+      },
+    });
+    const billed = { ...own, productId: item.productId };
+    await w.p.invoiceItem.create({
+      data: {
+        ...{ ...billed, invoiceId: b.id, orderItemId: two.id, description: "cola" },
+        ...{ ...five, taxRate: 0 },
+      },
+    });
+    await w.p.invoicePayment.create({
+      data: {
+        ...{ ...own, invoiceId: b.id, amount: paid, method: "CASH", status: "PAID" },
+        paidAt: new Date("2026-10-05T09:00:00Z"),
+      },
+    });
+    await w.p.deliveryMutation.create({
+      data: {
+        ...{ ...billed, orderId: w.order.id, orderItemId: two.id, type: "DELIVERED" },
+        ...{ quantityDelivered: 5, note: "OFFICE_MARKED" },
+      },
+    });
+  };
+  /** The review's answer and the credit the save of the same body then makes. */
+  const checkThenSave = async (w: World, unitPrice: number, who: any) => {
+    const [item] = (await w.rows()).invoiceItem;
+    const edited = (await w.rows()).invoice.find((i) => i.id === w.invoice.id)!;
+    const dto = {
+      expectedUpdatedAt: edited.updatedAt.toISOString(),
+      items: [{ id: item.id, description: "cola", qty: 10, unitPrice }],
+    };
+    const now: any = await run(w.tenantId, () =>
+      invoicesService.previewEdit(w.invoice.id, dto, who),
+    );
+    await run(w.tenantId, () => invoicesService.update(w.invoice.id, dto, who));
+    const made = (await w.rows()).advancePayment.reduce((n, r) => n + Number(r.balance), 0);
+    return { now, made };
+  };
+
+  it.each<[string, number, number, number, number | undefined, number | undefined]>([
+    ["only this invoice is over", 50, 8, 20, 20, undefined],
+    ["both invoices are over", 60, 8, 30, 20, 30],
+    ["only the second invoice is over", 60, 12, 10, undefined, 10],
+  ])("%s", async (_name, paidB, price, credit, own, inAll) => {
+    const w = await world(PAID);
+    await split(w, paidB);
+    const { now, made } = await checkThenSave(w, price, w.as("TENANT_ADMIN"));
+    const { KEPT, CAME_BACK } = now.saleEdit.byAnswer;
+    for (const a of [KEPT, CAME_BACK])
+      expect([a.creditCreated, a.creditInAll]).toEqual([own, inAll]);
+    expect(made).toBe(credit);
+    // the question's figures are one invoice's, so it is asked only when all the money is that invoice's
+    expect(!!KEPT.choices).toBe(paidB === 50);
+  });
+
+  it("a ready-made access gets the amount and no choice, and Save keeps it as credit", async () => {
+    const w = await world(PAID);
+    const sub = w.as("OPERATOR").sub;
+    await w.p.user.update({
+      where: { id: sub },
+      data: {
+        deniedCapabilities: withAccess([], "INVOICES_AND_PAYMENTS"),
+        grantedCapabilities: withPrices([], true),
+      },
+    });
+    const who = { ...w.as("OPERATOR"), access: "INVOICES_AND_PAYMENTS" };
+    const { now, made } = await checkThenSave(w, 8, who);
+    const seen: any = editPreview(now);
+    for (const answer of [seen.saleEdit.byAnswer.KEPT, seen.saleEdit.byAnswer.CAME_BACK]) {
+      expect(answer).toMatchObject({ creditCreated: 20, creditMoved: true });
+      expect(answer).not.toHaveProperty("choices");
+    }
+    // kept as credit, as today: the payment holds the new total and the rest is credit
+    expect([made, await money(w)]).toEqual([20, AS_CREDIT]);
   });
 });

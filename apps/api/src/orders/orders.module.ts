@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 import { APP_INTERCEPTOR } from "@nestjs/core";
 import { CreditWatchInterceptor } from "./credit-watch-response";
 import { OrdersService } from "./orders.service";
+import { LineStockCompare } from "./line-stock-compare";
 import { InvoiceSaleEditor } from "../invoices/correction/invoice-line-to-order-edit";
 import { InvoiceSaleVoider } from "../invoices/correction/void-sale";
 import { InvoiceVoidSaleController } from "../invoices/correction/void-sale.controller";
@@ -115,6 +116,7 @@ import { StorageModule } from "../storage/storage.module";
   providers: [
     { provide: APP_INTERCEPTOR, useClass: CreditWatchInterceptor }, // W-1963 C2: the over-limit `credit` block, office staff only
     OrdersService,
+    LineStockCompare, // W-3345: logs where the new stock rule would move other pieces
     // IF-1S PR 3: an invoice-led sale's line edit from PATCH /invoices/:id becomes one order edit (attaches to InvoicesService).
     InvoiceSaleEditor,
     InvoiceSaleVoider, // IF-1S.5: void sale (its controller is InvoiceVoidSaleController)

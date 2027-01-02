@@ -221,6 +221,8 @@ const NON_WRITERS = new Set([
   // W-3345: the stock settle takes the live pack only when the line has none of its own, as `toPieces` does, and stores it
   // as `packAtSale`. No line factor and no amount.
   "orders/order-stock.ts",
+  // W-3345 step 1: the comparison with the new stock rule takes it as the same fallback and only logs.
+  "orders/line-stock-compare.ts",
 ]);
 
 const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
