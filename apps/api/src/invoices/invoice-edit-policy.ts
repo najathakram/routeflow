@@ -40,7 +40,7 @@ import { TAKE_BACK_FIRST } from "./written-off-rule";
  * Precedence, first hit wins (A2-6):
  *  - non-admin: VOID, WRITTEN_OFF, NOT_ADMIN. Nothing else is judged.
  *  - admin: VOID, WRITTEN_OFF, ORDER_LINKED / PART_OF_ORDER, ISSUE_DATE, DEPOSIT; then, on a MONEY edit only:
- *    FILED, PENDING_PAYMENT, PAID, CREDIT, UNIT_LINE, TOTAL_NOT_FROM_LINES, ZERO_TOTAL.
+ *    FILED, PENDING_PAYMENT (only a total below all live payments), PAID, CREDIT, UNIT_LINE, TOTAL_NOT_FROM_LINES, ZERO_TOTAL.
  * A DRAFT is judged by today's rule (an order's pending mirror edits on the order), unchanged.
  *
  * IF-2a (PR 12): with the tenant switch `invoices.correctIssued` on (the default; a tenant opts out with "false"), PARTIAL and PAID are editable in place, a confirmed
@@ -105,6 +105,8 @@ export interface InvoiceEditChange {
   >;
   /** W-2601: the save writes a lower total than the invoice holds (a discount or fee change lowers no line). */
   lowersTotal?: boolean;
+  /** W-3638: the new total is below all live payments, confirmed and waiting (a waiting one could never be confirmed). */
+  belowLivePayments?: boolean;
   /** W-2635: the projected total is lower, whatever caused it; only the credited-total floor reads it. */
   totalFalls?: boolean;
 }
@@ -221,7 +223,7 @@ export function invoiceEditDecision(
     const live = i.payments?.live ?? 0;
     const confirmed = i.payments?.confirmed ?? 0;
     // B1593 R1: a sale's in-flight check is the overpay judge's (edit-overpay-judge.ts counts it against a cut)
-    if (!sale && live > confirmed) return refuse("PENDING_PAYMENT", i);
+    if (!sale && live > confirmed && change?.belowLivePayments) return refuse("PENDING_PAYMENT", i);
     if (!on && confirmed > 0) return refuse("PAID", i);
     // B1593 R2: a sale's credit is the engine's floor (edit-overpay-judge.ts assertNoCutBelowCredit, under the lock)
     // W-2579: the invoice door is staff only

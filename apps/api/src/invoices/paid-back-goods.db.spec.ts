@@ -888,4 +888,25 @@ describeDb("W-3415 the invoice that bills paid-out credit — real Postgres", ()
       }
     });
   });
+
+  it("W-3638: goods in place of the pay-out, still below the payment to clear: refused, and it still clears", async () => {
+    const s = await start("waits", [{ amount: 120 }]);
+    const check = await s.pay(s.paidOut.id, 200, { status: "DRAFT" });
+    const goods: Change = () => [{ ...GOODS, unitPrice: 150 }];
+    expect(await s.preview(goods)).toMatchObject({
+      wouldRefuse: "PENDING_PAYMENT",
+      totalAfter: 150,
+    });
+    await expect(s.save(goods)).rejects.toMatchObject({ response: { reason: "PENDING_PAYMENT" } });
+    expect(n((await s.read(s.paidOut.id)).total)).toBe(120);
+    await s.run(() =>
+      invoices.updatePayment(
+        s.paidOut.id,
+        check.id,
+        { amount: 200, method: "CHECK", status: "PAID" } as any,
+        { user: TILL_ADMIN } as any,
+      ),
+    );
+    expect([(await s.read(s.paidOut.id)).status, await s.credit()]).toEqual(["PAID", 80]);
+  });
 });
