@@ -37,7 +37,7 @@ import {
   invoiceCustomerMoveTogetherMoved,
   invoiceCustomerMoveUndoDrafts,
   invoiceCustomerMoveUndoRecorded,
-  unvoidAmendedPeriodNote,
+  unvoidedNote,
   type InvoiceCustomerMoveNextStep,
   type InvoiceCustomerMovePaidBy,
   type InvoiceCustomerMoveRefusalBody,
@@ -452,9 +452,7 @@ export function ChangeCustomerDialog({
             kind: "reopened",
             id,
             name,
-            note: unvoidAmendedPeriodNote(
-              (res as { amendedPeriod?: never } | undefined)?.amendedPeriod,
-            ),
+            note: unvoidedNote(res as Parameters<typeof unvoidedNote>[0], fmt),
           });
           onMoved?.();
         })

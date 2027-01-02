@@ -8,6 +8,7 @@
 import * as React from "react";
 import { renderHook, waitFor, act } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
+import { ToastProvider } from "@routeflow/ui/web";
 import { createTestQueryClient } from "@/test-utils/render";
 import { apiClient } from "@/lib/api-client";
 import { useCreateCreditNote, useCreditNoteSummary } from "./credit-notes";
@@ -32,7 +33,11 @@ const SUMMARY = {
 
 function Wrapper({ children }: { children: React.ReactNode }) {
   const [client] = React.useState(createTestQueryClient);
-  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  return (
+    <QueryClientProvider client={client}>
+      <ToastProvider>{children}</ToastProvider>
+    </QueryClientProvider>
+  );
 }
 
 const summaryReads = () =>
