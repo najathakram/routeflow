@@ -1,4 +1,5 @@
 import { normalizeScanCode } from "@routeflow/scanning";
+import { hasAnyCase } from "../common/any-case";
 
 /**
  * Candidate-aware product search for the SCAN fallback rung (`GET
@@ -38,12 +39,12 @@ export function buildScanSearchOr(
   tenantId?: string | null,
 ): Array<Record<string, unknown>> {
   const candidates = normalizeScanCode(code).slice(0, MAX_SCAN_SEARCH_CANDIDATES);
-  const rowCodes = candidates.map((c) => ({ code: { contains: c, mode: "insensitive" } }));
+  const rowCodes = candidates.map((c) => ({ code: hasAnyCase(c) }));
   const columns = candidates.flatMap((c) => [
-    { name: { contains: c, mode: "insensitive" } },
-    { sku: { contains: c, mode: "insensitive" } },
-    { barcode: { contains: c, mode: "insensitive" } },
-    { unitSku: { contains: c, mode: "insensitive" } },
+    { name: hasAnyCase(c) },
+    { sku: hasAnyCase(c) },
+    { barcode: hasAnyCase(c) },
+    { unitSku: hasAnyCase(c) },
   ]);
   if (!tenantId || !rowCodes.length) return columns;
   return [...columns, { barcodes: { some: { tenantId, OR: rowCodes } } }];

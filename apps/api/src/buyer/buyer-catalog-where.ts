@@ -1,22 +1,21 @@
-import { sameAnyCase } from "../common/any-case";
+import { hasAnyCase, sameAnyCase } from "../common/any-case";
 /**
  * H6 (qa-azm 2026-10-13): the buyer catalog's search and category clauses. A family variant stores only its own
  * label ("Classic") and no category of its own, so the staff list's clauses (name/sku/barcode/unitSku contains,
  * category equals) never find it by what a buyer types ("chips") or under its family's category ("Snacks").
  */
-const ci = (value: string) => ({ contains: value, mode: "insensitive" as const });
 
 /** Matches the product's own name/codes, its variant label, or its family's name/SKU. */
 export function buyerSearchWhere(search: string): Record<string, unknown> {
   return {
     OR: [
-      { name: ci(search) },
-      { sku: ci(search) },
-      { barcode: ci(search) },
-      { unitSku: ci(search) },
-      { variantName: ci(search) },
-      { parent: { name: ci(search) } },
-      { parent: { sku: ci(search) } },
+      { name: hasAnyCase(search) },
+      { sku: hasAnyCase(search) },
+      { barcode: hasAnyCase(search) },
+      { unitSku: hasAnyCase(search) },
+      { variantName: hasAnyCase(search) },
+      { parent: { name: hasAnyCase(search) } },
+      { parent: { sku: hasAnyCase(search) } },
     ],
   };
 }
@@ -27,7 +26,8 @@ export const buyerWordsWhere = (search: string): Record<string, unknown> => ({
 });
 
 /** The search without its lone dashes: "Acme Chips - Mint" is how the shop shows a flavor stored as "Mint". */
-export const withoutDashes = (search: string) => search.replace(/(?<!\S)[-–—]+(?!\S)/g, "").trim();
+export const withoutDashes = (search: string) =>
+  search.replace(/(?<!\S)[-–—\u2011\u2212]+(?!\S)/g, "").trim();
 
 /**
  * B1608: "no category of its own" is null OR blank (''). Categories are stored as typed, so a cleared field can

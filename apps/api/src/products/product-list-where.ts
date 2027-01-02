@@ -1,7 +1,7 @@
 import { buildScanSearchOr } from "./scan-search";
 import { uncategorizedWhere } from "./effective-category-where";
 import { StockStatusFilter, type ListProductsDto } from "./dto/list-products.dto";
-import { sameAnyCase } from "../common/any-case";
+import { hasAnyCase, sameAnyCase } from "../common/any-case";
 
 /**
  * The `Product` where-clause of a list query (search / scanCode / category / isActive / isTobacco /
@@ -35,7 +35,7 @@ export function buildProductListWhere(
   }
   if (query.search) {
     where.OR = [
-      { name: { contains: query.search, mode: "insensitive" } },
+      { name: hasAnyCase(query.search) },
       // SA-1216: a variant is stored as just its flavor; its family's name finds it too. A parent from
       // another tenant is ignored (B1211): the relation filter carries its own tenant clause.
       ...(opts?.tenantId
@@ -43,14 +43,14 @@ export function buildProductListWhere(
             {
               parent: {
                 tenantId: opts.tenantId,
-                name: { contains: query.search, mode: "insensitive" },
+                name: hasAnyCase(query.search),
               },
             },
           ]
         : []),
-      { sku: { contains: query.search, mode: "insensitive" } },
-      { barcode: { contains: query.search, mode: "insensitive" } },
-      { unitSku: { contains: query.search, mode: "insensitive" } },
+      { sku: hasAnyCase(query.search) },
+      { barcode: hasAnyCase(query.search) },
+      { unitSku: hasAnyCase(query.search) },
     ];
   } else if (query.scanCode) {
     // Scan-fallback rung: the same columns and the extra barcodes, contains-matched against
