@@ -26,6 +26,7 @@ import {
   type PackReading,
 } from "./pack-intro";
 import { billsCountedPieces } from "./pack-went-out";
+import { recordBoxSize } from "./price-reading";
 
 const TYPED_WINS = ["reorderPoint", "reorderQty", "standardCost"] as const;
 
@@ -79,7 +80,7 @@ async function refuseOpenOwnUnitLines(
 /**
  * W-1999: a first pack set where nobody is asked about stock and cost (the variants table, Import's Finish setup). Both stay as
  * they are, so a line from before it keeps its count and its cost. "kept", never "piece": no person said what older lines
- * count in, so a return of one still asks. Call it under the product's row lock.
+ * count in, so a return of one still asks. W-3965: every change of the size leaves its mark too. Call it under the product's row lock.
  */
 export async function recordKeptPack(
   tx: Prisma.TransactionClient,
@@ -91,6 +92,7 @@ export async function recordKeptPack(
   },
 ): Promise<void> {
   const { tenantId, productId, from, to } = input;
+  await recordBoxSize(tx, input, requestAuditActor());
   if (!isPackIntroduction(from, to)) return;
   const { userId, impersonatedBy } = requestAuditActor();
   await tx.auditLog.create({

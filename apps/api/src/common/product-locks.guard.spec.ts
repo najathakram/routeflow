@@ -359,6 +359,7 @@ describe("W-2949: every caller of the stock lock is classified by strength", () 
     "inventory/b562-repair/d2-repair.ts": { update: 1 }, // plan re-derived from order lines and ledger
     "inventory/unit-repair/unit-repair.ts": { update: 2 }, // apply and reverse re-read the ledger
     // FOR NO KEY UPDATE: writes stock or cost; every writer it must not race takes this same lock
+    "import/variant-resolution.service.ts": { noKeyUpdate: 1 }, // W-3965: reads the box size Finish setup replaces
     "customers/customer-delete-stock.ts": { noKeyUpdate: 1 },
     "inventory/inventory.service.ts": { noKeyUpdate: 10 }, // the lockProducts delegate and its 9 calls
     "inventory/landed-cost-posting.ts": { noKeyUpdate: 2 },
