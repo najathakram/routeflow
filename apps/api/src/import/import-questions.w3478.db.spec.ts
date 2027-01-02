@@ -658,6 +658,28 @@ const TABLE: [string, Step[], Right][] = [
       says: "$50.00 of Sep 15, 2026 (1042) or $50.00 of Sep 15, 2026 (77 Bob)",
     },
   ],
+  // W-3768: the payments are read in one order (typed first, then the number), not as the database returns them
+  [
+    "two payments by hand typed at one moment, written the other way round: named in the same order",
+    [inv1({ reference: "77 Bob" }, { reference: "1042" }), sendPays(check("77"))],
+    {
+      asked: [1],
+      books: ["Acme LLC 200 PARTIAL 100"],
+      says: "$50.00 of Sep 15, 2026 (1042) or $50.00 of Sep 15, 2026 (77 Bob)",
+    },
+  ],
+  [
+    "two payments by hand, the later typed one written first: the earlier typed one is named first",
+    [
+      inv1({ reference: "1042", createdAt: new Date(`${DAY}T00:01:00Z`) }, { reference: "77 Bob" }),
+      sendPays(check("77")),
+    ],
+    {
+      asked: [1],
+      books: ["Acme LLC 200 PARTIAL 100"],
+      says: "$50.00 of Sep 15, 2026 (77 Bob) or $50.00 of Sep 15, 2026 (1042)",
+    },
+  ],
   [
     "two payments by hand, and one of them is another row's: the question names only the other",
     [

@@ -74,15 +74,18 @@ describe("IF-1b: how /invoices/new starts follows the business's start mode", ()
     mockSettings = undefined;
   });
 
-  it("sale mode opens on the direct-sale form, with Issue invoice and the other-ways link", async () => {
-    mockSettings = () => Promise.resolve({ data: { invoiceStartMode: "sale" } });
-    renderWithProviders(<NewInvoicePage />);
-    expect(await screen.findByRole("heading", { name: "New invoice" })).toBeInTheDocument();
-    expect(chooserQuestion()).toBeNull();
-    expect(screen.getByRole("button", { name: "Issue invoice" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /create (sale|invoice)/i })).toBeNull();
-    expect(otherWaysLink()).toBeInTheDocument();
-  });
+  it.each(["sale", "invoices_only"])(
+    "%s mode opens on the direct-sale form, with Issue invoice and the other-ways link",
+    async (invoiceStartMode) => {
+      mockSettings = () => Promise.resolve({ data: { invoiceStartMode } });
+      renderWithProviders(<NewInvoicePage />);
+      expect(await screen.findByRole("heading", { name: "New invoice" })).toBeInTheDocument();
+      expect(chooserQuestion()).toBeNull();
+      expect(screen.getByRole("button", { name: "Issue invoice" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /create (sale|invoice)/i })).toBeNull();
+      expect(otherWaysLink()).toBeInTheDocument();
+    },
+  );
 
   it("in sale mode the link opens the chooser, and it stays open", async () => {
     mockSettings = () => Promise.resolve({ data: { invoiceStartMode: "sale" } });

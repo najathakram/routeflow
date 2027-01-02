@@ -48,7 +48,6 @@ export const INVOICE_CUSTOMER_MOVE_REFUSAL_VALUES = [
   "CREDIT_MEMO_LINKED",
   "OPEN_PAY_REQUEST",
   "LINKED_DOCUMENT",
-  "COMMISSION_CLAIMED",
   "TARGET_INVALID",
   "TARGET_INACTIVE",
   "TOTALS_WOULD_CHANGE",
@@ -75,8 +74,6 @@ export const INVOICE_CUSTOMER_MOVE_ORDER_DETAIL_VALUES = [
   "CREDIT_NOTE",
   "TRANSACTION",
   "OPEN_REVIEW",
-  "TEMPLATE",
-  "BUYER_PORTAL",
   "TAX_EXEMPTION",
 ] as const;
 export type InvoiceCustomerMoveOrderDetail =
@@ -151,11 +148,6 @@ export const INVOICE_CUSTOMER_MOVE_COPY: Readonly<
       "This invoice is linked to another document. Void it and create a new one for the right customer.",
     nextStep: "VOID_INVOICE",
   },
-  COMMISSION_CLAIMED: {
-    message:
-      "A sales commission on this invoice was already claimed. Void it and create a new one for the right customer.",
-    nextStep: "VOID_INVOICE",
-  },
   TARGET_INVALID: {
     message: "This customer can't be billed. Pick a different customer.",
     nextStep: null,
@@ -198,6 +190,14 @@ export const INVOICE_CUSTOMER_MOVE_VOID_FILED_PERIOD_COPY: {
 export function invoiceCustomerMoveNotice(oldCustomerName: string): string {
   return `Prices, terms and notes were set for ${oldCustomerName}. Check them before you send.`;
 }
+
+/** W-3910: where the sale came from, said before the press. No customer is named as its source: the sale may have moved before. */
+export const invoiceCustomerMovePortalNote = (newName: string): string =>
+  `This was ordered online. After the move, only ${newName} sees it there.`;
+export const INVOICE_CUSTOMER_MOVE_STANDING_ORDER_NOTE =
+  "The standing order doesn't move. Its next order is still for the customer it was set up for.";
+export const INVOICE_CUSTOMER_MOVE_RECURRING_NOTE =
+  "The recurring invoice doesn't move. Its next invoice is still for the customer it was set up for.";
 
 /** Shown on a sent invoice in place of the picker (owner Q2: two steps for staff who are not admins). */
 export const invoiceCustomerMoveSentNotice = (oldName: string): string =>
@@ -338,8 +338,6 @@ const VOID_REFUSAL_FACT: Partial<Record<InvoiceCustomerMoveRefusal, string>> = {
     "A payment or credit is recorded on this invoice, so its customer can't change.",
   CREDIT_MEMO_LINKED: "A credit memo is linked to this invoice, so its customer can't change.",
   LINKED_DOCUMENT: "This invoice is linked to another document, so its customer can't change.",
-  COMMISSION_CLAIMED:
-    "A sales commission on this invoice was already claimed, so its customer can't change.",
   TOTALS_WOULD_CHANGE:
     "Moving this invoice would change what it bills (tax or currency), so its customer can't change.",
 };
@@ -361,7 +359,7 @@ const ORDER_DETAIL_COPY: Record<
   OTHER_INVOICE: {
     fact: (o) => `${cap(o)} has another live invoice, so this one can't change customer.`,
     fix: "ORDER",
-    ask: "They move together: reload this page, then try again.",
+    ask: "They move together. Try again.",
   },
   ROUTE: {
     fact: (o) => `${cap(o)} went out on a route, so its customer can't change here.`,
@@ -396,18 +394,9 @@ const ORDER_DETAIL_COPY: Record<
     fix: "VOID",
   },
   OPEN_REVIEW: {
-    fact: (o) =>
-      `${cap(o)} has a change request or review flag still open, so its customer can't change yet.`,
+    fact: (o) => `${cap(o)} has a change request still open, so its customer can't change yet.`,
     fix: "ORDER",
     ask: "Resolve it, then try again.",
-  },
-  TEMPLATE: {
-    fact: (o) => `${cap(o)} repeats from a template, so its customer can't change here.`,
-    fix: "VOID",
-  },
-  BUYER_PORTAL: {
-    fact: (o) => `The customer placed ${o} online, so its customer can't change here.`,
-    fix: "VOID",
   },
   TAX_EXEMPTION: {
     fact: (o) =>

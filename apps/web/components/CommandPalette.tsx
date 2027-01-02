@@ -53,10 +53,11 @@ function useStaticCommands(
   router: ReturnType<typeof useGuardedRouter>,
   staff: boolean,
   readOnly: boolean,
+  invoicesOnly: boolean,
 ): { navRows: CommandItem[]; actionRows: CommandItem[] } {
   const { limited } = useStaffAccess();
   return React.useMemo(() => {
-    const actions = quickActions(nav, { staff, readOnly }).filter(
+    const actions = quickActions(nav, { staff, readOnly, invoicesOnly }).filter(
       (a) => !limited || a.id !== "act-new-product", // W-3531: products are look-only there
     );
     const leaves = navLeaves(nav);
@@ -88,7 +89,7 @@ function useStaticCommands(
       blocked: a.blocked,
     }));
     return { navRows, actionRows };
-  }, [nav, router, staff, readOnly, limited]);
+  }, [nav, router, staff, readOnly, invoicesOnly, limited]);
 }
 
 // ─── Fuzzy filter ──────────────────────────────────────────────────────────────
@@ -120,6 +121,7 @@ interface SearchResult {
 function useSearchResults(
   query: string,
   enabled: boolean,
+  invoicesOnly: boolean,
 ): { results: SearchResult[]; loading: boolean } {
   const [results, setResults] = React.useState<SearchResult[]>([]);
   const [loading, setLoading] = React.useState(false);
@@ -139,7 +141,7 @@ function useSearchResults(
       try {
         const [customersRes, ordersRes, invoicesRes, productsRes] = await Promise.allSettled([
           apiClient.get("/customers", { params: { search: query, limit: 4 } }),
-          limited
+          limited || invoicesOnly
             ? { data: undefined }
             : apiClient.get("/orders", { params: { search: query, limit: 4 } }),
           apiClient.get("/invoices", { params: { search: query, limit: 4 } }),
@@ -209,7 +211,7 @@ function useSearchResults(
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
     };
-  }, [query, enabled, limited]);
+  }, [query, enabled, limited, invoicesOnly]);
 
   return { results, loading };
 }
@@ -221,6 +223,8 @@ interface Props {
   onClose: () => void;
   /** The menu this person has, as the layout built it (buildOperatorNav). */
   nav: readonly NavEntry[];
+  /** W-2923: no New Order and no order results. */
+  invoicesOnly?: boolean;
 }
 
 /** Map an internal group key to its localized section label. */
@@ -237,7 +241,7 @@ function useGroupLabel() {
   );
 }
 
-export function CommandPalette({ open, onClose, nav }: Props) {
+export function CommandPalette({ open, onClose, nav, invoicesOnly = false }: Props) {
   const router = useGuardedRouter(); // POS-7: a selection cannot leave the counter mid-sale
   const readOnlyGate = useReadOnlyGate();
   const { user } = useAuth();
@@ -254,7 +258,13 @@ export function CommandPalette({ open, onClose, nav }: Props) {
   const [activeIndex, setActiveIndex] = React.useState(-1);
   const inputRef = React.useRef<HTMLInputElement>(null);
 
-  const { navRows, actionRows } = useStaticCommands(nav, router, isOperator, readOnlyGate.readOnly);
+  const { navRows, actionRows } = useStaticCommands(
+    nav,
+    router,
+    isOperator,
+    readOnlyGate.readOnly,
+    invoicesOnly,
+  );
   // Empty query: creating comes first (the most frequent job). Typing keeps Jump to first.
   const staticItems = React.useMemo(
     () => (query ? [...navRows, ...actionRows] : [...actionRows, ...navRows]),
@@ -264,6 +274,7 @@ export function CommandPalette({ open, onClose, nav }: Props) {
   const { results: searchResults, loading: searchLoading } = useSearchResults(
     query,
     isOperator && open,
+    invoicesOnly,
   );
 
   // Flatten all items into a navigable list
