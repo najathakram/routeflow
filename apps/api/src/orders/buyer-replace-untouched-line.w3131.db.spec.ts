@@ -853,6 +853,7 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
     tier?: number;
     /** The category tax changed since: a raise is split in two. */
     split?: boolean;
+    want: string[];
   };
   const ROWS: Array<[string, Two]> = [
     [

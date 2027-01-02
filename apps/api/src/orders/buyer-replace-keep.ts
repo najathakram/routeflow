@@ -321,11 +321,12 @@ type SoldEntry = { qty: number } & Pick<
 >;
 type SoldProduct = { entries: SoldEntry[]; was: HeldPriceLine[] };
 /** A customer's list: each entry's product in its pack, the answers once asked for, and the list with no raise split (W-2973). */
-type CustomerGroups = Map<string, SplitPromoGroup> & {
+type CustomerList = {
   products: ReadonlyMap<SoldEntry["item"], SoldProduct>;
   priced: Map<object, ReplacedLine>;
   unsplit?: CustomerGroups;
 };
+type CustomerGroups = Map<string, SplitPromoGroup> & CustomerList;
 
 type ReplacedLineArgs = {
   product: { id: string; category: string | null; pricePerUnit: unknown; unitsPerBox?: unknown };
@@ -340,7 +341,7 @@ type ReplacedLineArgs = {
   /** The live BUY_N_GET_M promotions the diff qty edit rescales with (orders.service.ts `bogoPromos`). */
   bogoPromos?: PromotionRule[];
   /** From `planPromos` for a customer's list; a plain map for everybody else's. */
-  groups: ReadonlyMap<string, SplitPromoGroup> & Partial<CustomerGroups>;
+  groups: ReadonlyMap<string, SplitPromoGroup> & Partial<CustomerList>;
   tier: number;
   /** S19, flag.units_prices_v2 only: the pack's customer-layer price (above sticky history and the tier price). */
   layer?: CustomerLayerPrice | null;
