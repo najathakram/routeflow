@@ -14,6 +14,7 @@ import {
   writeLineFigures,
   type LineFigures,
 } from "./line-stock-record";
+import { SYSTEM_MERGE_REVISION } from "./order-revisions";
 import { loadLiveUnitsPerBoxByProduct } from "./live-pack-map";
 
 /** Spread into every read whose lines go to a stock write: what the line knows of its own stock, and its day. */
@@ -28,7 +29,11 @@ type Line = StockLineUnits & {
   createdAt?: Date | null;
   outPieces?: unknown;
   packAtSale?: number | null;
+  /** This save emptied its figures: not known, also on a struck-off line. */
+  dropped?: boolean;
 };
+
+const nothingOut = (l: Line) => l.status === "CANCELLED" && !Number(l.deliveredQty) && !l.dropped;
 
 /** The pack first: an answer saved between the two reads is then seen as an answer, never as a pack nobody answered for. */
 async function readPacks(db: any, lines: readonly Line[]) {
@@ -39,6 +44,44 @@ async function readPacks(db: any, lines: readonly Line[]) {
 
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
 
+const orderIdOf = (reference: string) => reference.slice(orderStockReference("").length);
+
+/** An order that took over another one: part of its lines' SALE rows stand under the other's number, so its own prove nothing. */
+const tookOver = async (db: any, reference: string): Promise<boolean> =>
+  !!(await db.orderRevision.findFirst({
+    where: { orderId: orderIdOf(reference), source: SYSTEM_MERGE_REVISION },
+    select: { id: true },
+  }));
+
+/** What the order's SALE rows took of each of these products, oldest first, each in today's pieces. */
+async function piecesTaken(
+  db: any,
+  reference: string,
+  ids: readonly string[],
+  answers: Awaited<ReturnType<typeof packIntrosByProduct>>,
+): Promise<(productId: string) => number[]> {
+  const rows: { productId: string; quantity: unknown; createdAt: Date }[] =
+    await db.stockMovement.findMany({
+      where: { reference, type: "SALE", productId: { in: ids } },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      select: { productId: true, quantity: true, createdAt: true },
+    });
+  return (id) => {
+    const boxes = boxIntrosIn(answers.get(id) ?? []);
+    return rows
+      .filter((r) => r.productId === id)
+      .map((r) => -Number(r.quantity) * packFactor(introsAfter(boxes, r.createdAt)));
+  };
+}
+const sumOf = (taken: readonly number[]) => round3(taken.reduce((sum, n) => sum + n, 0));
+
+/** A draft is placed: the products whose rows don't add up to 0. Goods moved that no line says: a line without a size stays empty. */
+export async function notAtZero(db: any, reference: string, ids: string[]): Promise<Set<string>> {
+  if (ids.length === 0 || (await tookOver(db, reference))) return new Set(ids);
+  const taken = await piecesTaken(db, reference, ids, await packIntrosByProduct(db, ids));
+  return new Set(ids.filter((id) => sumOf(taken(id)) !== 0));
+}
+
 /**
  * W-3345: the figures of an order's lines that aren't stored as they should be today. Reads only.
  *
@@ -46,6 +89,7 @@ const round3 = (n: number) => Math.round(n * 1000) / 1000;
  * - Sold before the release (W-3357's proof): the order's own SALE rows add up to what its lines hold, so each line's
  *   pieces and size are known. A reopened order holds nothing: there the cancel's row is what its lines take again
  *   (`retaken`). Rows that say anything else prove nothing, and the line stays empty.
+ * - An order that took over another one: an empty line stays empty.
  * - A pack answer newer than the line: figures that don't add up to the rows are emptied, and a size it leaves open isn't filled in.
  */
 export async function lineFigures(
@@ -65,6 +109,20 @@ export async function lineFigures(
   );
   if (asked.length === 0) return figures;
   const { packs, answers } = read ?? (await readPacks(db, asked));
+  const answered = (l: Line) =>
+    (answers.get(l.productId as string) ?? []).some((a) => a.at > (l.createdAt as Date));
+  const toCheck = (l: Line) => l.outPieces === null || answered(l);
+  const ids = [...new Set(asked.filter(toCheck).map((l) => l.productId as string))];
+  if (ids.length === 0) return figures;
+  // The rows count the struck-off lines too, and not every caller hands those over.
+  const given = new Set(lines.map((l) => l.id));
+  const struck: Line[] = (
+    await db.orderItem.findMany({
+      where: { orderId: orderIdOf(reference), status: "CANCELLED", productId: { in: ids } },
+      select: { ...LINE_STOCK_SELECT, id: true, productId: true, deliveredQty: true, status: true },
+    })
+  ).filter((l: Line) => !given.has(l.id));
+  asked.push(...struck.filter((l) => l.outPieces != null));
   for (const l of asked) {
     if (l.packAtSale !== 1 || l.outPieces == null) continue;
     const boxes = boxIntrosIn(answers.get(l.productId as string) ?? []);
@@ -74,24 +132,14 @@ export async function lineFigures(
       figures.set(l.id as string, { outPieces: round3(Number(l.outPieces) * n), packAtSale: n });
   }
 
-  const answered = (l: Line) =>
-    (answers.get(l.productId as string) ?? []).some((a) => a.at > (l.createdAt as Date));
-  const old = asked.filter((l) => l.outPieces === null);
-  const checked = asked.filter((l) => l.outPieces === null || answered(l));
-  if (checked.length === 0) return figures;
-  const rows: { productId: string; quantity: unknown; createdAt: Date }[] =
-    await db.stockMovement.findMany({
-      where: { reference, type: "SALE", productId: { in: checked.map((l) => l.productId) } },
-      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-      select: { productId: true, quantity: true, createdAt: true },
-    });
-  for (const id of new Set(checked.map((l) => l.productId as string))) {
+  const checked = asked.filter(toCheck);
+  let old = asked.filter((l) => l.outPieces === null);
+  if (old.length > 0 && (await tookOver(db, reference))) old = [];
+  const takenOf = await piecesTaken(db, reference, ids, answers);
+  for (const id of ids) {
     const live = packs.get(id);
-    const boxes = boxIntrosIn(answers.get(id) ?? []);
-    const taken = rows
-      .filter((r) => r.productId === id)
-      .map((r) => -Number(r.quantity) * packFactor(introsAfter(boxes, r.createdAt)));
-    const out = round3(taken.reduce((sum, n) => sum + n, 0));
+    const taken = takenOf(id);
+    const out = sumOf(taken);
 
     const sizes = new Map<string | undefined, number | undefined>();
     for (const l of old)
@@ -101,10 +149,11 @@ export async function lineFigures(
     /** What the line holds; NaN, so never proved, for another line that doesn't know. */
     const holds = (l: Line) => {
       if (sizes.has(l.id)) return Math.max(piecesOf(l, l.qty), piecesOf(l, l.deliveredQty ?? 0));
-      const unknown = l.status === "CANCELLED" && !Number(l.deliveredQty) ? 0 : NaN;
-      return Number(figures.get(l.id as string)?.outPieces ?? l.outPieces ?? unknown);
+      return Number(
+        figures.get(l.id as string)?.outPieces ?? l.outPieces ?? (nothingOut(l) ? 0 : NaN),
+      );
     };
-    const held = lines.filter((l) => l.productId === id);
+    const held = [...lines, ...struck].filter((l) => l.productId === id);
     const before = round3(held.reduce((sum, l) => sum + holds(l), 0));
     const again = (retaken ?? []).filter((l) => l.productId === id);
     const after = round3(again.reduce((sum, l) => sum + piecesOf(l, l.qty), 0));
@@ -138,7 +187,6 @@ export async function lineFigures(
  * nightly check names LINE_STOCK or PIECES_OUT get both figures emptied. The next save that moves them, or a merge, fills them from the rows again.
  */
 export async function figuresAddUp(db: any, reference: string, lines: readonly Line[]) {
-  const nothingOut = (l: Line) => l.status === "CANCELLED" && !Number(l.deliveredQty);
   const unknown = new Set(
     lines.filter((l) => l.outPieces == null && !nothingOut(l)).map((l) => l.productId),
   );
@@ -146,18 +194,11 @@ export async function figuresAddUp(db: any, reference: string, lines: readonly L
   const ids = [...new Set(asked.map((l) => l.productId as string))];
   const figures = await lineFigures(db, reference, asked);
   const answers = await packIntrosByProduct(db, ids);
-  const off = new Map<string, number>();
-  const add = (id: string, n: number) => off.set(id, (off.get(id) ?? 0) + n);
-  for (const l of asked)
-    add(l.productId as string, Number(figures.get(l.id as string)?.outPieces ?? l.outPieces ?? 0));
-  for (const r of await db.stockMovement.findMany({
-    where: { reference, type: "SALE", productId: { in: ids } },
-    select: { productId: true, quantity: true, createdAt: true },
-  })) {
-    const later = introsAfter(boxIntrosIn(answers.get(r.productId) ?? []), r.createdAt);
-    add(r.productId, Number(r.quantity) * packFactor(later));
-  }
-  return [...off.values()].every((n) => round3(n) === 0);
+  const takenOf = await piecesTaken(db, reference, ids, answers);
+  const own = (l: Line) => Number(figures.get(l.id as string)?.outPieces ?? l.outPieces ?? 0);
+  return ids.every(
+    (id) => sumOf(asked.filter((l) => l.productId === id).map(own)) === sumOf(takenOf(id)),
+  );
 }
 
 /** The struck-off lines of `held` that are still on the order: a customer's save leaves them there, the office's doesn't. */
@@ -180,7 +221,10 @@ export async function withLineFigures<L extends Line>(
 ): Promise<L[]> {
   const figures = await lineFigures(db, reference, lines, retaken);
   await writeLineFigures(db, figures);
-  return figures.size === 0 ? lines : lines.map((l) => ({ ...l, ...figures.get(l.id as string) }));
+  return lines.map((l) => {
+    const own = figures.get(l.id as string);
+    return own ? { ...l, ...own, dropped: own.outPieces === null } : l;
+  });
 }
 
 /**
@@ -196,7 +240,6 @@ export function handOnFigures(
 ): LineFigures {
   const figures: LineFigures = new Map();
   if (added.length === 0 || (save.draft && gone.length === 0)) return figures;
-  const nothingOut = (l: Line) => l.status === "CANCELLED" && !Number(l.deliveredQty);
   if (gone.some((l) => l.outPieces == null && !nothingOut(l))) return figures;
   let rest = save.moved + gone.reduce((sum, l) => sum + Number(l.outPieces ?? 0), 0);
   const sold = gone.filter((l) => Number(l.outPieces) || l.packAtSale != null);
@@ -240,7 +283,8 @@ export async function keepDraftFigures(
     const heldIds = new Set(held.map((h) => h.id));
     // The new lines are in, and their key to the product keeps a "Boxes" answer waiting: nothing here goes stale.
     const all = await withLineFigures(db, orderStockReference(orderId), known);
-    const gone = all.filter((h) => !stays.has(h.id));
+    const unknown = held.filter((h) => h.outPieces == null);
+    const gone = [...all, ...unknown].filter((h) => !stays.has(h.id));
     for (const id of new Set(gone.map((h) => h.productId)))
       for (const [line, own] of handOnFigures(
         gone.filter((h) => h.productId === id),

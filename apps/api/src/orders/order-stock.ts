@@ -18,6 +18,7 @@ import { loadLiveUnitsPerBoxByProduct } from "./live-pack-map";
 import {
   handOnFigures,
   LINE_STOCK_SELECT,
+  notAtZero,
   struckLinesLeft,
   withLineFigures,
 } from "./line-stock-proof";
@@ -234,8 +235,15 @@ export async function decrementStockForSale(
         orderStockReference(event.orderId),
         stockLines.filter((li) => li.packAtSale != null),
       );
+      const sizeless = stockLines.filter((li) => li.id && li.packAtSale === null);
+      const ids = sizeless.map((li) => li.productId);
+      const moved = await notAtZero(tx, orderStockReference(event.orderId), ids);
+      const unsure = new Set(sizeless.filter((li) => moved.has(li.productId)));
+      const none = { outPieces: null, packAtSale: null };
+      await writeLineFigures(tx, new Map([...unsure].map((li) => [li.id as string, none])));
       const moves: LineMove[] = [];
       stockLines.forEach((li, i) => {
+        if (unsure.has(li)) return;
         const p = lockedProducts.find((lp: any) => lp.id === li.productId);
         if (!p) return;
         const { pieces } = pieceLines[i];
