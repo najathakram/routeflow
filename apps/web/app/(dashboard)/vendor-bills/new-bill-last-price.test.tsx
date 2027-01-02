@@ -179,6 +179,7 @@ const DO: Record<string, (d: HTMLElement) => unknown> = {
   s1: (d) => set(within(d).getByLabelText("Supplier"), "s1"),
   s2: (d) => set(within(d).getByLabelText("Supplier"), "s2"),
   dates: (d) => d.querySelectorAll('input[type="date"]').forEach((el) => set(el, "2026-12-27")),
+  scanDay: (d) => set(d.querySelector('input[type="date"]')!, "2026-11-27"),
   scan,
   scanBag: (d) => {
     product = BAG;
@@ -654,6 +655,28 @@ const TABLE: Record<string, Case> = {
     total: "195.00",
     note: "",
   },
+  "X1 a case of 24 whose cost rounds up": {
+    steps: [...START, "qty13"],
+    p12: { averageCost: "0.4167", unitsPerBox: 24 },
+    prices: [last(10, 24)],
+    cost: "10.0008",
+    total: "130.01",
+    note: "",
+  },
+  "X2 a box of 12 at 10.01, a cent above the rounding": {
+    steps: START,
+    prices: [last(10.01)],
+    cost: F,
+    total: "10.00",
+    note: "",
+  },
+  "X3 a box of 12 at 10.005, just above the rounding": {
+    steps: START,
+    prices: [last(10.005)],
+    cost: F,
+    total: "10.00",
+    note: "",
+  },
   "S13 read still out at Create, answer lost": {
     steps: ["slow", ...LOST, "arrive"],
     cost: F,
@@ -793,6 +816,19 @@ it("one read per supplier choice, and Create never waits for it", async () => {
   const reads = () => mockGet.mock.calls.filter((c) => c[0] === "/vendor-bills/last-prices").length;
   await walk([...START, "qty2", "scanBag", "s2", "s1"], 10);
   expect(reads()).toBe(3);
+});
+
+it("a filled bill with the lines of a bill scanned that day: asks once, Create anyway saves the same figures", async () => {
+  const steps = [...START, "scanDay", "create"];
+  expect(await walk(steps, 10)).toMatchObject({ shown: L, bills: 0, ends: "asks" });
+  cleanup();
+  localStorage.clear();
+  mockPost.mockClear();
+  const out = await walk([...steps, "anyway"], 10);
+  expect(out).toMatchObject({ bills: 1, ends: "closed", items: [{ unitCost: 10 }] });
+  const sent = mockPost.mock.calls.flatMap(([url, body]) => (url === "/vendor-bills" ? body : []));
+  expect(sent.map((b) => !!b.allowDuplicate)).toEqual([false, true]);
+  expect(sent[1].items).toEqual(sent[0].items);
 });
 
 it("the filled line sends what it replaced; a typed line beside it does not", async () => {

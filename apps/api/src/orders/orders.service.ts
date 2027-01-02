@@ -276,7 +276,7 @@ import { loadCategoryMapForProducts } from "./category-map";
 import { assertBuyerCartPricesCurrent } from "./buyer-cart-price-check";
 import { syncOrderLineCompositions } from "./order-composition";
 import { captureCompositionCarry } from "./order-edit-composition";
-import { loadActivePromotionRules } from "./promotion-rules";
+import { loadActivePromotionRules, type SalePromos, type SoldOrder } from "./promotion-rules";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import {
   warnBannedMergedLines,
@@ -382,8 +382,8 @@ export class OrdersService implements OnApplicationBootstrap {
    * Shared with OrderTemplatesService (REG-B48): a standing order is priced as
    * the customer's own buyer checkout, whoever triggers it.
    */
-  async loadActivePromotions(role: UserRole): Promise<PromotionRule[]> {
-    return loadActivePromotionRules(this.promotionsService, role);
+  async loadActivePromotions(role: UserRole, order?: SoldOrder): Promise<SalePromos> {
+    return loadActivePromotionRules(this.promotionsService, role, order);
   }
 
   // not private: order-merge-fold.ts reads it off `self` (SA-1162)
@@ -2159,7 +2159,7 @@ export class OrdersService implements OnApplicationBootstrap {
     const taxRate = await this.getTaxRate();
     const buyerPromos =
       user?.role === UserRole.CUSTOMER || user?.role === UserRole.DRIVER
-        ? await this.loadActivePromotions(user.role)
+        ? await this.loadActivePromotions(user.role, order)
         : [];
     const buyerPriceHistory =
       user?.role === UserRole.CUSTOMER ? await this.getCustomerPriceHistory(order.customerId) : {};

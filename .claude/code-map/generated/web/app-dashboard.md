@@ -4,7 +4,7 @@
 
 - `apps/web/app/(dashboard)/_components/HeaderBack.tsx`: `HeaderBack({…})`
 - `apps/web/app/(dashboard)/_components/LinkedDocPreviewModal.tsx`: `DivergenceNote({…})`, `LineTable({…})`, `LinkedOrderLine({…})`, `OrderPreviewModal({…})`, `InvoicePreviewModal({…})`
-- `apps/web/app/(dashboard)/_components/build-operator-nav.ts`: `SALES_AGENTS_LEAF`, `COMMISSIONS_LEAF`, `type OperatorNavContext`, `buildOperatorNav(ctx)`, `buildOperatorNavIndex(ctx)`
+- `apps/web/app/(dashboard)/_components/build-operator-nav.ts`: `SALES_AGENTS_LEAF`, `COMMISSIONS_LEAF`, `type OperatorNavContext`, `buildOperatorNav(ctx)`, `buildOperatorNavIndex(ctx)`, `buildSearchNav(ctx)`
 - `apps/web/app/(dashboard)/_components/gates/PlanGateBoundary.tsx`: `PlanGateBoundary({…})`
 - `apps/web/app/(dashboard)/_components/gates/PlanGates.tsx`: `LockedPage({…})`, `GraceBanner({…})`, `InlineResolveModal({…})`
 - `apps/web/app/(dashboard)/_components/gates/RouteGuard.tsx`: `RouteGuard({…})`
@@ -230,13 +230,13 @@
 - `apps/web/app/(dashboard)/invoices/[id]/credit-note-of.ts`: `creditNoteOf(pmt)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/LockedPackInput.tsx`: `LockedPackInput({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/SoldUnitQty.tsx`: `SoldUnitQty({…})`
-- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/ChargeNameField.tsx`: `ChargeNameField({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/CreditMemoForDifference.tsx`: `interface MemoHold`, `CreditMemoForDifference({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/EditLineAids.tsx`: `interface EditAidsLine`, `interface StartedFrom`, `useEditLineAids(o)`, `type EditLineAidsState`, `EditPriceAids({…})`, `EditStockNote({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/EditSaveBar.tsx`: `interface EditSaveBarProps`, `EditSaveBar(p)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/InvoiceNotEditable.tsx`: `InvoiceNotEditable({…})`
-- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/IssuedEditReview.tsx`: `IssuedEditReview({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/IssuedEditReview.tsx`: `interface OpenReview`, `IssuedEditReview({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/LastLineNotice.tsx`: `LastLineNotice({…})`, `EmptyDraftNotice({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/LineWording.tsx`: `ChargeNameField({…})`, `orderPart(lines)`, `LineWording({…})`, `fixedWhy(sent)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/NewLineUnit.tsx`: `pickedUnitFields(product, scanQty?, count)`, `withChosenUnit(item, option, refresh, tier)`, `useUnitList(item)`, `NewLineUnit({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/RefusalNotice.tsx`: `DOOR_LINK`, `RefusalNotice({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/StoredLineUnit.tsx`: `StoredLineUnit({…})`
@@ -658,4 +658,3 @@
 - `apps/web/app/(dashboard)/settings/_components/DueDigestCard.tsx`: `DUE_DIGEST_COPY`, `DueDigestCard({…})`
 - `apps/web/app/(dashboard)/settings/_components/DueDigestToggle.tsx`: `DueDigestToggle()`
 - `apps/web/app/(dashboard)/settings/_components/FulfillmentSettingsTab.tsx`: `FulfillmentSettingsTab()`
-- `apps/web/app/(dashboard)/settings/_components/GoHighLevelSettingsTab.tsx`: `interface CrmActivityRow`, `interface CrmConfigView`, `interface CrmImportPreviewView`, `interface GoHighLevelSettingsTabProps`, `GoHighLevelSettingsTab(props)`, `GoHighLevelSettingsTabConnected()`
