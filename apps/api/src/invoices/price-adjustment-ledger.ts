@@ -1079,6 +1079,26 @@ export async function bringDraftInStep(invoices: InvoicesService, tx: any, inv: 
   if (later.split && out === RECONCILE_PARTIALS) await invoices.followPartialPrices(orderId, tx);
 }
 
+/**
+ * W-3195: the prices, after the order's own change (`step`). Is that refused (its discount is more
+ * than the goods), they go on the draft as it stands: the order's change never stops a price.
+ */
+export async function pricedInStep(
+  tx: any,
+  step: () => Promise<unknown>,
+  price: () => Promise<void>,
+): Promise<void> {
+  await tx.$executeRaw`SAVEPOINT order_change`;
+  try {
+    await step();
+    await price();
+  } catch (e) {
+    if (!isBulkRefusal(e)) throw e;
+    await tx.$executeRaw`ROLLBACK TO SAVEPOINT order_change`;
+    await price();
+  }
+}
+
 /** W-3195: a line an order save made anew takes the price typed for it: found by its link, else as its product's one line. */
 export function pricesNow(was: any[], now: any[], prices: Map<string, number>) {
   const next = new Map<string, number>();

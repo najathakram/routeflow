@@ -170,6 +170,7 @@ import {
   lockInvoiceForPriceAdjustment,
   pricesNow,
   preflightBulkPriceAdjustment,
+  pricedInStep,
   priceAdjustmentTaxState,
 } from "./price-adjustment-ledger";
 import type { PriceAdjustmentInput } from "./dto/price-adjustment.dto";
@@ -4064,11 +4065,8 @@ export class InvoicesService {
       // B662: item writes, invoice totals and the regulated-ledger sync commit or fail TOGETHER.
       const syncOrder = async (tx: any) =>
         inv.orderId && this.recomputeOrderFromInvoices(inv.orderId, tx, actor?.sub);
-      await saveWithOrder(this.prisma, syncOrder, async (tx: any) => {
-        if (inv.orderId) {
-          await withOrderBillingLock(tx, iGate.tenantId(this.prisma), inv.orderId);
-          await bringDraftInStep(this, tx, inv); // W-3195: the order's own change first, then the prices
-        }
+      const lock = (tx: any) => withOrderBillingLock(tx, iGate.tenantId(this.prisma), inv.orderId!);
+      const price = async (tx: any) => {
         // W-2009: customer-credit before the Invoice row lock (Block with a limit only), re-checked under it
         const creditFor = await lockRaiseCredit(tx, creditOn, iGate.tenantId(this.prisma), inv);
         const live = await lockInvoiceForPriceAdjustment(tx, inv); // Invoice FIRST, then its rows
@@ -4115,6 +4113,12 @@ export class InvoicesService {
           },
           creditCheck: creditOn,
         });
+      };
+      await saveWithOrder(this.prisma, syncOrder, async (tx: any) => {
+        if (!inv.orderId) return price(tx);
+        await lock(tx);
+        const step = () => bringDraftInStep(this, tx, inv);
+        return pricedInStep(tx, step, () => price(tx)); // W-3195: the order's own change first, then the prices
       });
       onCommitted?.();
       // Sales agents & commissions: still OUTSIDE the transaction above on purpose (B662 wrapped only

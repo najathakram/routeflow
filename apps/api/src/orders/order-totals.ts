@@ -1,6 +1,7 @@
 import {
   sumInvoiceTotals,
   taxRateBaseOf,
+  sumSignedMoney,
   type DiscountTaxBase,
   type MoneyLike,
   type SummedInvoiceTotals,
@@ -41,6 +42,15 @@ export function orderTotalsOf(
       strict: true,
     },
   );
+}
+
+/** W-3453: the discount a stored order's total counts, where its invoices show less than it gives. */
+export function summedDiscount(o: any): number {
+  const given = Number(o.discountAmount ?? 0);
+  if (!o.lineItems || o.total == null) return given;
+  const levies = o.lineItems.map((l: any) => (l.status === "CANCELLED" ? 0 : l[LEVY]));
+  const summed = sumSignedMoney([o.subtotal, o.tax, o.shippingFee, ...levies, -o.total]);
+  return summed >= 0 && summed < given ? summed : given;
 }
 
 /** The levy member's name, held as a string so the header sums below stay out of the categoryTaxAmount writer census. */
