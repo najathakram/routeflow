@@ -21,8 +21,10 @@ import * as iGate from "./invoice-restriction-gate";
 type Actor = Parameters<typeof iGate.whole>[3];
 type Ack = iGate.Ack;
 export type UnvoidAck = Ack & { reason?: string };
-/** W-3626: the sale restore takes the unvoid's writes, every question answered, and runs them in its own transaction. */
-export type InTx = <T>(unvoid: (tx: any) => Promise<T>) => Promise<T>;
+/** W-3626: the sale restore takes the unvoid's writes, every question answered, and runs them in its own transaction, with what the void took. */
+export type InTx = <T>(
+  unvoid: (tx: any, taken?: Record<string, number>) => Promise<T>,
+) => Promise<T>;
 
 const HELD_SELECT = { id: true, productId: true, ...OVERRIDE_STAMP_SELECT } as const;
 const asLive = (rows: readonly HeldLine[]): HeldLine[] => rows.map((r) => ({ ...r, status: null }));

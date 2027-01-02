@@ -122,7 +122,10 @@ describe("PaymentPlanSection: unsent post-delivery drafts (W-2158)", () => {
     fireEvent.click(await markButton());
     await waitFor(() => expect(mockSend).toHaveBeenCalledTimes(1));
     expect(mockSend.mock.calls[0][0]).toBe("/invoices/d/send"); // the send door, not send-email
-    expect(mockSend.mock.calls[0][1]).toEqual({ expectedUpdatedAt: "2026-09-02T00:00:00.000Z" }); // W-3459
+    expect(mockSend.mock.calls[0][1]).toEqual({
+      expectedUpdatedAt: "2026-09-02T00:00:00.000Z", // W-3459
+      paying: true, // W-3626 1b: a credit an Unvoid kept stays out of the payment's way
+    });
     await waitFor(() => expect(screen.queryByText(/Not issued yet/)).not.toBeInTheDocument());
     expect(mockPreview).toHaveBeenLastCalledWith(
       "/invoices/payments/preview",
