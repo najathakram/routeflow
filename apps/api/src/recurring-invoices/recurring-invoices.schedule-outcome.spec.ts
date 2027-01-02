@@ -175,6 +175,11 @@ describe("RecurringInvoicesService — schedule + outcome (F13)", () => {
       // on deploy day are months behind. Advancing one cycle from the stored value would
       // still be <= now and the midnight cron would re-select the template every night,
       // minting one real customer invoice per night until the backlog cleared.
+      // W-4023: a fixed "now"; on the 15th itself the real clock could claim today
+      jest.useFakeTimers({
+        now: new Date("2027-03-10T12:00:00Z"),
+        doNotFake: ["setTimeout", "setInterval", "setImmediate", "nextTick", "queueMicrotask"],
+      });
       const stale = new Date();
       stale.setHours(0, 0, 0, 0);
       stale.setMonth(stale.getMonth() - 8);
@@ -182,12 +187,11 @@ describe("RecurringInvoicesService — schedule + outcome (F13)", () => {
       prisma.recurringInvoice.updateMany.mockResolvedValue({ count: 1 });
       invoices.create.mockResolvedValue({ id: "inv-1" });
 
-      const before = Date.now();
       await (service as any).generateInvoiceFromTemplate(ri);
+      jest.useRealTimers();
 
       const claimed: Date = prisma.recurringInvoice.updateMany.mock.calls[0][0].data.nextRunAt;
-      expect(claimed.getTime()).toBeGreaterThan(before);
-      expect(claimed.getDate()).toBe(15);
+      expect(claimed).toEqual(new Date(2027, 2, 15));
     });
   });
 

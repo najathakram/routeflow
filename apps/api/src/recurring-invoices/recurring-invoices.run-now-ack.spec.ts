@@ -177,14 +177,20 @@ describe("RecurringInvoicesService — Run now takes the ack, scheduled runs ski
 
     it("suspends the template (cycle moved past now), audits it and tells each operator and admin once", async () => {
       restrictions.checkLinesSellable.mockResolvedValue(block);
+      // W-4023: a fixed mid-month "now"
+      jest.useFakeTimers({
+        now: new Date("2027-03-15T12:00:00Z"),
+        doNotFake: ["setTimeout", "setInterval", "setImmediate", "nextTick", "queueMicrotask"],
+      });
       await cron();
+      jest.useRealTimers();
       expect(prisma.recurringInvoice.update).toHaveBeenCalledWith({
         where: { id: "ri1" },
         data: expect.objectContaining({ isActive: false, lastRunStatus: "FAILED" }),
       });
-      expect(
-        prisma.recurringInvoice.update.mock.calls[0][0].data.nextRunAt.getTime(),
-      ).toBeGreaterThan(Date.now());
+      expect(prisma.recurringInvoice.update.mock.calls[0][0].data.nextRunAt).toEqual(
+        new Date(2027, 3, 1),
+      );
       expect(prisma.auditLog.create).toHaveBeenCalledWith({
         data: expect.objectContaining({ action: "recurring-invoice.suspended" }),
       });
