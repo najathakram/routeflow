@@ -878,7 +878,10 @@ export default function ProductsPage() {
   );
   // Regulated-section filter is the one deep-linkable filter (?section=) — the
   // Compliance hub's per-section KPI links here.
-  const [urlFilters, setUrlFilter] = useUrlFilters({ section: "" });
+  const [urlFilters, writeUrlFilter] = useUrlFilters({ section: "" });
+  const [turning, startTurning] = React.useTransition();
+  const setUrlFilter: typeof writeUrlFilter = (key, value) =>
+    startTurning(() => writeUrlFilter(key, value));
   const sectionFilter = urlFilters.section;
   // W-2344: the last grid/table pick is remembered; the list below already waits for the same prefs read.
   const {
@@ -902,8 +905,10 @@ export default function ProductsPage() {
   const [skipNames, setSkipNames] = React.useState<ReadonlyMap<string, string>>(new Map());
   const [hiddenOnly, setHiddenOnly] = React.useState(false);
   const [page, setUrlPage] = useUrlPage("page", debouncedSearch);
-  const [turning, startTurning] = React.useTransition();
-  const setPage: typeof setUrlPage = (next) => startTurning(() => setUrlPage(next));
+  const setPage = React.useCallback<typeof setUrlPage>(
+    (next) => startTurning(() => setUrlPage(next)),
+    [setUrlPage],
+  );
   // IF-9b (lead ruling A): the person's rows per page (10-200), else the business default, else 50. "Show all" is
   // Products' own extra and never saved.
   const sizeChoice = useListPageSize("products");
@@ -1326,7 +1331,7 @@ export default function ProductsPage() {
 
   // Items are now fully server-filtered — no client-side filtering needed
   const filtered = productList;
-  const variantRows = useVariantRows(filtered, selected, turning);
+  const variantRows = useVariantRows(filtered, selected, page, turning);
 
   // "Select all" ticks what the filters matched and the page shows, never a main product that only holds a match.
   const filteredIds = variantRows.shown.filter((p) => p.matches !== false).map((p) => p.id);

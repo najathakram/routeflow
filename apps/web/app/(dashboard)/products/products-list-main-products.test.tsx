@@ -30,6 +30,7 @@ let mockParams: any;
 let mockRows: any[] = [];
 let mockMeta: any;
 let mockLimited = false;
+let mockSections: object[] | undefined;
 let mockPrefs: Record<string, string> = {};
 const mockCreate = jest.fn();
 const mockMatching = jest.fn();
@@ -84,7 +85,7 @@ jest.mock("@/lib/api/products", () => ({
 jest.mock("@/lib/api/tier-labels", () => ({ useTierLabels: () => ({ data: undefined }) }));
 jest.mock("@/lib/api/tracked-categories", () => {
   const data: never[] = []; // one array, as the query cache gives: a new one each time redraws every cell
-  return { useTrackedCategories: () => ({ data }) };
+  return { useTrackedCategories: () => ({ data: mockSections ?? data }) };
 });
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
@@ -153,6 +154,7 @@ const names = () =>
 beforeEach(() => {
   jest.clearAllMocks();
   mockHold = null;
+  mockSections = undefined;
   window.history.replaceState(null, "", "/products");
   mockLimited = false;
   mockPrefs = {};
@@ -347,16 +349,22 @@ describe("main products with their variants (W-4027)", () => {
     expect(toggle()).not.toHaveFocus();
   });
 
-  it("a row opened while the next page is on its way doesn't cancel it", async () => {
-    mockMeta = { total: 250, page: 1, limit: 50, totalPages: 5, products: 400 };
-    const user = userEvent.setup();
-    renderWithProviders(<ProductsPage />);
-    mockHold = new Promise(() => {});
-    await user.click(screen.getByRole("button", { name: "Next" }));
-    await user.click(screen.getByRole("button", { name: /^2 variants/ }));
-    expect(screen.getByText("Acme Wraps - Mint")).toBeInTheDocument();
-    expect(mockCancelled).toBe(false);
-  });
+  it.each(["Next", /^Regulated/])(
+    "a row opened while %s is on its way doesn't cancel it",
+    async (name) => {
+      mockSections = [{ id: "s1", name: "Acme Vapes", active: true, productCount: 2 }];
+      mockMeta = { total: 250, page: 1, limit: 50, totalPages: 5, products: 400 };
+      const user = userEvent.setup();
+      renderWithProviders(<ProductsPage />);
+      let land = () => {};
+      mockHold = new Promise((done) => (land = done));
+      await user.click(screen.getByRole("button", { name }));
+      await user.click(screen.getByRole("button", { name: /^2 variants/ }));
+      expect(screen.getByText("Acme Wraps - Mint")).toBeInTheDocument();
+      expect(mockCancelled).toBe(false);
+      await act(async () => land()); // a page change left open would hold the next test's
+    },
+  );
 
   describe("Back from a product", () => {
     const toggle = () => screen.getByRole("button", { name: /^2 variants/ });
@@ -381,6 +389,23 @@ describe("main products with their variants (W-4027)", () => {
       second.unmount();
       renderWithProviders(<ProductsPage />);
       expect(screen.queryByText("Acme Wraps - Mint")).toBeNull();
+    });
+
+    it("after a search is typed and cleared, opening a row stays on the page that is shown", async () => {
+      window.history.replaceState(null, "", "/products?page=3");
+      mockMeta = { total: 250, page: 3, limit: 50, totalPages: 5, products: 400 };
+      const user = userEvent.setup();
+      renderWithProviders(<ProductsPage />);
+      const box = screen.getByPlaceholderText(/^Name, SKU/);
+      await user.type(box, "acme");
+      await waitFor(() => expect(mockParams).toMatchObject({ search: "acme", page: 1 }));
+      await user.clear(box);
+      // drawn first, written to the address a moment later
+      await waitFor(() => expect([mockParams.page, window.location.search]).toEqual([3, ""]));
+      await user.click(toggle());
+      expect(screen.getByText("Acme Wraps - Mint")).toBeInTheDocument();
+      expect(mockParams.page).toBe(3);
+      expect(window.location.search).toBe("?page=3&open=f1");
     });
 
     it("a row that opens by itself stays closed when it was closed by hand", async () => {

@@ -34,6 +34,7 @@ const readOpen = (kept: string | null): Record<string, boolean> =>
 export function useVariantRows<T extends ListRow<T>>(
   list: T[],
   selected: ReadonlySet<string>,
+  page: number,
   turning: boolean,
 ) {
   // Opened or closed (`-id`) by hand. Kept in `?open=`, as the page and search are, so Back finds the rows open.
@@ -82,6 +83,7 @@ export function useVariantRows<T extends ListRow<T>>(
       if (turning) return;
       const ids = Object.keys(next).map((k) => (next[k] ? k : `-${k}`));
       const query = new URLSearchParams(window.location.search);
+      if (page > 1) query.set("page", String(page)); // a search typed and cleared leaves it out of the address
       query.set("open", ids.join());
       // no state: Next takes a write with its own state for its own, and the address would change behind its back
       window.history.replaceState(null, "", `?${query}`);
