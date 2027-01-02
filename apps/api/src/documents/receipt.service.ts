@@ -40,6 +40,7 @@ import {
 import { ownNotes } from "../invoices/invoice-moved-from";
 import { dropForeignParents } from "../invoices/invoice-line-name";
 import { RECEIPT_PRODUCT_SELECT } from "./receipt-product-totals";
+import { sameAnyCase } from "../common/any-case";
 
 /** The EmailDelivery `kind` and `entityType` every receipt send is logged (and counted) under. */
 const RECEIPT_KIND = "RECEIPT" as const;
@@ -259,7 +260,7 @@ export class ReceiptService {
       where: {
         tenantId,
         kind: RECEIPT_KIND,
-        toAddress: { equals: to.toLowerCase(), mode: "insensitive" },
+        toAddress: sameAnyCase(to.toLowerCase()),
         createdAt: { gte: dayStart },
       },
     });

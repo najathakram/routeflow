@@ -53,6 +53,7 @@ import { FALLBACK_ZONE } from "../common/tenant-time-zone";
 import { assertValidTenantTimeZone } from "../system-config/tenant-timezone.writer";
 import { createPendingFirstRun } from "../billing/first-run-marker";
 import { newTenantConfigData, newTenantCostDisplay } from "./new-tenant-config";
+import { sameAnyCase } from "../common/any-case";
 
 export type SignupResendOptions = {
   /** Only this business. */
@@ -109,7 +110,7 @@ export class TenantsService {
   async isUsernameAvailable(username: string): Promise<boolean> {
     if (RESERVED_USERNAMES.has(username.toLowerCase())) return false;
     const existing = await this.prisma.user.findFirst({
-      where: { username: { equals: username, mode: "insensitive" } },
+      where: { username: sameAnyCase(username) },
       select: { id: true },
     });
     return !existing;
