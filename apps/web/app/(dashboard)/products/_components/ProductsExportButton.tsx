@@ -12,6 +12,7 @@ import { exportErrorMessage, exportTailWarning, isoDay } from "@/lib/csv-export-
 export interface ProductsExportFilters {
   search?: string;
   category?: string;
+  uncategorized?: boolean;
   stockStatus?: "IN_STOCK" | "LOW" | "OUT_OF_STOCK";
   isActive?: boolean;
   /** The list's "Hidden from customers" filter (`false` = hidden only). */
@@ -28,6 +29,7 @@ function isFiltered(f: ProductsExportFilters): boolean {
   return !!(
     f.search ||
     f.category ||
+    f.uncategorized ||
     f.stockStatus ||
     f.isActive === false ||
     f.portalVisible !== undefined ||
@@ -76,6 +78,7 @@ export function ProductsExportButton({
         params: {
           search: filters.search || undefined,
           category: filters.category || undefined,
+          uncategorized: filters.uncategorized,
           stockStatus: filters.stockStatus || undefined,
           isActive: filters.isActive,
           portalVisible: filters.portalVisible,

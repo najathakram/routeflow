@@ -89,7 +89,7 @@ export function isAllCustomerRule(rule: { jurisdiction: string }): boolean {
   return rule.jurisdiction === "FEDERAL";
 }
 
-const isTenantAdmin = (user: Pick<JwtPayload, "role">): boolean =>
+export const isTenantAdmin = (user: Pick<JwtPayload, "role">): boolean =>
   user.role === UserRole.TENANT_ADMIN || user.role === UserRole.SUPER_ADMIN;
 
 /**

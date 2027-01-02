@@ -1,0 +1,22 @@
+import { Transform } from "class-transformer";
+import { ArrayMaxSize, ArrayMinSize, IsString, Length } from "class-validator";
+import { RULE_TARGETS_MAX_PER_REQUEST } from "../../selling-restrictions-admin/dto/rule-targets.dto";
+
+/** POST /products/bulk-category/undo. */
+export class UndoSetCategoryDto {
+  /** Made by the page, one for a press: a repeat after a lost answer gets the first answer, and Undo names it. */
+  @IsString() @Length(1, 64) pressId: string;
+}
+
+/** POST /products/bulk-category: as many products as "Select all matching" can tick. */
+export class BulkSetCategoryDto extends UndoSetCategoryDto {
+  @ArrayMinSize(1)
+  @ArrayMaxSize(RULE_TARGETS_MAX_PER_REQUEST)
+  @IsString({ each: true })
+  ids: string[];
+
+  @Transform(({ value }) => (typeof value === "string" ? value.trim() : value))
+  @IsString()
+  @Length(1)
+  category: string;
+}
