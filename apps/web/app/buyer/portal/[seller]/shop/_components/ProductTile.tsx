@@ -17,17 +17,16 @@ import type { ShopDensity } from "./density";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-function fmt(n: number) {
+export function fmt(n: number) {
   return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(n);
 }
 
 /** Priority order: Deal (promo/merch) > New > Running low (behavioral) > Featured. Only one renders. */
-function computeChip(
-  product: BuyerProduct,
+export function computeChip(
+  { product, promotions, estimate }: Pick<ProductTileProps, "product" | "promotions" | "estimate">,
   priced: PromoResult,
-  bogoLabel: string | null,
-  estimate?: ReplenishmentEstimate,
 ): { label: string; cls: string } | null {
+  const bogoLabel = bogoChipLabel(product, promotions);
   // BUY_N_GET_M first: it leaves `originalPrice` null (no fake unit price), so
   // its chip is the promo's banner text — never a derived "-N%".
   if (bogoLabel) return { label: bogoLabel, cls: "bg-success text-white" };
@@ -87,6 +86,71 @@ export interface ProductTileProps {
   size?: ShopDensity;
 }
 
+/** The one control of a product: Add, Notify me, or the quantity once it is in the cart. */
+export function TileAction({
+  product,
+  cartItem,
+  onAdd,
+  onUpdateQty,
+  onRestore,
+  isAlertSubscribed,
+  onToggleStockAlert,
+  isCompact = false,
+  named = false,
+}: Pick<
+  ProductTileProps,
+  | "product"
+  | "cartItem"
+  | "onAdd"
+  | "onUpdateQty"
+  | "onRestore"
+  | "isAlertSubscribed"
+  | "onToggleStockAlert"
+> & {
+  isCompact?: boolean;
+  /** Says the product's name in the button, for a list where many buttons read the same. */
+  named?: boolean;
+}) {
+  const outOfStock = isOrderBlocked(product);
+  return cartItem ? (
+    <QtyStepper
+      qty={lineCount(cartItem)}
+      name={product.name}
+      onUpdate={onUpdateQty}
+      onRemove={() => onUpdateQty(0)}
+      onRestore={onRestore ? () => onRestore(cartItem) : undefined}
+      stack
+      {...lineLimit(cartItem)}
+    />
+  ) : outOfStock && onToggleStockAlert ? (
+    <button
+      onClick={onToggleStockAlert}
+      aria-label={
+        named ? `${isAlertSubscribed ? "Notifying" : "Notify me"} ${product.name}` : undefined
+      }
+      className={`flex min-h-11 w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-xs min-[420px]:w-auto font-semibold transition-colors ${
+        isAlertSubscribed
+          ? "border border-buyer-500 text-buyer-600 hover:bg-buyer-50"
+          : "bg-buyer-500 text-white hover:bg-buyer-600"
+      }`}
+    >
+      <Bell className={`h-3.5 w-3.5 ${isAlertSubscribed ? "fill-current" : ""}`} />
+      {isAlertSubscribed ? "Notifying ✓" : "Notify me"}
+    </button>
+  ) : (
+    <button
+      onClick={onAdd}
+      aria-label={named ? `Add ${product.name}` : undefined}
+      disabled={outOfStock}
+      className={`flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg min-[420px]:w-auto bg-buyer-500 text-xs font-semibold text-white hover:bg-buyer-600 transition-colors ${isCompact ? "px-2 py-1.5" : "px-3 py-2"} ${
+        outOfStock ? "opacity-60 cursor-not-allowed" : ""
+      }`}
+    >
+      <Plus className="h-3.5 w-3.5" /> Add
+    </button>
+  );
+}
+
 export function ProductTile({
   product,
   sellerSlug,
@@ -114,7 +178,7 @@ export function ProductTile({
 
   // Cent-parity anchor — MUST equal the cart's number for this product+qty.
   const priced = deriveTilePrice(product, promoRules, cartItem);
-  const chip = computeChip(product, priced, bogoChipLabel(product, promotions), estimate);
+  const chip = computeChip({ product, promotions, estimate }, priced);
   const behavior = behaviorLabel(estimate);
   // OOS PR2: an out-of-stock item this buyer may order anyway ("Ships when restocked") is NOT blocked.
   const stock = stockLine(product);
@@ -232,39 +296,10 @@ export function ProductTile({
             </p>
           </div>
 
-          {cartItem ? (
-            <QtyStepper
-              qty={lineCount(cartItem)}
-              name={product.name}
-              onUpdate={onUpdateQty}
-              onRemove={() => onUpdateQty(0)}
-              onRestore={onRestore ? () => onRestore(cartItem) : undefined}
-              stack
-              {...lineLimit(cartItem)}
-            />
-          ) : outOfStock && onToggleStockAlert ? (
-            <button
-              onClick={onToggleStockAlert}
-              className={`flex min-h-11 w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-xs min-[420px]:w-auto font-semibold transition-colors ${
-                isAlertSubscribed
-                  ? "border border-buyer-500 text-buyer-600 hover:bg-buyer-50"
-                  : "bg-buyer-500 text-white hover:bg-buyer-600"
-              }`}
-            >
-              <Bell className={`h-3.5 w-3.5 ${isAlertSubscribed ? "fill-current" : ""}`} />
-              {isAlertSubscribed ? "Notifying ✓" : "Notify me"}
-            </button>
-          ) : (
-            <button
-              onClick={onAdd}
-              disabled={outOfStock}
-              className={`flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg min-[420px]:w-auto bg-buyer-500 text-xs font-semibold text-white hover:bg-buyer-600 transition-colors ${isCompact ? "px-2 py-1.5" : "px-3 py-2"} ${
-                outOfStock ? "opacity-60 cursor-not-allowed" : ""
-              }`}
-            >
-              <Plus className="h-3.5 w-3.5" /> Add
-            </button>
-          )}
+          <TileAction
+            {...{ product, cartItem, onAdd, onUpdateQty, onRestore }}
+            {...{ isAlertSubscribed, onToggleStockAlert, isCompact }}
+          />
         </div>
         {/* Row 531: the stepper counts the line's selling unit; name it, and let a boxed line switch. */}
         {cartItem && onSetUnit && (
