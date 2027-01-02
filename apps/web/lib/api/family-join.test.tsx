@@ -140,6 +140,19 @@ describe("after an import", () => {
     expect(note).toHaveFocus();
   });
 
+  it("the Undo button shows how far it is, and takes no second press", async () => {
+    renderWithProviders(<FamilyJoinNote result={many} />);
+    let end!: (answer: unknown) => void;
+    post
+      .mockResolvedValueOnce({ data: { done: ids.slice(0, 20), kept: [], next: "p20" } })
+      .mockReturnValueOnce(new Promise((resolve) => (end = resolve)));
+    await press("Undo");
+    await press("20 of 37 taken back");
+    expect(bodies("/products/family-links/undo")).toHaveLength(2);
+    await act(async () => end({ data: { done: ids.slice(20), kept: [], next: null } }));
+    expect(screen.queryByRole("button", { name: /taken back|^Undo$/ })).toBeNull();
+  });
+
   it("a name the family has already: said, no button, and nothing to choose", () => {
     renderWithProviders(<FamilyJoinNote result={unsure({ why: "taken", families: [BAR] })} />);
     expect(screen.getByRole("status")).toHaveTextContent(
