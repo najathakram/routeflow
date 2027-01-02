@@ -125,6 +125,13 @@ const TABLE: Record<string, Row> = {
   [f("returns/cash-on-older-invoice.ts", "payFromOlderInvoiceInTx")]: X(
     "the customer and the source payment come off the invoice found through the return's own memo and lines; the invoice id in the request is only compared with it",
   ),
+  [f("products/product-families.service.ts", "ProductFamiliesService.createFamilyContainer")]: X(
+    "the type is the one the family's variants share: copied from products loaded in the tenant, or the tenant's own Tobacco type",
+  ),
+  [f("products/product-families.service.ts", "ProductFamiliesService.reactivateFamilyContainer")]:
+    X(
+      "the same as createFamilyContainer: only the import calls it, with the type of its rows' products",
+    ),
   [f("inventory/inventory.service.ts", "InventoryService.createVariantRowInTx")]: X(
     "copies the loaded parent product's own trackedCategoryId",
   ),
