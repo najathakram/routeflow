@@ -1,6 +1,10 @@
 import { InvoiceStatus } from "@prisma/client";
 import { computeLineSubtotal, splitMatchesQty, sumSignedMoney } from "@routeflow/pricing";
-import { orderLineDiscount } from "../../orders/line-discounts";
+import {
+  keepsDiscount,
+  LINE_DISCOUNT_INCLUDE,
+  orderLineDiscount,
+} from "../../orders/line-discounts";
 import { pricedAtOf } from "../../orders/priced-at";
 
 const PRICE = ["unitPrice", "originalPrice", "priceType", "overrideReason", "overriddenBy"];
@@ -19,6 +23,28 @@ const unreadable = (row: any, line: any, amount: number) => {
   return Math.abs(computeLineSubtotal({ ...count, ...money }) - amount) > 0.01;
 };
 
+const alike = (row: any, line: any, keys: string[]) => keys.every((k) => same(row[k], line[k]));
+/** The same count and pack; the same pieces with no split on the invoice: the order's split stays. */
+const sameSize = (row: any, line: any) =>
+  alike(row, line, COUNT) && (SPLIT.every((k) => row[k] == null) || alike(row, line, SPLIT));
+/** W-3164: the same count and price, and only the invoice has the discount. */
+const onlyBilled = (row: any, line: any): boolean =>
+  sameSize(row, line) &&
+  same(row.unitPrice, line.unitPrice) &&
+  row.discount > 0 &&
+  Number(row.subtotal) < Number(line.subtotal);
+
+/** W-4004: the invoice's lines whose discount ends where a new price or count would leave it at 0.00 (`gone` in `refit`). */
+export async function discountEndsOf(db: any, items: readonly any[]): Promise<string[]> {
+  const rows = items.filter((r) => r.orderItemId && Number(r.lineDiscount ?? r.discount) > 0);
+  if (!rows.length) return [];
+  const where = { id: { in: rows.map((r) => r.orderItemId) } };
+  const lines: any[] = await db.orderItem.findMany({ where, include: LINE_DISCOUNT_INCLUDE });
+  const ends = (r: any) => (l: any) =>
+    l.id === r.orderItemId && (onlyBilled(r, l) || !keepsDiscount(l));
+  return rows.filter((r) => lines.some(ends(r))).map((r) => r.id);
+}
+
 /**
  * W-3802: where an invoice and its order differ, the invoice stays and the order follows. A sale's edit rebuilds its
  * invoices from the order's lines, so each line first takes what its invoice line stores (under the Order lock, before the
@@ -31,12 +57,9 @@ export async function followInvoiceLines(tx: any, orderId: string, held: readonl
   const include = { orderItem: { select: { product: { select: { unitsPerBox: true } } } } };
   for (const row of await tx.invoiceItem.findMany({ where: { invoice }, include })) {
     const line = held.find((l) => l.id === row.orderItemId && l.status !== "CANCELLED");
-    const alike = (keys: string[]) => keys.every((k) => same(row[k], line[k]));
-    // the same pieces with no split on the invoice: the order's split stays
-    const sized = line && alike(COUNT) && (SPLIT.every((k) => row[k] == null) || alike(SPLIT));
+    const sized = line && sameSize(row, line);
     const agrees = sized && same(row.unitPrice, line.unitPrice);
-    // W-3164: the same count and price, and only the invoice has the discount
-    const less = agrees && row.discount > 0 && Number(row.subtotal) < Number(line.subtotal);
+    const less = line && onlyBilled(row, line);
     if (!line || (agrees && !less)) continue;
     if (!sized && unreadable(row, line, sumSignedMoney([row.subtotal, row.discount]))) continue;
     // W-3647: the line's amount is less its discount, as on the invoice

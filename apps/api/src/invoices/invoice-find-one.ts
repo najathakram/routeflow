@@ -17,6 +17,7 @@ import {
 import * as acct from "../customers/invoice-account-balance"; // SA-1197: the invoice account block
 import { withNoLongerFits } from "./confirmed-basis";
 import * as du from "./invoice-display-unit"; // SA-827 display units
+import { discountEndsOf } from "./correction/follow-invoice-lines";
 import { linesOffered } from "./correction/mirror-door";
 import { BILL_TO_ADDRESS_ORDER, invoiceAddresses } from "./invoice-bill-to";
 import { deriveInvoiceDetailFields } from "./invoice-detail-read";
@@ -172,6 +173,7 @@ export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?
       : {
           ...(await invoiceStaffDetailFields(deps.prisma, deps.featureConfig, user, inv)), // + SA-1508 editAction / editBlocked
           creditedLineIds: await creditedLineIdsOf(db, inv),
+          discountEnds: await discountEndsOf(db, inv.items), // W-4004
           // a buyer's read comes without a user
           movedPrices:
             user && user.role !== UserRole.DRIVER

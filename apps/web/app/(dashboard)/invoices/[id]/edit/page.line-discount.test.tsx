@@ -495,6 +495,100 @@ describe("W-3164: the discount typed on a sent sale", () => {
       expect(summary()).toEqual(["Subtotal$0.00", ...rows]);
     });
 
+    // the saved totals: line-discount-ends.db.spec.ts
+    describe("W-4004: a new price or count on a line that can't keep its discount, before the save", () => {
+      const two: [number, number][] = [
+        [50, 10],
+        [50, 0],
+      ];
+      const withThird: [number, number][] = [
+        [50, 0],
+        [50, 0],
+        [0, 50],
+      ];
+      /** The line that took its discount back isn't the one that changes. */
+      const other: [number, number][] = [
+        [50, 0],
+        [50, 50],
+        [50, 0],
+      ];
+      const tenCases = { unitLabel: "Case", boxes: 10, pieces: 0, unitsPerBox: 12, qty: 120 };
+      const PRICE = /^(unit )?price/i;
+      const type = async (label: string | RegExp, to: string) => {
+        const input = screen.getAllByLabelText(label)[0]!;
+        await user.clear(input);
+        await user.type(input, to);
+        await user.tab();
+      };
+      const start = (off: number, lines: [number, number][], kind: string, ends = true) =>
+        beside(
+          off,
+          lines.map(([less, now]) => [less, now, kind === "Case" ? tenCases : {}]),
+          { discountEnds: ends ? lines.flatMap(([less], i) => (less ? [`li-${i}`] : [])) : [] },
+        );
+      const rows = (["Case", "plain"] as const).flatMap((kind) => [
+        { kind, what: "price 6.00", off: 50, lines: saved, label: PRICE, to: "6", total: "10.00" },
+        { kind, what: "another", off: 50, lines: other, label: PRICE, to: "6", total: "10.00" },
+        { kind, what: "price 9.00", off: 50, lines: saved, label: PRICE, to: "9", total: "40.00" },
+        { kind, what: "count 12", off: 50, lines: saved, label: "Qty", to: "12", total: "10.00" },
+        { kind, what: "two lines", off: 10, lines: two, label: PRICE, to: "6", total: "50.00" },
+        { kind, what: "a third", off: 50, lines: withThird, label: PRICE, to: "4", total: "40.00" },
+      ]);
+
+      it.each(rows)(
+        "$kind lines, $what: $total",
+        async ({ kind, off, lines, label, to, total }) => {
+          start(off, lines, kind);
+          expect(summary().at(-1)).toBe("Total$0.00");
+          await type(label, to);
+          expect(summary().at(-1)).toBe(`Total$${total}`);
+        },
+      );
+
+      it("the line's amount and the subtotal say so too, and the box goes back as it was", async () => {
+        start(50, saved, "plain");
+        await type(PRICE, "6");
+        expect(summary()).toEqual(["Subtotal$60.00", "Discount-$50.00", "Total$10.00"]);
+        const amounts = screen.getAllByTestId("line-amount").map((a) => a.textContent);
+        expect(amounts).toEqual(["$60.00", "$0.00", "$0.00"]);
+        expect((await sent()).discount).toBe(50);
+      });
+
+      it("8 % tax, the discount after tax: 47.20", async () => {
+        const taxed = withThird.map(([less, now]) => [less, now, { taxRate: 0.08 }]);
+        const more = { discountEnds: ["li-0", "li-1"], discountTaxBase: "LEGACY_POST_TAX" };
+        beside(50, taxed as [number, number, object][], more);
+        await type(PRICE, "4");
+        expect(summary().at(-1)).toBe("Total$47.20");
+      });
+
+      it("guard: a line that keeps its discount: 0.00", async () => {
+        start(50, saved, "plain", false);
+        await type(PRICE, "6");
+        expect(summary().at(-1)).toBe("Total$0.00");
+      });
+
+      it("guard: a price typed back: 0.00 again", async () => {
+        start(50, saved, "Case");
+        await type(PRICE, "6");
+        await type(PRICE, "5");
+        expect(summary().at(-1)).toBe("Total$0.00");
+      });
+
+      it("guard: 12.00 leaves something after its discount, so it keeps it: 20.00", async () => {
+        start(50, saved, "plain");
+        await type(PRICE, "12");
+        expect(summary().at(-1)).toBe("Total$20.00");
+      });
+
+      it("guard: a discount typed on another line: every box counts as shown", async () => {
+        start(50, saved, "plain");
+        await type(PRICE, "6");
+        await typeIn(1, "45");
+        expect(summary().at(-1)).toBe("Total$0.00");
+      });
+    });
+
     it("a returned-check fee is no goods: 25.00 stays due", () => {
       const fee = { orderItemId: null, productId: null, systemKind: "NSF_FEE", description: "Fee" };
       beside(50, [
