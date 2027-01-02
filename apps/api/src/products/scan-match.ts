@@ -3,6 +3,7 @@ import type { SellLevel } from "@routeflow/pricing";
 import { levelsForScannedCode, pickBestScanMatch } from "@routeflow/scanning";
 import type { ProductBarcodeView, ScanMatchView } from "@routeflow/types";
 import { barcodeRowsToView, synthesizeLegacyBarcodes } from "./product-barcode-rules";
+import { sameAnyCase } from "../common/any-case";
 
 /**
  * #2717 M4a-1 (SA-578 Q3/Q5, L-167) — the ONE server-side scan lookup, shared by the staff
@@ -65,16 +66,16 @@ export async function findScanMatches(
   // ── case-insensitive tier, MISS ONLY (a seq scan: typed/lowercased alpha codes) ──
   if (products.length === 0) {
     rows = await db.productBarcode.findMany({
-      where: { OR: candidates.map((c) => ({ code: { equals: c, mode: "insensitive" as const } })) },
+      where: { OR: candidates.map((c) => ({ code: sameAnyCase(c) })) },
       take: MISS_TAKE,
     });
     products = await db.product.findMany({
       where: scoped([
         ...(rows.length > 0 ? [{ id: { in: [...new Set(rows.map((r) => r.productId))] } }] : []),
         ...candidates.flatMap((c) => [
-          { barcode: { equals: c, mode: "insensitive" as const } },
-          { sku: { equals: c, mode: "insensitive" as const } },
-          { unitSku: { equals: c, mode: "insensitive" as const } },
+          { barcode: sameAnyCase(c) },
+          { sku: sameAnyCase(c) },
+          { unitSku: sameAnyCase(c) },
         ]),
       ]),
       include: productInclude,

@@ -1,6 +1,7 @@
 import { buildScanSearchOr } from "./scan-search";
 import { uncategorizedWhere } from "./effective-category-where";
 import { StockStatusFilter, type ListProductsDto } from "./dto/list-products.dto";
+import { sameAnyCase } from "../common/any-case";
 
 /**
  * The `Product` where-clause of a list query (search / scanCode / category / isActive / isTobacco /
@@ -61,7 +62,7 @@ export function buildProductListWhere(
   }
   // Case-insensitive: the category list de-duplicates by lower case and offers ONE spelling, so an exact match would drop
   // the products stored under another casing from the very category the operator picked (counter CQ-10, the products page).
-  if (query.category) where.category = { equals: query.category.trim(), mode: "insensitive" };
+  if (query.category) where.category = sameAnyCase(query.category.trim());
   if (query.uncategorized) {
     where.AND = [...(where.AND ?? []), uncategorizedWhere(opts?.tenantId ?? "")];
   }

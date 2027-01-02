@@ -94,7 +94,7 @@ for (const vp of VIEWPORTS) {
           timeout: 15_000,
         });
         const row = familyLink.locator(
-          "xpath=ancestor::div[.//button[normalize-space()='Add variant']][1]",
+          "xpath=ancestor::div[.//button[starts-with(normalize-space(),'Add variant')]][1]",
         );
         await row.getByRole("button", { name: "Add variant" }).click();
         const dialog = page.getByRole("dialog", { name: "New product" });
