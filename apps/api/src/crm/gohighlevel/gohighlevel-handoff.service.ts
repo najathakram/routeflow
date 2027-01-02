@@ -21,6 +21,7 @@ import {
 } from "../../customers/customer-name-guard";
 import { normalizeEmail, normalizePhoneE164, slugUsername } from "../crm-identity";
 import type { GhlContact, GhlOpportunity } from "./gohighlevel.client";
+import { sameAnyCase } from "../../common/any-case";
 
 export interface GoHighLevelHandoffDeps {
   /** PrismaService (or a tenant-scoped facade) — used via `deps.prisma.<model>.<method>`. */
@@ -170,7 +171,7 @@ export class GoHighLevelHandoffService {
     const email = contact.email ? normalizeEmail(contact.email) : null;
     if (email) {
       const byEmail = await this.deps.prisma.customer.findFirst({
-        where: { tenantId, deletedAt: null, email: { equals: email, mode: "insensitive" } },
+        where: { tenantId, deletedAt: null, email: sameAnyCase(email) },
         select: { id: true },
       });
       if (byEmail) return { customerId: byEmail.id, how: "email" };
@@ -207,7 +208,7 @@ export class GoHighLevelHandoffService {
     const name = contact.companyName || contact.name;
     if (name) {
       const byName = await this.deps.prisma.customer.findFirst({
-        where: { tenantId, deletedAt: null, businessName: { equals: name, mode: "insensitive" } },
+        where: { tenantId, deletedAt: null, businessName: sameAnyCase(name) },
         select: { id: true },
       });
       if (byName) return { customerId: byName.id, how: "name" };

@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { sameAnyCase } from "../common/any-case";
 
 /**
  * W-839 / SA-937 MUST 3: is this staff user also an ACTIVE buyer of THIS tenant? True only when one CustomerLink of the
@@ -29,7 +30,7 @@ export async function hasActiveBuyerLink(
     status: "ACTIVE",
     customer: { deletedAt: null },
     buyerAccount: {
-      email: { equals: user.email, mode: "insensitive" },
+      email: sameAnyCase(user.email),
       status: "ACTIVE",
       emailVerified: true,
       deletedAt: null,

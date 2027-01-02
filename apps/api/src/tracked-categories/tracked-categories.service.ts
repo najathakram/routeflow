@@ -20,6 +20,7 @@ import {
 } from "../products/recipe-category-guard";
 import { auditTrackedCategoryWrite, type TrackedCategoryActor } from "./tracked-category-audit";
 import { assertSafeCategoryName, assertSafeSubcategoryName } from "../common/text-cell-guards";
+import { sameAnyCase } from "../common/any-case";
 
 /**
  * CRUD for tenant-defined regulated ("tracked") categories — the generic system
@@ -392,7 +393,7 @@ export class TrackedCategoriesService {
     const existing = await this.prisma.forTenant().trackedSubcategory.findFirst({
       where: {
         trackedCategoryId: categoryId,
-        name: { equals: name, mode: "insensitive" },
+        name: sameAnyCase(name),
       },
     });
     if (existing) {
@@ -434,7 +435,7 @@ export class TrackedCategoriesService {
         where: {
           trackedCategoryId: categoryId,
           id: { not: subId },
-          name: { equals: name, mode: "insensitive" },
+          name: sameAnyCase(name),
         },
       });
       if (existing) {

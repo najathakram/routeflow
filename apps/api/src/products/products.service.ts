@@ -192,6 +192,7 @@ import {
   parseFocalFromKey,
   synthesizeLegacyBarcodes,
 } from "./product-barcode-rules";
+import { sameAnyCase } from "../common/any-case";
 
 /** `-fp50x40` → focal point 50% across, 40% down. Omitted if focal is centre. */
 function encodeFocalSuffix(focal?: { x: number; y: number }): string {
@@ -382,7 +383,7 @@ export class ProductsService {
   /** The tenant's Tobacco regulated type, matched by name (case-insensitive). */
   private async findTobaccoCategory(): Promise<{ id: string; name: string } | null> {
     return this.prisma.forTenant().trackedCategory.findFirst({
-      where: { name: { equals: TOBACCO_CATEGORY_NAME, mode: "insensitive" } },
+      where: { name: sameAnyCase(TOBACCO_CATEGORY_NAME) },
       select: { id: true, name: true },
     });
   }
@@ -2683,7 +2684,7 @@ export class ProductsService {
       try {
         // Check for duplicate name
         const nameTaken = await this.prisma.forTenant().product.findFirst({
-          where: { name: { equals: item.name, mode: "insensitive" }, isActive: true },
+          where: { name: sameAnyCase(item.name), isActive: true },
           select: { id: true },
         });
         if (nameTaken) {
