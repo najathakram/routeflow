@@ -712,6 +712,8 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "ProductCategoriesController.removeLabel": "REGULATED",
   "ProductCategoriesController.setLabel": "REGULATED",
   "ProductCategoriesController.update": "ADMIN",
+  "ProductCategoryPressController.set": "CATALOG",
+  "ProductCategoryPressController.undo": "CATALOG",
   "ProductFamiliesController.bulkAssignParent": "CATALOG",
   "ProductFamiliesController.create": "CATALOG",
   "ProductFamiliesController.lastLink": "CATALOG",

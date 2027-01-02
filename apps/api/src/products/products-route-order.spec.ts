@@ -27,6 +27,13 @@ describe("ProductsModule controller order", () => {
     );
   });
 
+  it("ProductCategoryPressController is registered before ProductsController", () => {
+    expect(block.indexOf("ProductCategoryPressController")).toBeGreaterThanOrEqual(0);
+    expect(block.indexOf("ProductCategoryPressController")).toBeLessThan(
+      block.indexOf("ProductsController"),
+    );
+  });
+
   it("the bulk route is a literal path segment, the single route a param: the two shapes that collide", () => {
     const bulk = readFileSync(join(__dirname, "product-portal-visibility.controller.ts"), "utf8");
     expect(bulk).toMatch(/@Patch\("portal-visibility"\)/);
