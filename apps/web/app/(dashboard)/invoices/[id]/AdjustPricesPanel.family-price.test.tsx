@@ -291,3 +291,16 @@ it("a recorded discount is kept, so it moves (W-3670); one the row doesn't recor
   await tap(user, "Make the other 4 $12.00");
   expect(values().map(Number)).toEqual([12, 12, 12, 12, 12, 13, 13]);
 });
+
+// W-3965
+it("the price of an old box says so; a line in today's box, or sold by a unit, says nothing", () => {
+  const today = { ...line("Lime").product, unitsPerBox: 12 };
+  open([
+    line("Lime", 13, { unitsPerBox: 24, qty: 48, product: today }),
+    line("Mango"),
+    cases("Kiwi", 4),
+  ]);
+  expect(screen.getAllByText(/^For a box of/).map((el) => el.textContent)).toEqual([
+    "For a box of 24. Today's box is 12.",
+  ]);
+});

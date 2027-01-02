@@ -438,9 +438,9 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
   it("own draft 20.00 to 10.00 and saved twice; the switch goes off; finished", async () => {
     const t = await world(INVOICES_ONLY, true);
     const mine = await t.draft();
-    const save = async (unitPrice: number) => {
+    const save = async (unitPrice: number, more: object = {}) => {
       const l = (await t.stored(mine.id)).items[0]!;
-      const items = [{ id: l.id, productId: t.product.id, description: l.description, qty: 5, unitPrice }]; // prettier-ignore
+      const items = [{ id: l.id, productId: t.product.id, description: l.description, qty: 5, unitPrice, ...more }]; // prettier-ignore
       return [await code(t.edit(mine.id, { items })), Number((await t.stored(mine.id)).total)];
     };
     expect(await save(10)).toEqual(["saved", 50]);
@@ -449,6 +449,11 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     await h.prisma.user.update({ where: { id }, data: { grantedCapabilities: [] } });
     expect(await save(10)).toEqual(["saved", 50]);
     expect(await save(8)).toEqual([NO_PRICE, 50]);
+    // W-3965: the old price put back says so; it is taken, and no time is stored
+    const at = (await t.stored(mine.id)).items[0]!.pricedAt;
+    expect(await save(10, { priceTyped: true })).toEqual(["saved", 50]);
+    expect((await t.stored(mine.id)).items[0]!.pricedAt).toEqual(at);
+    expect(await save(8, { priceTyped: true })).toEqual([NO_PRICE, 50]);
     const grantedCapabilities = ["EDIT_LINE_PRICE"];
     await h.prisma.user.update({ where: { id }, data: { grantedCapabilities } });
     await h.tenantCtx.run(t.tenantId, () => t.finish(mine.key));

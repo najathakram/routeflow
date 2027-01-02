@@ -561,6 +561,10 @@ export function buildItemUpdates(
       (sameUnit || !keepsUnit || edited.overrideReason !== undefined) && // a pick that stays off empties no reason
       (edited.overrideReason ?? "").trim() !== (orig.overrideReason ?? "").trim();
     const notePatch = noteChanged ? { notes: (edited.notes ?? "").trim() } : {};
+    // W-3965: the same price typed again. The server can't see it, so the page says it.
+    const listed = !edited.isUnlisted && !edited.unitLabel && !orig.unitLabel;
+    const typed = priceEditAllowed && !!edited.priceEdited && listed && !priceChanged;
+    const typedPatch = typed ? { priceTyped: true as const } : {};
 
     if (edited.cancelled) {
       updates.push({ id: edited.id, action: "CANCEL", ...takeOffFields(orig) });
@@ -582,11 +586,13 @@ export function buildItemUpdates(
         id: edited.id,
         action: "UPDATE",
         overrideReason: (edited.overrideReason ?? "").trim(),
+        ...typedPatch,
         ...notePatch,
       });
     } else if (edited.packLocked || (!qtyChanged && !priceChanged && keepsUnit)) {
       // SA-1097 A-2, W-3832: a note alone names no qty, split or unit: the server prices any line it gets a count for.
-      if (noteChanged) updates.push({ id: edited.id, action: "UPDATE", ...notePatch });
+      const patch = { ...typedPatch, ...notePatch };
+      if (Object.keys(patch).length) updates.push({ id: edited.id, action: "UPDATE", ...patch });
     } else {
       // SA-1546 M2: a correctable line's price-only edit names no quantity (a price is never a delivered statement); a changed
       // quantity opts in to the server's correction with `correctDelivered`.
@@ -608,6 +614,7 @@ export function buildItemUpdates(
           : reasonChanged
             ? { overrideReason: (edited.overrideReason ?? "").trim() }
             : {}),
+        ...typedPatch,
         ...notePatch,
       });
     }

@@ -120,11 +120,15 @@ describe("Edit Items on an order with a sent invoice confirms first (B1372 K2)",
   it.each([
     ["a note alone", "10", "2", [noted]],
     ["a note beside a new count", "7", "2", null],
+    // W-3965: 2.00 typed again: a sent invoice stays sent
+    ["the same price again and a note", "10", "again", [{ ...noted, priceTyped: true }]],
+    ["the same price again beside a new count", "7", "again", null],
     ["a note beside a new price", "10", "3", null],
   ])("%s", async (_name, qty, price, sent) => {
     await openEdit(["INV-2026-0007"]);
     type(screen.getByRole("spinbutton", { name: /qty/i }), qty);
-    type(screen.getByLabelText(/price/i, { selector: "input" }), price);
+    const box = screen.getByLabelText(/price/i, { selector: "input" });
+    for (const p of price === "again" ? ["3", "2"] : price === "2" ? [] : [price]) type(box, p);
     type(screen.getByPlaceholderText(/Note for this line/), "ring the bell");
     fireEvent.click(saveBtn());
     if (!sent) {

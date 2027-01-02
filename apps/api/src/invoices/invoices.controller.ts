@@ -262,7 +262,7 @@ export class InvoicesController {
   ) {
     await assertNoNewProductLines(this.prisma, dto.items, id); // W-2587 G1
     // SA-837 row 500 step 1: the client identity only feeds the missing-token warn log.
-    const typed = await typedOnInvoice(this.prisma, id, takeTypedPrices(dto.items)); // W-3965
+    const typed = await typedOnInvoice(this.prisma, id, dto.items); // W-3965
     const client = { userAgent, appVersion, xClient };
     const inv = await this.invoicesService.update(id, dto, user, client);
     if (typed) await stampTypedPrices(this.prisma, user, ...typed);
