@@ -338,8 +338,8 @@ describe("W-3353: a lower price on a paid invoice asks credit, or fix the paymen
     ["payment", /typed wrong/, { answer: "PAYMENT", paymentId: "pay-1", from: 90, to: 80 }],
   ])("the %s sent no longer fits: says why it asks again, then sends today's", (_n, name, now) => {
     const newer = refused(
-      { credit: 10, correctPayment: { ...correctPayment, from: 90 } },
-      { paid: 90, excess: 10, message: PAYMENTS_CHANGED },
+      { credit: 10, correctPayment: { ...correctPayment, from: 90 }, changed: true },
+      { paid: 90, excess: 10 },
     );
     ask([both, newer]);
     expect(screen.queryByText(PAYMENTS_CHANGED)).toBeNull();

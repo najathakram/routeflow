@@ -1,12 +1,10 @@
-import { PAYMENTS_CHANGED, type PaidCutChoice, type PaidCutChoices } from "@routeflow/types";
+import type { PaidCutChoice, PaidCutChoices } from "@routeflow/types";
 
 /** W-3353: a lower total leaves money over on a paid invoice. The server's figures and what it offers. */
 export interface PaidCutAsk {
   paid: number;
   total: number;
   choices: PaidCutChoices;
-  /** The answer just sent no longer fits. */
-  changed?: boolean;
 }
 
 /** The question a refused save carries; null for any other refusal. */
@@ -18,10 +16,7 @@ export function paidCutAskOf(err: unknown): PaidCutAsk | null {
   return typeof d?.choices?.credit === "number" &&
     typeof d.paid === "number" &&
     typeof total === "number"
-    ? {
-        ...{ paid: d.paid, total, choices: d.choices },
-        ...(d.message === PAYMENTS_CHANGED ? { changed: true } : {}),
-      }
+    ? { paid: d.paid, total, choices: d.choices }
     : null;
 }
 

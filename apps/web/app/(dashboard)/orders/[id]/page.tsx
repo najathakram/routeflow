@@ -694,11 +694,11 @@ export default function OrderDetailPage() {
       const title = savedTitle(order!, editItems, pendingDeletes);
       toast(orderEditSavedToast(title, res, router, order, inlineReturn && editItems)); // r4 F16 toast; B1659 N3 warns when the invoice stayed as it was
     };
-    const acks = { ...sentEdit.ack(), ...overpay.ack(body) }; // B1372 N2 revert; B1659 C2 invoiceUpdate
+    const kept = overpay.ack(body);
     updateItems.mutate(
       rw.attach({
         ...body,
-        ...acks,
+        ...{ ...sentEdit.ack(), ...kept }, // B1372 N2 revert; B1659 C2 invoiceUpdate
         ...(inlineReturn ? { inlineReturn } : {}),
       }),
       {
@@ -718,7 +718,7 @@ export default function OrderDetailPage() {
           void stale
             .isOwnReplay(err, updates, {
               fee: feeChanged ? editShippingFee : undefined,
-              unverifiable: creditsTouched || !!inlineReturn || "paidCut" in acks, // W-3353: the lines don't say which answer was kept
+              unverifiable: creditsTouched || !!inlineReturn || "paidCut" in kept, // W-3353: the lines don't say which answer was kept
             })
             .then((mine) => (mine ? onSaved() : fail(err)))
             .finally(() => {

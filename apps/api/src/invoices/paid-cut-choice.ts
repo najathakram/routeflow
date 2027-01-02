@@ -1,7 +1,7 @@
 import { ConflictException } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
 import { BLOCKING_PAYMENT, roundMoney, sumSignedMoney } from "@routeflow/pricing";
-import { PAYMENTS_CHANGED, type PaidCutChoice, type PaidCutChoices } from "@routeflow/types";
+import type { PaidCutChoice, PaidCutChoices } from "@routeflow/types";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
 import { onlinePaymentGroups } from "../payment-requests/online-payment-kind";
@@ -13,6 +13,10 @@ import { receiptPaymentIds, receiptStillHoldsCredit } from "./payment-reopen-gua
  * W-3353: a save leaves an invoice paid past its new total, and the payment may have been typed wrong. The person says
  * which: the rest stays as credit, or the payment goes down to the new total. Reads only; `excess-to-credit.ts` writes.
  */
+
+/** The same words as in `@routeflow/types`, which the built API cannot load (pinned by paid-cut-choice.spec.ts). */
+const PAYMENTS_CHANGED =
+  "The payments on this invoice changed, so nothing was saved. Choose again.";
 
 /** Why the payment's own amount stays, so credit is the only choice. */
 export const WHY_PAYMENT_STAYS = {
@@ -103,5 +107,6 @@ export async function correctsPayment(
   const back = sumSignedMoney([...(moved?.values() ?? [])].map((m) => m.creditReturned ?? 0));
   if (back) choices.creditReturned = back;
   const message = (!credit && choices.whyNot) || PAYMENTS_CHANGED;
+  if (!first && message === PAYMENTS_CHANGED) choices.changed = true;
   throw new ConflictException({ ...pending[0].body, ...(first ? {} : { message }), choices });
 }

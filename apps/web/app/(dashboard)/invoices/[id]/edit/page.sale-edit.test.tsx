@@ -1264,8 +1264,8 @@ describe("W-3353: what the save sends for money left over", () => {
     ["a sale", { code: "ORDER_EDIT_WOULD_OVERPAY", projectedTotal: 80 }],
     ["no order", { code: "INVOICE_TOTAL_BELOW_PAID", newTotal: 80 }],
   ])("%s refused with new figures: asks again, then sends that answer", async (_n, refusal) => {
-    const now = { credit: 10, correctPayment: { ...correctPayment, from: 90 } };
-    const more = { paid: 90, excess: 10, choices: now, message: PAYMENTS_CHANGED };
+    const now = { credit: 10, correctPayment: { ...correctPayment, from: 90 }, changed: true };
+    const more = { paid: 90, excess: 10, choices: now };
     const data = { ...refusal, ...more };
     updateMutate.mockImplementationOnce((_d, o) => o.onError({ response: { status: 409, data } }));
     await open(asking);

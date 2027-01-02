@@ -80,6 +80,8 @@ export interface PaidCutChoices {
   whyNot?: string;
   /** Applied credit this save gives back whatever is chosen; absent when none. */
   creditReturned?: number;
+  /** The answer just sent no longer fits: the page says `PAYMENTS_CHANGED`. */
+  changed?: true;
 }
 
 /** The part of an order-edit response the screens read for this; absent or null on an edit that kept its invoice in step. */

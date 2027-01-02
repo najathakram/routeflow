@@ -229,7 +229,7 @@ describe("W-3353: the figures changed since the page asked", () => {
         const { said, body } = await save(w, door, 8, SHOWN);
         expect([said, body.message, body.paid]).toEqual([OVERPAY, PAYMENTS_CHANGED, now]);
         expect(body.choices).toEqual({
-          credit,
+          ...{ credit, changed: true },
           correctPayment: { invoiceId: w.invoice.id, paymentId: id, from: now, to: 80 },
         });
         expect((await save(w, door, 8, { ...SHOWN, credit })).said).toBe("saved");
@@ -274,7 +274,7 @@ describe("W-3353: the figures changed since the page asked", () => {
         expect(body.invoiceId).toBe(w.invoice.id);
         expect(body.heldBy).toBeUndefined();
         expect(body.choices).toEqual({
-          credit: 20,
+          ...{ credit: 20, changed: true },
           correctPayment: { invoiceId: w.invoice.id, paymentId: p.id, from: 100, to: 80 },
         });
       }
@@ -844,6 +844,22 @@ describe("W-3353: answers that stay as they are", () => {
     expect((await left(chosen)).said).toBe("saved");
     expect(await money(w)).toContain("payments 120.00 | credit none");
     expect((await left({ mayCorrect: true })).said).toBe("saved"); // nothing chosen
+    expect((await w.rows()).advancePayment.map((a) => Number(a.balance))).toEqual([20]);
+  });
+
+  it("money left over that nobody was asked about becomes credit, whatever amount the answer names", async () => {
+    const w = await world({ ...PAID, payments: [{ amount: 120 }] });
+    const user = w.as("TENANT_ADMIN");
+    const answer: PaidCutAnswer = { answer: "CREDIT", credit: 5, mayCorrect: true };
+    const { said } = await answerOf(
+      run(w.tenantId, () =>
+        settleLeftOverInTx(prisma, [w.invoice], {
+          ...{ deps: {}, orderId: w.order.id, tenantId: w.tenantId, user },
+          excess: { ...newExcessMoves(user), answer },
+        }),
+      ),
+    );
+    expect(said).toBe("saved");
     expect((await w.rows()).advancePayment.map((a) => Number(a.balance))).toEqual([20]);
   });
 
