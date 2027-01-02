@@ -163,8 +163,8 @@ describeDb("W-4040: a variant added by the line under a sold product (real Postg
   it.each([
     // row, family pricing, the main's prices, what the body carries, codes
     ["1: price untouched, off", "off", MAIN_PRICES, MAIN_PRICES, {}],
-    ["2: a typed price, off", "off", MAIN_PRICES, ["5.00", "22", "21", "20", "19"], {}],
-    ["3: a typed price, on", "on", MAIN_PRICES, ["5.00", "22", "21", "20", "19"], {}],
+    ["2: a typed price, off", "off", MAIN_PRICES, ["5.00", "5.00", "5.00", "5.00", "5.00"], {}],
+    ["3: a typed price, on", "on", MAIN_PRICES, ["5.00", "5.00", "5.00", "5.00", "5.00"], {}],
     ["4: price untouched, on", "on", MAIN_PRICES, MAIN_PRICES, {}],
     [
       "5: the main's levels are 0",

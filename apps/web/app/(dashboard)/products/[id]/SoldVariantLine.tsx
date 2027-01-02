@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { applyLadderChange } from "@routeflow/pricing";
 import { useCreateProduct, type ApiProduct } from "@/lib/api/products";
 import { AddVariantLine } from "@/components/family/AddVariantLine";
 import { NameAfterSave } from "@/components/family/NameAfterSave";
@@ -54,7 +55,10 @@ export function SoldVariantLine({ product }: { product: ApiProduct }) {
         familyId={product.id}
         main={{ pricePerUnit: open.price, unitsPerBox: product.unitsPerBox }}
         save={({ name, sku, barcode, pricePerUnit }) => {
-          const typed = { ...open, variantName: name, sku, price: pricePerUnit.trim() };
+          const price = pricePerUnit.trim();
+          // The line shows no levels, so they follow a typed price by the page's one rule.
+          const levels = applyLadderChange("pricePerUnit", open.price, price, open);
+          const typed = { ...open, ...levels, variantName: name, sku, price };
           return mutateAsync({ ...newVariantBody(product, typed), barcode: barcode || undefined });
         }}
         under={(name) => (

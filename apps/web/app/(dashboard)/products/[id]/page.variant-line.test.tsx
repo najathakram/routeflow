@@ -6,6 +6,7 @@ import { render, screen, fireEvent, waitFor, within, act } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { READ_ONLY_SENTENCE } from "@routeflow/types/read-only-copy";
+import { AddVariantLine } from "@/components/family/AddVariantLine";
 import ProductDetailPage from "./page";
 
 const KEEPS = "The product keeps its name, price and stock.";
@@ -127,6 +128,7 @@ const sentFor = (price = "24", tiers = ["22", "21", "20", "19"], codes: object =
     priceTier5: tiers[3],
     category: "Drinks",
   });
+const all = (price: string) => [price, price, price, price];
 /** The barcode is the one field the window has no box for; it goes last. */
 const withBarcode = (json: string, barcode: string) =>
   JSON.stringify({ ...JSON.parse(json), barcode });
@@ -152,9 +154,17 @@ it("the window sends the same body as before", async () => {
 describe("what the line sends", () => {
   it.each([
     ["price untouched", {}, "off", {}, sentFor()],
-    ["a typed price", {}, "off", { Price: "5.00" }, sentFor("5.00")],
-    ["a typed price, family pricing on", {}, "on", { Price: "5.00" }, sentFor("5.00")],
-    ["a price with spaces around it", {}, "off", { Price: " 5.00 " }, sentFor("5.00")],
+    ["a typed price", {}, "off", { Price: "5.00" }, sentFor("5.00", all("5.00"))],
+    ["a typed price, family pricing on", {}, "on", { Price: "5.00" }, sentFor("5.00", all("5.00"))],
+    ["a price with spaces around it", {}, "off", { Price: " 5.00 " }, sentFor("5.00", all("5.00"))],
+    [
+      "a higher price, levels at the list price follow",
+      { priceTier2: "24.00", priceTier3: "24.00", priceTier4: "24.00", priceTier5: "24.00" },
+      "off",
+      { Price: "30.00" },
+      sentFor("30.00", all("30.00")),
+    ],
+    ["a higher price, lower levels stay", {}, "off", { Price: "30.00" }, sentFor("30.00")],
     ["price untouched, family pricing on", {}, "on", {}, sentFor()],
     [
       "the main's levels are 0",
@@ -235,6 +245,25 @@ describe("what stands at the line", () => {
     expect(screen.getByTestId("name-after-save")).toHaveTextContent(
       "Name will be: Acme Soda - Mint",
     );
+  });
+
+  it("the Name box reads out the new name and what the product keeps", async () => {
+    await mount();
+    type("Name", "Mint");
+    expect(box("Name")).toHaveAccessibleDescription(
+      /Name will be: Acme Soda - Mint.*The product keeps its name, price and stock\./,
+    );
+    type("Name", "");
+    expect(box("Name")).toHaveAccessibleDescription(KEEPS);
+  });
+
+  it("a family page's line has no description on its boxes", () => {
+    const { container } = render(
+      <QueryClientProvider client={qc()}>
+        <AddVariantLine familyId="f1" />
+      </QueryClientProvider>,
+    );
+    expect(container.querySelector("[aria-describedby]")).toBeNull();
   });
 
   it('the "Make variant of" window uses the same constant', () => {

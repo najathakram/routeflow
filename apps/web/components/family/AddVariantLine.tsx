@@ -179,7 +179,10 @@ export function AddVariantLine({
                   value={words[box] ?? filled}
                   aria-label={`New variant ${label}${box === "pricePerUnit" ? perPack : ""}`}
                   aria-invalid={messages[box] ? "true" : undefined}
-                  aria-describedby={messages[box] && id + box}
+                  aria-describedby={
+                    cn(box === "name" && under && `${id}under`, messages[box] && id + box) ||
+                    undefined
+                  }
                   onKeyDown={afterSku}
                   onChange={(e) => {
                     const { value } = e.target;
@@ -205,7 +208,7 @@ export function AddVariantLine({
           Add
         </Button>
       </div>
-      {under?.(words.name)}
+      {under && <div id={`${id}under`}>{under(words.name)}</div>}
       {doing && <output className="block break-words text-sm text-navy/70">{doing}</output>}
     </form>
   );
