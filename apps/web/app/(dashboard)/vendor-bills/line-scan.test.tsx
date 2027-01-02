@@ -1829,6 +1829,40 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s, a hidden cos
   });
 });
 
+describe("New bill, a line at the supplier's last price (W-3053)", () => {
+  it("a doubtful digit in its cost box: the notice names no cost the box did not show", async () => {
+    const answer = mockGet.getMockImplementation()!;
+    const row = { productId: COLA.id, packSize: null, unitCost: 10, billedOn: "2026-12-03" };
+    mockGet.mockImplementation((url: string, o?: object) =>
+      url === "/vendor-bills/last-prices"
+        ? Promise.resolve({ data: [row] })
+        : url === "/products"
+          ? Promise.resolve({ data: { data: [COLA] } })
+          : answer(url, o),
+    );
+    renderWithProviders(inDashboard(<NewBillPage />));
+    fireEvent.click((await screen.findAllByRole("button", { name: "New bill" }))[0]);
+    const dialog = await screen.findByRole("dialog", { name: /New supplier bill/ });
+    set(within(dialog).getAllByRole("combobox")[0], "s1");
+    jest.useFakeTimers();
+    await pick(0, "Acme Cola");
+    await wait(50);
+    const { cost } = boxes(0);
+    expect(cost.value).toBe("10.00");
+    focus(cost);
+    marked = cost;
+    await type(cost, "7", 2);
+    await wait(200);
+    await type(cost, "33000000014", 2);
+    key(cost, "Enter");
+    await reply();
+    await reply();
+    screen.getByText("Check line 1: 733000000014 may be one code.");
+    screen.getByText("Cost has changed.");
+    expect(boxes(0).cost.value).toBe("7");
+  });
+});
+
 describe("New bill, another line's scan", () => {
   it("the empty line left alone on the bill keeps the cost typed on it", async () => {
     await pages["New bill"].open([["", "1"]]);

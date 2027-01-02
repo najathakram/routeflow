@@ -9,3 +9,13 @@ export interface LastBilledUnit {
   unitLabel: string | null;
   pieceCost: number;
 }
+
+/**
+ * W-3053: GET /vendor-bills/last-prices?supplierId=: what a supplier last charged for each product, one
+ * row per case size. `unitCost` is the bill's own price for that pack (1: by the piece, null: the line didn't say).
+ * `billedOn` (yyyy-mm-dd): the bill's date, or the day it was received if that is earlier.
+ */
+export interface LastBilledPrice extends Pick<LastBilledUnit, "productId" | "packSize"> {
+  unitCost: number;
+  billedOn: string;
+}

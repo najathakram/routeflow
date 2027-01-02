@@ -249,9 +249,10 @@ function BoxCostNote({ row, products, className }: HintProps) {
   );
 }
 
-export const CasePackHint = (props: HintProps) => (
+/** `lastPrice`: the line shows a last price, so its own cost is not asked about (W-3053). */
+export const CasePackHint = ({ lastPrice, ...props }: HintProps & { lastPrice?: boolean }) => (
   <>
-    <BoxCostNote {...props} />
+    {!lastPrice && <BoxCostNote {...props} />}
     <PackLine {...props} />
   </>
 );

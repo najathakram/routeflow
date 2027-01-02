@@ -69,6 +69,7 @@ import { CasePackHint, ofOrder, orderItemsOf, qtyUnitWord } from "./_components/
 import { invalidProps, useRevealFirst } from "@/lib/use-reveal-first";
 import { billProblems, dropLine, LineErrors, stillWrong } from "./_components/bill-errors";
 import { addDaysIso } from "@/lib/invoice-terms";
+import { useLastPrices } from "./_components/last-prices";
 import { useBillSaved } from "./_components/bill-saved-toast";
 import { KPI_CELL, StatTile } from "./_components/StatTile";
 import { BillCreateAnswer } from "./_components/DuplicateBillBanner";
@@ -210,7 +211,12 @@ function CreateBillModal({
     const blank = rows.length === 1 && !one.productId && !one.description && !figure;
     return withScanned<LineItemRow>(blank ? [] : rows, product, (fresh) => fresh);
   };
-  const lines = useLineScans(scans, lineItems, setLineItems, add, fillLine, createBill.isPending);
+  const [purchaseOrderId, setPurchaseOrderId] = React.useState("");
+  // W-3053: the lines as shown and sent, at this supplier's last prices; `lineItems` never holds one.
+  const last = useLastPrices(isOpen ? supplierId : "", lineItems, lineProducts, !!purchaseOrderId);
+  const { shown, isLast } = last;
+  const busy = createBill.isPending;
+  const lines = useLineScans(scans, lineItems, setLineItems, add, fillLine, busy, isLast);
   const lineItemsRef = React.useRef(lineItems);
   React.useEffect(() => {
     lineItemsRef.current = lineItems;
@@ -220,7 +226,6 @@ function CreateBillModal({
   // W-1477 S2b: a closed or cancelled PO can't be billed (the server refuses it), so the picker leaves it out.
   const purchaseOrders: Array<{ id: string; poNumber: string; status?: string }> =
     billablePurchaseOrders((posData as any)?.data ?? []);
-  const [purchaseOrderId, setPurchaseOrderId] = React.useState("");
   const [poRefusal, setPoRefusal] = React.useState<PoBillRefusal | null>(null);
   const keptPoRef = React.useRef<{ supplierId: string; id: string } | null>(null);
   const kept = useBillDraft(
@@ -233,6 +238,7 @@ function CreateBillModal({
       orders: purchaseOrders,
       allOrders: (posData as any)?.data ?? [],
       suppliers,
+      keep: last.keep,
       billDate,
       dueDate,
       terms: termsLabel,
@@ -260,6 +266,7 @@ function CreateBillModal({
     seededSupplierRef.current = seeded ? sid || null : null;
     keptPoRef.current = was?.po?.supplierId === sid ? was.po : null;
     const rows = was?.lines ?? [emptyLineItem()];
+    last.restore(was);
     setSupplierId(sid);
     setPurchaseOrderId(keptPoRef.current?.id ?? "");
     setBillDate(date);
@@ -363,13 +370,13 @@ function CreateBillModal({
   }
 
   const lineTotal = roundMoney(
-    lineItems.reduce(
+    shown.reduce(
       (sum, row) => sum + (parseFloat(row.qty) || 0) * (parseFloat(row.unitCost) || 0),
       0,
     ),
   );
 
-  const validate = () => billProblems(supplierId, billDate, dueDate, lineItems);
+  const validate = () => billProblems(supplierId, billDate, dueDate, shown);
   const errors = stillWrong(flagged, validate());
 
   function createAnyway() {
@@ -382,7 +389,8 @@ function CreateBillModal({
   }
 
   function postBill(allowDuplicate: boolean) {
-    const items: CreateVendorBillItem[] = lineItems.map(billItemFromRow);
+    const items: CreateVendorBillItem[] = shown.map(billItemFromRow);
+    last.hold();
     createBill.mutate(
       {
         supplierId,
@@ -599,6 +607,7 @@ function CreateBillModal({
                 value={supplierId}
                 onChange={(id: string) => {
                   keptPoRef.current = null;
+                  if (!kept.unanswered()) last.restore(null);
                   setSupplierId(id);
                   setDuplicate(null);
                   precheckSupplierInvoiceNumber(id);
@@ -813,7 +822,7 @@ function CreateBillModal({
                             ? "Case Cost ($)"
                             : "Unit Cost ($)"}
                       </label>
-                      <CostField value={row.unitCost} label={`Cost, line ${i + 1}`}>
+                      <CostField value={shown[i].unitCost} label={`Cost, line ${i + 1}`}>
                         <input
                           id={`vb-cost-${i}`}
                           type="number"
@@ -822,8 +831,12 @@ function CreateBillModal({
                           // line (mirrors mobile scan-to-bill since #791); the server-side
                           // MONEY_INVARIANT check catches a bill that nets negative overall.
                           step="0.0001"
-                          value={row.unitCost}
-                          {...caseCostHintProps(row, i, errors[`cost_${i}`] && `vb-cost-err-${i}`)}
+                          value={shown[i].unitCost}
+                          {...caseCostHintProps(
+                            shown[i],
+                            i,
+                            errors[`cost_${i}`] && `vb-cost-err-${i}`,
+                          )}
                           onChange={(e) =>
                             updateLineItem(i, {
                               unitCost: e.target.value,
@@ -837,7 +850,6 @@ function CreateBillModal({
                           )}
                         />
                       </CostField>
-                      <CaseCostHint row={row} i={i} />
                     </div>
                     <button
                       type="button"
@@ -847,8 +859,11 @@ function CreateBillModal({
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
+                    {/* Its own grid row, or the bottom-aligned fields would shift. */}
+                    <CaseCostHint row={shown[i]} i={i} className="col-span-2 col-start-3 !mt-0" />
                   </div>
                   <CasePackHint
+                    lastPrice={shown[i] !== row}
                     row={row}
                     rows={lineItems}
                     orderItems={orderItemsOf(purchaseOrderId, [...purchaseOrders, fromPo])}
@@ -858,14 +873,14 @@ function CreateBillModal({
                   />
                   <LineErrors errors={errors} i={i} />
                   {parseFloat(row.qty) > 0 &&
-                    row.unitCost !== "" &&
-                    !Number.isNaN(parseFloat(row.unitCost)) && (
+                    shown[i].unitCost !== "" &&
+                    !Number.isNaN(parseFloat(shown[i].unitCost)) && (
                       <div className="text-right text-xs text-navy/70">
                         Subtotal:{" "}
                         <Cost>
                           {fmt(
                             roundMoney(
-                              (parseFloat(row.qty) || 0) * (parseFloat(row.unitCost) || 0),
+                              (parseFloat(row.qty) || 0) * (parseFloat(shown[i].unitCost) || 0),
                             ),
                           )}
                         </Cost>
