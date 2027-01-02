@@ -942,7 +942,7 @@ describe("ImportService.importProducts: Family / Variant name columns (SA-823 PR
       expect(r.created).toBe(1);
     });
 
-    it("a family container with tobacco members and NO Tobacco cell: create() makes a plain item, so the row is skipped", async () => {
+    it("a family container with tobacco members and NO Tobacco cell: the new product takes their mark, so it joins", async () => {
       rows.push(mk({ id: "fam", name: "Acme Cola", kind: "FAMILY" }));
       rows.push(
         mk({
@@ -956,8 +956,8 @@ describe("ImportService.importProducts: Family / Variant name columns (SA-823 PR
       );
       const r = await run(csv("Mint,,,6,Acme Cola,Mint,,"));
       expect(byRow(r, 1)).toMatchObject({
-        action: "skip",
-        reason: "Set Tobacco to Yes to add this to a tobacco family.",
+        action: "create",
+        changes: { isTobacco: { from: null, to: true } },
       });
     });
 
@@ -1026,11 +1026,11 @@ describe("ImportService.importProducts: Family / Variant name columns (SA-823 PR
         }
       });
 
-      it("no Tobacco column, tenant WITH the add-on: the hint is unchanged", async () => {
+      it("no Tobacco column, tenant WITH the add-on: the row takes the family's mark", async () => {
         const r = await run(csvNoTobacco("Mint,,,6,Acme Cola,Mint,"), true);
         expect(byRow(r, 1)).toMatchObject({
-          action: "skip",
-          reason: "Set Tobacco to Yes to add this to a tobacco family.",
+          action: "create",
+          changes: { isTobacco: { from: null, to: true } },
         });
         expect(productsService.assertCanFlagTobacco).toHaveBeenCalledTimes(1);
       });
