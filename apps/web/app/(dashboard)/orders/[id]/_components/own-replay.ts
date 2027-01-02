@@ -136,6 +136,8 @@ export function serverHoldsWhatWasSent(
         skip.add("unitPrice");
         skip.add("overrideReason");
         for (const f of PRICE_DERIVED) skip.add(f);
+        // W-3985: a line counted in pieces (1) gives up its 1 at a new price; any other size is another user's
+        if (Number(b.unitsPerBox) === 1 && live.unitsPerBox == null) skip.add("unitsPerBox");
       }
       if (u.notes != null) skip.add("notes");
       if (drift(live, b, skip)) return false;
