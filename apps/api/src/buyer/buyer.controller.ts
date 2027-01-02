@@ -508,6 +508,7 @@ export class BuyerController {
     @Query("sort") sort?: string,
     @Query("collection") collection?: string,
     @Query("ids") ids?: string,
+    @Query("group") group?: string,
   ) {
     const parsedPage = page ? Number(page) : undefined;
     const parsedLimit = limit ? Number(limit) : undefined;
@@ -535,6 +536,7 @@ export class BuyerController {
         collection: validCollections.includes(collection ?? "")
           ? (collection as "usuals" | "favorites" | "new" | "deals")
           : undefined,
+        group: group === "family" ? group : undefined,
       },
       ctx.customerId,
       buyer.sub,

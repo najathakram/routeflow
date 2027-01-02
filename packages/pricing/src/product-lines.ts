@@ -133,6 +133,9 @@ const BARCODE =
   /(?<![\p{L}\p{N}])(?:upc(?![\p{L}\p{N}])[\s:#]*(?:[^\p{L}\p{N}]*\d{6,}(?![\p{L}\p{N}]))?|\d{11,14}(?![\p{L}\p{N}]))/giu;
 /** The last dash (or bar) with a space after it: what follows is the flavor. */
 const LAST_DASH = /\s*[-–—|\uFFFD]\s+(?!.*[-–—|\uFFFD]\s)/;
+/** A pack behind the last dash ("Acme 50K - Mint - 5ct"): the flavor stands before it. */
+const END_PACK =
+  /\s*[-–—|\uFFFD]\s+\(?\d+[\s/-]*(?:ct|cnt|count|pk|pack|pc|piece|case|box)(?:e?s)?\)?$/iu;
 const COUNTRIES = "china|indo(?:n[ea]sian?)?";
 /** Where it is from, behind the product's name: no part of the product. "INDOBLEND" and a name that begins so are brands. */
 const COUNTRY = new RegExp(
@@ -196,7 +199,10 @@ function outsideBracket(name: string, cut: number): number {
 }
 
 /** Where a name's flavor begins: at the last dash, else after the last number with a plain word behind it. */
-function flavorAt(name: string): number {
+function flavorAt(name: string, skipsPack: boolean): number {
+  const pack = skipsPack && END_PACK.exec(name);
+  const inner = pack && LAST_DASH.exec(name.slice(0, pack.index));
+  if (inner && hasPlainWord(name.slice(inner.index, pack.index))) return inner.index;
   const dash = LAST_DASH.exec(name);
   if (dash) return dash.index;
   const parts = name.replace(LAST_PACK, "").split(" ");
@@ -216,13 +222,13 @@ function withoutCountry(name: string): [string, string?] {
 }
 
 /** "Acme Kit 30K Mint 5-CT" is the line "Acme Kit 30K 5CT" and the flavor "Mint 5-CT". Null = no idea. */
-function splitName(raw: string, country?: string) {
+function splitName(raw: string, country?: string, skipsPack = true) {
   const name = raw
     .replace(BARCODE, " ")
     .replace(/\s+/g, " ")
     .replace(/[\s:-]+$/, "")
     .trim();
-  const cut = outsideBracket(name, flavorAt(name));
+  const cut = outsideBracket(name, flavorAt(name, skipsPack));
   const start = name.slice(0, cut).trimEnd();
   const words = wordsOf(start);
   if (!words.some((w) => /^\p{L}{2}/u.test(w) && !UNIT.test(w))) return null;
@@ -344,17 +350,21 @@ export interface ProductLineDoubt {
  * `text` is what the card shows: the flavor, or the whole name when its beginning is typed another way.
  * `families` (W-3743): linked products are known members too, so a new flavor is offered to the family they are in.
  * Then `families` of a line names it, the one with most of them first; a second one is a doubt.
+ * `skipsPack` off: "- 5ct" at the end is read as the flavor, for a caller that links without asking a person.
  */
 export function findProductLines<
   P extends FamilyProduct & { pricePerUnit?: unknown; unitsPerBox?: unknown },
 >(
   catalog: ReadonlyArray<P>,
   picked: ReadonlyArray<ProductLine>,
-  { families: withFamilies = false }: { families?: boolean } = {},
+  { families: withFamilies = false, skipsPack = true } = {},
 ) {
   const lineOf = lineByProduct(picked);
   const isNew = ({ p }: Member<P>) => !p.parentProductId && !lineOf.has(same(p.name));
-  const read = (name: string) => splitName(...withoutCountry(name));
+  const read = (name: string) => {
+    const [rest, country] = withoutCountry(name);
+    return splitName(rest, country, skipsPack);
+  };
   return [...groupByStart(catalog, read, withFamilies).values()]
     .flatMap((group) => {
       const near = mostFirst(
@@ -366,7 +376,7 @@ export function findProductLines<
       // "Acme 7 Broom" and the family "Acme 7 Cola" begin the same: the words its flavors say further on must be there too
       const isIn = (m: Member<P>) => (f: { id: string; name: string }) => {
         const words = (name: string) => ` ${wordsOf(name).join(" ")} `;
-        const more = words(flavorInName(f.name) ?? "");
+        const more = words(read(f.name)?.flavor ?? "");
         const has = (one: Member<P>) => words(one.name).includes(more);
         return has(m) || !group.some((one) => one.p.parentProductId === f.id && has(one));
       };

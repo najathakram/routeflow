@@ -19,7 +19,9 @@ import {
   BUYER_INHERITS_FAMILY_CATEGORY,
   buyerCategoryWhere,
   buyerSearchWhere,
+  buyerWordsWhere,
 } from "./buyer-catalog-where";
+import { pageByFamily } from "./buyer-catalog-family";
 import { displayCategory, productDisplayName } from "../products/product-display-name";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import {
@@ -163,6 +165,8 @@ export class BuyerCatalogService {
       sort?: string;
       collection?: "usuals" | "favorites" | "new" | "deals";
       ids?: string[];
+      /** One row per main product: `limit` and `total` count rows, a family is never split over pages. */
+      group?: "family";
     },
     customerId: string,
     buyerAccountId?: string,
@@ -176,9 +180,10 @@ export class BuyerCatalogService {
     // them — the cart prices its lines from this response, and a truncated page
     // silently prices the missing lines at 0.
     const byIds = (query.ids?.length ?? 0) > 0;
+    const byFamily = query.group === "family" && !byIds;
     // Price + best sorts rank on data resolved in-memory (buyer pricing /
     // replenishment frequency), so fetch ALL matches and paginate after sorting.
-    const fetchAll = isPriceSort || isBestSort || byIds;
+    const fetchAll = isPriceSort || isBestSort || byIds || byFamily;
 
     // W7 gate: hide products in regulated categories the buyer isn't licensed for.
     const { hiddenIds, locked } = await this.visibility.computeGate(customerId);
@@ -220,17 +225,21 @@ export class BuyerCatalogService {
     // label ("Classic") and no category, so the buyer must find it by its family's name and under its family's
     // category. The family container itself is never a tile (buyerVisibleProductWhere).
     const search = query.search?.trim();
-    if (search) andWhere.push(buyerSearchWhere(search));
     const category = query.category?.trim();
     if (category) andWhere.push(buyerCategoryWhere(category));
 
-    const result = await this.productsService.findAll(
-      {
-        page: fetchAll ? 1 : page,
-        limit: fetchAll ? 0 : limit,
-      },
-      opts,
-    );
+    const read = (found: Record<string, unknown>[]) =>
+      this.productsService.findAll(
+        {
+          page: fetchAll ? 1 : page,
+          limit: fetchAll ? 0 : limit,
+        },
+        { ...opts, andWhere: [...andWhere, ...found] },
+      );
+    let result = await read(search ? [buyerSearchWhere(search)] : []);
+    // judged by the total, not the page: every page of one search makes the same choice
+    if (search && /\s/.test(search) && !result.meta.total)
+      result = await read([buyerWordsWhere(search)]);
 
     // Load customer's pricing tier
     const customer = await this.prisma
@@ -283,6 +292,9 @@ export class BuyerCatalogService {
           imageKeys: ownKeys,
           imageUrls,
           ...this.deriveStock(p, backorder),
+          ...(byFamily
+            ? { family: { id: p.parentProductId ?? p.id, name: p.parent?.name ?? p.name } }
+            : {}),
         };
       }),
     );
@@ -310,8 +322,13 @@ export class BuyerCatalogService {
         if (da !== db) return da - db;
         return a.name.localeCompare(b.name);
       });
+    } else if (byFamily) {
+      // The database sorts a variant by its own short name ("Mint"); a family row stands under the name it shows.
+      products.sort((a, b) => a.name.localeCompare(b.name));
     }
     // name_asc is the default from ProductsService — no additional sort needed
+
+    if (byFamily) return { ...pageByFamily(products, page, limit), hiddenCategories: locked };
 
     // For price/best sorts, manually paginate the fully-sorted result
     if (fetchAll) {

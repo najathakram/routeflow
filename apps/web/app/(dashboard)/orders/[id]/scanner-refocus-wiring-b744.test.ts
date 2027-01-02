@@ -31,7 +31,10 @@ describe("B744 — order-edit scanner re-arm wiring (REG-B744)", () => {
 
   it("keeps the add path's two re-arms (80 ms, then the 200 ms fallback), each guarded", () => {
     expect(
-      src.match(/scheduleScannerRefocus\(\s*addInputRef\s*,\s*\[\s*80\s*,\s*200\s*\]\s*\)/g) ?? [],
+      // W-4026: preventScroll, or this focus stops the scroll to the line just added.
+      src.match(
+        /scheduleScannerRefocus\(\s*addInputRef\s*,\s*\[\s*80\s*,\s*200\s*\]\s*,\s*\{\s*preventScroll:\s*true\s*\}\s*\)/g,
+      ) ?? [],
     ).toHaveLength(1);
   });
 

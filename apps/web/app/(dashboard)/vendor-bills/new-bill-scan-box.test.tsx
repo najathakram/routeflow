@@ -153,6 +153,7 @@ async function pick(name: string, line = 0) {
   const own = () => within(document.getElementById(field.getAttribute("aria-controls")!)!);
   await waitFor(() => own().getByRole("option", { name: new RegExp(name) }));
   fireEvent.mouseDown(own().getByRole("option", { name: new RegExp(name) }));
+  fireEvent.mouseUp(document.body); // a message waits while the mouse is down
 }
 const count = (line: number, value: string) =>
   fireEvent.change(document.getElementById(`vb-qty-${line}`)!, { target: { value } });
