@@ -802,10 +802,10 @@ export class ProductFamilyImportService {
 
   /** A main's mark, while it is the one that its import or "Find product families" gave it, not a person. */
   private async givenMark(fam: Product): Promise<FamilyMark | undefined> {
-    const { id: familyId, isTobacco, trackedCategoryId } = fam;
-    const says = Object.entries({ familyId, isTobacco, trackedCategoryId });
+    const says = Object.entries({ familyId: fam.id, ...sharedMark([fam]) });
     const AND = says.map(([key, equals]) => ({ meta: { path: [key], equals: equals! } }));
-    const where = { tenantId: this.tenant(), action: AUDIT_ACTIONS.PRODUCT_FAMILY_LINKED, AND };
+    const action = AUDIT_ACTIONS.PRODUCT_FAMILY_LINKED;
+    const where = { tenantId: this.tenant(), entityType: "ProductLink", action, AND };
     const found = await this.prisma.auditLog.findFirst({ where, select: { id: true } });
     return found ? fam : (await this.importMark(fam))?.ownMark;
   }
