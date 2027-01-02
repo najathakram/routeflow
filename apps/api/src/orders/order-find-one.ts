@@ -35,6 +35,7 @@ import { creditedOrderLineIdsOf } from "../invoices/invoice-edit-policy";
 import { editRevertedInvoicesFor, seesSentRevertConfirm } from "../invoices/order-edit-revert-set";
 import { wayBack } from "./back-to-delivered";
 import { attachLineEditModes } from "./delivered-line-facts";
+import { withOwnSingles } from "../invoices/loose-line-pack";
 import { attachToBill } from "../invoices/remaining-to-bill";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { OrdersService } from "./orders.service";
@@ -200,6 +201,7 @@ export async function findOneImpl(self: OrdersService, id: string, user: JwtPayl
     Object.assign(order, { backToDelivered: (await wayBack(self.prisma, order))?.view ?? null }); // W-3761
   await attachLineEditModes(self, order as any, user); // SA-1506 C1: each delivered line's edit mode (staff only)
 
+  order.lineItems = await withOwnSingles(self.prisma.forTenant(), order.lineItems); // W-3985: shown and edited in pieces
   stampHandedOverBy(order, user); // row 342: staff only; the display name is built once, here
   return orderFor(user, order); // customer-facing fields only for the customer
 }

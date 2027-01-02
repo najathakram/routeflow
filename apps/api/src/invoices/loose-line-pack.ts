@@ -51,6 +51,16 @@ export async function stampNewPricePack(db: any, rows: any[]): Promise<void> {
   for (const r of rows) if (ones.has(r.id)) r.packAtNewPrice = r.product?.unitsPerBox ?? null;
 }
 
+/** Billed in single pieces at this price: a later Boxes answer doesn't turn a bill's pieces into boxes. */
+const billedSingle = (db: any, l: any) =>
+  db.invoiceItem.findFirst({
+    where: {
+      ...{ orderItemId: l.id, unitPrice: l.unitPrice, unitLabel: null, boxes: null, pieces: null },
+      ...{ unitsPerBox: 1, invoice: { status: { not: "VOID" } } },
+    },
+    select: { id: true },
+  });
+
 /**
  * W-3985: a count is in the unit its price was chosen for. A bare count priced while its product had no box size is billed in
  * single pieces (1), whatever size came later. Today's size, as before: a size that was there, a Boxes answer, no answer, a line
@@ -65,11 +75,20 @@ export async function withLoosePacks(db: any, order: any): Promise<any> {
   const of = await sizeRowsOf(db, lines);
   for (const line of lines) {
     const since = of(line)?.filter((r) => r.createdAt > pricedAtOf(line)!);
-    if (!since || since.some((r) => r.meta.reading === "box")) continue;
+    if (!since) continue;
+    if (since.some((r) => r.meta.reading === "box") && !(await billedSingle(db, line))) continue;
     line.sizeKnown = true;
     const first = since.find((r) => SIZES.includes(r.action));
     const single = first?.meta.from === 1 && first.meta.prices !== "box" && since.some(isIntro);
     if (single) line.product = { ...line.product, unitsPerBox: 1 }; // a copy: two lines may share one product row
   }
   return order;
+}
+
+/** The order lines with that 1 as their own size: what their tax counts, and what the order pages show and send. */
+export async function withOwnSingles<T>(db: any, lines: T[] = []): Promise<T[]> {
+  const { lineItems } = await withLoosePacks(db, { lineItems: lines.map((l) => ({ ...l })) });
+  return lines.map((l, i) =>
+    lineItems[i].sizeKnown && lineItems[i].product.unitsPerBox === 1 ? { ...l, unitsPerBox: 1 } : l,
+  );
 }

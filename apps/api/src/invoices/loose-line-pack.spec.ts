@@ -24,6 +24,7 @@ const answer = (reading: string, at: Date, to = 4, from: number | null = null) =
 ];
 const dbOf = (...rows: object[]) => ({
   auditLog: { findMany: jest.fn().mockResolvedValue(rows) },
+  invoiceItem: { findFirst: jest.fn().mockResolvedValue(null) },
 });
 const packs = (order: any) => order.lineItems.map((l: any) => l.product?.unitsPerBox);
 
@@ -44,6 +45,12 @@ describe("withLoosePacks", () => {
     const order = { lineItems: [line()] };
     const read = await withLoosePacks(dbOf(...answer("box", day(2))), order);
     expect(read.lineItems[0].sizeKnown).toBeUndefined();
+  });
+
+  it("a Boxes answer after the bill: the bill's pieces stay pieces", async () => {
+    const db = dbOf(...answer("box", day(2)));
+    db.invoiceItem.findFirst.mockResolvedValue({ id: "ii-1" });
+    expect(packs(await withLoosePacks(db, { lineItems: [line()] }))).toEqual([1]);
   });
 
   const forBox = row("box-size-changed", day(2), { from: 1, to: 4, prices: "box" });

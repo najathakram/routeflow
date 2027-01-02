@@ -277,6 +277,8 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
       expectedUpdatedAt: inv.updatedAt.toISOString(),
       expectedOrderRevisionNumber: await latestEditRevisionNumber(db, s.order.id),
     };
+    if (h.switchOn.has(s.tenantId) && qty < Number(inv.items[0].qty))
+      dto.shippedLines = [{ orderItemId: s.item.id, answer: "CAME_BACK" }];
     await s.run(() => h.invoicesService.update(inv.id, dto, s.principal()));
   };
   /** The order has another count than its draft, which then takes it. */
@@ -1178,6 +1180,64 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
       const first = await taxed(s);
       await byInvoice(s, qty, { unitPrice });
       expect([first, await taxed(s), mark]).toEqual([figures, figures, named]);
+    },
+    90_000,
+  );
+
+  type Press = (s: Seeded) => Promise<unknown>;
+  /** The order page: the line it reads, counted in pieces or in boxes, and what its form then sends for a typed count. */
+  const onOrderPage = async (s: Seeded, n: number) => {
+    const order: any = await s.run(() => h.orders.findOne(s.order.id, s.principal()));
+    const li = order.lineItems.find((l: any) => l.id === s.item.id);
+    const pack = li.unitsPerBox ?? li.product.unitsPerBox;
+    const correct = li.lineEditMode === "CORRECT" ? { correctDelivered: true } : {};
+    await byOrder(s, { ...(pack > 1 ? { boxes: n, pieces: 0 } : { qty: n }), ...correct });
+  };
+  const again = (answer: "piece" | "box"): Press => {
+    return async (s) => (await plainSize(s, null), await size(s, answer, 6));
+  };
+  const fee = (s: Seeded) => {
+    const items = [{ name: "Fee", qty: 1, unitPrice: 5 }];
+    const dto: any = { replaceAll: false, items, ackSentRevert: true };
+    return s.run(() => h.orders.updateOrderItems(s.order.id, dto, s.principal()));
+  };
+  it.each<[string, Press[], number, number, number]>([
+    // [what, the presses, pieces left, tax, total]
+    ["20 on the invoice page", [(s) => byInvoice(s, 20)], 20, 2, 72],
+    ["20, then 24 again", [(s) => byInvoice(s, 20), (s) => byInvoice(s, 24)], 24, 2.4, 86.4],
+    ["4.00 off the line", [(s) => byInvoice(s, 24, { discount: 4 })], 24, 2.4, 82.4],
+    ["size 6, then 20", [(s) => plainSize(s, 6), (s) => byInvoice(s, 20)], 20, 2, 72],
+    ["cleared, Pieces at 6, then 20", [again("piece"), (s) => byInvoice(s, 20)], 20, 2, 72],
+    ["cleared, Boxes at 6, then 20", [again("box"), (s) => byInvoice(s, 20)], 20, 2, 72],
+    ["20 on the order page", [(s) => onOrderPage(s, 20)], 20, 2, 72],
+    ["the same after Pieces at 6", [again("piece"), (s) => onOrderPage(s, 20)], 20, 2, 72],
+    ["the same after Boxes at 6", [again("box"), (s) => onOrderPage(s, 20)], 20, 2, 72],
+    ["a fee of 5.00 on the order", [fee], 24, 2.4, 91.4],
+  ])(
+    "a levy of 0.10 a piece, billed as 24 pieces, then %s: the tax, the bill and the returns count pieces",
+    async (_what, presses, left, tax, total) => {
+      const got: unknown[] = [];
+      for (const status of ["CONFIRMED", "DELIVERED"] as const) {
+        const s = await seed();
+        const levy = { name: "Levy", taxType: "EXCISE_PER_UNIT", rate: 0.1 };
+        const { id } = await db.trackedCategory.create({ data: { ...levy, tenantId: s.tenantId } });
+        const data = { trackedCategoryId: id };
+        await db.product.update({ where: { id: s.productId }, data });
+        await db.orderItem.update({ where: { id: s.item.id }, data });
+        await size(s, "piece");
+        await bill(s);
+        h.switchOn.add(s.tenantId);
+        if (status === "DELIVERED") await deliver(s);
+        for (const press of presses) await press(s);
+        const line = (await billed(s)).find((r) => r.productId);
+        const { total } = await db.invoice.findUniqueOrThrow({ where: { id: line.invoiceId } });
+        const bill1 = [Number(line.qty), line.unitsPerBox, Number(line.categoryTaxAmount)];
+        got.push([...bill1, Number(total)]);
+      }
+      expect(got).toEqual([
+        [left, 1, tax, total],
+        [left, 1, tax, total],
+      ]);
     },
     90_000,
   );
