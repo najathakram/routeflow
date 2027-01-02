@@ -1348,6 +1348,16 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
           blank,
         });
       });
+
+      it("a file's Yes isn't read, so it doesn't count for a blank new row", async () => {
+        const { F } = await family("P", ["P"]);
+        const csv = H + of(`${F}-0`, "Yes") + line(F, "New");
+        expect(JSON.stringify(await both(csv))).not.toContain(NOTE);
+        expect([await mark({ sku: `${F}-0` }), await mark({ sku: `${F}-New` })]).toEqual([
+          "P",
+          "P",
+        ]);
+      });
     });
 
     it("archived variants don't count, and a cleared one is plain", async () => {
@@ -1406,30 +1416,130 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
       expect(JSON.stringify(await run(H + line(F, "New")))).not.toContain(NOTE);
     });
 
-    // each row is saved in turn, so a new row sees what the rows above it did to a family that is there
-    it.each<[Mark, Mark, string, string, Mark]>([
-      ["P", "P", "Yes", "", "T"],
-      ["T", "T", "No", "No", "P"],
-      ["P", "T", "", "No", "P"],
+    const of = (sku: string, cell: string) => (cell ? `,${sku},,${cell},,\n` : "");
+    /** The mark and the note of a blank new row, which the preview, the result and the saved product must share. */
+    const blankGets = async (csv: string, F: string, n: number, want: Mark) => {
+      const out = await both(csv);
+      const { changes, notes } = row(out, n);
+      expect([out.skippedRows, await mark({ sku: `${F}-New` })]).toEqual([[], want]);
+      const yes = M[want].isTobacco ? { from: null, to: true } : undefined;
+      expect([changes?.isTobacco, JSON.stringify(notes ?? "").includes(NOTE)]).toEqual([
+        yes,
+        !!yes,
+      ]);
+    };
+
+    // the family as the file leaves it, wherever the new row stands; when it is mixed then, the mark it had before
+    it.each<[Mark, Mark[], string, string[], Mark]>([
+      ["P", ["T", "T"], "", ["No", ""], "T"],
+      ["P", ["T", "T"], "", ["No", "No"], "P"],
+      ["P", ["P", "P"], "", ["Yes", "Yes"], "T"],
+      ["P", ["P", "P"], "", ["Yes", ""], "P"],
+      ["P", ["P", "P"], "Yes", ["", ""], "T"],
+      ["P", ["V", "V"], "", ["Yes", "Yes"], "T"],
+      ["P", ["T", "V"], "", ["", "Yes"], "T"],
+      ["P", ["L", "L"], "", ["No", "No"], "L0"],
+      ["P", ["L", "L0"], "", ["No", ""], "L0"],
+      ["T", ["T", "T"], "No", ["", ""], "T"],
+      ["T", ["T", "T"], "No", ["No", "No"], "P"],
+      ["T", ["T", "P"], "No", ["", ""], "T"],
+      ["V", ["V", "V"], "No", ["", ""], "V"],
     ])(
-      "a file that changes the marks of a family that is there (main %s, variants %s; cells %j, %j) and adds a blank one below: %s",
-      async (own, variant, mainCell, cell, want) => {
-        const change = async () => {
-          const { F, id } = await family(own, [variant, variant]);
-          await prisma.product.update({ where: { id }, data: { sku: `${F}-MAIN` } });
-          const of = (sku: string, c: string) => (c ? `,${F}-${sku},,${c},,\n` : "");
-          return { F, rows: of("MAIN", mainCell) + of("0", cell) + of("1", cell) };
-        };
-        const below = await change();
-        const out = await run(H + below.rows + line(below.F, "New"));
-        expect(out.skippedRows).toEqual([]);
-        expect(await mark({ sku: `${below.F}-New` })).toBe(want);
-        // above them it gets what the family has then
-        const above = await change();
-        await run(H + line(above.F, "New") + above.rows);
-        expect(await mark({ sku: `${above.F}-New` })).toBe(own === "T" ? "T" : variant);
+      "a file changes the marks of a saved family, main %s, variants %j (cells %j, %j): a blank new row, below or above, gets %s",
+      async (own, variants, mainCell, cells, want) => {
+        for (const isBelow of [true, false]) {
+          const { F } = await family(own, variants);
+          const main = mainCell && `${F},,,${mainCell},,\n`; // found by its name
+          const rows = main + cells.map((c, i) => of(`${F}-${i}`, c)).join("");
+          const at = isBelow ? rows.split("\n").length : 1;
+          const csv = H + (isBelow ? rows + line(F, "New") : line(F, "New") + rows);
+          await blankGets(csv, F, at, want);
+        }
       },
     );
+
+    it("a main with a subcategory set to No: a blank new row above it is saved, without the subcategory", async () => {
+      const { F, id } = await family("T", ["T"]);
+      const { trackedCategoryId } = M.T;
+      const sub = await prisma.trackedSubcategory.create({
+        data: { tenantId, trackedCategoryId: trackedCategoryId!, name: `${F} Mint` },
+      });
+      await prisma.product.update({ where: { id }, data: { trackedSubcategoryId: sub.id } });
+      const csv = `${H}${line(F, "New")}${F},,,No,,\n${of(`${F}-0`, "No")}`;
+      await blankGets(csv, F, 1, "P");
+      const made = await prisma.product.findFirst({ where: { tenantId, sku: `${F}-New` } });
+      expect(made?.trackedSubcategoryId).toBeNull();
+    });
+
+    it.each<[Mark, string, Mark]>([
+      ["L0", "", "L"],
+      ["T", "No", "P"],
+      ["T", "No", "T"],
+    ])(
+      "a saved product is judged as on master: %s, cell %j, into a family of %s is skipped",
+      async (m, cell, other) => {
+        const { F } = await family("P", [other]);
+        await product(F, 9, m);
+        const out = await both(`${H},${F}-9,,${cell},${F},V9\n`);
+        expect(out.skippedRows.map((r) => r.reason)).toEqual([CLASS]);
+      },
+    );
+
+    it("a Yes row gets what the preview said too, above or below the main's own Yes", async () => {
+      for (const isBelow of [true, false]) {
+        const { F } = await family("V", []);
+        const rows = [`${F},,,Yes,,\n`, line(F, "New", "Yes")];
+        const out = await both(H + (isBelow ? rows : rows.reverse()).join(""));
+        expect(JSON.stringify(out.rows)).not.toContain(NOTE);
+        expect(await mark({ sku: `${F}-New` })).toBe("T");
+      }
+    });
+
+    it("a saved variant's row that is skipped doesn't count", async () => {
+      const { F } = await family("P", ["P", "P"]);
+      const rows = `,${F}-0,,Yes,${F},Other\n${of(`${F}-1`, "Yes")}`;
+      const out = await both(H + rows + line(F, "New"));
+      expect(out.skippedRows.map((r) => r.row)).toEqual([1]);
+      expect([await mark({ sku: `${F}-1` }), await mark({ sku: `${F}-New` })]).toEqual(["T", "P"]);
+    });
+
+    describe("a type that is called Tobacco from now on", () => {
+      const rename = (id: string | null, name: string) =>
+        prisma.trackedCategory.update({ where: { id: id! }, data: { name } });
+      beforeAll(() => rename(M.T.trackedCategoryId, "Acme Was"));
+      afterAll(() => rename(M.T.trackedCategoryId, "Tobacco"));
+
+      it("none is there yet: the file's Yes makes it, also for a blank new row above", async () => {
+        const { F } = await family("P", ["P"]);
+        const made = { tenantId, name: "Tobacco" };
+        try {
+          const out = await both(H + line(F, "New") + of(`${F}-0`, "Yes"));
+          expect(JSON.stringify(row(out, 1))).toContain(NOTE);
+          const { id } = await prisma.trackedCategory.findFirstOrThrow({ where: made });
+          const got = { isTobacco: true, trackedCategoryId: id };
+          const skus = { in: [`${F}-New`, `${F}-0`] };
+          expect(await prisma.product.count({ where: { tenantId, sku: skus, ...got } })).toBe(2);
+        } finally {
+          const where = { tenantId, trackedCategory: { name: "Tobacco" } };
+          await prisma.product.updateMany({ where, data: M.P });
+          await prisma.trackedCategory.deleteMany({ where: made });
+        }
+      });
+
+      it("its products have no flag: a No leaves one in the type, as on master, and a blank new row is tobacco", async () => {
+        await rename(M.L.trackedCategoryId, "Tobacco");
+        try {
+          const { F } = await family("P", ["L0"]);
+          await product(F, 9, "L0");
+          const out = await both(`${H},${F}-9,,No,${F},V9\n`);
+          expect([out.skippedRows, out.updated]).toEqual([[], 1]);
+          expect(await mark({ sku: `${F}-9` })).toBe("L0");
+          await blankGets(H + line(F, "New"), F, 1, "L");
+        } finally {
+          await rename(M.L.trackedCategoryId, "Acme Leaf");
+        }
+      });
+    });
 
     it("a new family whose first row says Yes: its blank rows are tobacco too, a No is skipped, the main has no mark", async () => {
       const F = fresh();

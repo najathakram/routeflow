@@ -1009,7 +1009,10 @@ export class ProductsService {
       throw parentInvalid(PRODUCT_PARENT_REASONS.NOT_FOUND, "Parent product not found");
     }
     const isInherited = dto.trackedCategoryId === undefined && options?.mark !== null;
-    if (parent && isInherited && dto.isTobacco !== true) {
+    // an import can take the main out of its type, or into another, after this row: then only the type is planned
+    const isOtherType =
+      !!options?.mark && options.mark.trackedCategoryId !== parent?.trackedCategoryId;
+    if (parent && isInherited && (options?.mark || dto.isTobacco !== true)) {
       const tenant = this.prisma.getTenantId();
       parent = await withFamilyMark(this.prisma.forTenant(), tenant, parent, options?.mark);
     }
@@ -1027,7 +1030,7 @@ export class ProductsService {
       regUomCase: string | null;
       regUomUnit: string | null;
     } =
-      dto.trackedCategoryId === undefined && parent
+      dto.trackedCategoryId === undefined && parent && !isOtherType
         ? {
             trackedCategoryId: parent.trackedCategoryId ?? null,
             trackedSubcategoryId: parent.trackedSubcategoryId ?? null,
@@ -1037,7 +1040,7 @@ export class ProductsService {
             regUomUnit: dto.regUomUnit !== undefined ? dto.regUomUnit : (parent.regUomUnit ?? null),
           }
         : {
-            trackedCategoryId: dto.trackedCategoryId ?? null,
+            trackedCategoryId: dto.trackedCategoryId ?? options?.mark?.trackedCategoryId ?? null,
             trackedSubcategoryId: dto.trackedSubcategoryId ?? null,
             regItemType: dto.regItemType ?? null,
             regUomCase: dto.regUomCase ?? null,

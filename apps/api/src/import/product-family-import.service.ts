@@ -24,7 +24,7 @@ import { productCategoryViolation, productNameViolation } from "../common/text-c
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { PrismaService } from "../prisma/prisma.service";
 import { IMPORT_FAMILY_PRICING_ON_MESSAGE, readFamilyPriceMode } from "../products/family-price";
-import { sharedMark, type FamilyMark } from "../products/family-regulated";
+import { familyMark, type FamilyMark } from "../products/family-regulated";
 import { productDisplayName, sameName } from "../products/product-display-name";
 import { ProductFamiliesService } from "../products/product-families.service";
 import { assertValidParent, HAS_VARIANTS_MESSAGE, type ParentDb } from "../products/product-parent";
@@ -40,6 +40,8 @@ import type { CatalogTx } from "../products/product-catalog-sync";
 import { nameHolder } from "../products/product-name-rules";
 import { ProductsService } from "../products/products.service";
 import { familyMarkNote } from "./import-notes";
+import type { ParsedRow } from "./import-columns";
+import { matchByKeys, matchByName, type productsImportCatalog } from "./products-import-match";
 
 /** SA-823 section 5: the most rows a file with a Family column may carry (it fits the largest known catalog, 2,202). */
 export const IMPORT_FAMILY_MAX_ROWS = 2500;
@@ -98,8 +100,6 @@ export type FamilyDecision =
       next?: FamilyDecision;
       /** W-4043: what a new product is saved with; the type is NEW_TOBACCO_TYPE when create() has to make it. */
       mark?: FamilyMark;
-      /** A blank row's mark is the main product's own: create() reads it again, as the file may change it. */
-      isMainMark?: boolean;
     };
 
 interface NewFamily {
@@ -132,14 +132,12 @@ export function applyPlannedMark(
     changes.isTobacco = { from: null, to: mark.isTobacco };
     notes.push(familyMarkNote(mark.isTobacco));
   }
-  // a family that was there before this file: create() asks the database, where the rows above are saved already
-  if (fam.target.id && (!fam.target.reactivate || fam.isMainMark)) return undefined;
-  if (mark.trackedCategoryId === NEW_TOBACCO_TYPE) dto.isTobacco = true; // a Yes needs no mark: create() makes the type
-  return mark;
+  if (mark.trackedCategoryId !== NEW_TOBACCO_TYPE) return mark;
+  dto.isTobacco = true; // create() makes the type
+  return { isTobacco: true, trackedCategoryId: null };
 }
 
-/** `was`, when it differs: what a new row that says No is judged by, as before W-4043; null = a mix, it keeps nothing out. */
-type RegClass = { isTobacco: boolean; tracked: string | null; was?: RegClass | null };
+type RegClass = { isTobacco: boolean; tracked: string | null };
 type FamilyResolution = { skip: string } | { target: FamilyTarget };
 
 /**
@@ -323,6 +321,9 @@ export class ProductFamilyImportService {
        * entitlement verdict and asks it at most once per file, only when such a row exists. Absent: the hint.
        */
       plainIntoTobaccoReason?: () => Promise<string>;
+      /** W-4043: every row of the file, and the catalog it is matched in. */
+      file?: (Omit<ParsedRow, "notes"> & { id?: string; family?: string })[];
+      catalog?: ReturnType<typeof productsImportCatalog>;
     } = {},
   ): Promise<FamilyPlan> {
     const tenantId = this.tenant();
@@ -412,7 +413,7 @@ export class ProductFamilyImportService {
     for (const r of rows) {
       const d = plan.decisions.get(r.index)!;
       if (d.skip !== undefined) continue;
-      let cls = d.existing
+      const cls = d.existing
         ? await this.existingClass(r, d.existing, cache)
         : await this.newVariantClass(r, d.target, cache);
       let ref = classRef.get(d.target.key);
@@ -420,33 +421,74 @@ export class ProductFamilyImportService {
         ref = d.target.id ? await this.siblingClass(d.target.id) : undefined;
         if (ref !== undefined) classRef.set(d.target.key, ref);
       }
+      // W-4043: a new row without a No: one type is one class, and a blank cell takes the class of the others
       const cell = r.values.isTobacco;
-      const isMainMark = cls.isTobacco || !!cls.tracked;
-      // W-4043: as withFamilyMark(): under a main without a mark a blank new row takes the one the others share
-      if (
-        !d.existing &&
-        typeof cell !== "boolean" &&
-        !isMainMark &&
-        (ref?.isTobacco || ref?.tracked) &&
-        (await reason()) === IMPORT_FAMILY_TOBACCO_HINT // else it names the add-on
-      ) {
-        cls = { isTobacco: ref.isTobacco, tracked: ref.tracked };
-      }
-      const isNo = !d.existing && cell === false;
-      const [a, b] = isNo ? [cls.was ?? cls, ref?.was ?? ref] : [cls, ref];
+      const isOpen = !d.existing && cell !== false;
       const isSame =
-        a.tracked === b?.tracked && ((!!a.tracked && !isNo) || a.isTobacco === b.isTobacco);
-      if (ref && ref.was !== null && !isSame) {
+        ref?.tracked === cls.tracked &&
+        (ref.isTobacco === cls.isTobacco || (isOpen && !!cls.tracked));
+      const isTaking = isOpen && cell !== true && !cls.isTobacco && !cls.tracked;
+      // without the add-on the reason names it
+      if (ref && !isSame && !(isTaking && (await reason()) === IMPORT_FAMILY_TOBACCO_HINT)) {
         // a new plain item meeting a tobacco family: the fix is one cell, so say so
-        const plainIntoTobacco = !d.existing && b?.isTobacco && !a.isTobacco && cell !== true;
+        const plainIntoTobacco = !d.existing && ref.isTobacco && !cls.isTobacco && cell !== true;
         plan.decisions.set(r.index, {
           skip: plainIntoTobacco ? await reason() : IMPORT_FAMILY_CLASS_REASON,
         });
         continue;
       }
       if (ref === undefined) classRef.set(d.target.key, cls);
-      const mark = { isTobacco: cls.isTobacco, trackedCategoryId: cls.tracked };
-      if (!d.existing) plan.decisions.set(r.index, { ...d, mark, isMainMark });
+    }
+
+    // W-4043: a new row's mark, worked out once for the preview and the save, from the family as the file leaves it: its
+    // main's own, else the one its saved variants share (none saved: its first row's), else what it was before the file
+    const isNamed = async (type: string | null) =>
+      !!type && isTobaccoCategoryName(await cache.categoryName(type));
+    /** What update() leaves a product with; a cell that says what is saved changes nothing. */
+    const after = async (saved: FamilyMark, cell: unknown): Promise<FamilyMark> => {
+      if (typeof cell !== "boolean" || cell === saved.isTobacco) return saved;
+      const type = cell ? ((await cache.tobaccoId()) ?? NEW_TOBACCO_TYPE) : saved.trackedCategoryId;
+      return { isTobacco: cell, trackedCategoryId: !cell && (await isNamed(type)) ? null : type };
+    };
+    const file = opts.file?.some((f) => typeof f.values.isTobacco === "boolean") ? opts.file : [];
+    const index = file.length > 0 && (await opts.catalog?.());
+    /** The saved product each row of the file is for; a second row of a product is a duplicate, so the first counts. */
+    const ids = file.map(({ id, family, values, badCells }) => {
+      if (!index || badCells.length > 0) return null;
+      const { sku, barcode, name } = values as Record<string, string | undefined>;
+      let hit = matchByKeys(index, { id, sku, barcode });
+      if (hit.kind === "none" && name && !family) hit = matchByName(index, name, sku);
+      return hit.kind === "match" ? hit.id : null;
+    });
+    const marks = new Map<string, { type: string | null; mark: FamilyMark }>();
+    for (const r of rows) {
+      const d = plan.decisions.get(r.index)!;
+      if (d.skip !== undefined) continue;
+      const { id, key } = d.target;
+      const plain: FamilyMark = { isTobacco: false, trackedCategoryId: null };
+      const own = await after(d.existing ?? plain, r.values.isTobacco);
+      let fam = marks.get(key);
+      if (!fam) {
+        const select = { id: true, isTobacco: true, trackedCategoryId: true };
+        const saved = id && (await db.findFirst({ where: { id }, select }));
+        const where = { parentProductId: id, isActive: true };
+        const variants = id ? await db.findMany({ where, select }) : [];
+        // a row that is skipped, or moves its product in or out, doesn't count
+        const left = (p: FamilyMark & { id: string }) => {
+          const row = ids.indexOf(p.id);
+          const plans = plan.decisions.get(row);
+          const isOut = plans && (plans.skip !== undefined || plans.target.id !== id);
+          return after(p, isOut ? undefined : file[row]?.values.isTobacco);
+        };
+        const main = saved ? await left(saved) : plain;
+        const others = variants.length ? await Promise.all(variants.map(left)) : [own];
+        const mark = familyMark(main, others) ?? familyMark(saved || plain, variants) ?? plain;
+        const isTobacco = mark.isTobacco || (await isNamed(mark.trackedCategoryId));
+        fam = { type: main.trackedCategoryId, mark: { ...mark, isTobacco } };
+        marks.set(key, fam);
+      }
+      const isYes = r.values.isTobacco === true && !fam.type;
+      if (!d.existing) plan.decisions.set(r.index, { ...d, mark: isYes ? own : fam.mark });
     }
 
     // A4: what a NEW family is created with, from the rows the apply will ACCEPT: the category of the first such row, the
@@ -545,11 +587,10 @@ export class ProductFamilyImportService {
     if (cell === true && !existing.trackedCategoryId) {
       return { isTobacco: true, tracked: (await cache.tobaccoId()) ?? NEW_TOBACCO_TYPE };
     }
-    const tracked = existing.trackedCategoryId ?? null;
-    const was = { isTobacco: typeof cell === "boolean" ? cell : !!existing.isTobacco, tracked };
-    // update() takes a product with a No cell out of the type named Tobacco
-    const isIn = !!tracked && isTobaccoCategoryName(await cache.categoryName(tracked));
-    return cell === false && isIn ? { isTobacco: false, tracked: null, was } : was;
+    return {
+      isTobacco: typeof cell === "boolean" ? cell : !!existing.isTobacco,
+      tracked: existing.trackedCategoryId ?? null,
+    };
   }
 
   /**
@@ -565,9 +606,10 @@ export class ProductFamilyImportService {
     const cell = r.values.isTobacco;
     const parent = target.id ? await cache.parent(target.id) : null;
     if (parent?.trackedCategoryId) {
-      const tracked = parent.trackedCategoryId;
-      const isTobacco = isTobaccoCategoryName(await cache.categoryName(tracked));
-      return { isTobacco: isTobacco || parent.isTobacco, tracked, was: { isTobacco, tracked } };
+      return {
+        isTobacco: isTobaccoCategoryName(await cache.categoryName(parent.trackedCategoryId)),
+        tracked: parent.trackedCategoryId,
+      };
     }
     if (cell === true)
       return { isTobacco: true, tracked: (await cache.tobaccoId()) ?? NEW_TOBACCO_TYPE };
@@ -823,9 +865,11 @@ export class ProductFamilyImportService {
       select: { isTobacco: true, trackedCategoryId: true },
     });
     if (sibs.length === 0) return undefined;
-    const mark = sharedMark(sibs);
-    const was = sibs.some((s) => s.isTobacco !== sibs[0].isTobacco) ? null : undefined;
-    return mark && { isTobacco: mark.isTobacco, tracked: mark.trackedCategoryId, was };
+    const first = { isTobacco: !!sibs[0].isTobacco, tracked: sibs[0].trackedCategoryId ?? null };
+    const uniform = sibs.every(
+      (s) => !!s.isTobacco === first.isTobacco && (s.trackedCategoryId ?? null) === first.tracked,
+    );
+    return uniform ? first : null;
   }
 
   /**

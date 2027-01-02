@@ -16,9 +16,13 @@ export function sharedMark(rows: readonly FamilyMark[]): FamilyMark | null {
   return isShared ? { isTobacco, trackedCategoryId } : null;
 }
 
+/** The main product's own mark (a person gave it), else the one its active variants share; null = they differ. */
+export const familyMark = (main: FamilyMark, variants: readonly FamilyMark[]) =>
+  main.isTobacco || main.trackedCategoryId ? main : sharedMark(variants);
+
 /**
- * W-4043, the one rule on every road: a new variant takes the main product's own mark (a person gave it), else the mark
- * all active variants share (`planned`: as an import worked it out), else none. Nothing here writes a mark on a main.
+ * W-4043, the one rule on every road: a new variant takes familyMark(), else none. `planned`: an import worked it out for
+ * the whole file, so the database isn't asked. Nothing here writes a mark on a main.
  */
 export async function withFamilyMark<F extends FamilyMark & { id: string }>(
   db: Pick<CatalogTx, "product">,
@@ -26,8 +30,8 @@ export async function withFamilyMark<F extends FamilyMark & { id: string }>(
   main: F,
   planned?: FamilyMark | null,
 ): Promise<F> {
-  if (main.isTobacco || main.trackedCategoryId) return main;
   if (planned) return { ...main, ...planned };
+  if (main.isTobacco || main.trackedCategoryId) return main;
   const variants = await db.product.findMany({
     where: { tenantId, parentProductId: main.id, isActive: true },
     select: { isTobacco: true, trackedCategoryId: true },
