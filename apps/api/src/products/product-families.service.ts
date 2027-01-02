@@ -10,6 +10,7 @@ import { Prisma, type Product } from "@prisma/client";
 import type { FamilyRowConflict } from "@routeflow/types";
 import { mostUsed, roundMoney, roundUnitCost } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { retryOnTxConflict, TX_CONFLICT_MAX_ATTEMPTS, txConflictState } from "../common/tx-retry";
 import { assertSafeProductNames } from "../common/text-cell-guards";
 import { AuditService } from "../audit/audit.service";
 import { EntitlementsService } from "../billing/entitlements.service";
@@ -35,7 +36,7 @@ import {
 } from "./product-catalog-sync";
 import {
   claimCodes,
-  peekProductCodes,
+  codesChanged,
   releaseProductCodes,
   type CodeField,
 } from "./product-code-release";
@@ -52,6 +53,7 @@ import { UnitsPricesV2FlagCache, variantTierValue } from "./new-product-tiers";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { writeFamilyAssigned } from "./product-parent";
 import { lockProductName } from "./product-name-rules";
+import { variantCodes } from "./product-family-cascade";
 import {
   bareRowNames,
   stripParentPrefix,
@@ -71,7 +73,7 @@ import { blankToUndefined } from "./dto/family.dto";
 /**
  * WS8 (SA-606): families. A FAMILY (kind FAMILY, parentProductId null) is a non-stocked, NON-SELLABLE container; its
  * variants (kind VARIANT, parentProductId = the family) are the sellable rows. Both writes are ALL-OR-NOTHING in ONE
- * tenantTransaction with the house lock order (every code, sorted, in ONE call -> the name lock -> rows), and a conflict
+ * tenantTransaction that locks every code first, sorted, in ONE call (then names and rows), and a conflict
  * is a 409 FAMILY_ROWS_CONFLICT listing EVERY conflicting row. The cap is 200 rows per call.
  */
 const CODE_FIELDS: readonly CodeField[] = ["sku", "barcode", "unitSku"];
@@ -605,10 +607,16 @@ export class ProductFamiliesService {
     // S4: one cached flag read, before the transaction opens.
     const unitsV2 = await this.unitsPricesV2.isOn(this.entitlements, tenantId);
     const txOptions = { timeout: 60_000 }; // up to 200 rows, each with writes of its own, as a flavor rename has
+    let tries = 0;
     const run = () =>
       this.prisma.tenantTransaction(async (tx: CatalogTx) => {
-        // House order (Opus #2881 B4): the family row FIRST (an add must not race propagateFamilyPrice), then every code
-        // in ONE sorted call, then the name locks (sorted), then the touched rows in id order.
+        tries += 1;
+        // House order (product-catalog-sync.ts): every code written or held in ONE sorted call, then the family row (an add
+        // must not race propagateFamilyPrice), then the name locks (sorted), then the touched rows in id order.
+        const held = await variantCodes(tx, tenantId, touchedIds);
+        const lockList = [...codes.map((c) => c.value), ...held].filter((c) => c.trim().length > 0);
+        await lockBarcodeCodes(tx, tenantId, lockList);
+        const lockedCodes = new Set(lockList);
         await lockFamilyRow(tx, tenantId, familyId);
         const family = await tx.product.findFirst({ where: { id: familyId, tenantId } });
         if (!family) {
@@ -674,15 +682,6 @@ export class ProductFamiliesService {
           if (shown(next) === shown(stored)) shownBefore.add(r.row);
         }
 
-        // ONE sorted lock call: the codes written AND every code of the variants being changed/deactivated.
-        const held: string[] = [];
-        for (const id of touchedIds) {
-          // eslint-disable-next-line no-await-in-loop -- a bounded set, before any lock is taken
-          held.push(...(await peekProductCodes(tx, tenantId, id)));
-        }
-        const lockList = [...codes.map((c) => c.value), ...held].filter((c) => c.trim().length > 0);
-        await lockBarcodeCodes(tx, tenantId, lockList);
-        const lockedCodes = new Set(lockList);
         const labels = nameInputs.map((n) => stripParentPrefix(n.name, family.name).toLowerCase());
         for (const name of [...new Set(labels)].sort()) {
           // eslint-disable-next-line no-await-in-loop -- sorted, reentrant name locks
@@ -691,6 +690,12 @@ export class ProductFamiliesService {
         for (const id of [...touchedIds].sort()) {
           // eslint-disable-next-line no-await-in-loop -- id order: two PATCHes on one family cannot deadlock
           await lockProductRow(tx, tenantId, id);
+        }
+        // `held` was read before the locks. A code that came since isn't locked, and locking it now would be too late:
+        // start again. The last try goes on, as an edit needs no lock on it; a switch-off still checks its own below.
+        if (tries < TX_CONFLICT_MAX_ATTEMPTS) {
+          const now = await variantCodes(tx, tenantId, touchedIds);
+          if (now.some((c) => c.trim() && !lockedCodes.has(c))) throw codesChanged();
         }
 
         const conflicts: FamilyRowConflict[] = [
@@ -891,7 +896,10 @@ export class ProductFamiliesService {
 
     let result;
     try {
-      result = await run();
+      // A code that changed meanwhile, or a deadlock, runs the whole transaction again, every read included.
+      result = await retryOnTxConflict("updateVariants", run, (e) =>
+        e?.response?.code === API_ERROR_CODES.CODES_CHANGED ? e.response.code : txConflictState(e),
+      );
     } catch (e) {
       // The P2002 backstop (Opus #2881 B3): a unique-index hit that slipped past the locks answers the same 409.
       await this.reattribute(e, tenantId, codes, nameInputs, deactivate);
