@@ -1,48 +1,34 @@
 import type { Product } from "@prisma/client";
-import { isTobaccoCategoryName } from "../common/tobacco-category";
 import type { CatalogTx } from "./product-catalog-sync";
 
 /** The regulated mark of a product: the tobacco flag and the regulated type. */
 export type FamilyMark = Pick<Product, "isTobacco" | "trackedCategoryId">;
 
-/** The mark all of them have; null = they differ. */
-export function sharedMark(rows: readonly Partial<FamilyMark>[]): FamilyMark | null {
-  const [first, ...rest] = rows.map((r) => ({
-    isTobacco: !!r.isTobacco,
-    trackedCategoryId: r.trackedCategoryId ?? null,
-  }));
-  const isSame = (r: FamilyMark) =>
-    r.isTobacco === first.isTobacco && r.trackedCategoryId === first.trackedCategoryId;
-  return rest.every(isSame) ? first : null;
+/** The mark all of them share, null = they differ. One type is one mark: the flag is on when any of them has it on. */
+export function sharedMark(rows: readonly FamilyMark[]): FamilyMark | null {
+  const isTobacco = rows.some((r) => r.isTobacco);
+  const trackedCategoryId = rows[0]?.trackedCategoryId ?? null;
+  const isShared = rows.every(
+    (r) =>
+      (r.trackedCategoryId ?? null) === trackedCategoryId &&
+      (trackedCategoryId || !!r.isTobacco === isTobacco),
+  );
+  return isShared ? { isTobacco, trackedCategoryId } : null;
 }
 
-/** The regulated type and report fields a new variant takes over from its family. */
-export const familyRegulated = (family: Partial<Product>) => ({
-  trackedCategoryId: family.trackedCategoryId ?? null,
-  trackedSubcategoryId: family.trackedSubcategoryId ?? null,
-  regItemType: family.regItemType ?? null,
-  regUomCase: family.regUomCase ?? null,
-  regUomUnit: family.regUomUnit ?? null,
-});
-
 /**
- * The family as a new variant takes it over: with the mark its active variants share; with none, or when they differ,
- * the main's own. The flag follows the type; subcategory and report fields come along only with the main's own type.
+ * W-4043, the one rule on every road: a new variant takes the main product's own mark (a person gave it), else the mark
+ * all active variants share, else none. Nothing here or around it writes a mark on a main product.
  */
-export async function asTakenOver<F extends Partial<Product>>(
-  db: CatalogTx,
+export async function withFamilyMark<F extends FamilyMark & { id: string }>(
+  db: Pick<CatalogTx, "product">,
   tenantId: string | null,
-  main: F & { id: string },
+  main: F,
 ): Promise<F> {
-  const variants: FamilyMark[] = await db.product.findMany({
+  if (main.isTobacco || main.trackedCategoryId) return main;
+  const variants = await db.product.findMany({
     where: { tenantId, parentProductId: main.id, isActive: true },
     select: { isTobacco: true, trackedCategoryId: true },
   });
-  const mark = (variants.length > 0 && sharedMark(variants)) || sharedMark([main])!;
-  const id = mark.trackedCategoryId;
-  const type =
-    id && (await db.trackedCategory.findFirst({ where: { id, tenantId }, select: { name: true } }));
-  const isTobacco = type ? isTobaccoCategoryName(type.name) : mark.isTobacco;
-  const fields = familyRegulated(id === (main.trackedCategoryId ?? null) ? main : {});
-  return { ...main, ...fields, isTobacco, trackedCategoryId: id };
+  return { ...main, ...sharedMark(variants) };
 }

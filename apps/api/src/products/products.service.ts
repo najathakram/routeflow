@@ -93,7 +93,6 @@ import { applyPiecePrices, priceReadingOf, recordBoxSize } from "./price-reading
 import { applyPackIntroduction } from "./pack-intro-apply";
 import { isMsrpBelowWholesale, wholesalePerPiece } from "../common/msrp";
 import { TOBACCO_CATEGORY_NAME, isTobaccoCategoryName } from "../common/tobacco-category";
-import { asTakenOver, familyRegulated } from "./family-regulated";
 import {
   assertBarcodeAvailable,
   lockBarcodeCodes,
@@ -147,6 +146,7 @@ import {
 import { boundedTenantTx, stockTxBounded } from "../common/stock-tx";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
 import { lockAndAssertRecipeGuards } from "./recipe-update-guard";
+import { withFamilyMark, type FamilyMark } from "./family-regulated";
 import { lockFlavorNames, renameFlavors, wholeNamed } from "./family-rename";
 import {
   applyFamilyPriceBeforeUpdate,
@@ -401,7 +401,7 @@ export class ProductsService {
    * from a non-CA_CDTFA section — would 400 and still leave an orphan "Tobacco"
    * type in the Regulated Items nav for a tenant that never had one.
    */
-  async resolveOrCreateTobaccoCategory(
+  private async resolveOrCreateTobaccoCategory(
     pending: {
       trackedSubcategoryId: string | null;
       regItemType: string | null;
@@ -906,6 +906,8 @@ export class ProductsService {
       nameIsWhole?: boolean;
       /** W-4027: the import this belongs to. Its Undo leaves the product on its own. */
       linkId?: string;
+      /** W-4043: the import's preview worked the mark out already. */
+      mark?: FamilyMark;
     },
   ) {
     // SA-823 R11: a product born under a parent is audited with its door; refuse before any read or write.
@@ -971,7 +973,7 @@ export class ProductsService {
     // DTO left unset — price tiers, category, case size, costing method, standard
     // cost, tobacco flag (mirrors the import module's variant resolution, so ALL
     // clients get the same behavior). DTO-explicit values always win.
-    const family = dto.parentProductId
+    let parent = dto.parentProductId
       ? await this.prisma.forTenant().product.findFirst({
           where: { id: dto.parentProductId },
           select: {
@@ -993,11 +995,14 @@ export class ProductsService {
           },
         })
       : null;
-    if (dto.parentProductId && !family) {
+    if (dto.parentProductId && !parent) {
       throw parentInvalid(PRODUCT_PARENT_REASONS.NOT_FOUND, "Parent product not found");
     }
-    const parent =
-      family && (await asTakenOver(this.prisma.forTenant(), this.prisma.getTenantId(), family));
+    const isInherited = !!parent && dto.trackedCategoryId === undefined;
+    if (parent && options?.mark) parent = { ...parent, ...options.mark };
+    else if (parent && isInherited && dto.isTobacco !== true) {
+      parent = await withFamilyMark(this.prisma.forTenant(), this.prisma.getTenantId(), parent);
+    }
     // Phase 4: regulated section + subcategory. Explicit DTO wins; when the DTO
     // omits the section entirely, a variant inherits the parent family's pair
     // (kept together so they stay same-section). Absent/"" section → null.
@@ -1014,10 +1019,12 @@ export class ProductsService {
     } =
       dto.trackedCategoryId === undefined && parent
         ? {
-            ...familyRegulated(parent),
-            ...(dto.regItemType !== undefined && { regItemType: dto.regItemType }),
-            ...(dto.regUomCase !== undefined && { regUomCase: dto.regUomCase }),
-            ...(dto.regUomUnit !== undefined && { regUomUnit: dto.regUomUnit }),
+            trackedCategoryId: parent.trackedCategoryId ?? null,
+            trackedSubcategoryId: parent.trackedSubcategoryId ?? null,
+            regItemType:
+              dto.regItemType !== undefined ? dto.regItemType : (parent.regItemType ?? null),
+            regUomCase: dto.regUomCase !== undefined ? dto.regUomCase : (parent.regUomCase ?? null),
+            regUomUnit: dto.regUomUnit !== undefined ? dto.regUomUnit : (parent.regUomUnit ?? null),
           }
         : {
             trackedCategoryId: dto.trackedCategoryId ?? null,
@@ -1050,7 +1057,8 @@ export class ProductsService {
         where: { id: regulated.trackedCategoryId },
         select: { name: true },
       });
-      isTobacco = isTobaccoCategoryName(cat?.name);
+      // a family's flag goes on as it is, also when the type has another name now
+      isTobacco = isTobaccoCategoryName(cat?.name) || (isInherited && !!parent?.isTobacco);
     }
     await this.assertSubcategoryInSection(
       regulated.trackedCategoryId,

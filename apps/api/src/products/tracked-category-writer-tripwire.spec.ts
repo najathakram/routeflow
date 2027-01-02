@@ -41,13 +41,6 @@ export const ALLOW: Record<string, { count: number; guard: string; reason: strin
       "createVariantRowInTx copies the parent's category onto a brand-new variant row; a row that " +
       "does not exist yet is in no recipe.",
   },
-  "src/products/product-families.service.ts": {
-    count: 2,
-    guard: "Only an empty family can be reactivated here.",
-    reason:
-      "createFamilyContainer writes a brand-new row; reactivateFamilyContainer, under the row lock, writes only a family " +
-      "without variants, and an open recipe's components are variants of its family.",
-  },
   "src/orders/testing/units-fold-db-harness.ts": {
     count: 1,
     guard: "assertTestTenant",

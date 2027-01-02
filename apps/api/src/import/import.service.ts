@@ -44,6 +44,7 @@ import { onePriceLine, ProductsService } from "../products/products.service";
 import { FamilyJoinService } from "../products/family-join.service";
 import {
   IMPORT_FAMILY_TOBACCO_HINT,
+  NEW_TOBACCO_TYPE,
   ProductFamilyImportService,
   importFamilyTobaccoAddonReason,
   type FamilyDecision,
@@ -3142,14 +3143,14 @@ export class ImportService {
         });
         if (createNotes.costAbove) packCostAbovePiece += 1;
         Object.assign(createdPlan, createNotes.inherited);
-        const cell = dto.isTobacco === true;
-        const mark = fam?.familyTobacco;
-        if (mark !== undefined) delete dto.isTobacco; // create() gives it the family's mark
-        if (mark === null) Object.assign(dto, { isTobacco: false, trackedCategoryId: null });
-        else if (mark !== undefined && mark !== cell) {
-          createdPlan.isTobacco = { from: null, to: mark };
-          createNotes.notes.push(IN.familyMarkNote(mark));
+        const mark = fam?.mark;
+        if (mark && mark.isTobacco !== (dto.isTobacco === true)) {
+          createdPlan.isTobacco = { from: null, to: mark.isTobacco };
+          createNotes.notes.push(IN.familyMarkNote(mark.isTobacco));
         }
+        const isNewType = mark?.trackedCategoryId === NEW_TOBACCO_TYPE;
+        if (isNewType) dto.isTobacco = true;
+        else if (mark?.isTobacco && !dto.isTobacco) delete dto.isTobacco; // no flag by hand: the mark brings it
         IN.addRowNotes(sink, rowNumber, label, createNotes.notes);
         const createPlan: ImportRowPlan = {
           row: rowNumber,
@@ -3184,6 +3185,7 @@ export class ImportService {
               nameIsWhole: true, // the plan's names, as previewed
               reparentVia: "import",
               actorId: userId,
+              mark: isNewType ? undefined : mark,
             });
             this.familyImport!.markAssigned(famPlan!, fam, id);
             anyWrite = true;

@@ -105,7 +105,7 @@ describeDb("W-2482: two new variant names in one split", () => {
       reference: m.reference,
     }));
 
-  it("W-4043: a new variant takes the mark the active variants share, whatever the main's own is", async () => {
+  it("W-4043: both new variants take the main's own mark, else the one its active variants share", async () => {
     const { id: type } = await prisma.trackedCategory.create({
       data: { tenantId, name: "Tobacco" },
     });
@@ -119,12 +119,15 @@ describeDb("W-2482: two new variant names in one split", () => {
       await prisma.product.update({ where: { id }, data: main });
       const old = { name: `Old ${label} ${run}`, unit: "each", pricePerUnit: "10.00" };
       await prisma.product.create({ data: { tenantId, parentProductId: id, ...old, ...variant } });
-      await split(id, [["New", 2]]);
-      const made = await prisma.product.findFirstOrThrow({
-        where: { tenantId, parentProductId: id, variantName: "New" },
+      await split(id, [
+        ["New", 2],
+        ["Next", 1],
+      ]);
+      const made = await prisma.product.findMany({
+        where: { tenantId, parentProductId: id, variantName: { in: ["New", "Next"] } },
         select: { isTobacco: true, trackedCategoryId: true },
       });
-      expect(made).toEqual(variant);
+      expect(made).toEqual([TOBACCO, TOBACCO]);
     }
   });
 

@@ -17,7 +17,7 @@ import { FeatureConfigService } from "../billing/feature-config.service";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { PrismaService } from "../prisma/prisma.service";
 import { writeCostChanged } from "./cost-audit";
-import { asTakenOver, familyRegulated, sharedMark, type FamilyMark } from "./family-regulated";
+import { withFamilyMark } from "./family-regulated";
 import { recordKeptPack } from "./pack-intro-apply";
 import { priceActor, writePriceLines, type PriceChange } from "./price-audit";
 import {
@@ -244,7 +244,6 @@ export class ProductFamiliesService {
       description?: string | null;
       standardCost?: string;
       actorId?: string | null;
-      mark?: FamilyMark | null;
     },
   ) {
     const family = await tx.product.create({
@@ -258,8 +257,6 @@ export class ProductFamiliesService {
         kind: "FAMILY",
         parentProductId: null,
         isActive: true,
-        isTobacco: input.mark?.isTobacco,
-        trackedCategoryId: input.mark?.trackedCategoryId,
       },
     });
     // Add-only label sync from the family's category text (the variants carry none), same tx.
@@ -280,17 +277,16 @@ export class ProductFamiliesService {
     assertSafeProductNames({ name });
     const tenantId = this.tenant();
     const [taken] = await this.reserveFamilyName(tx, tenantId, name);
-    if (taken?.conflictProductId) return { id: taken.conflictProductId, made: false, mark: null };
+    if (taken?.conflictProductId) return { id: taken.conflictProductId, made: false };
     const prices = await tx.product.findMany({
       where: { tenantId, id: { in: ids } },
       orderBy: { name: "asc" },
-      select: { pricePerUnit: true, isTobacco: true, trackedCategoryId: true },
+      select: { pricePerUnit: true },
     });
     if (prices.length === 0) throw new NotFoundException("Products not found");
     const pricePerUnit = mostUsed<string>(prices.map((p) => String(p.pricePerUnit)));
-    const mark = sharedMark(prices);
-    const { id } = await this.createFamilyContainer(tx, { name, pricePerUnit, actorId, mark });
-    return { id, made: true, mark };
+    const { id } = await this.createFamilyContainer(tx, { name, pricePerUnit, actorId });
+    return { id, made: true };
   }
 
   /**
@@ -300,10 +296,8 @@ export class ProductFamiliesService {
   async reactivateFamilyContainer(
     familyId: string,
     actorId: string | null,
-    mark?: FamilyMark,
     reason = "import re-run",
   ): Promise<void> {
-    const { isTobacco, trackedCategoryId } = mark ?? ({} as Partial<FamilyMark>);
     const tenantId = this.tenant();
     await this.prisma.tenantTransaction(async (tx: CatalogTx) => {
       const probe = await tx.product.findFirst({
@@ -322,10 +316,7 @@ export class ProductFamiliesService {
       if (!row || row.kind !== "FAMILY" || members > 0) {
         throw new ConflictException("Only an empty family can be reactivated here.");
       }
-      await tx.product.update({
-        where: { id: familyId },
-        data: { isActive: true, isTobacco, trackedCategoryId },
-      });
+      await tx.product.update({ where: { id: familyId }, data: { isActive: true } });
       await tx.auditLog.create({
         data: {
           tenantId,
@@ -333,7 +324,7 @@ export class ProductFamiliesService {
           action: AUDIT_ACTIONS.PRODUCT_FAMILY_REACTIVATED,
           entityType: "Product",
           entityId: familyId,
-          meta: { reason, ...mark },
+          meta: { reason },
         },
       });
     });
@@ -491,10 +482,14 @@ export class ProductFamiliesService {
         : variantTierValue(unitsV2, record?.[c].toString(), own);
     return {
       ...variantNameWrite(null, family.name, { variantName: v.name.trim() }),
-      isTobacco: family.isTobacco,
-      ...familyRegulated(family),
       parentProductId: family.id,
       kind: "VARIANT",
+      isTobacco: family.isTobacco,
+      trackedCategoryId: family.trackedCategoryId,
+      trackedSubcategoryId: family.trackedSubcategoryId,
+      regItemType: family.regItemType,
+      regUomCase: family.regUomCase,
+      regUomUnit: family.regUomUnit,
       unit: "each",
       sku: blank(v.sku),
       barcode: blank(v.barcode),
@@ -615,9 +610,7 @@ export class ProductFamiliesService {
         // House order (Opus #2881 B4): the family row FIRST (an add must not race propagateFamilyPrice), then every code
         // in ONE sorted call, then the name locks (sorted), then the touched rows in id order.
         await lockFamilyRow(tx, tenantId, familyId);
-        const family = await tx.product.findFirst({
-          where: { id: familyId, tenantId },
-        });
+        const family = await tx.product.findFirst({ where: { id: familyId, tenantId } });
         if (!family) {
           throw new NotFoundException({
             code: API_ERROR_CODES.FAMILY_NOT_FOUND,
@@ -850,7 +843,7 @@ export class ProductFamiliesService {
           }
         }
         const added: string[] = [];
-        const takenOver = add.length > 0 ? await asTakenOver(tx, tenantId, family) : family;
+        const marked = add.length > 0 ? await withFamilyMark(tx, tenantId, family) : family;
         for (const v of add) {
           // eslint-disable-next-line no-await-in-loop -- under the family's lock; one read per pack would do, this is rare
           const familyPrices = authority
@@ -864,7 +857,7 @@ export class ProductFamiliesService {
           // eslint-disable-next-line no-await-in-loop
           const created = await tx.product.create({
             data: this.variantData(
-              takenOver,
+              marked,
               v,
               familyPrices,
               family.standardCost == null ? null : family.standardCost.toString(),

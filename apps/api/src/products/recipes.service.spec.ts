@@ -327,21 +327,6 @@ describe("RecipesService.create (tests 1-5)", () => {
     expect(recipes).toHaveLength(0);
   });
 
-  it("2b: products without a regulated type, in a family that has one, make a recipe; one of them with a type doesn't (W-4043)", async () => {
-    const plain = { trackedCategoryId: null };
-    const make = async (second: Row) => {
-      const products = [
-        ...seedProducts().filter((p) => p.id !== "v1" && p.id !== "v2"),
-        variant("v1", plain),
-        variant("v2", second),
-      ];
-      const { service } = await build("on", { products });
-      return service.create(createDto() as any).catch(bodyOf);
-    };
-    expect(await make(plain)).toMatchObject({ status: "DRAFT" });
-    expect(await make({})).toMatchObject({ reason: "CATEGORY_MISMATCH" });
-  });
-
   it("3: a recipe product that has a parent -> 409", async () => {
     const { service } = await build("on", {
       products: [

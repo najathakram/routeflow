@@ -97,10 +97,9 @@ export class ProductFamilyLinksService {
   ) {
     const tenantId = this.tenant();
     const productIds = dto.assignments.map((a) => a.id);
-    const target = dto.parentProductId
-      ? { id: dto.parentProductId, made: false, mark: null }
+    const { id: familyId, made } = dto.parentProductId
+      ? { id: dto.parentProductId, made: false }
       : await this.families.findOrMakeFamily(tx, dto.familyName as string, productIds, actorId);
-    const { id: familyId, made, mark } = target;
     await assertValidParent(tx, { tenantId, id: null, parentId: familyId });
     const { kind, _count, ...family } = await tx.product.findFirstOrThrow({
       where: { id: familyId, tenantId },
@@ -119,8 +118,7 @@ export class ProductFamilyLinksService {
       });
     }
     const labels = await effectiveCategoryIdsUnder(tx, tenantId, familyId, null);
-    const given = mark?.trackedCategoryId ? mark : {}; // so an import knows that no person gave it
-    const meta: Press = { familyId, made, productIds, ...(via && { via }), ...given };
+    const meta: Press = { familyId, made, productIds, ...(via && { via }) };
     await tx.auditLog.create({
       data: {
         tenantId,
@@ -333,7 +331,7 @@ export class ProductFamilyLinksService {
     const where = { tenantId: this.tenant(), entityType: "Product", entityId: id, action, meta };
     if (!(await db.auditLog.findFirst({ where, select: { id: true } }))) return false;
     try {
-      await this.families.reactivateFamilyContainer(id, actorId, undefined, "undo");
+      await this.families.reactivateFamilyContainer(id, actorId, "undo");
     } catch (err) {
       const { code } = (err as { response?: { code?: string } }).response ?? {};
       if (code !== API_ERROR_CODES.FAMILY_ROWS_CONFLICT) throw err;
