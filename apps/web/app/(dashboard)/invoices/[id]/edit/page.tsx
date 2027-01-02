@@ -1842,10 +1842,11 @@ export default function EditInvoicePage() {
                 {items.map((item, at) => (
                   <div
                     key={item.key}
-                    ref={(el) => {
-                      if (el) rowRefs.current.set(item.key, el);
-                      else rowRefs.current.delete(item.key);
-                    }}
+                    ref={(el) =>
+                      void (el
+                        ? rowRefs.current.set(item.key, el)
+                        : rowRefs.current.delete(item.key))
+                    }
                     onBlur={fam.leave}
                     // B890: below sm a line wraps — description + delete, then Qty / Unit Price / Disc. $ /
                     // Tax % — so nothing is clipped inside the overflow-x-hidden main at 390px; the fixed
