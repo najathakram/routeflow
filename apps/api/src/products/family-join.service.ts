@@ -28,11 +28,12 @@ export class FamilyJoinService {
     ids: string[],
     actor: { actorId: string | null },
     via?: "auto",
+    linkId: string = randomUUID(),
   ): Promise<FamilyJoinDto | undefined> {
     if (!ids.length) return undefined;
     try {
       const { fits, unsure } = await this.look(ids);
-      const out: FamilyJoinDto = { linkId: randomUUID(), joined: [], unsure };
+      const out: FamilyJoinDto = { linkId, joined: [], unsure };
       const byFamily = new Map<string, typeof fits>();
       for (const p of fits) {
         const { id } = p.families[0];

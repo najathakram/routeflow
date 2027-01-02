@@ -169,6 +169,22 @@ it.each([
   },
 );
 
+it.each([
+  [
+    "another window saved it (STALE)",
+    { response: { status: 409, data: { code: "INVOICE_CUSTOMER_MOVE_REFUSED", reason: "STALE" } } },
+  ],
+  ["no answer came back, so it may have moved", new Error("Network Error")],
+])("W-3910: a move that failed because %s reads the order again too", async (_why, error) => {
+  const client = createTestQueryClient();
+  const spy = jest.spyOn(client, "invalidateQueries");
+  (apiClient.post as jest.Mock).mockRejectedValue(error);
+  const { result } = renderHook(() => useChangeInvoiceCustomer(), { wrapper: wrapperFor(client) });
+  const move = { id: "inv-1", customerId: "c-1", expectedUpdatedAt: "x" };
+  await act(() => result.current.mutateAsync(move).catch(() => undefined));
+  expect(spy).toHaveBeenCalledWith({ queryKey: ["orders"] });
+});
+
 describe("invalidateInvoiceMoney", () => {
   it("invalidates the invoices list, the one invoice and its History (W-1504 R16) when given, the orders and the finance tiles", () => {
     const client = createTestQueryClient();

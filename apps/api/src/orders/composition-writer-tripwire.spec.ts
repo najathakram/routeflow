@@ -151,6 +151,16 @@ const REGISTRY: Record<string, Entry> = {
     reason:
       "SA-1506: writes only OrderItem.deliveredQty (an admin's correction of a delivered line lowers it to the new quantity); the edit writes the quantity, split and price",
   },
+  "invoices/correction/sale-header-edit.ts::writeWording": {
+    kind: "exempt",
+    reason:
+      "W-3164: writes only InvoiceItem.description, and OrderItem.name of a product-less charge; no qty, price or composition column",
+  },
+  "invoices/correction/sale-revision.ts::saleRevisionOf": {
+    kind: "exempt",
+    reason:
+      "W-3164: writes only InvoiceItem.description on existing rows; no qty, price or composition column",
+  },
   "invoices/correction/follow-invoice-lines.ts::followInvoiceLines": {
     kind: "exempt",
     reason:

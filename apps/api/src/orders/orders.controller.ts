@@ -92,6 +92,7 @@ import { MAX_STOCK_AVAILABILITY_IDS } from "./stock-availability";
 import { RequirePermission, PermissionBase } from "../auth/permissions/permission.decorators";
 import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
 import { permissionDeniedException } from "../auth/permissions/permission-errors";
+import { ownNotes } from "../invoices/invoice-moved-from";
 import { priceEditAllowedFor } from "../auth/permissions/price-edit";
 import type { OperatorPermissionGroup } from "@routeflow/types";
 
@@ -132,8 +133,10 @@ export class OrdersController {
   }
 
   /** A CUSTOMER caller gets customer-facing fields only (common/staff-only-fields.ts); staff get `order` itself. */
-  private forCaller<T>(user: JwtPayload, order: T): T {
-    return user.role === UserRole.CUSTOMER ? toCustomerOrder(order) : order;
+  private async forCaller<T>(user: JwtPayload, order: T): Promise<T> {
+    if (user.role !== UserRole.CUSTOMER) return order;
+    await ownNotes(this.ordersService.prisma.forTenant(), order);
+    return toCustomerOrder(order);
   }
 
   // F30/R11 (B199): the staff merge's read-fold-write critical section is

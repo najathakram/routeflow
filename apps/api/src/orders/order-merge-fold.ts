@@ -38,6 +38,7 @@ import type { MergePush, MergeWarnOpts } from "./merge-restriction-warning";
 import { collectUnlistedLoserItems, createUnlistedLoserLine } from "./merge-unlisted-lines";
 import { clearLoserDraftForDelete } from "./merge-loser-draft";
 import { deleteOrderInvoice } from "./order-invoice-delete";
+import { ownNotes } from "../invoices/invoice-moved-from";
 import { carryStaffNote } from "../invoices/invoice-staff-note";
 import { noteLineWrites, shortLinesOf } from "./invoice-owed";
 import type { LineBeforeEdit } from "./held-short-counts";
@@ -119,6 +120,7 @@ export async function mergeAllPendingForCustomerImpl(
         if (pendingOrders.some((o) => o.lineItems.some(unitAware.isUnitAwareLine))) return null;
 
         const [winner, ...candidates] = pendingOrders;
+        await ownNotes(self.prisma.forTenant(), ...candidates); // W-3910
         // unitsPerBox for every product involved so boxed lines prorate by the box.
         const involvedProductIds = [
           ...new Set(
@@ -401,6 +403,7 @@ export async function forceConsolidateCustomerImpl(
         );
 
         const [winner, ...losers] = orders;
+        await ownNotes(self.prisma.forTenant(), ...losers); // W-3910
 
         // If winner has no route assignment but losers do, promote the first loser's assignment.
         const routeAssignment =

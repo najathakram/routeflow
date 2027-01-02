@@ -34,7 +34,7 @@ class AuditPageDto {
 
 /** `GET /audit/history`: one record's history. */
 export class AuditHistoryQueryDto extends AuditPageDto {
-  @IsIn(AUDIT_ENTITY_TYPE_VALUES)
+  @IsIn(AUDIT_ENTITY_TYPE_VALUES.filter((t) => t !== "Order")) // W-3910: no screen shows an order's own history
   entityType!: AuditEntityType;
 
   @IsString()

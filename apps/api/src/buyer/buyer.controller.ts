@@ -50,6 +50,7 @@ import { takeTypedPrices } from "../orders/typed-prices";
 import { CreateChangeRequestDto } from "../orders/dto/create-change-request.dto";
 import { InvoicesService } from "../invoices/invoices.service";
 import { neverIssuedVoidIds } from "./buyer-invoice-visibility";
+import { ownNotes } from "../invoices/invoice-moved-from";
 import { InvoicePdfService } from "../invoices/invoice-pdf.service";
 import { StatementService } from "./statement.service";
 import { StatementPdfService } from "./statement-pdf.service";
@@ -333,6 +334,7 @@ export class BuyerController {
     // findOne was called without a user, so its customer redaction didn't fire —
     // strip upsell bases and staff-only fields here at the buyer boundary.
     redactUpsellForCustomer(invoice);
+    await ownNotes(this.prisma.forTenant(), invoice);
     const zone = await tenantTimeZone(this.prisma);
     // W-3064: each payment also names the business's day; paidAt stays the moment.
     for (const p of invoice.payments ?? [])
@@ -631,6 +633,7 @@ export class BuyerController {
             day,
           })
         : await this.ordersService.findActiveOrder(ctx.customerId);
+    if (order) await ownNotes(this.prisma.forTenant(), order);
     return toCustomerOrder(order);
   }
 
@@ -835,9 +838,9 @@ export class BuyerController {
             // it is an operator OVERRIDE (DISCOUNTED / MANUAL, or SPECIAL with a stored reason), the product and
             // unit are unchanged and its box size is unchanged; the subtotal is recomputed from the kept price
             // (@routeflow/pricing). W-3131: a line whose quantity this save does not change stays as stored unless
-            // today's rules make it cheaper. A changed quantity, a new line, a changed product and the extra
-            // quantity a fold SPLITS onto a new line price at the buyer's CURRENT tier (SA-507b), and that split
-            // quantity never inherits the override.
+            // today's rules make it cheaper. W-2973: so does the price of one whose quantity changes, if it is the product's
+            // only line, counted as it was sold. A new line, a changed product and the extra quantity a fold SPLITS
+            // onto a new line price at the buyer's CURRENT tier (SA-507b); that split never inherits the override.
             const foldResult = foldMergeItems(
               normalizeBoxUnawareSnapshots(lineItems, upbForStoredSnapshots),
               normalizedIncoming,
@@ -1045,6 +1048,7 @@ export class BuyerController {
         merged: false,
         pendingBefore: [],
       });
+      await ownNotes(this.prisma.forTenant(), created);
       return { ...toCustomerOrder(created), ...replayed };
     }
     // Newly-created order may share a customer with pre-existing PENDINGs —
@@ -1079,6 +1083,7 @@ export class BuyerController {
       merged: merged != null && merged.id !== created.id,
       pendingBefore,
     });
+    await ownNotes(this.prisma.forTenant(), merged ?? created);
     return { ...toCustomerOrder(merged ?? created), ...replayed };
   }
 
@@ -1106,6 +1111,7 @@ export class BuyerController {
       buyerLineIds: true,
     });
     void this.staffOrderEmail?.notifyBuyerOrderEdited(id); // SA-1063
+    await ownNotes(this.prisma.forTenant(), edited);
     return toCustomerOrder(edited);
   }
 
@@ -1279,6 +1285,7 @@ export class BuyerController {
     if (items.length === 0) {
       // No low items — no-op: return the active order (or null) unchanged.
       const active = await this.ordersService.findActiveOrder(ctx.customerId);
+      if (active) await ownNotes(this.prisma.forTenant(), active);
       return toCustomerOrder(active);
     }
     // Delegate to the EXACT create/merge path the buyer cart uses (@Post("orders")):

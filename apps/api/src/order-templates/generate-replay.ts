@@ -49,14 +49,15 @@ export async function findReplayOrder(
   db: ReplayDb, // the tenant client or a tenant tx
   templateId: string,
   since: Date,
-  forDay?: Date, // the daily run: only an order dated this day; a manual run passes none
+  // The daily run: an order dated this day, whoever has it now. A person's press: an order of the template's customer.
+  of: { requestedDeliveryDate: Date } | { customerId: string },
 ): Promise<GeneratedOrder | null> {
   return (await db.order.findFirst({
     where: {
       templateId,
       status: { not: OrderStatus.CANCELLED },
       createdAt: { gte: since },
-      ...(forDay && { requestedDeliveryDate: forDay }),
+      ...of,
     },
     orderBy: { createdAt: "desc" },
     include: GENERATED_ORDER_INCLUDE,
@@ -76,9 +77,9 @@ export async function lockTemplateThenFindReplay(
   templateId: string,
   tenantId: string,
   since: Date,
-  forDay?: Date,
+  of: Parameters<typeof findReplayOrder>[3],
 ): Promise<GeneratedOrder | null> {
   // The id alone is unique, but the tenant predicate keeps the raw statement inside its tenant too.
   await tx.$executeRaw`SELECT id FROM "OrderTemplate" WHERE id = ${templateId} AND "tenantId" = ${tenantId} FOR NO KEY UPDATE`;
-  return findReplayOrder(tx, templateId, since, forDay);
+  return findReplayOrder(tx, templateId, since, of);
 }

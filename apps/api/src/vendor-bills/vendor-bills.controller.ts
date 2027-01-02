@@ -38,6 +38,7 @@ import { VoidVendorBillDto } from "./dto/void-vendor-bill.dto";
 import { assertReasonGiven } from "../audit/audit-event";
 import { RecordSupplierPaymentDto } from "./dto/supplier-payment.dto";
 import { MB, uploadLimits } from "../common/upload-limits";
+import { CostRead, redactLastPrices } from "../common/cost-fields";
 
 import { RequirePermission } from "../auth/permissions/permission.decorators";
 // OPERATOR-only end to end. AddonGuard passes handlers without @RequireAddon
@@ -167,6 +168,12 @@ export class VendorBillsController {
     @Query("productIds") productIds?: string,
   ) {
     return this.vendorBillsService.lastBilledUnits(supplierId ?? "", (productIds ?? "").split(","));
+  }
+
+  @Get("last-prices") // W-3053. Before :id.
+  @CostRead(redactLastPrices)
+  lastBilledPrices(@Query("supplierId") supplierId?: string) {
+    return this.vendorBillsService.lastBilledPrices(supplierId ?? "");
   }
 
   // Product mapping memory — must be before :id routes

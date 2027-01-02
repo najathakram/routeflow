@@ -205,6 +205,9 @@ export const redactCount = (count: { lines: Row[] }): unknown => ({
 export const redactCountsPage = (page: { data: object[] }): unknown =>
   redactPage(page, false, (c) => nullKeys(c as Row, ["netVarianceMoney"]));
 
+/** W-3053: `GET /vendor-bills/last-prices`: every row is a cost, so none is given. */
+export const redactLastPrices = (): unknown => [];
+
 const costNeeded = (message: string): ForbiddenException =>
   new ForbiddenException({
     statusCode: 403,
