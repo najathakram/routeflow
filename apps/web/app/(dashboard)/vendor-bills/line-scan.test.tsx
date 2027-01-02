@@ -1832,7 +1832,7 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s, a hidden cos
 describe("New bill, a line at the supplier's last price (W-3053)", () => {
   it("a doubtful digit in its cost box: the notice names no cost the box did not show", async () => {
     const answer = mockGet.getMockImplementation()!;
-    const row = { productId: COLA.id, packSize: null, unitCost: 10, billedOn: "2026-12-03" };
+    const row = { productId: COLA.id, packSize: null, unitCost: 8.25, billedOn: "2026-12-03" };
     mockGet.mockImplementation((url: string, o?: object) =>
       url === "/vendor-bills/last-prices"
         ? Promise.resolve({ data: [row] })
@@ -1848,7 +1848,7 @@ describe("New bill, a line at the supplier's last price (W-3053)", () => {
     await pick(0, "Acme Cola");
     await wait(50);
     const { cost } = boxes(0);
-    expect(cost.value).toBe("10.00");
+    expect(cost.value).toBe("8.25"); // the last price; the product's own cost shows "8.2500"
     focus(cost);
     marked = cost;
     await type(cost, "7", 2);

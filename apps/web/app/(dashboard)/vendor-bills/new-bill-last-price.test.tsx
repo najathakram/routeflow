@@ -188,6 +188,7 @@ const DO: Record<string, (d: HTMLElement) => unknown> = {
   bag: pick(BAG),
   nil: pick(NIL),
   pack12: (d) => set(box(d, "pack"), "12"),
+  pack2: (d) => set(box(d, "pack"), "2"),
   pack24: (d) => set(box(d, "pack"), "24"),
   cost10: (d) => set(box(d, "cost"), "10"),
   cost11: (d) => set(box(d, "cost"), "11"),
@@ -434,9 +435,10 @@ const TABLE: Record<string, Case> = {
   "S4 closed and opened": {
     steps: [...START, "qty13", "cancel", "reopen"],
     p12: { averageCost: "0.7917" },
-    cost: L,
-    total: "130.00",
-    trail: [L, "", L],
+    cost: "9.5004",
+    total: "123.51",
+    note: "",
+    trail: ["9.5004", "", "9.5004"],
   },
   "S5 product before the supplier": { steps: EARLY, cost: L, total: "10.00", trail: [F, L] },
   "S6 case size 24, only a 12 was billed": {
@@ -448,8 +450,9 @@ const TABLE: Record<string, Case> = {
   "S7 case size 24, a 24 was billed": {
     steps: [...START, "pack24"],
     prices: [last(10), last(19, 24)],
-    cost: "19.00",
-    total: "19.00",
+    cost: F,
+    total: "10.00",
+    note: "",
   },
   "S8 pieces, then cases": {
     steps: [...START, "pieces", "cases"],
@@ -505,11 +508,12 @@ const TABLE: Record<string, Case> = {
     total: "65.00",
     note: "",
   },
-  "U5 a good piece price": {
+  "U5 a piece price that went up": {
     steps: [...START, "pieces", "qty13"],
     prices: [last(0.85, 1)],
-    cost: "0.85",
-    total: "11.05",
+    cost: "0.8333",
+    total: "10.83",
+    note: "",
   },
   "U6 a piece price typed on a case of 24, the box holds 12": {
     steps: [...START, "pack24"],
@@ -525,25 +529,27 @@ const TABLE: Record<string, Case> = {
     total: "10.00",
     note: "",
   },
-  "U8 a case of 24 under 1.41 times its cost": {
+  "U8 a good price for a case of 24, the line holds the cost of a 12": {
     steps: [...START, "pack24"],
     prices: [last(28, 24)],
-    cost: "28.00",
-    total: "28.00",
+    cost: F,
+    total: "10.00",
+    note: "",
   },
-  "U8b a case of 24 at 1.5 times its cost": {
+  "U8b a case of 24 at 30.00": {
     steps: [...START, "pack24"],
     prices: [last(30, 24)],
     cost: F,
     total: "10.00",
     note: "",
   },
-  "U10 no selling price: a good piece price": {
+  "U10 no selling price: a piece price that went up": {
     steps: [...START, "pieces"],
     p12: { pricePerUnit: null },
     prices: [last(0.85, 1)],
-    cost: "0.85",
-    total: "0.85",
+    cost: "0.8333",
+    total: "0.83",
+    note: "",
   },
   "V1 a box of 2, its box line at the piece price": {
     steps: [...START, "qty13"],
@@ -593,13 +599,12 @@ const TABLE: Record<string, Case> = {
     total: "97.50",
     note: "",
   },
-  "V8 a case of 24 at the price of a 12": {
+  "V8 a case of 24 at 10.00, the line holds the cost of a 12: only the rounding goes": {
     steps: [...START, "pack24", "qty13"],
 
     prices: [last(10, 24)],
-    cost: F,
-    total: "129.99",
-    note: "",
+    cost: L,
+    total: "130.00",
   },
   "a wrong bill moved the cost, a box of 2 at 15.00": {
     steps: [...START, "pieces", "qty13"],
@@ -607,6 +612,46 @@ const TABLE: Record<string, Case> = {
     prices: [last(10, 1)],
     cost: "7.5000",
     total: "97.50",
+    note: "",
+  },
+  "W1 a wrong bill moved the cost, no box price from the supplier": {
+    steps: [...START, "pieces", "qty13"],
+    p12: { averageCost: "7.5", unitsPerBox: 2, pricePerUnit: "20" },
+    prices: [last(10, 1)],
+    cost: "7.5000",
+    total: "97.50",
+    note: "",
+  },
+  "W2 a box of 2, its moved cost above the last box line": {
+    steps: [...START, "qty13"],
+    p12: { averageCost: "3.125", unitsPerBox: 2 },
+    prices: [last(5, 2)],
+    cost: "6.2500",
+    total: "81.25",
+    note: "",
+  },
+  "W3 a piece line at a box price that is now lower": {
+    steps: [...START, "pieces", "qty13"],
+    p12: { averageCost: "5", unitsPerBox: 2, pricePerUnit: "20" },
+    prices: [last(6, 1)],
+    cost: "5.0000",
+    total: "65.00",
+    note: "",
+  },
+  "W4 case size 2 typed on a box of 3": {
+    steps: [...START, "pack2", "qty13"],
+    p12: { averageCost: "2.0833", unitsPerBox: 3 },
+    prices: [last(3.3333, 2)],
+    cost: "6.2499",
+    total: "81.25",
+    note: "",
+  },
+  "W5 the price of a 24 typed on a box of 12": {
+    steps: [...START, "qty13"],
+    p12: { averageCost: "1.25", pricePerUnit: "30" },
+    prices: [last(20)],
+    cost: "15.0000",
+    total: "195.00",
     note: "",
   },
   "S13 read still out at Create, answer lost": {
@@ -628,8 +673,9 @@ const TABLE: Record<string, Case> = {
   "S15 lost, note": { steps: [...LOST, "note"], cost: L, total: "10.00", ends: "says saved" },
   "S16 refused, a 12.00 bill, supplier and back": {
     steps: [...REFUSED, "dearer", "s2", "s1"],
-    cost: "12.00",
-    total: "12.00",
+    cost: F,
+    total: "10.00",
+    note: "",
   },
   "S17 refused, last bill voided, supplier and back": {
     steps: [...REFUSED, "voided", "s2", "s1"],
@@ -652,15 +698,16 @@ it.each([
   [
     "the line says nothing, a product sold by the piece",
     { unitsPerBox: 1 },
-    [last(0.9, null)],
-    "0.90",
+    [last(0.8333, null)],
+    "0.8333",
   ],
-  ["the line says nothing, a product sold by the case", {}, [last(9, null)], F],
-  ["three decimals", {}, [last(10.125)], "10.125"],
-  ["four decimals", {}, [last(10.1234)], "10.1234"],
+  ["the line says nothing, a product sold by the case", {}, [last(10, null)], F],
+  ["three decimals", { averageCost: "1.2656", unitsPerBox: 8 }, [last(10.125, 8)], "10.125"],
+  ["four decimals", {}, [last(10.0001)], "10.0001"],
 ])("%s", async (_name, p12, prices, cost) => {
   cola = product = { ...COLA, ...p12 };
-  expect(await walk(START, prices)).toMatchObject({ shown: cost, bills: 1, ends: "closed" });
+  const note = cost === F ? "" : NOTE;
+  expect(await walk(START, prices)).toMatchObject({ shown: cost, note, bills: 1, ends: "closed" });
 });
 
 it.each([

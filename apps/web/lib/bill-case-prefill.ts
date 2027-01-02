@@ -267,22 +267,15 @@ export function withLastPrice<
   // A bill line that didn't state its pack counts as a piece only on a product not sold in cases.
   const box = Math.max(Math.trunc(Number(product.unitsPerBox) || 0), 1);
   const unsaid = box > 1 ? null : 1;
-  const lastOf = (size: number) =>
-    prices
-      .filter((l) => l.productId === row.productId && (l.packSize ?? unsaid) === size)
-      .sort((a, b) => b.billedOn.localeCompare(a.billedOn))[0];
-  const last = lastOf(pack);
-  if (!last) return row;
-  // Once typed in the wrong unit? That is 2x off or more. Fill only a price near this size's share of the product's cost
-  // and of the supplier's own last box price, while live has a cost here that is near today's (a kept line can be older).
-  const near = (a: number, b: number) => a > b * Math.SQRT1_2 && a < b * Math.SQRT2;
-  const [piece, live, each] = [onePiece(product), Number(row.unitCost), last.unitCost / pack];
-  if (!near(each, piece) || !(near(live, piece) || near(live, piece * box))) return row;
-  const whole = lastOf(box);
-  if (whole && !near(each, whole.unitCost / box)) return row;
-  // Not by the box: nor where the cost or the price is above what it sells for. Live asks there (boxCostQuestion).
-  const sell = Number(product.pricePerUnit ?? 0);
-  if (pack !== box && sell > 0 && Math.max(piece, each) * box > sell) return row;
+  const last = prices
+    .filter((l) => l.productId === row.productId && (l.packSize ?? unsaid) === pack)
+    .sort((a, b) => b.billedOn.localeCompare(a.billedOn))[0];
+  const live = Number(row.unitCost);
+  // Where live has no cost, or asks about it, the line stays as it is.
+  if (!last || !live || boxCostQuestion(row, product)) return row;
+  // A price typed in the wrong unit can look right: fill only what live's cost is once rounding is taken out.
+  const up = last.unitCost - live;
+  if (pack < box ? up : up < 0 || up > 0.00005 * pack) return row;
   const unitCost = last.unitCost.toFixed(4).replace(/0{1,2}$/, ""); // "10.00", "10.125", "0.8333"
   return { ...row, unitCost, fillCost: row.unitCost, lastOn: last.billedOn };
 }
