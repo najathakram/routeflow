@@ -93,6 +93,7 @@ import { applyPiecePrices, priceReadingOf, recordBoxSize } from "./price-reading
 import { applyPackIntroduction } from "./pack-intro-apply";
 import { isMsrpBelowWholesale, wholesalePerPiece } from "../common/msrp";
 import { TOBACCO_CATEGORY_NAME, isTobaccoCategoryName } from "../common/tobacco-category";
+import { familyRegulated } from "./family-regulated";
 import {
   assertBarcodeAvailable,
   lockBarcodeCodes,
@@ -400,7 +401,7 @@ export class ProductsService {
    * from a non-CA_CDTFA section — would 400 and still leave an orphan "Tobacco"
    * type in the Regulated Items nav for a tenant that never had one.
    */
-  private async resolveOrCreateTobaccoCategory(
+  async resolveOrCreateTobaccoCategory(
     pending: {
       trackedSubcategoryId: string | null;
       regItemType: string | null;
@@ -1010,12 +1011,10 @@ export class ProductsService {
     } =
       dto.trackedCategoryId === undefined && parent
         ? {
-            trackedCategoryId: parent.trackedCategoryId ?? null,
-            trackedSubcategoryId: parent.trackedSubcategoryId ?? null,
-            regItemType:
-              dto.regItemType !== undefined ? dto.regItemType : (parent.regItemType ?? null),
-            regUomCase: dto.regUomCase !== undefined ? dto.regUomCase : (parent.regUomCase ?? null),
-            regUomUnit: dto.regUomUnit !== undefined ? dto.regUomUnit : (parent.regUomUnit ?? null),
+            ...familyRegulated(parent),
+            ...(dto.regItemType !== undefined && { regItemType: dto.regItemType }),
+            ...(dto.regUomCase !== undefined && { regUomCase: dto.regUomCase }),
+            ...(dto.regUomUnit !== undefined && { regUomUnit: dto.regUomUnit }),
           }
         : {
             trackedCategoryId: dto.trackedCategoryId ?? null,

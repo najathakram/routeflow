@@ -23,6 +23,7 @@ import { productCategoryViolation, productNameViolation } from "../common/text-c
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { PrismaService } from "../prisma/prisma.service";
 import { IMPORT_FAMILY_PRICING_ON_MESSAGE, readFamilyPriceMode } from "../products/family-price";
+import { familyRegulated, sharedMark, type FamilyMark } from "../products/family-regulated";
 import { productDisplayName, sameName } from "../products/product-display-name";
 import { ProductFamiliesService } from "../products/product-families.service";
 import { assertValidParent, HAS_VARIANTS_MESSAGE, type ParentDb } from "../products/product-parent";
@@ -60,6 +61,8 @@ export interface FamilyTarget {
   state: "existing" | "new";
   /** An INACTIVE, empty family an earlier import made: a re-run reactivates it on the first row that needs it. */
   reactivate?: boolean;
+  /** Its mark, when it is the one that import gave it (not a person): this run gives it anew. */
+  ownMark?: FamilyMark;
 }
 
 /** One file row that carries a Family cell, as the planner needs it. */
@@ -108,6 +111,8 @@ export interface FamilyPlan {
   /** W-4027: the one Undo of the import, and the products that came into a family. */
   linkId: string;
   joined: FamilyJoinDto["joined"];
+  /** W-4043: the regulated class of each family's rows, by its target's key. */
+  classes: Map<string, RegClass | null>;
 }
 
 type RegClass = { isTobacco: boolean; tracked: string | null };
@@ -304,6 +309,7 @@ export class ProductFamilyImportService {
       created: new Map(),
       linkId: randomUUID(),
       joined: [],
+      classes: new Map(),
     };
     const familyCache = new Map<string, Promise<FamilyResolution>>();
     const parentNames = new Map<string, string>();
@@ -376,7 +382,7 @@ export class ProductFamilyImportService {
 
     // A3: one regulated class per family (SEAM: relax with a compliance ruling). A row's class is what the writer will
     // leave it with: an existing product keeps its own; a NEW variant is created by create(), which takes the parent's.
-    const classRef = new Map<string, RegClass | null>();
+    const classRef = plan.classes;
     const cache = this.classCache();
     for (const r of rows) {
       const d = plan.decisions.get(r.index)!;
@@ -516,7 +522,7 @@ export class ProductFamilyImportService {
     cache: ReturnType<ProductFamilyImportService["classCache"]>,
   ): Promise<RegClass> {
     const cell = r.values.isTobacco;
-    const parent = target.id ? await cache.parent(target.id) : null;
+    const parent = target.id && !target.ownMark ? await cache.parent(target.id) : null;
     if (parent?.trackedCategoryId) {
       return {
         isTobacco: isTobaccoCategoryName(await cache.categoryName(parent.trackedCategoryId)),
@@ -722,7 +728,8 @@ export class ProductFamilyImportService {
       if (roots.length > 0) {
         // A re-run after an all-failed run: the empty family THAT import made is reused, not a dead end.
         for (const old of roots) {
-          if (await this.isReusableImportFamily(old)) {
+          const made = await this.reusableImportFamily(old);
+          if (made) {
             return {
               target: {
                 key: `id:${old.id}`,
@@ -730,6 +737,7 @@ export class ProductFamilyImportService {
                 id: old.id,
                 state: "existing",
                 reactivate: true,
+                ownMark: sharedMark([old, (made.meta ?? {}) as Partial<FamilyMark>]) ?? undefined,
               },
             };
           }
@@ -754,20 +762,19 @@ export class ProductFamilyImportService {
   }
 
   /** An INACTIVE FAMILY root with no members, no order history, that an import run created (its audit row says so). */
-  private async isReusableImportFamily(old: Product): Promise<boolean> {
-    if (old.kind !== "FAMILY") return false;
+  private async reusableImportFamily(old: Product) {
+    if (old.kind !== "FAMILY") return null;
     const scoped = this.prisma.forTenant();
-    if ((await scoped.product.count({ where: { parentProductId: old.id } })) > 0) return false;
-    if ((await scoped.orderItem.count({ where: { productId: old.id } })) > 0) return false;
-    const made = await this.prisma.auditLog.findFirst({
+    if ((await scoped.product.count({ where: { parentProductId: old.id } })) > 0) return null;
+    if ((await scoped.orderItem.count({ where: { productId: old.id } })) > 0) return null;
+    return this.prisma.auditLog.findFirst({
       where: {
         tenantId: this.tenant(),
         action: AUDIT_ACTIONS.IMPORT_FAMILY_CREATED,
         entityId: old.id,
       },
-      select: { id: true },
+      select: { meta: true },
     });
-    return made !== null;
   }
 
   /** The regulated class the family's active items share; `undefined` = no items yet; `null` = a legacy mix (no constraint). */
@@ -777,11 +784,22 @@ export class ProductFamilyImportService {
       select: { isTobacco: true, trackedCategoryId: true },
     });
     if (sibs.length === 0) return undefined;
-    const first = { isTobacco: !!sibs[0].isTobacco, tracked: sibs[0].trackedCategoryId ?? null };
-    const uniform = sibs.every(
-      (s) => !!s.isTobacco === first.isTobacco && (s.trackedCategoryId ?? null) === first.tracked,
-    );
-    return uniform ? first : null;
+    const mark = sharedMark(sibs);
+    return mark && { isTobacco: mark.isTobacco, tracked: mark.trackedCategoryId };
+  }
+
+  /** W-4043: the mark the rows' products have once written: a Tobacco cell moves one into the Tobacco type, or out of it. */
+  private async markOf(cls: RegClass | null | undefined, actorId: string): Promise<FamilyMark> {
+    const { isTobacco = false, tracked = null } = cls ?? {};
+    const where = { id: tracked ?? "" };
+    const type = tracked && (await this.prisma.forTenant().trackedCategory.findFirst({ where }));
+    if (!tracked || (type && isTobaccoCategoryName(type.name) === isTobacco)) {
+      return { isTobacco, trackedCategoryId: tracked };
+    }
+    if (!isTobacco) return { isTobacco, trackedCategoryId: null };
+    const none = familyRegulated({});
+    const { id } = await this.productsService.resolveOrCreateTobaccoCategory(none, { id: actorId });
+    return { isTobacco, trackedCategoryId: id };
   }
 
   /**
@@ -792,11 +810,12 @@ export class ProductFamilyImportService {
   async ensureFamily(plan: FamilyPlan, target: FamilyTarget, actorId: string): Promise<string> {
     const done = plan.created.get(target.key);
     if (done) return done.id;
+    if (target.id && !target.reactivate) return target.id;
+    const mark = await this.markOf(plan.classes.get(target.key), actorId);
     if (target.id) {
-      if (target.reactivate) {
-        await this.families.reactivateFamilyContainer(target.id, actorId);
-        plan.created.set(target.key, { id: target.id, name: target.name, assigned: 0 });
-      }
+      const isNew = target.ownMark && !sharedMark([target.ownMark, mark]);
+      await this.families.reactivateFamilyContainer(target.id, actorId, ...(isNew ? [mark] : []));
+      plan.created.set(target.key, { id: target.id, name: target.name, assigned: 0 });
       return target.id;
     }
     const nf = plan.newFamilies.get(target.key);
@@ -812,17 +831,18 @@ export class ProductFamilyImportService {
         category: nf.category,
         pricePerUnit: roundMoney(nf.price ?? 0).toFixed(2),
         actorId,
+        mark,
       });
     });
     plan.created.set(target.key, { id: family.id, name: nf.name, assigned: 0 });
-    // The mark a re-run reads to know this empty family was an import's (isReusableImportFamily).
+    // The mark a re-run reads to know this empty family was an import's (reusableImportFamily).
     await this.audit.log({
       tenantId,
       userId: actorId,
       action: AUDIT_ACTIONS.IMPORT_FAMILY_CREATED,
       entityType: "Product",
       entityId: family.id,
-      meta: { name: nf.name },
+      meta: { name: nf.name, ...mark },
     });
     return family.id;
   }
