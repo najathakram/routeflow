@@ -54,7 +54,7 @@ const REGISTRY: Record<string, Array<{ arg: string; settledBy: string }>> = {
     {
       arg: "(a.isBuyerEdit ? a.buyerPromos : a.bogoPromos) ?? []",
       settledBy:
-        "B1036 driver replace-all kept line (same rescale as the diff qty edit) -> settleSplitFreeUnits at the updateOrderItems tail; W-3100 a customer's repacked line: worked out in its own pack, never shared with the product's other lines",
+        "B1036 driver replace-all kept line (same rescale as the diff qty edit) -> settleSplitFreeUnits at the updateOrderItems tail; W-3100 a customer's repacked line: and every line of a customer's list (W-2973): worked out on the product's lines together, priceProduct",
     },
   ],
   "orders/product-free-units.ts": [

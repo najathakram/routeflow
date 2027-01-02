@@ -11,6 +11,7 @@ jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 
 import { Logger } from "@nestjs/common";
 import { describeDb } from "../common/testing/db-spec";
+import { askEditTotal } from "./order-edit-total";
 import { planPromos, priceReplacedLine } from "./buyer-replace-keep";
 import { NumberingService } from "../import/numbering.service";
 import { PromotionsService } from "../promotions/promotions.service";
@@ -673,7 +674,7 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
     expect(found.find((p: any) => p.name === "for both")!.productIds).toEqual([mine]);
   });
 
-  it("a raise that a changed category tax splits in two is priced as before", async () => {
+  it("a raise that a changed category tax splits in two keeps the price it was sold at", async () => {
     const c = await w.prisma.trackedCategory.create({
       data: { ...T, name: `c${++seq}`, taxType: "EXCISE_PER_UNIT", rate: 0.2 } as any,
     });
@@ -687,7 +688,7 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
     ]);
     await product(x, { pricePerUnit: 15, trackedCategoryId: c.id });
     await page(x, { qtys: [4] });
-    expect(await read(x)).toEqual(["3 @15 STANDARD =45", "1 @15 STANDARD =15"]);
+    expect(await read(x)).toEqual(["3 @12 STANDARD =36", "1 @12 STANDARD =12"]);
     await w.prisma.orderItem.deleteMany({ where: { orderId: x.id } });
     await product(x, { trackedCategoryId: null });
     await w.prisma.trackedCategory.delete({ where: { id: c.id } });
@@ -736,11 +737,10 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
   });
 
   // one product on two lines: 1 box (free) then 3 boxes under buy 2 get 1
-  // one product on TWO lines, stored or sent: outside this rule, priced to the cent as before it
+  // one product on TWO lines, stored or sent: the free boxes belong to the product (W-3154)
   const free = { ...PROMO, promoFreeUnits: 1 };
   const SHARED = () => [boxes(1, free), boxes(3, PROMO)];
   const D12 = "1 @12 STANDARD =12";
-  const D15 = "1 @15 STANDARD =15";
   it.each<[string, any[], number, number[], string[]]>([
     ["live deal, one line reduced", BUY2GET1, 12, [1, 1], [D12, D12]],
     ["live deal, one line removed", BUY2GET1, 12, [1, 0], [D12]],
@@ -757,9 +757,9 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
       BUY2GET1,
       15,
       [1, 5],
-      ["1 @15 free 1 PROMO =0", "5 @15 free 1 PROMO =60"],
+      ["1 @12 free 1 PROMO =0", "5 @12 free 1 PROMO =48"],
     ],
-    ["price 15, one line reduced", BUY2GET1, 15, [1, 1], [D15, D15]],
+    ["price 15, one line reduced", BUY2GET1, 15, [1, 1], [D12, D12]],
   ])("two lines, %s", async (_n, promos, price, qtys, want) => {
     const x = await sell(SHARED());
     await product(x, { pricePerUnit: price });
@@ -771,8 +771,8 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
   const BROKE = { ...PROMO, unitPrice: 9, originalPrice: 12 };
   it.each([
     ["the list price 12", { pricePerUnit: 12 }, 1, D12],
-    ["the list price rose to 15", { pricePerUnit: 15 }, 1, D15],
-    ["the customer moved to tier 2 (14)", { priceTier2: 14 }, 2, "1 @14 SPECIAL =14"],
+    ["the list price rose to 15", { pricePerUnit: 15 }, 1, D12],
+    ["the customer moved to tier 2 (14)", { priceTier2: 14 }, 2, D12],
     ["the list price fell to 10", { pricePerUnit: 10 }, 1, "1 @10 STANDARD =10"],
   ])("two lines and a lost quantity break, %s", async (_what, data, tier, line) => {
     const x = await sell([boxes(1, BROKE), boxes(3, BROKE), boxes(1, STAFF)]);
@@ -804,17 +804,17 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
       TEN,
       12,
       [3, 0],
-      36,
+      27,
     ],
-    ["price 15, the second line taken off", [boxes(3, free), boxes(3)], BUY2GET1, 15, [3, 0], 30],
-    ["price 20, the second line taken off", [boxes(3, free), boxes(3)], BUY2GET1, 20, [3, 0], 40],
+    ["price 15, the second line taken off", [boxes(3, free), boxes(3)], BUY2GET1, 15, [3, 0], 24],
+    ["price 20, the second line taken off", [boxes(3, free), boxes(3)], BUY2GET1, 20, [3, 0], 24],
     [
       "the boxes that earned the free ones taken off",
       [boxes(10, { ...PROMO, promoFreeUnits: 10 }), boxes(20, PROMO)],
       [],
       12,
       [10, 0],
-      120,
+      84,
     ],
   ])("two lines, %s", async (_n, lines, promos, price, qtys, want) => {
     const x = await sell(lines);
@@ -822,6 +822,335 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
     state.promos = promos;
     await page(x, qtys ? { qtys } : { other: 2 });
     expect(await money(x)).toBe(want);
+  });
+
+  // W-3154, the ruling's rows: one product on several lines, each at the price it was sold at
+  const loose = (n: number, unitPrice: number, over: Line = {}): Line => ({
+    ...boxes(n, { qty: n, boxes: null, pieces: null, unitsPerBox: null, unitPrice }),
+    ...over,
+  });
+  const LOOSE = { unitsPerBox: null };
+  const typed = { ...STAFF, unitPrice: 33, originalPrice: 35 };
+  const caseOf = { unitPrice: 35, unitLabel: "Case" };
+  type Two = {
+    lines: Line[];
+    list: number;
+    promos?: any[];
+    ended?: any[];
+    /** The new count of each line (pieces of a box line); none = the list as it is. */
+    to?: number[];
+    /** Boxes (or units) of the product sent as a new line. */
+    add?: number;
+    product?: Line;
+    tier?: number;
+    /** The category tax changed since: a raise is split in two. */
+    split?: boolean;
+    want: string[];
+  };
+  const ROWS: Array<[string, Two]> = [
+    [
+      "one of them typed, the price rose",
+      {
+        lines: [loose(2, 35), loose(1, 33, typed)],
+        product: LOOSE,
+        list: 36,
+        want: ["null @35 STANDARD =70", "null @33 DISCOUNTED =33"],
+      },
+    ],
+    [
+      "the price lies between the two",
+      {
+        lines: [loose(2, 35), loose(3, 32)],
+        product: LOOSE,
+        list: 34,
+        want: ["null @34 STANDARD =68", "null @32 STANDARD =96"],
+      },
+    ],
+    [
+      "the first raised",
+      {
+        lines: [loose(2, 35), loose(1, 35)],
+        product: LOOSE,
+        list: 36,
+        to: [3, 1],
+        want: ["null @35 STANDARD =105", "null @35 STANDARD =35"],
+      },
+    ],
+    [
+      "two free boxes, the deal runs",
+      {
+        lines: [boxes(3, free), boxes(3, free)],
+        list: 15,
+        promos: BUY2GET1,
+        want: ["3 @12 free 1 PROMO =24", "3 @12 free 1 PROMO =24"],
+      },
+    ],
+    [
+      "two free boxes, the deal ended, 25% runs",
+      {
+        lines: [boxes(3, free), boxes(3, free)],
+        list: 12,
+        promos: PERCENT,
+        want: ["3 @12 free 1 PROMO =24", "3 @12 free 1 PROMO =24"],
+      },
+    ],
+    [
+      "two free boxes, the deal ended, one line taken off",
+      {
+        lines: [boxes(3, free), boxes(3, free)],
+        list: 15,
+        to: [36, 0],
+        want: ["3 @12 free 1 PROMO =24"],
+      },
+    ],
+    [
+      "guard: a free-box deal started since",
+      {
+        lines: [boxes(2), boxes(1)],
+        list: 15,
+        promos: BUY2GET1,
+        want: ["2 @15 free 1 PROMO =15", "1 @15 PROMO =15"],
+      },
+    ],
+    [
+      "a break they earned together is lost",
+      {
+        lines: [boxes(2, BROKE), boxes(2, BROKE)],
+        list: 15,
+        promos: FROM4,
+        to: [24, 12],
+        want: ["2 @12 STANDARD =24", "1 @12 STANDARD =12"],
+      },
+    ],
+    [
+      "the same break, ended",
+      {
+        lines: [boxes(2, BROKE), boxes(2, BROKE)],
+        list: 15,
+        ended: FROM4,
+        to: [24, 12],
+        want: ["2 @12 STANDARD =24", "1 @12 STANDARD =12"],
+      },
+    ],
+    [
+      "one line down, the other up: the break is still earned",
+      {
+        lines: [boxes(2, BROKE), boxes(2, BROKE)],
+        list: 15,
+        promos: FROM4,
+        to: [12, 36],
+        want: ["1 @9 PROMO =9", "3 @9 PROMO =27"],
+      },
+    ],
+    [
+      "from 25% down to 10%",
+      {
+        lines: [boxes(4, BROKE), boxes(4, BROKE)],
+        list: 15,
+        promos: TWO_BREAKS,
+        to: [48, 12],
+        want: ["4 @10.8 PROMO =43.2", "1 @10.8 PROMO =10.8"],
+      },
+    ],
+    [
+      "one line alone reaches a break of today",
+      {
+        lines: [boxes(5), boxes(3, BROKE)],
+        list: 12,
+        promos: TEN,
+        want: ["5 @10.8 PROMO =54", "3 @9 PROMO =27"],
+      },
+    ],
+    [
+      "a box line beside a Case line",
+      {
+        lines: [boxes(3), boxes(1, caseOf)],
+        list: 15,
+        want: ["3 @12 STANDARD =36", "1 @35 STANDARD =35"],
+      },
+    ],
+    [
+      "a box line raised beside a Case line",
+      {
+        lines: [boxes(3), boxes(1, caseOf)],
+        list: 15,
+        to: [48, 1],
+        want: ["4 @12 STANDARD =48", "1 @35 STANDARD =35"],
+      },
+    ],
+    [
+      "more of it sent as a new line",
+      {
+        lines: [loose(2, 35)],
+        product: LOOSE,
+        list: 36,
+        add: 1,
+        want: ["null @35 STANDARD =70", "null @36 STANDARD =36"],
+      },
+    ],
+    [
+      "boxes with loose pieces",
+      {
+        lines: [boxes(1, { qty: 18, pieces: 6, subtotal: 18 }), boxes(2)],
+        list: 15,
+        to: [30, 24],
+        want: ["2 @12 STANDARD =30", "2 @12 STANDARD =24"],
+      },
+    ],
+    [
+      "packs without a split",
+      {
+        lines: [boxes(3, PACKS), boxes(2, { ...PACKS, qty: 2 })],
+        list: 75,
+        to: [2, 3],
+        want: ["null @60 STANDARD =120", "null @60 STANDARD =180"],
+      },
+    ],
+    [
+      "repacked since to 24",
+      {
+        lines: [boxes(3), boxes(2)],
+        list: 30,
+        product: { unitsPerBox: 24 },
+        to: [48, 24],
+        want: ["4 @12 STANDARD =48", "2 @12 STANDARD =24"],
+      },
+    ],
+    [
+      "the tier moved and an own price was removed",
+      {
+        lines: [boxes(3), boxes(2, SPECIAL)],
+        list: 12,
+        product: { priceTier2: 14 },
+        tier: 2,
+        to: [24, 36],
+        want: ["2 @12 STANDARD =24", "3 @9 SPECIAL =27"],
+      },
+    ],
+    [
+      "a staff price with a free box beside a raised line",
+      {
+        lines: [boxes(3, { ...STAFF, promoFreeUnits: 1 }), boxes(1)],
+        list: 15,
+        to: [36, 24],
+        want: ["3 @8 free 1 DISCOUNTED =16", "2 @12 STANDARD =24"],
+      },
+    ],
+    [
+      "a raise split by the category tax",
+      {
+        lines: [loose(2, 35)],
+        product: LOOSE,
+        list: 36,
+        to: [3],
+        split: true,
+        want: ["null @35 STANDARD =70", "null @35 STANDARD =35"],
+      },
+    ],
+    [
+      "the same, a typed price",
+      {
+        lines: [loose(2, 33, typed)],
+        product: LOOSE,
+        list: 36,
+        to: [3],
+        split: true,
+        want: ["null @33 DISCOUNTED =66", "null @33 DISCOUNTED =33"],
+      },
+    ],
+    [
+      "the same, a free box, its deal ended",
+      {
+        lines: [boxes(3, free)],
+        list: 15,
+        to: [48],
+        split: true,
+        want: ["3 @12 free 1 PROMO =24", "1 @12 PROMO =12"],
+      },
+    ],
+    [
+      "the same, a break still earned",
+      {
+        lines: [boxes(4, BROKE)],
+        list: 15,
+        promos: FROM4,
+        to: [60],
+        split: true,
+        want: ["4 @9 PROMO =36", "1 @9 PROMO =9"],
+      },
+    ],
+    [
+      "the same, a typed price with a free box doubled: the box is given once",
+      {
+        lines: [boxes(3, { ...STAFF, promoFreeUnits: 1 })],
+        list: 15,
+        to: [72],
+        split: true,
+        want: ["3 @8 free 1 DISCOUNTED =16", "3 @8 DISCOUNTED =24"],
+      },
+    ],
+  ];
+  it.each(ROWS)("several lines, %s: page, save, second save and invoice alike", async (_n, r) => {
+    const x = await sell(r.lines);
+    await product(x, {
+      pricePerUnit: r.list,
+      ...r.product,
+    });
+    if (r.tier) await customer({ pricingTier: r.tier });
+    if (r.lines.some((l) => l.unitLabel))
+      await w.prisma.productUnit.create({
+        data: { ...T, productId: x.p, label: "Case", factorToBase: BOX, price: 36 } as any,
+      });
+    const c = r.split
+      ? await w.prisma.trackedCategory.create({
+          data: { ...T, name: `c${++seq}`, taxType: "EXCISE_PER_UNIT", rate: 0.05 } as any,
+        })
+      : null;
+    if (c) await product(x, { trackedCategoryId: c.id });
+    await w.inTenant(() => invoices.createInvoiceFromOrder(x.id));
+    Object.assign(state, { promos: r.promos ?? [], ended: r.ended ?? [] });
+    let n = 0;
+    const items: any[] = (await linesOf(x)).map((l) => ({
+      orderItemId: l.id,
+      productId: l.productId!,
+      qty: (l.productId === x.p ? r.to?.[n++] : 2) ?? Number(l.unitLabel ? l.boxes : l.qty),
+    }));
+    if (r.add) items.push({ productId: x.p, qty: r.add });
+    const list = () => ({ items: items.filter((i) => i.qty > 0).map((i) => ({ ...i })), namesLines: true }) as any;
+    const asked: any = await w.inTenant(() => askEditTotal(w.orders, x.id, list(), buyer));
+    await w.inTenant(() => w.orders.updateOrderItems(x.id, list(), buyer, { buyerLineIds: true }));
+    expect(await read(x)).toEqual(r.want);
+    const sum = r.want.reduce((t, l) => t + Number(l.split("=")[1]), 0);
+    const ofP = (ls: any[]) =>
+      ls.filter((l) => l.productId === x.p).reduce((t, l) => t + Number(l.subtotal), 0);
+    expect(ofP(asked.lines)).toBeCloseTo(sum, 2);
+    const again = (await linesOf(x)).map((l) => ({
+      orderItemId: l.id,
+      productId: l.productId!,
+      qty: l.productId === x.p ? Number(l.unitLabel ? l.boxes : l.qty) : 3,
+    }));
+    await w.inTenant(() =>
+      w.orders.updateOrderItems(x.id, { items: again, namesLines: true } as any, buyer, {
+        buyerLineIds: true,
+      }),
+    );
+    expect(await read(x)).toEqual(r.want);
+    const billed = await w.prisma.invoiceItem.findMany({
+      where: { invoice: { orderId: x.id, status: { not: "VOID" } }, productId: x.p },
+    });
+    expect(ofP(billed)).toBeCloseTo(sum, 2);
+    if (!c) return;
+    await w.prisma.invoice.deleteMany({ where: { orderId: x.id } });
+    await w.prisma.orderItem.deleteMany({ where: { orderId: x.id } });
+    await product(x, { trackedCategoryId: null });
+    await w.prisma.trackedCategory.delete({ where: { id: c.id } });
+  });
+
+  it("several lines, the office's save: every line stays as stored", async () => {
+    const x = await sell([boxes(3, free), boxes(2, BROKE)]);
+    await product(x, { pricePerUnit: 15 });
+    await office(x);
+    expect(await read(x)).toEqual(["3 @12 free 1 PROMO =24", "2 @9 PROMO =18"]);
   });
 
   it("a second line added beside the untouched one: two lines in the new save", async () => {
@@ -836,10 +1165,10 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
         buyerLineIds: true,
       }),
     );
-    expect(await money(x)).toBe(48);
+    expect(await money(x)).toBe(36);
   });
 
-  it("one line per product is counted on live lines: an alias, a cancelled line and an empty entry are none", () => {
+  it("a product's lines are counted on live lines: an alias, a cancelled line and an empty entry are none", () => {
     const line = { productId: "p", status: "PENDING" } as any;
     const held = new Map([
       ["a", line],
@@ -850,7 +1179,8 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
       { productId: "p", qty: 1 },
       { productId: "p", qty: 0 },
     ];
-    expect(planPromos(items, held, [], new Map(), new Set(), true).twoLines.size).toBe(0);
+    const product = planPromos(items, held, [], new Map(), new Set(), true).products.get("p")!;
+    expect([product.entries.length, product.was.length]).toEqual([1, 1]);
   });
 
   it("never both: a price deal of today or the kept free box, whichever costs less", async () => {
@@ -860,7 +1190,7 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
     expect(await read(x)).toEqual(["6 @9 PROMO =54"]);
   });
 
-  it("a staff-priced line with a free box under a running deal changes as before; the office keeps the box", async () => {
+  it("a staff-priced line with a free box under a running deal keeps the box, as in the office's save", async () => {
     const lines = () => [boxes(3, { ...STAFF, promoFreeUnits: 1 })];
     const [x, y] = [await sell(lines()), await sell(lines())];
     state.promos = BUY2GET1;
@@ -873,7 +1203,7 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
         w.jwt,
       ),
     );
-    expect([await money(x), await money(y)]).toEqual([32, 24]);
+    expect([await money(x), await money(y)]).toEqual([24, 24]);
   });
 
   it("loose pieces only with no stored pack cannot say their pack: as before", async () => {
@@ -885,7 +1215,7 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
     expect(await money(x)).toBe(3);
   });
 
-  it("a driver's list is not the customer's: no `twoLines`, so priced as before", () => {
+  it("a driver's list is not the customer's: no `products`, so priced as before", () => {
     // a row with no pack snapshot: a driver's save prices it fresh, the customer's keeps it
     const own = { ...boxes(3, { ...STAFF, unitsPerBox: null }), productId: "p" } as any;
     const { priced } = priceReplacedLine({
