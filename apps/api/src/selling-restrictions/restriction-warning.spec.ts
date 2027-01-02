@@ -903,8 +903,10 @@ describe("pins", () => {
       );
     // offline-create.ts is listed, not excluded: its use is count-pinned by the test below (SA-1134 SHOULD 5)
     // open-answers.ts only reads the code of a refusal, to answer an access with its own ACCESS_PRODUCT_RESTRICTED body (W-3531)
+    // restore-sale.ts only reads the code of a refusal, to ask once about the order and the invoice (W-3626)
     expect(offenders).toEqual([
       "auth/access/open-answers.ts",
+      "invoices/correction/restore-sale.ts",
       "orders/offline/offline-create.ts",
       "selling-restrictions/restriction-warning.ts",
     ]);

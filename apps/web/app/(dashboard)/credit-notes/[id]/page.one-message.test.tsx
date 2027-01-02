@@ -1,6 +1,7 @@
 import * as React from "react";
 import { act, fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import { queryClientWithGlobalErrorToast, refusal } from "@/test-utils/global-error-toast";
+import { pressAgainCopy } from "@/lib/create-key";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { CREDIT_NOTE_ERROR_COPY } from "@/lib/credit-note-error-copy";
@@ -151,11 +152,16 @@ describe("credit memo: one refused save is one message (W-1104)", () => {
 
   it.each(SAVES)(
     "%s: a broken answer or a missing right is never worded as nothing changed",
-    async (_n, _t, save) => {
+    async (name, _t, save) => {
       await save();
       const broken = refusal(502, {});
       await answer(broken);
-      expect(mockToast.mock.calls[0][0].description).toBe(genericToastCopy(broken));
+      // W-3715: applying sends a one-time key, so only there is pressing again safe
+      const said =
+        name === "Apply to an invoice"
+          ? pressAgainCopy("Apply credit memo")
+          : genericToastCopy(broken);
+      expect(mockToast.mock.calls[0][0].description).toBe(said);
     },
   );
 

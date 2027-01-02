@@ -1,6 +1,6 @@
 import { ConflictException } from "@nestjs/common";
 import { MovementType, Prisma } from "@prisma/client";
-import type { CostPackAnswer } from "@routeflow/pricing";
+import type { CostPackAnswer, StockLineUnits } from "@routeflow/pricing";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { chunks } from "../common/id-chunks";
@@ -62,7 +62,7 @@ export async function packIntrosByProduct(
   productIds: string[],
 ): Promise<Map<string, PackIntroRow[]>> {
   const byProduct = new Map<string, PackIntroRow[]>();
-  for (const ids of chunks(productIds)) {
+  for (const ids of chunks([...new Set(productIds)])) {
     for (const row of await packIntrosOf(tx, { entityId: { in: ids } })) {
       byProduct.set(row.productId!, [...(byProduct.get(row.productId!) ?? []), row]);
     }
@@ -120,6 +120,29 @@ export function introsAfterLine(
   if (snapshot <= 1) return after;
   if (snapshot === todaysPack) return [];
   return after.slice(after.map((i) => i.to).lastIndexOf(snapshot) + 1);
+}
+
+/** A line that says nothing of its own unit: no split and no unit label. */
+export const isPlainLine = (l: StockLineUnits): boolean =>
+  l.boxes == null &&
+  l.pieces == null &&
+  !(typeof l.unitLabel === "string" && l.unitLabel.trim() !== "");
+
+/**
+ * W-3357: how many pieces one of a plain line's units is, going by its product's first pack answer, when the line is older
+ * than that: N after Boxes, 1 after Pieces. Undefined = not such a line. An invoice save fills in the pack it bills at
+ * (`order-backsync-lines.ts`), so that answer's own size on the line says nothing.
+ */
+export function sizeBeforeFirstPack(
+  answers: readonly PackIntroRow[] | undefined,
+  line: StockLineUnits & { createdAt?: Date | null },
+): number | undefined {
+  const first = answers?.[0];
+  if (!first || !line.createdAt || line.createdAt >= first.at || !isPlainLine(line))
+    return undefined;
+  const own = Number(line.unitsPerBox ?? 1);
+  if (own > 1 && own !== first.to) return undefined;
+  return packFactor(boxIntrosIn(answers ?? []));
 }
 
 export const packFactor = (intros: readonly BoxIntro[]): number =>

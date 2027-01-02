@@ -163,7 +163,7 @@ import {
   cancelImpact,
 } from "./order-cancel-impact";
 import { cancelOrderInTx, lockDeleteLines, type CancelOrderTxOptions } from "./order-cancel-tx";
-import { claimReopenInTx } from "./order-reopen-claim";
+import { claimReopenInTx, type AskRestore } from "./order-reopen-claim";
 import { judgeUnlessDraft, reopenTarget } from "./offline/reopen-target";
 import { assertNoCashRefundOnOrder } from "../invoices/invoice-cash-refund-guard";
 import {
@@ -211,6 +211,7 @@ import { editRevertRules, sentRevertNeedsAck } from "../invoices/order-edit-reve
 import { assertDoorReachesInvoices } from "../invoices/invoice-order-match"; // B1659
 import {
   decrementStockForSale,
+  NOTHING_BOOKED,
   restoreStockForReopen,
   settleStockForEdit,
   STOCK_SALE_LINE_SELECT,
@@ -219,6 +220,7 @@ import {
   type StockLine,
   type StockLineUnits,
 } from "./order-stock";
+import { keepDraftFigures } from "./line-stock-proof";
 import { recomputeLineCategoryTaxes } from "./recompute-line-category-taxes";
 import { loadLiveTrioByProduct } from "./fold-target";
 import { carriedLineFor } from "./carry-line-category";
@@ -1262,19 +1264,17 @@ export class OrdersService implements OnApplicationBootstrap {
             );
             // B562 PR-2: the id is minted here so the SALE rows can reference the order.
             const orderId = randomUUID();
+            for (const li of stockLines) Object.assign(li, NOTHING_BOOKED);
             if (!isDraft && stockLines.length > 0) {
-              // B283: extracted to `decrementStockForSale` — changeStatus()'s
-              // DRAFT→PENDING promotion is the SAME "becomes a real sale" moment
-              // as a non-draft create(), so it calls the identical helper (no
-              // second implementation of the lock/oversell-check/decrement).
-              const markers = await this.decrementStockForSale(tx, stockLines, allowOversell, {
+              // B283: changeStatus()'s DRAFT→PENDING promotion is the SAME "becomes a real sale" moment as a non-draft
+              // create(), so it calls the identical helper (no second lock/oversell-check/decrement).
+              const booked = await this.decrementStockForSale(tx, stockLines, allowOversell, {
                 orderId,
                 notes: "CREATE",
                 performedById: user.sub,
                 customerFacing: user.role === UserRole.CUSTOMER,
               });
-              for (const li of stockLines)
-                Object.assign(li, { backorderedPieces: markers?.get(li) ?? 0 });
+              for (const li of stockLines) Object.assign(li, booked?.get(li));
             }
 
             const lineAuthor = authorship.authorOf(options, user); // SA ruling #3418: the requester on a CR rollover
@@ -1879,7 +1879,7 @@ export class OrdersService implements OnApplicationBootstrap {
     assertCancelImpactAllows(await this.cancelImpact(id)); // see that judgment in order-cancel-impact.ts
   }
 
-  async reopenOrder(id: string, user?: JwtPayload, ack?: rGate.Ack) {
+  async reopenOrder(id: string, user?: JwtPayload, ack?: rGate.Ack, sale?: AskRestore) {
     const order = await this.prisma.forTenant().order.findUnique({
       where: { id },
       include: { lineItems: true },
@@ -1901,40 +1901,39 @@ export class OrdersService implements OnApplicationBootstrap {
         `Cannot reopen order: invoice ${paidInvoice.invoiceNumber} is ${paidInvoice.status}. Void or credit the invoice before reopening.`,
       );
     }
-    // F-05 (SA-272): reopening a LIVE order moves it to PENDING (a cancelled DRAFT comes back as a DRAFT: SA-1136), so EVERY line goes live — a new sale of the whole order,
-    // not only of the item-CANCELLED lines (cancelling a DRAFT never marks its lines CANCELLED, and drafts are
-    // written without the check). Staff-only path; no delta, so every catalog line is checked, before any write.
+    // F-05 (SA-272): a LIVE order goes to PENDING (a cancelled DRAFT to DRAFT, SA-1136), so EVERY catalog line goes live: all checked, no delta, before any write. Staff-only path.
     const tenant = rGate.tenantId(this.prisma, user, order.tenantId);
     const target = await reopenTarget(this.prisma.forTenant(), id); // SA-1134 R-1: DRAFT while a gate flag is open
+    const back = await sale?.(); // W-3626: the questions of the invoice first; a credit limit never stops a restore
+    const lines = order.lineItems.filter((li) => back?.lines?.includes(li.id) ?? true);
     const restriction = await judgeUnlessDraft(target, () =>
       this.sellingRestrictions.assertLinesSellable({
-        ...rGate.whole({ tenant, order, user, lines: order.lineItems, dto: ack, allLive: true }),
+        ...rGate.whole({ tenant, order, user, lines, dto: ack, allLive: true }),
         channel: "STAFF", // a staff-only route; the principal below decides who may override
       }),
     );
-    const creditHold = await reopenCreditHold(this, order, target, user); // W-1963 C4: a take site
+    const creditHold = back ? null : await reopenCreditHold(this, order, target, user); // W-1963 C4: a take site
     return this.stockTx(
       "orders.reopen",
       async (tx) => {
+        const only = await back?.before(tx);
         await creditHold?.inTx(tx); // C4: customer-credit lock first, then the judge (Block + a limit only)
         await claimReopenInTx(tx, id, target, user, order.customerId); // B695: Order lock + CANCELLED -> target CAS; the loser gets the 409
         // Row 510: under that lock, the override re-judged against the locked lines (every line goes live).
-        const judged = new Set(order.lineItems.map((li) => li.productId as string));
-        const stamped = await rGate.recheck(tx, restriction, id, judged, { allLive: true });
-        // B64: the item-CANCELLED lines, read BEFORE they flip below — exactly what an F07 cancel credited
-        // back (a pre-F07 cancel left lines untouched: empty, nothing re-decremented).
+        const judged = new Set(lines.map((li) => li.productId as string));
+        const stamped = await rGate.recheck(tx, restriction, id, judged, { allLive: true, only });
+        // B64: the item-CANCELLED lines, read BEFORE they flip: what an F07 cancel credited back (a pre-F07 one: none).
         const live = target !== OrderStatus.DRAFT; // SA-1136: a DRAFT held no stock; no flip, no re-take
         const cancelledLines = live
           ? await tx.orderItem.findMany({
-              where: { orderId: id, status: ItemStatus.CANCELLED },
+              where: { orderId: id, status: ItemStatus.CANCELLED, AND: only },
               select: STOCK_SALE_LINE_SELECT,
             })
           : [];
 
-        // Revert cancelled line items back to PENDING
         if (live)
           await tx.orderItem.updateMany({
-            where: { orderId: id, status: ItemStatus.CANCELLED },
+            where: { orderId: id, status: ItemStatus.CANCELLED, AND: only },
             data: { status: ItemStatus.PENDING },
           });
 
@@ -1954,6 +1953,7 @@ export class OrdersService implements OnApplicationBootstrap {
           },
         });
         await appendReopenRevisionInTx(tx, this.prisma.getTenantId(), id); // row 372: lines went live again
+        await back?.after(tx);
         return reopened;
       },
       { timeout: 15_000 }, // headroom: the stock re-decrement above runs settleStockForEdit's per-product loop
@@ -3320,9 +3320,7 @@ export class OrdersService implements OnApplicationBootstrap {
         // P5-08b + WP1 inline guards (completes P5-08 "credit / regulated /
         // stock-violating edit blocked inline"). DRAFT edits are exempt,
         // matching the regulated guard above and create()'s !isDraft stock
-        // gate — a draft edit isn't a sale yet (settleStockForEdit also
-        // no-ops on DRAFT internally — belt and suspenders for the other call
-        // site, which can't reach DRAFT). Order: stock first (more actionable
+        // gate — a draft edit isn't a sale yet. Order: stock first (more actionable
         // message), then credit. A throw here rolls back the whole
         // transaction, so no stock delta from this settle survives a
         // subsequent credit-limit rejection. Applies on DELIVERED/
@@ -3331,7 +3329,9 @@ export class OrdersService implements OnApplicationBootstrap {
         // create()'s decrement at order time.
         const corrected = await dl.applyCorrections(tx, modes, heldItems, lineIdentity, opts); // SA-1506: after the line writes, before the settle
         let creditGate: (() => Promise<unknown>) | null = null; // re-run after an inline return (SA-221)
-        if (order.status !== "DRAFT" && (!opts?.askOnly || dl.letsIn())) {
+        if (order.status === "DRAFT")
+          await keepDraftFigures(tx, orderId, heldItems, activeItems, lineIdentity === "recreated");
+        else if (!opts?.askOnly || dl.letsIn()) {
           const settleHeld = heldFloored; // SA-763r: input only; the same read as the per-line floor (SA-1149 F1)
           await this.settleStockForEdit(tx, order, settleHeld, activeItems, user, undefined, {
             allowOversell,

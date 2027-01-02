@@ -103,7 +103,7 @@ describe("B299: unvoid re-claims invoicedQty only when the quantity is still fre
 
   const OTHER_MSG = "Another invoice now bills these items. Void it first.";
   const REDUCED_MSG =
-    "The order line now holds less than this invoice bills. Raise the order line, or create a new invoice from the order.";
+    "The order line now holds less than this invoice bills. Raise the order line, or create a new invoice from the order. If the order is cancelled, reopen it first.";
   /** SA-814d: the 409 carries a machine-readable `reason`; the server message is the matching copy. */
   const expectRefused = async (
     reason: "OTHER_INVOICE" | "LINE_REDUCED" = "OTHER_INVOICE",

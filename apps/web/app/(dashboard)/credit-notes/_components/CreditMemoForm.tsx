@@ -697,11 +697,12 @@ export function CreditMemoForm({
                     invoice && invoiceId === invoice.id ? expectedInvoiceUpdatedAt : undefined
                   }
                   describeCreated={describeCreated}
-                  onCreated={(id, result, number, forInvoiceId) => {
+                  onCreated={(id, result, number, forInvoiceId, replayed) => {
                     onMemoCreated?.(id, number, forInvoiceId);
                     // The screen stays up whenever there is something to read: an invoice was chosen (R-1615), or the
                     // save-time pass ran (R-1616), so the clerk sees where the credit went.
-                    if (chosen || result?.enabled) {
+                    // A repeat's pass doesn't know what the first one used, so it says nothing of where the credit went.
+                    if (replayed ? chosen && !result?.enabled : chosen || result?.enabled) {
                       setAmountDone({
                         id,
                         invoiceId: chosen?.id,

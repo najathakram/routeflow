@@ -9,14 +9,6 @@ const WEB = path.resolve(__dirname, "..");
 const API = path.resolve(__dirname, "../../api/src");
 
 const OPEN = [
-  // PR 2
-  "lib/api/credit-notes.ts credit-notes", // its key is optional, and CreditNotePicker gives none
-  "lib/api/credit-notes.ts credit-notes/:/apply",
-  "lib/api/estimates.ts estimates",
-  "lib/api/finance.ts bookkeeping/expenses/bulk",
-  "lib/api/inventory.ts inventory/purchase-orders",
-  "lib/api/invoices.ts credit-notes/:/apply",
-  "lib/api/invoices.ts recurring-invoices",
   // PR 3
   "lib/api/bookkeeping.ts bookkeeping/transactions/:/payments",
 ];

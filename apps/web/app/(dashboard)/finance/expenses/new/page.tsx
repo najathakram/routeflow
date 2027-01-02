@@ -14,11 +14,20 @@ import { useSuppliers } from "@/lib/api/suppliers";
 import { useCustomers } from "@/lib/api/customers";
 import { useOnTenantToday } from "@/lib/tenant-timezone";
 import { useToast } from "@routeflow/ui/web";
+import { formatMoney } from "@/lib/format";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { SupplierSelect } from "@/components/SupplierSelect";
 import { OrdersMoreMenu } from "../../../orders/_components/OrdersMoreMenu";
 import { SavedTryNotice } from "@/components/SavedTryNotice";
-import { newCreateKeys, savedTry, type SavedTry } from "@/lib/create-key";
+import {
+  newCreateKeys,
+  pressAgainCopy,
+  savedTry,
+  type SavedTry,
+  useNoticeWait,
+  useShown,
+} from "@/lib/create-key";
+import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { SELECTABLE_PAYMENT_METHODS, PAYMENT_METHOD_LABELS } from "@/lib/payment-methods";
 
 // ─── Shared field styles ───────────────────────────────────────────────────────
@@ -756,6 +765,10 @@ function BulkAddTab({ onSaved }: { onSaved: () => void }) {
   const { data: categories } = useExpenseCategories();
   const { data: customersData } = useCustomers({ limit: 200 });
   const bulkCreate = useBulkCreateExpenses({ localErrorToast: true });
+  const [firstTry, setFirstTry] = React.useState<SavedTry | null>(null);
+  const { waiting, waitFor, pressed } = useNoticeWait(true);
+  const sending = React.useRef(false);
+  const shown = useShown();
 
   // SA-964 §4: rows start with no date and take the tenant's day when the zone resolves (never the browser's).
   const emptyRow = (): BulkRow => ({
@@ -780,6 +793,8 @@ function BulkAddTab({ onSaved }: { onSaved: () => void }) {
   const removeRow = (idx: number) => setRows((prev) => prev.filter((_, i) => i !== idx));
 
   const handleSave = async () => {
+    if (sending.current) return;
+    setFirstTry(null);
     const validRows = rows.filter(
       (r) => r.date && r.categoryId && r.amount && !isNaN(Number(r.amount)) && Number(r.amount) > 0,
     );
@@ -788,7 +803,8 @@ function BulkAddTab({ onSaved }: { onSaved: () => void }) {
       return;
     }
 
-    const expenses: CreateExpenseDto[] = validRows.map((r) => ({
+    const expenses = validRows.map((r) => ({
+      id: r.id,
       date: r.date,
       categoryId: r.categoryId,
       amount: Number(r.amount),
@@ -796,27 +812,50 @@ function BulkAddTab({ onSaved }: { onSaved: () => void }) {
       isBillable: r.isBillable || undefined,
     }));
 
+    sending.current = true;
+    pressed.current = document.activeElement as HTMLElement;
     try {
       const result = await bulkCreate.mutateAsync(expenses);
-      toast({
-        title: `${result.created} ${result.created === 1 ? "expense" : "expenses"} saved`,
-        variant: "success",
+      const before = result.replayed ?? 0;
+      const saved = result.created + before;
+      // W-3715: a row changed after its first try was saved. It gets a new key, so the next press saves it.
+      const tries = (result.failed ?? []).flatMap(({ rowKey, code }) => {
+        const first = savedTry({ response: { data: { code } } });
+        return first ? [{ rowKey, first }] : [];
       });
-      if (result.errors?.length) {
+      const spent = new Set(tries.map((t) => t.rowKey));
+      setRows((prev) => prev.map((r) => (spent.has(r.id) ? { ...r, id: crypto.randomUUID() } : r)));
+      for (const e of expenses)
+        if (spent.has(e.id)) tries[0].first.text += ` Not saved: ${formatMoney(e.amount)}.`;
+      const title = saved ? "Not every row was saved" : undefined;
+      const notice = tries[0] ? { ...tries[0].first, title } : null;
+      void waitFor(Promise.resolve(notice)).then(setFirstTry);
+      const refused = (result.errors?.length ?? 0) - tries.length;
+      if (saved || !tries.length)
         toast({
-          title: `${result.errors.length} ${result.errors.length === 1 ? "row" : "rows"} failed`,
+          title: `${saved} ${saved === 1 ? "expense" : "expenses"} saved`,
+          description: before ? `${before} already saved by your first try.` : undefined,
+          variant: "success",
+        });
+      if (refused) {
+        toast({
+          title: `${refused} ${refused === 1 ? "row" : "rows"} failed`,
           variant: "error",
         });
-      } else {
+      } else if (!tries.length) {
         onSaved();
       }
     } catch (err: unknown) {
       // Rows 348 / 353: the global toast is quiet for this save (localErrorToast), so this is the only one; fixed copy, never raw.
       toast({
         title: "Failed to save expenses",
-        description: genericToastCopy(err),
+        // the rows hold the keys: once they are gone, pressing again is not safe
+        description:
+          outcomeUnknown(err) && shown.current ? pressAgainCopy("Save all") : genericToastCopy(err),
         variant: "error",
       });
+    } finally {
+      sending.current = false;
     }
   };
 
@@ -927,6 +966,7 @@ function BulkAddTab({ onSaved }: { onSaved: () => void }) {
           + Add More Expenses
         </button>
       </div>
+      {firstTry && <SavedTryNotice saved={firstTry} />}
       <div className="flex items-center justify-end gap-3 border-t border-surface-border px-4 py-3">
         <button
           type="button"
@@ -938,7 +978,7 @@ function BulkAddTab({ onSaved }: { onSaved: () => void }) {
         <button
           type="button"
           onClick={handleSave}
-          disabled={bulkCreate.isPending}
+          disabled={bulkCreate.isPending || waiting}
           className="rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-50 transition-colors"
         >
           {bulkCreate.isPending ? "Saving…" : "Save all"}

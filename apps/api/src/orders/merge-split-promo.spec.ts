@@ -33,6 +33,7 @@ const winner = (id: string, qty: number, over: Record<string, unknown> = {}) =>
   }) as unknown as MergeLine;
 const created = (qty: number, over: Record<string, unknown> = {}): MergeLineWrite => ({
   kind: "create",
+  from: ["loser"],
   data: {
     productId: "p1",
     qty,
@@ -66,7 +67,11 @@ describe("allocateSplitFreeUnits", () => {
       MergeLineWrite,
       { kind: "update" }
     >;
-    expect(update).toMatchObject({ lineId: "a", data: { promoFreeUnits: 2, subtotal: 5 } });
+    expect(update).toMatchObject({
+      lineId: "a",
+      from: ["a"],
+      data: { promoFreeUnits: 2, subtotal: 5 },
+    });
     expect(create.data.promoFreeUnits).toBeNull();
     expect(create.data.subtotal).toBe(5);
   });

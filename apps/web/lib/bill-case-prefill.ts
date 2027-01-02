@@ -270,13 +270,12 @@ export function withLastPrice<
   const last = prices
     .filter((l) => l.productId === row.productId && (l.packSize ?? unsaid) === pack)
     .sort((a, b) => b.billedOn.localeCompare(a.billedOn))[0];
-  if (!last) return row;
-  // Once typed in the wrong unit? Another size than the box: above its share of the box price. A case: near a piece's cost.
-  const sell = Number(product.pricePerUnit ?? 0);
-  const gap = costPerSellingUnit(last.unitCost, box) - costPerSellingUnit(sell, pack);
-  const high = pack === box ? isCaseCostSuspect(last.unitCost, sell) : sell && +gap.toFixed(4) > 0;
-  const low = pack > 2 && last.unitCost < Number(row.unitCost || sell) / Math.sqrt(pack);
-  if (high || low) return row;
+  const live = Number(row.unitCost);
+  // Where live has no cost, or asks about it, the line stays as it is.
+  if (!last || !live || boxCostQuestion(row, product)) return row;
+  // A price typed in the wrong unit can look right: fill only what live's cost is once rounding is taken out.
+  const up = last.unitCost - live;
+  if (pack < box ? up : up < 0 || up > 0.00005 * pack) return row;
   const unitCost = last.unitCost.toFixed(4).replace(/0{1,2}$/, ""); // "10.00", "10.125", "0.8333"
   return { ...row, unitCost, fillCost: row.unitCost, lastOn: last.billedOn };
 }

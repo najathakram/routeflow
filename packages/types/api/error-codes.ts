@@ -1674,7 +1674,7 @@ export type OrderBillingChangedReason =
 export const UNVOID_BILLING_COPY: Record<OrderBillingChangedReason, string> = {
   OTHER_INVOICE: "Another invoice now bills these items. Void it first.",
   LINE_REDUCED:
-    "The order line now holds less than this invoice bills. Raise the order line, or create a new invoice from the order.",
+    "The order line now holds less than this invoice bills. Raise the order line, or create a new invoice from the order. If the order is cancelled, reopen it first.",
 };
 
 /**

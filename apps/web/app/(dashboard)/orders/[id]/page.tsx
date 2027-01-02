@@ -128,7 +128,7 @@ import { resolveRefusalToast, resolvedToastTitle } from "./_components/change-re
 import { Figure, OrderEditTotalBox } from "./_components/OrderEditTotalBox";
 import { figuresLine, useOrderEditTotal } from "@/lib/api/order-edit-total";
 import { deleteUpdates, deliveredLockedLineIds, savedTitle } from "@/lib/order-line-lock";
-import { orderEditSavedToast } from "@/lib/order-edit-saved-toast";
+import { orderEditSavedToast, withMovedNote } from "@/lib/order-edit-saved-toast";
 import { findLockedUnitLineEdit, lockedUnitLineRefusal } from "./_components/unit-line-lock";
 import { parseRegulatedAuthError, type BlockedCategory } from "@/lib/api/authorizations";
 import { parseSellingRestricted } from "@/lib/api/selling-restricted";
@@ -692,7 +692,8 @@ export default function OrderDetailPage() {
       setCreditsTouched(false);
       returnSave.onSuccess();
       const title = savedTitle(order!, editItems, pendingDeletes);
-      toast(orderEditSavedToast(title, res, router, order, inlineReturn && editItems)); // r4 F16 toast; B1659 N3 warns when the invoice stayed as it was
+      const saved = orderEditSavedToast(title, res, router, order, inlineReturn && editItems);
+      toast(withMovedNote(saved, stale.movedNote())); // r4 F16 toast; B1659 N3 warns when the invoice stayed as it was
     };
     updateItems.mutate(
       rw.attach({

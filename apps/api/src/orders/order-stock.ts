@@ -5,6 +5,7 @@ import { saleMovementRow } from "../inventory/sale-movement";
 import { applyStockMovements, type StockMovementRow } from "../inventory/stock-movements";
 import { sumPiecesByProduct, toPieces, type StockLineUnits } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { isPlainLine } from "../products/pack-intro-undo";
 import { lockProductsForStock } from "../common/product-locks";
 import { saleMarkers } from "./backorder-marker";
 import {
@@ -13,6 +14,22 @@ import {
   resetMarkers,
   writeSaleMarkers,
 } from "./backorder-marker-writes";
+import { loadLiveUnitsPerBoxByProduct } from "./live-pack-map";
+import {
+  handOnFigures,
+  LINE_STOCK_SELECT,
+  notAtZero,
+  struckLinesLeft,
+  withLineFigures,
+} from "./line-stock-proof";
+import {
+  orderStockReference,
+  packToday,
+  recordLineMoves,
+  writeLineFigures,
+  type LineFigures,
+  type LineMove,
+} from "./line-stock-record";
 
 /**
  * Stock bookkeeping for order writes — lifted verbatim out of `OrdersService` (B585 prefactor:
@@ -37,7 +54,7 @@ export interface OrderStockEvent {
   performedById: string | null;
 }
 
-export const orderStockReference = (orderId: string) => `ORDER:${orderId}`;
+export { orderStockReference };
 
 /**
  * OOS PR2 (SA-714 R4): what a CUSTOMER is told when an order is refused for stock. Fixed copy, no
@@ -69,6 +86,9 @@ export type StockLine = StockLineUnits & {
   qty: any;
   id?: string;
   position?: number | null;
+  createdAt?: Date | null;
+  outPieces?: unknown;
+  packAtSale?: number | null;
 };
 /** Spread into an `orderItem.findMany` select so a settle caller hands over the unit fields. */
 export const STOCK_LINE_UNIT_SELECT = {
@@ -85,6 +105,7 @@ export const STOCK_SALE_LINE_SELECT = {
   deliveredQty: true,
   position: true,
   ...STOCK_LINE_UNIT_SELECT,
+  ...LINE_STOCK_SELECT,
 } as const;
 /** The held-line select a cancel/demote settle reads: the line, its delivery, and its unit fields. */
 export const STOCK_SETTLE_SELECT = {
@@ -94,14 +115,24 @@ export const STOCK_SETTLE_SELECT = {
   deliveredQty: true,
   status: true,
   ...STOCK_LINE_UNIT_SELECT,
+  ...LINE_STOCK_SELECT,
 } as const;
 
 /** A box-unaware line with no own snapshot: only the product's live pack can size it. Row 635: the D2 repair reads it too. */
-export const needsLivePack = (li: StockLineUnits) =>
-  li.unitsPerBox == null &&
-  li.boxes == null &&
-  li.pieces == null &&
-  !(typeof li.unitLabel === "string" && li.unitLabel.trim() !== "");
+export const needsLivePack = (li: StockLineUnits) => li.unitsPerBox == null && isPlainLine(li);
+
+/** What a sale tells a line that has no row yet; the caller's nested create stores it. */
+export type NewLineStock = {
+  backorderedPieces?: number;
+  outPieces?: number;
+  packAtSale?: number;
+};
+/** Before every attempt: a retry that ends as a draft keeps nothing of the attempt before it. */
+export const NOTHING_BOOKED: NewLineStock = {
+  backorderedPieces: undefined,
+  outPieces: undefined,
+  packAtSale: undefined,
+};
 
 /**
  * B283: the ONE stock-decrement code path for turning a set of order lines
@@ -122,7 +153,7 @@ export async function decrementStockForSale(
   allowOversell: boolean,
   // `customerFacing`: the caller is a buyer, so a refusal carries the fixed copy and no numbers.
   event: OrderStockEvent & { customerFacing?: boolean },
-): Promise<Map<StockLine, number>> {
+): Promise<Map<StockLine, NewLineStock>> {
   if (stockLines.length === 0) return new Map();
   const productIds = stockLines.map((li) => li.productId);
   // SA-767 L-1 (#2841): one tenant-filtered statement in the catalog house lock order (family first).
@@ -157,7 +188,7 @@ export async function decrementStockForSale(
   // locked read (inside the plan function); the helper moves the counter and stamps stockAfter. A
   // product id this tenant cannot see was dropped above (SA-1020), so the sale path never reaches
   // the helper's 404 for it.
-  let pending: Map<StockLine, number> = new Map();
+  const pending = new Map<StockLine, NewLineStock>();
   await applyStockMovements(
     tx,
     deps.tenantId as string,
@@ -188,7 +219,7 @@ export async function decrementStockForSale(
       // SA-714 R1 / SA-716: SET each line's backorder marker from THIS decrement's own result, from the
       // pre-decrement locked stock, in this tx. A line with a row is written now; a new line's value is
       // returned for the caller's nested create (informational only, nothing else reads it).
-      pending = await writeSaleMarkers(
+      const markers = await writeSaleMarkers(
         tx,
         saleMarkers({
           lines: stockLines,
@@ -197,6 +228,35 @@ export async function decrementStockForSale(
           allowOversell,
         }),
       );
+
+      // W-3345: each line's own share of the SALE row. A draft placed again only follows a "Boxes" answer; it proves nothing.
+      await withLineFigures(
+        tx,
+        orderStockReference(event.orderId),
+        stockLines.filter((li) => li.packAtSale != null),
+      );
+      const sizeless = stockLines.filter((li) => li.id && li.packAtSale === null);
+      const ids = sizeless.map((li) => li.productId);
+      const moved = await notAtZero(tx, orderStockReference(event.orderId), ids);
+      const unsure = new Set(sizeless.filter((li) => moved.has(li.productId)));
+      const none = { outPieces: null, packAtSale: null };
+      await writeLineFigures(tx, new Map([...unsure].map((li) => [li.id as string, none])));
+      const moves: LineMove[] = [];
+      stockLines.forEach((li, i) => {
+        if (unsure.has(li)) return;
+        const p = lockedProducts.find((lp: any) => lp.id === li.productId);
+        if (!p) return;
+        const { pieces } = pieceLines[i];
+        const pack = packToday(li.unitsPerBox, p.unitsPerBox);
+        if (li.id) moves.push({ id: li.id, pieces, pack, fresh: true });
+        else
+          pending.set(li, {
+            backorderedPieces: markers.get(li) ?? 0,
+            outPieces: pieces,
+            packAtSale: pack,
+          });
+      });
+      await recordLineMoves(tx, moves);
 
       // B116 / B920: ONE aggregated SALE row per product (duplicate lines sum first).
       const rows: StockMovementRow[] = [];
@@ -280,6 +340,8 @@ function unlistedLineDeltas(
  */
 export type BookedParts = { fixed: number; perPack: number };
 type BookedTerm = {
+  /** W-3345: the line the term is about; none on the pooled "recreated" term. */
+  id?: string;
   bucket: "matched" | "unmatched";
   side: "before" | "after";
   a: BookedParts;
@@ -334,17 +396,29 @@ export function bookedTerms(
     const d = partsOf(h, h.deliveredQty ?? 0);
     const f = h.id != null ? finalById.get(h.id) : undefined;
     const cd = h.id != null ? corrected?.get(h.id) : undefined;
-    terms.push({ bucket: f ? "matched" : "unmatched", side: "before", a: partsOf(h, h.qty), b: d });
+    terms.push({
+      id: h.id,
+      bucket: f ? "matched" : "unmatched",
+      side: "before",
+      a: partsOf(h, h.qty),
+      b: d,
+    });
     if (f && !matchedFinal.has(f)) {
       matchedFinal.add(f);
       terms.push({
+        id: h.id,
         bucket: "matched",
         side: "after",
         a: partsOf(f, f.qty),
         b: cd != null ? partsOf(f, cd) : d,
       });
     } else if (identity === "stable") {
-      terms.push({ bucket: "unmatched", side: "after", a: cd != null ? partsOf(h, cd) : d }); // removed: delivered stays booked, unless a correction restated it (a take-off books 0)
+      terms.push({
+        id: h.id,
+        bucket: "unmatched",
+        side: "after",
+        a: cd != null ? partsOf(h, cd) : d,
+      }); // removed: delivered stays booked, unless a correction restated it (a take-off books 0)
     } else {
       heldD = plusParts(heldD, d);
     }
@@ -352,7 +426,7 @@ export function bookedTerms(
   for (const f of final) {
     if (matchedFinal.has(f)) continue;
     if (identity === "stable")
-      terms.push({ bucket: "unmatched", side: "after", a: partsOf(f, f.qty) });
+      terms.push({ id: f.id, bucket: "unmatched", side: "after", a: partsOf(f, f.qty) });
     else finalQ = plusParts(finalQ, partsOf(f, f.qty));
   }
   if (identity === "recreated")
@@ -486,6 +560,9 @@ export async function settleStockForEdit(
       qty: any;
       deliveredQty?: any;
       status?: string;
+      createdAt?: Date | null;
+      outPieces?: unknown;
+      packAtSale?: number | null;
     }
   >,
   finalActiveItems: Array<StockLineUnits & { id?: string; productId: string | null; qty: any }>,
@@ -596,10 +673,11 @@ export async function settleStockForEdit(
       ),
     ]),
   );
-  const effTouched = productIds.filter((id) => {
-    const d = effectiveDeltaParts(terms.get(id)!);
+  const moves = (own: BookedTerm[]) => {
+    const d = effectiveDeltaParts(own);
     return d == null || round3(d.fixed) !== 0 || round3(d.perPack) !== 0;
-  });
+  };
+  const effTouched = productIds.filter((id) => moves(terms.get(id)!));
   const touched = opts?.blockCredits ? [...new Set([...rawTouched, ...effTouched])] : effTouched;
   // SA-716 M2: the create-merge fold recreated every line; its carried markers must survive a zero delta.
   const carryOnly = () =>
@@ -613,10 +691,50 @@ export async function settleStockForEdit(
           piecesOf: toPieces,
         })
       : undefined;
+  // W-3345: one line can give what another takes, and the product stands still. Its lines' figures change all the same.
+  const recreated = opts?.lineIdentity === "recreated";
+  const shifting = recreated
+    ? []
+    : productIds.filter((id) => {
+        const all = terms.get(id)!;
+        return all.some((t) => moves(all.filter((o) => o.id === t.id)));
+      });
+  // A line that got another product starts anew: what the old product's rows still hold goes with that product.
+  const swapped = (heldItems ?? []).filter((h) => {
+    const f = finalActiveItems.find((l) => l.id === h.id);
+    return h.id && f && f.productId !== h.productId;
+  });
+  // Runs on every way out, and only under the products' lock: a "Boxes" answer saved at the same time changes what a
+  // line's figures count in. A list saved as new lines holds that lock already, by the new lines' key to the product.
+  const recordLines = async (
+    deltas: ReadonlyMap<string, number>,
+    locked: { id: string; unitsPerBox: unknown }[],
+  ) => {
+    const ids = recreated ? [...finalLines.keys()] : [...new Set([...touched, ...shifting])];
+    if (ids.length === 0) return;
+    // Only an answer has to wait for these: their stock stands still.
+    if (shifting.length > 0)
+      await lockProductsForStock(db, deps.tenantId, shifting, { keyShare: true });
+    const held = await withLineFigures(
+      db,
+      orderStockReference(order.id),
+      (heldItems ?? []).filter((h) => ids.includes(h.productId as string)),
+      opts?.markerMode === "set" ? finalActiveItems : undefined,
+    );
+    const packs = new Map(locked.map((p) => [p.id, Number(p.unitsPerBox ?? 0)]));
+    const others = ids.filter((id) => !packs.has(id));
+    for (const [id, pack] of await loadLiveUnitsPerBoxByProduct(db, others)) packs.set(id, pack);
+    if (recreated) await recordRecreatedLines(db, { held, finalLines, deltas, packs });
+    else {
+      const anew = { outPieces: 0, packAtSale: null };
+      await writeLineFigures(db, new Map(swapped.map((h) => [h.id as string, anew])));
+      await recordLineMoves(db, stableLineMoves(ids, terms, finalLines, packs, swapped));
+    }
+  };
   if (touched.length === 0) {
     await carryOnly();
     if (unlistedDeltas.length > 0) carrierLineSetRefusal(unlistedDeltas);
-    return;
+    return recordLines(new Map(), []);
   }
 
   // RF-017 parity: lock the touched product rows BEFORE reading
@@ -652,7 +770,10 @@ export async function settleStockForEdit(
   // from the RAW deltas + the unlisted lines', BEFORE the effective delta can short-circuit (SA-703 M5).
   if (opts?.blockCredits && rawDeltas.length + unlistedDeltas.length > 0)
     carrierLineSetRefusal([...rawDeltas, ...unlistedDeltas]);
-  if (deltas.size === 0) return carryOnly();
+  if (deltas.size === 0) {
+    await carryOnly();
+    return recordLines(deltas, products);
+  }
 
   const mayOversell =
     opts?.allowOversell ?? (user?.role !== UserRole.CUSTOMER && user?.role !== UserRole.DRIVER);
@@ -740,6 +861,7 @@ export async function settleStockForEdit(
       finalLines,
       piecesOf: toPieces,
     });
+  await recordLines(deltas, products);
 
   // Apply the BOOKED delta (B1050): a rise decrements currentStock by it; a fall increments back what
   // the per-line `max(qty, deliveredQty)` floor frees. Delivered goods never come back through an edit —
@@ -768,6 +890,76 @@ export async function settleStockForEdit(
     },
     { productIds: [...deltas.keys()] },
   );
+}
+
+/** W-3345: what each line of an edit in place moved, from the same terms the counter moves by. */
+function stableLineMoves(
+  ids: readonly string[],
+  terms: ReadonlyMap<string, BookedTerm[]>,
+  finalLines: ReadonlyMap<string, BookedLine[]>,
+  packs: ReadonlyMap<string, number>,
+  swapped: readonly { id?: string; productId: string | null }[],
+): LineMove[] {
+  const moves: LineMove[] = [];
+  for (const productId of ids) {
+    const live = packs.get(productId);
+    const byLine = new Map<string, BookedTerm[]>();
+    for (const t of terms.get(productId) ?? [])
+      if (t.id) byLine.set(t.id, [...(byLine.get(t.id) ?? []), t]);
+    for (const [id, own] of byLine) {
+      if (swapped.some((h) => h.id === id && h.productId === productId)) continue; // its old goods
+      const added = own.every((t) => t.side === "after");
+      const size = finalLines.get(productId)?.find((f) => f.id === id)?.unitsPerBox;
+      const pack = packToday(size, live);
+      moves.push({ id, fresh: added, pieces: linePiecesMoved(own, live), pack });
+    }
+  }
+  return moves;
+}
+const linePiecesMoved = (own: BookedTerm[], live: unknown): number =>
+  Math.round(
+    own.reduce((sum, t) => sum + (t.side === "after" ? 1 : -1) * termPieces(t, live), 0) * 1000,
+  ) / 1000;
+
+/** W-3345: a list saved as new lines. A line that stayed moves its own; what is left goes to the new ones of the product. */
+async function recordRecreatedLines(
+  db: any,
+  a: {
+    held: Parameters<typeof settleStockForEdit>[3];
+    finalLines: ReadonlyMap<string, BookedLine[]>;
+    deltas: ReadonlyMap<string, number>;
+    packs: ReadonlyMap<string, number>;
+  },
+): Promise<void> {
+  const heldIds = new Set(a.held.map((h) => h.id));
+  const kept = new Set([...a.finalLines.values()].flat().map((f) => f.id));
+  for (const id of await struckLinesLeft(db, a.held)) kept.add(id);
+
+  const moves: LineMove[] = [];
+  const figures: LineFigures = new Map();
+  for (const [productId, final] of a.finalLines) {
+    const live = a.packs.get(productId);
+    const held = a.held.filter((h) => h.productId === productId);
+    let moved = a.deltas.get(productId) ?? 0;
+    for (const h of held.filter((l) => kept.has(l.id) && l.status !== "CANCELLED")) {
+      const own = bookedTerms(
+        [h],
+        final.filter((f) => f.id === h.id),
+      );
+      const pieces = linePiecesMoved(own, live);
+      moves.push({ id: h.id as string, pieces });
+      moved -= pieces;
+    }
+    const added = final.filter((f) => f.id && !heldIds.has(f.id));
+    for (const [id, own] of handOnFigures(
+      held.filter((h) => !kept.has(h.id)),
+      added,
+      { moved, live },
+    ))
+      figures.set(id, own);
+  }
+  await recordLineMoves(db, moves);
+  await writeLineFigures(db, figures);
 }
 
 /**

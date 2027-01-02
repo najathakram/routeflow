@@ -782,10 +782,20 @@ describe("m5: a refused 'Just an amount' credit says why, inline, not in a gener
 
   it("any other refusal reads as one plain line", async () => {
     mockCnMutate.mockImplementationOnce((_dto, opts) =>
-      opts.onError({ response: { status: 500, data: {} } }),
+      opts.onError({ response: { status: 400, data: {} } }),
     );
     await toConfirm();
     expect(screen.getByText("Couldn't create the credit memo. Please try again.")).toBeTruthy();
+  });
+
+  it("W-3715: a server error leaves the save open, and says that pressing again is safe", async () => {
+    mockCnMutate.mockImplementationOnce((_dto, opts) =>
+      opts.onError({ response: { status: 500, data: {} } }),
+    );
+    await toConfirm();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "We couldn't confirm whether this was saved. Press Continue, then Give credit, again: it can't be saved twice.",
+    );
   });
 });
 
@@ -1599,6 +1609,7 @@ describe("PR-3d: Automatically apply credits, the memo form's words", () => {
   function saveAmount(
     result: unknown,
     props: Partial<React.ComponentProps<typeof CreditMemoForm>> = {},
+    replayed = false,
   ) {
     mockCnMutate.mockImplementationOnce((_dto, opts) =>
       opts.onSuccess({
@@ -1606,6 +1617,7 @@ describe("PR-3d: Automatically apply credits, the memo form's words", () => {
         customerId: "cust-1",
         creditNoteNumber: "CN-0009",
         autoApplyResult: result,
+        replayed,
       }),
     );
     mockSavedMemo = { id: "cn-9", creditNoteNumber: "CN-0009", amount: 50, amountUsed: 0 };
@@ -1738,6 +1750,26 @@ describe("PR-3d: Automatically apply credits, the memo form's words", () => {
       expect(screen.queryByRole("link", { name: /^use on/i })).toBeNull();
       expect(screen.getByRole("link", { name: "View credit memo" })).toBeTruthy();
     });
+    it.each([
+      ["no invoice chosen", {}],
+      [
+        "given for INV-104",
+        {
+          invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1", status: "SENT" },
+        },
+      ],
+    ])(
+      "W-3715: a repeat of a save the first try already used, %s: the form closes and says nothing of where the credit is",
+      (_, props) => {
+        mockAutoApplyOn = true;
+        seedInvoice([invLine()], [OLD, NEWER]);
+        // the repeat's own pass finds nothing left to use
+        const { onSuccess } = saveAmount(pass(), props, true);
+        expect(onSuccess).toHaveBeenCalledWith("cn-9");
+        expect(screen.getByText("Credit memo CN-0009 was already saved")).toBeTruthy();
+        expect(document.body.textContent).not.toMatch(/on Acme's account|can't take a credit/);
+      },
+    );
     it("failed:true falls back to the R-1615 words (the credit is saved, nothing claimed)", () => {
       mockAutoApplyOn = true;
       seedInvoice([invLine()], [OLD, NEWER]);
