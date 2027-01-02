@@ -1004,7 +1004,7 @@ describe("W-3353: the review asks credit, or fix the payment", () => {
   const correctPayment = { invoiceId: "inv-1", paymentId: "pay-1", from: 100, to: 80 };
   const both = { credit: 20, correctPayment };
   const creditOnly = { credit: 20, whyNot: "This check is at the bank, so its amount stays." };
-  const CREDIT = { answer: "CREDIT" };
+  const CREDIT = { answer: "CREDIT", credit: 20 };
   const PAYMENT = { answer: "PAYMENT", paymentId: "pay-1", from: 100, to: 80 };
   const one = { totalAfter: 80, balanceAfter: 0, creditCreated: 20, choices: both };
   const noCut = (answer: Record<string, unknown> = one) => ({

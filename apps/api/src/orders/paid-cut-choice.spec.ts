@@ -10,6 +10,7 @@ import { ConflictException } from "@nestjs/common";
 import type { UserRole } from "@prisma/client";
 import { plainToInstance } from "class-transformer";
 import { validateSync } from "class-validator";
+import { PAYMENTS_CHANGED } from "@routeflow/types";
 import { withAccess, withPrices } from "../auth/access/invoices-only";
 import { editPreview } from "../auth/access/open-answers";
 import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
@@ -18,6 +19,7 @@ import { UpdateInvoiceDto } from "../invoices/dto/update-invoice.dto";
 import { INVOICE_EDIT_MOVES_STOCK_KEY } from "../invoices/invoice-led";
 import { newExcessMoves } from "../invoices/excess-to-credit";
 import {
+  correctsPayment,
   paidCutAnswerOf,
   WHY_PAYMENT_STAYS,
   paidCutChoices,
@@ -213,6 +215,54 @@ describe("W-3353: paid 100.00, the price goes down to 80.00", () => {
 });
 
 describe("W-3353: the figures changed since the page asked", () => {
+  const SHOWN = { answer: "CREDIT", credit: 20 };
+  it.each(DOORS)(
+    "%s, switch %s: the credit shown was 20.00 and the payment is now another amount",
+    async (door, led) => {
+      for (const [now, credit] of [
+        [90, 10],
+        [150, 70],
+      ]) {
+        const w = await world({ ...PAID, led });
+        const [{ id }] = await payments(w);
+        await w.p.invoicePayment.update({ where: { id }, data: { amount: now } });
+        const { said, body } = await save(w, door, 8, SHOWN);
+        expect([said, body.message, body.paid]).toEqual([OVERPAY, PAYMENTS_CHANGED, now]);
+        expect(body.choices).toEqual({
+          credit,
+          correctPayment: { invoiceId: w.invoice.id, paymentId: id, from: now, to: 80 },
+        });
+        expect((await save(w, door, 8, { ...SHOWN, credit })).said).toBe("saved");
+        const after = `order 80.00 | PAID 80.00 paid 80.00 owes 0.00 | payments 80.00 | credit ${credit}.00`;
+        expect(await money(w)).toBe(after);
+        // saved again as it is, with the same answer: nothing is over any more
+        expect((await save(w, door, 8, { ...SHOWN, credit })).said).toBe("saved");
+        expect(await money(w)).toBe(after);
+
+        const old = await world({ ...PAID, led, payments: [{ amount: now }] });
+        expect((await save(old, door, 8, CREDIT)).said).toBe("saved"); // a page that sends no amount: as before
+        expect(await money(old)).toBe(after);
+      }
+    },
+  );
+
+  it("credit that still fits is taken without one more read", async () => {
+    const answer = { answer: "CREDIT" as const, credit: 20, mayCorrect: true };
+    const moves = [{ invoiceId: "a", rowId: "p", excess: 20, body: {} }];
+    const noStore = {}; // any read throws
+    expect(await correctsPayment(noStore, { answer, pending: moves, asks: false })).toBe(false);
+  });
+
+  it("the reason stands in for the general words when the payment can't be changed any more", async () => {
+    const w = await world({ ...PAID, led: false });
+    const choice = await correct(w, 80);
+    expect((await save(w, "order page", 8, { ...choice, from: 90 })).body.message).toBe(
+      PAYMENTS_CHANGED,
+    );
+    await check("DEPOSITED")(w);
+    expect((await save(w, "order page", 8, choice)).body.message).toBe(WHY_PAYMENT_STAYS.AT_BANK);
+  });
+
   it.each(DOORS)(
     "%s, switch %s: nothing is saved and the new figures come back",
     async (door, led) => {
@@ -415,6 +465,7 @@ const noFinance: Setup = async (w) =>
 
 describe("W-3353: when only credit can be left", () => {
   const { ONLINE, AT_BANK, SPREAD, MORE, LEFT_CREDIT, NO_RIGHT, TO_ZERO } = WHY_PAYMENT_STAYS;
+  const { SPREAD_NO_RIGHT, MORE_NO_RIGHT } = WHY_PAYMENT_STAYS;
   it.each<[string, string, Setup, UserRole?, number?]>([
     ["paid online", ONLINE, (w) => request(w, "CARD", "SETTLED")],
     ["a deposited check", AT_BANK, check("DEPOSITED")],
@@ -422,6 +473,15 @@ describe("W-3353: when only credit can be left", () => {
     ["one payment over two invoices", SPREAD, alsoOnAnother],
     ["a payment that left credit", LEFT_CREDIT, (w) => kept(w, null)],
     ["no Finance permission", NO_RIGHT, noFinance, "OPERATOR"],
+    [
+      "one payment over two invoices, no Finance permission",
+      SPREAD_NO_RIGHT,
+      async (w) => {
+        await noFinance(w);
+        await alsoOnAnother(w);
+      },
+      "OPERATOR",
+    ],
     ["a new total of 0.00", TO_ZERO, nothing, "TENANT_ADMIN", 0],
   ])("%s", async (_name, whyNot, setup, who = "TENANT_ADMIN", price = 8) => {
     for (const led of [true, false]) {
@@ -451,8 +511,12 @@ describe("W-3353: when only credit can be left", () => {
 
   it.each(SWITCH)("two payments of 50.00 (switch %s)", async (led) => {
     const w = await world({ ...PAID, led, payments: [{ amount: 50 }, { amount: 50 }] });
-    const { body } = await save(w, "order page", 8, await correct(w, 30));
+    const choice = await correct(w, 30);
+    const { body } = await save(w, "order page", 8, choice);
     expect(body.choices).toEqual({ credit: 20, whyNot: MORE });
+    await noFinance(w);
+    const limited = await save(w, "order page", 8, choice, { who: "OPERATOR" });
+    expect(limited.body.choices).toEqual({ credit: 20, whyNot: MORE_NO_RIGHT });
     expect((await save(w, "order page", 8, CREDIT)).said).toBe("saved");
   });
 
@@ -809,6 +873,8 @@ describe("W-3353: what the two pages may send", () => {
     );
   it.each([UpdateOrderItemsDto, UpdateInvoiceDto])("%p", (dto) => {
     expect(wrong(dto, CREDIT)).toBe(false);
+    expect(wrong(dto, { ...CREDIT, credit: 20 })).toBe(false);
+    for (const credit of [null, "20"]) expect(wrong(dto, { ...CREDIT, credit })).toBe(true);
     expect(wrong(dto, { answer: "PAYMENT", paymentId: id, from: 100, to: 80 })).toBe(false);
     expect(wrong(dto, { answer: "REFUND" })).toBe(true);
     for (const less of [{ paymentId: undefined }, { from: undefined }, { to: "80" }])

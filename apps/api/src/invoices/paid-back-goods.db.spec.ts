@@ -7,6 +7,7 @@
  * The start of a row: invoice 300.00 paid by a check of 500.00, 200.00 kept as credit and paid out in cash, check returned.
  * SAFETY: throwaway `qa-w3415-*` tenants only; afterAll deletes what it made.
  */
+import { PAYMENTS_CHANGED } from "@routeflow/types";
 import { withDiscountCutover } from "../common/testing/discount-cutover"; // first: it mocks the cutover date
 import { randomUUID } from "crypto";
 import { roundMoney } from "@routeflow/pricing";
@@ -783,7 +784,7 @@ describeDb("W-3415 the invoice that bills paid-out credit — real Postgres", ()
         60_000,
       );
 
-      row("the figures moved: today's words and the new choice, and nothing is saved", async () => {
+      row("the figures moved: asked again with the new choice, and nothing is saved", async () => {
         const s = await start("typo-stale", TWO);
         await credited(s, 50);
         const pay = await cash(s, 150);
@@ -791,7 +792,7 @@ describeDb("W-3415 the invoice that bills paid-out credit — real Postgres", ()
         await expect(s.save(swap, typo(pay, 150, 70))).rejects.toMatchObject({
           response: {
             code: API_ERROR_CODES.INVOICE_TOTAL_BELOW_PAID,
-            message: expect.stringContaining("already paid or credited"),
+            message: PAYMENTS_CHANGED,
             choices: { credit: 30, correctPayment },
           },
         });

@@ -25,6 +25,7 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { InvoicesService } from "./invoices.service";
 import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { readAuditHistory } from "../audit/audit-history-query";
+import { PAYMENTS_CHANGED } from "@routeflow/types";
 import { EXCESS_HOLD_SENTENCES } from "../orders/delivered-line-copy";
 import { readLoweredAfterPayment } from "./lowered-after-payment";
 import {
@@ -1177,6 +1178,33 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
         });
         expect(await snapshot(w.o.id)).toEqual(before);
       }, 60_000);
+
+      it.each([
+        [90, 10],
+        [150, 70],
+      ])(
+        "the page showed credit 20.00 and the payment is now %i.00: asked again, nothing written",
+        async (now, credit) => {
+          const w = await paid100();
+          const where = { id: w.rows[0].id };
+          await raw.invoicePayment.update({ where, data: { amount: now } });
+          const before = await snapshot(w.o.id);
+          await expect(price(w, 8, { ...CREDIT, credit: 20 })).rejects.toMatchObject({
+            status: 409,
+            response: {
+              ...{ code: "ORDER_EDIT_WOULD_OVERPAY", paid: now, excess: credit },
+              message: PAYMENTS_CHANGED,
+              choices: { credit, correctPayment: { paymentId: w.rows[0].id, from: now, to: 80 } },
+            },
+          });
+          expect(await snapshot(w.o.id)).toEqual(before);
+          await price(w, 8, { ...CREDIT, credit });
+          expect(await money(w)).toEqual([80, "PAID", [80], [credit]]);
+          await price(w, 8, { ...CREDIT, credit });
+          expect(await money(w)).toEqual([80, "PAID", [80], [credit]]);
+        },
+        60_000,
+      );
 
       it("the payment write fails, or a step after it: price, invoice and payment are as before", async () => {
         const w = await paid100();

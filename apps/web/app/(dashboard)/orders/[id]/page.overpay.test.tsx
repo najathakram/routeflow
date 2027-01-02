@@ -224,7 +224,7 @@ describe("W-3353: each kind of edit on a paid, part paid and unpaid order", () =
       fireEvent.click(within(notice).getByRole("radio", { name: /as credit/ }));
       fireEvent.click(screen.getByRole("button", { name: "Save with this choice" }));
       await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
-      expect(sent()[1]).toStrictEqual({ ...body, paidCut: { answer: "CREDIT" } });
+      expect(sent()[1]).toStrictEqual({ ...body, paidCut: { answer: "CREDIT", credit: 5 } });
     } else {
       expect(screen.queryByTestId("order-overpay-notice")).toBeNull();
     }

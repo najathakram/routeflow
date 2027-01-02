@@ -1,6 +1,6 @@
 import * as React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { EXCESS_HOLD_SENTENCES, EXCESS_HOLD_VALUES } from "@routeflow/types";
+import { EXCESS_HOLD_SENTENCES, EXCESS_HOLD_VALUES, PAYMENTS_CHANGED } from "@routeflow/types";
 
 let mockHasAddon = true;
 jest.mock("@/lib/api/tobacco", () => ({ useHasAddon: () => mockHasAddon }));
@@ -270,7 +270,7 @@ describe("W-3353: a lower price on a paid invoice asks credit, or fix the paymen
   });
 
   it.each<[RegExp, object]>([
-    [/as credit/, { answer: "CREDIT" }],
+    [/as credit/, { answer: "CREDIT", credit: 20 }],
     [/typed wrong/, { answer: "PAYMENT", paymentId: "pay-1", from: 100, to: 80 }],
   ])("%s: the same save goes again with exactly that answer", (name, paidCut) => {
     ask();
@@ -296,7 +296,7 @@ describe("W-3353: a lower price on a paid invoice asks credit, or fix the paymen
     );
     choose(/as credit/);
     press(SAVE);
-    expect(lastSent().paidCut).toStrictEqual({ answer: "CREDIT" });
+    expect(lastSent().paidCut).toStrictEqual({ answer: "CREDIT", credit: 20 });
   });
 
   it("applied credit that goes back whatever is chosen is said before the choices", () => {
@@ -333,6 +333,26 @@ describe("W-3353: a lower price on a paid invoice asks credit, or fix the paymen
     expect(screen.getByRole("button", { name: SAVE })).toBeDisabled();
   });
 
+  it.each<[string, RegExp, object]>([
+    ["credit", /as credit/, { answer: "CREDIT", credit: 10 }],
+    ["payment", /typed wrong/, { answer: "PAYMENT", paymentId: "pay-1", from: 90, to: 80 }],
+  ])("the %s sent no longer fits: says why it asks again, then sends today's", (_n, name, now) => {
+    const newer = refused(
+      { credit: 10, correctPayment: { ...correctPayment, from: 90 } },
+      { paid: 90, excess: 10, message: PAYMENTS_CHANGED },
+    );
+    ask([both, newer]);
+    expect(screen.queryByText(PAYMENTS_CHANGED)).toBeNull();
+    choose(name);
+    press(SAVE);
+    press("refuse");
+    expect(screen.getByText(PAYMENTS_CHANGED)).toBeVisible();
+    expect(screen.getByRole("radiogroup")).toHaveAccessibleDescription(PAYMENTS_CHANGED);
+    choose(name);
+    press(SAVE);
+    expect(lastSent().paidCut).toStrictEqual(now);
+  });
+
   it("the edit changed since the question: the answer stays behind, so the server asks again", () => {
     const { rerender } = ask();
     choose(/as credit/);
@@ -347,7 +367,10 @@ describe("W-3353: a lower price on a paid invoice asks credit, or fix the paymen
     ask([refused({ credit: 20, correctPayment }, {}, { ...BODY, ...acks, notes: "x" })]);
     choose(/as credit/);
     press(SAVE);
-    expect(lastSent()).toStrictEqual({ ...BODY, ...acks, paidCut: { answer: "CREDIT" } });
+    expect(lastSent()).toStrictEqual({
+      ...{ ...BODY, ...acks },
+      paidCut: { answer: "CREDIT", credit: 20 },
+    });
   });
 
   it("Dismiss clears the question and its answer", () => {

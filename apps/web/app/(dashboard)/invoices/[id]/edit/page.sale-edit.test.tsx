@@ -1,5 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
+import { PAYMENTS_CHANGED } from "@routeflow/types";
 import { act, fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import { PRICE_RIGHTS_COPY } from "@/lib/price-rights-copy";
 import EditInvoicePage from "./page";
@@ -1249,7 +1250,7 @@ describe("W-3353: what the save sends for money left over", () => {
     await save();
     expect(sent()).toStrictEqual({
       ...previewMutate.mock.calls[0][0],
-      paidCut: { answer: "CREDIT" },
+      paidCut: { answer: "CREDIT", credit: 20 },
     });
   });
 
@@ -1264,13 +1265,15 @@ describe("W-3353: what the save sends for money left over", () => {
     ["no order", { code: "INVOICE_TOTAL_BELOW_PAID", newTotal: 80 }],
   ])("%s refused with new figures: asks again, then sends that answer", async (_n, refusal) => {
     const now = { credit: 10, correctPayment: { ...correctPayment, from: 90 } };
-    const data = { ...refusal, paid: 90, excess: 10, choices: now };
+    const more = { paid: 90, excess: 10, choices: now, message: PAYMENTS_CHANGED };
+    const data = { ...refusal, ...more };
     updateMutate.mockImplementationOnce((_d, o) => o.onError({ response: { status: 409, data } }));
     await open(asking);
     await save();
     const group = await screen.findByRole("radiogroup", {
       name: "The customer paid $90.00. The new total is $80.00.",
     });
+    expect(group).toHaveAccessibleDescription(PAYMENTS_CHANGED);
     expect(screen.getByRole("button", { name: /save changes/i })).toBeDisabled();
     expect(toast).not.toHaveBeenCalled();
     await userEvent.setup().click(within(group).getByRole("radio", { name: /typed wrong/ }));
@@ -1386,7 +1389,7 @@ describe("W-3353: each kind of edit on a paid, part paid and unpaid invoice", ()
         unitLabel: "Case",
         unitPrice: 20,
         taxRate: 0,
-        discount: undefined, // a sale line's discount is not sent from this page
+        discount: 0, // W-3164: a sale line sends its discount
       },
     ],
   };
@@ -1446,7 +1449,7 @@ describe("W-3353: each kind of edit on a paid, part paid and unpaid invoice", ()
         ...BODY,
         ...head,
         items: [{ ...BODY.items[0], ...line }],
-        ...(asks ? { paidCut: { answer: "CREDIT" } } : {}),
+        ...(asks ? { paidCut: { answer: "CREDIT", credit: over } } : {}),
       },
     ]);
   });
