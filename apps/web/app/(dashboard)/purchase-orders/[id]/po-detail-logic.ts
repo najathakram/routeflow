@@ -1,5 +1,5 @@
 import type { PurchaseOrderStatus } from "@routeflow/types";
-import type { POStatus } from "../../inventory/_components/purchase-orders-shared";
+import { liveBillOf, type POStatus } from "../../inventory/_components/purchase-orders-shared";
 
 export interface PoActions {
   edit: boolean;
@@ -48,13 +48,12 @@ export interface CreateBillAction {
  * partial receive the button says what it bills.
  */
 export function createBillAction(
-  po: { id: string; status: POStatus; vendorBill?: { status?: string } | null },
+  po: { id: string; status: POStatus } & Parameters<typeof liveBillOf>[0],
   billsVisible: boolean,
 ): CreateBillAction | null {
   // The same ordered-and-not-closed set `poActions` already names (no second hand-typed status list).
   const billable = poActions(po.status).close;
-  const liveBill = !!po.vendorBill && po.vendorBill.status !== "VOID";
-  if (!billsVisible || !billable || liveBill) return null;
+  if (!billsVisible || !billable || liveBillOf(po)) return null;
   return {
     label: po.status === "PARTIAL" ? "Bill what arrived so far" : "Create supplier bill",
     href: `/vendor-bills?tab=inventory&fromPo=${po.id}`,

@@ -25,7 +25,7 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
  * A line also passes when its stored cost per piece is at or below a PO line's (W-3052: a 10.00 case on an order
  * stored at 9.9996); the bill-wide cent then widens by that line's rounding only.
  *
- * One bill per PO (`VendorBill.purchaseOrderId` is unique), so "remaining" is the
+ * One live bill per PO (`linkExistingPurchaseOrder` refuses a second), so "remaining" is the
  * whole allowed quantity. Three-way match against goods receipts is deferred.
  * Tax is not compared here: the PO carries no tax to compare against.
  *
