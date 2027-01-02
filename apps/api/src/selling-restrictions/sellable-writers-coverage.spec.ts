@@ -75,6 +75,9 @@ const TABLE: Record<string, Row> = {
   "orders/delivered-stamp.ts::stampDeliveredInFull": X(
     "deliveredQty raised on a DELIVERED order's lines (SA-763r): books goods that already left, adds no line or ordered quantity",
   ),
+  "orders/delivered-stamp.ts::markSaleDelivered": X(
+    "deliveredQty back to the count the void recorded (W-3626): adds no quantity, and the reopen it runs in judged every line",
+  ),
   "orders/delivered-stamp.ts::stampAddedCharges": X(
     "deliveredQty set on product-less charge lines a sale edit just added: no product, adds no quantity",
   ),

@@ -6,6 +6,7 @@
  */
 import * as React from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import { ToastProvider } from "@routeflow/ui/web";
 
 const mockMutate = jest.fn();
 
@@ -55,6 +56,7 @@ describe("CreditNotePicker — credits already on the order (#2404)", () => {
         onChange={jest.fn()}
         appliedOnOrder={applied}
       />,
+      { wrapper: ToastProvider },
     );
     const box = screen.getByTestId("picker-applied-on-order");
     expect(within(box).getByText(/CN-A/)).toBeTruthy();
@@ -69,6 +71,7 @@ describe("CreditNotePicker — credits already on the order (#2404)", () => {
   it("shows nothing extra when every applied credit is a pick, or none were passed", () => {
     const { rerender } = render(
       <CreditNotePicker customerId="cust-1" value={[]} onChange={jest.fn()} />,
+      { wrapper: ToastProvider },
     );
     expect(screen.queryByTestId("picker-applied-on-order")).toBeNull();
     rerender(
@@ -85,7 +88,9 @@ describe("CreditNotePicker — credits already on the order (#2404)", () => {
 
 describe("CreditNotePicker: new credit memo (W-3911)", () => {
   it("creates one with the reason box left empty, and the box says it is optional", () => {
-    render(<CreditNotePicker customerId="cust-1" value={[]} onChange={jest.fn()} />);
+    render(<CreditNotePicker customerId="cust-1" value={[]} onChange={jest.fn()} />, {
+      wrapper: ToastProvider,
+    });
     fireEvent.click(screen.getByRole("button", { name: /New credit memo/ }));
     fireEvent.change(screen.getByPlaceholderText("0.00"), { target: { value: "5" } });
     expect(screen.getByLabelText("Reason (optional)")).toHaveValue("");

@@ -84,6 +84,24 @@ export function forgetKey(target: string) {
   forgetStored(STORE + target);
 }
 
+/**
+ * W-3715: one form's key. A customer's paper whose answer was lost keeps its key, in whichever form it is typed again.
+ * A customer who has none gets the open form's key while that one's answer is lost, so that the first try is told.
+ * Every other paper gets a new key: the next customer's is never taken for a changed first try.
+ */
+export function useFormKeys(what: string, open = true) {
+  const form = useRef<CreateKeys | null>(null);
+  useEffect(() => void (form.current = null), [open]);
+  return (who: string) => {
+    const name = `${what}:${who}`;
+    const lost = form.current?.peek() ? form.current : null;
+    const keys = targetKeys(name).peek() ? targetKeys(name) : (lost ?? newCreateKeys());
+    targetHolders.set(name, { keys, at: 0 });
+    form.current = lost ?? keys; // the first lost one, until it is told
+    return keys;
+  };
+}
+
 /** Key answers that prove the first try landed: only a new key can record another. */
 const KEY_SPENT = new Set<string | undefined>([
   API_ERROR_CODES.SUPPLIER_PAYMENT_KEY_CONFLICT,
@@ -91,9 +109,13 @@ const KEY_SPENT = new Set<string | undefined>([
   API_ERROR_CODES.VENDOR_BILL_RECEIVE_KEY_CONFLICT,
   API_ERROR_CODES.CREATE_KEY_CONFLICT,
   API_ERROR_CODES.INVOICE_CREATE_KEY_CONFLICT,
+  "IDEMPOTENCY_KEY_CONFLICT", // credit memos and purchase orders
 ]);
 export const isSpentKey = (err: unknown) =>
   KEY_SPENT.has((err as { response?: { data?: { code?: string } } })?.response?.data?.code);
+
+/** For `meta.localErrorToast`: the form says these itself. */
+export const isKeyOutcome = (err: unknown) => outcomeUnknown(err) || isSpentKey(err);
 
 /** One form's or scanned invoice's holders. "anyway" ("Create anyway") is a second bill on purpose. */
 export const newKeySet = () => ({
@@ -115,6 +137,8 @@ export function useScanCreateKeys() {
 /** What the key says about the first try. `link`: it is saved, see it there. No link: it has since been removed. */
 export interface SavedTry {
   text: string;
+  /** W-3715: of its message once the window is gone, when the same press did save something else. */
+  title?: string;
   /** W-3715: what it saved was read, so the page knows what is left. */
   read?: boolean;
   link?: { href: string; text: string };
@@ -154,12 +178,15 @@ export const isSavedTry = (err: unknown) => savedTry(err) !== null;
 export const pressAgainCopy = (button: string) =>
   `We couldn't confirm whether this was saved. Press ${button} again: it can't be saved twice.`;
 
+/** A repeat (`replayed`) found the paper there: under a title that says so. */
+export const FIRST_TRY_SAVED = "Your first try saved it. Nothing new was made now.";
+
 const FIRST_SAVED = "The first try was saved. Your changes aren't in it.";
-/** A notice whose window is gone. The title is true for each: the last press saved nothing. */
-const asToast = (description: string) =>
-  ({ title: "Nothing new was saved", description, variant: "error" }) as const;
+/** A notice whose window is gone. Without a title of its own the last press saved nothing. */
+const asToast = (description: string, title = "Nothing new was saved") =>
+  ({ title, description, variant: "error" }) as const;
 /** True while the page, and its window when it has one, is on the screen. */
-function useShown(open = true) {
+export function useShown(open = true) {
   const shown = useRef(open);
   useEffect(() => {
     shown.current = open;
@@ -208,7 +235,7 @@ export function useNoticeWait(open: boolean) {
     };
   }, [waiting]);
   const tell = (notice: SavedTry) => {
-    toast(asToast(notice.text));
+    toast(asToast(notice.text, notice.title));
     unread.current = notice;
   };
   useEffect(
@@ -239,26 +266,35 @@ export const anotherOne = (button: string) => ` Press ${button} again to save it
 
 /**
  * W-3715: the form was changed while the first answer was lost. What was saved, what wasn't, and the saved paper.
- * `amountOf` reads that paper: the page can't know which of its tries landed. Null: another refusal.
+ * `amountOf` reads that paper: the page can't know which of its tries landed. Without it no amount is named.
+ * Null: another refusal.
  */
 export async function changedTry(
   err: unknown,
   now: number,
   link: (id: string) => NonNullable<SavedTry["link"]>,
-  amountOf: (id: string) => Promise<number>,
+  amountOf: (id: string) => Promise<number> = async () => NaN,
 ): Promise<SavedTry | null> {
   if (!isSpentKey(err)) return null;
-  const { savedInvoiceId, savedPayoutId } = (err as { response: { data: Record<string, string> } })
-    .response.data;
-  const id = savedInvoiceId ?? savedPayoutId;
+  const { data } = (err as { response: { data: Record<string, string> } }).response;
+  const id = data[Object.keys(data).find((k) => /^saved\w+Id$/.test(k)) ?? ""];
   const was = await readSoon(amountOf(id)).catch(() => NaN);
   const text = Number.isNaN(was)
     ? FIRST_SAVED
     : `The first try was saved: ${formatMoney(was)}. ${
         was === now ? "Your changes aren't" : `Your change to ${formatMoney(now)} isn't`
       } in it.`;
-  return { text, link: link(id), read: !Number.isNaN(was) };
+  return { text, link: id ? link(id) : undefined, read: !Number.isNaN(was) };
 }
+
+/** The same for a credit memo, which two forms can make. */
+export const changedMemoTry = (err: unknown, now: number) =>
+  changedTry(
+    err,
+    now,
+    (id) => ({ href: `/credit-notes/${id}`, text: "Open the saved credit memo" }),
+    async (id) => Number((await apiClient.get(`/credit-notes/${id}`)).data.amount),
+  );
 
 export async function postWithKey<T>(
   url: string,

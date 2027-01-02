@@ -10,7 +10,20 @@ import { ShieldCheck } from "lucide-react";
 import { Button, cn, useToast } from "@routeflow/ui/web";
 import type { MemoAutoApplyResult } from "@routeflow/types";
 import { useCreateCreditNote } from "@/lib/api/credit-notes";
-import { creditNoteErrorCopy, isExcessBoundRefusal } from "@/lib/credit-note-error-copy";
+import { SavedTryNotice } from "@/components/SavedTryNotice";
+import {
+  changedMemoTry,
+  FIRST_TRY_SAVED,
+  isSpentKey,
+  pressAgainCopy,
+  type SavedTry,
+  useNoticeWait,
+} from "@/lib/create-key";
+import {
+  creditNoteErrorCopy,
+  isExcessBoundRefusal,
+  outcomeUnknown,
+} from "@/lib/credit-note-error-copy";
 import { isInvoiceStale } from "@/lib/invoice-stale";
 import { memoPlanGateLine } from "./memo-plan-gate";
 import { useInvoice } from "@/lib/api/invoices";
@@ -57,6 +70,7 @@ export function CreditAmountPane({
     autoApplyResult?: MemoAutoApplyResult,
     creditNoteNumber?: string,
     forInvoiceId?: string | null,
+    replayed?: boolean,
   ) => void;
   /** W-1722: a line under the success toast, from the created memo (the saved `invoiceId`, not the form's state). */
   describeCreated?: (cn: {
@@ -95,6 +109,8 @@ export function CreditAmountPane({
   const [confirming, setConfirming] = React.useState(false);
   const [settling, setSettling] = React.useState(false); // the host's re-read after the create is still out
   const [refusal, setRefusal] = React.useState("");
+  const [firstTry, setFirstTry] = React.useState<SavedTry | null>(null);
+  const { waiting, waitFor } = useNoticeWait(true);
   React.useEffect(() => {
     onConfirmingChange?.(confirming);
     return () => onConfirmingChange?.(false);
@@ -164,6 +180,7 @@ export function CreditAmountPane({
     const errs = validate();
     setErrors(errs);
     setRefusal("");
+    setFirstTry(null);
     if (Object.keys(errs).length === 0) setConfirming(true);
     else focusInvalid(Object.values(errs).map((message) => ({ message })));
   }
@@ -194,14 +211,15 @@ export function CreditAmountPane({
         onSuccess: (cn) => {
           const finish = (description?: string) => {
             setSettling(false);
+            const memo = cn.creditNoteNumber ? `Credit memo ${cn.creditNoteNumber}` : "Credit memo";
             toast({
-              title: cn.creditNoteNumber
-                ? `Credit memo ${cn.creditNoteNumber} created`
-                : "Credit memo created",
-              description,
+              title: `${memo} ${cn.replayed ? "was already saved" : "created"}`,
+              description: cn.replayed
+                ? [FIRST_TRY_SAVED, description].filter(Boolean).join(" ")
+                : description,
               variant: "success",
             });
-            onCreated(cn.id, cn.autoApplyResult, cn.creditNoteNumber, cn.invoiceId);
+            onCreated(cn.id, cn.autoApplyResult, cn.creditNoteNumber, cn.invoiceId, cn.replayed);
           };
           // W-1722: a host's line may need the server's answer after the create, so it is awaited (a failed read says
           // nothing); with no host line the toast stays synchronous as before.
@@ -213,12 +231,14 @@ export function CreditAmountPane({
         },
         onError: (err) => {
           setConfirming(false);
+          if (isSpentKey(err)) return void waitFor(changedMemoTry(err, amount)).then(setFirstTry);
           if (bound && isExcessBoundRefusal(err)) onExcessRefused?.();
           setRefusal(
             memoPlanGateLine(err) ??
               (isInvoiceStale(err)
                 ? "This invoice changed after you opened it. Go back and review it again."
                 : null) ??
+              (outcomeUnknown(err) ? pressAgainCopy("Continue, then Give credit,") : null) ??
               creditNoteErrorCopy(err, "Couldn't create the credit memo. Please try again."),
           );
         },
@@ -411,6 +431,7 @@ export function CreditAmountPane({
         </p>
       </div>
 
+      {firstTry && <SavedTryNotice saved={firstTry} />}
       {refusal && (
         <p ref={refusalRef} role="alert" className="scroll-mb-16 text-sm text-danger">
           {refusal}
@@ -420,7 +441,9 @@ export function CreditAmountPane({
         <Button variant="secondary" onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="submit">Continue</Button>
+        <Button type="submit" loading={waiting}>
+          Continue
+        </Button>
       </div>
       {autoApplyLine && (
         <p data-testid="auto-apply-line" className="text-sm text-navy/80">

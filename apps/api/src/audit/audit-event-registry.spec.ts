@@ -147,8 +147,9 @@ describe("audit registry rules (T4)", () => {
         .filter(([, r]) => r.status === s)
         .map(([id]) => id)
         .sort();
-    // 94 with W-3910's order.customer-moved; 93 with W-3629's supplier-bill.payment-edited and payment-removed; 91 with W-3625's invoice.reinstated; 90 with W-3703's invoice.addresses-changed; 89 with W-3628's supplier-bill.details-edited; 88 with W-3658's credit-note.emailed; 87 with W-3530's invoice.note-changed; 86 with W-3361's refund.moved; 85 with W-3428's stock.counted; 84 with W-3037's sales-agent.customer-moved and sales-agent.rate-changed; 82 with W-3030's customer.price-tier-changed; 81 with W-2963 PR 2's five price rows; 76 with W-2963's payment.recorded, -part, -by-support-part and invoice.marked-sent; 72 with W-1491 P2's six payment-review rows; 66 with W-1649's customer-credit.bounced (65 with W-2214's supplier-bill.invoice-number-edited).
-    expect(by("live")).toHaveLength(94);
+    // 95 with W-3910's order.customer-moved; 94 with W-3626's credit-note.reopened; 93 with W-3629's supplier-bill.payment-edited and payment-removed; 91 with W-3625's invoice.reinstated; 90 with W-3703's invoice.addresses-changed; 89 with W-3628's supplier-bill.details-edited; 88 with W-3658's credit-note.emailed; 87 with W-3530's invoice.note-changed; 86 with W-3361's refund.moved; 85 with W-3428's stock.counted; 84 with W-3037's sales-agent.customer-moved and sales-agent.rate-changed; 82 with W-3030's customer.price-tier-changed; 81 with W-2963 PR 2's five price rows; 76 with W-2963's payment.recorded, -part, -by-support-part and invoice.marked-sent; 72 with W-1491 P2's six payment-review rows; 66 with W-1649's customer-credit.bounced (65 with W-2214's supplier-bill.invoice-number-edited).
+    expect(by("live")).toHaveLength(95);
+    expect(by("live")).toContain("credit-note.reopened");
     expect(by("live")).toContain("customer.price-tier-changed");
     expect(by("live")).toContain("invoice.terms-changed");
     expect(by("live")).toContain("invoice.customer-changed");
@@ -164,7 +165,7 @@ describe("audit registry rules (T4)", () => {
       "staff-role.updated",
       "user.capabilities-changed",
     ]);
-    expect(rows).toHaveLength(99);
+    expect(rows).toHaveLength(100);
   });
 
   it("the write-off keeps its required reason; void and unvoid stay optional until owner Q-B", () => {
