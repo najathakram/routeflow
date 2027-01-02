@@ -7,6 +7,6 @@
 - `apps/web/components/invoices/InvoiceCcLine.tsx`: `ccShownFor(recipients, to?)`, `InvoiceCcLine({…})`, `useCcRemoval()`
 - `apps/web/components/invoices/MovedFromLabel.tsx`: `MovedFromLabel({…})`
 - `apps/web/components/invoices/OrderChangeCustomer.tsx`: `movableDraftOf(order)`, `OrderChangeCustomer({…})`
-- `apps/web/components/invoices/SaleMoveList.tsx`: `useSaleToMove(invoice, on)`, `issuedBeforeUndo(pressedId, opened)`, `SaleMoveList({…})`
+- `apps/web/components/invoices/SaleMoveList.tsx`: `useSaleToMove(invoice, on)`, `issuedBeforeUndo(pressedId, opened)`, `SaleMoveList({…})`, `SaleSourceNotes({…})`
 - `apps/web/components/invoices/SendInvoiceDialog.tsx`: `SendInvoiceDialog({…})`
 - `apps/web/components/invoices/invoice-move-copy.ts`: `INVOICE_MOVE_UNKNOWN_CUSTOMER`, `invoiceMovedFromLabel(name)`, `invoiceMoveHistoryLine(a)`

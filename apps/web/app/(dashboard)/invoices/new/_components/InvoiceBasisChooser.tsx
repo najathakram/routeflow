@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { ArrowLeft, ChevronRight, FileText, Receipt, ShoppingCart } from "lucide-react";
+import { startsOnSale } from "@routeflow/types";
 import { useInvoiceStartMode } from "@/lib/api/invoice-start-mode";
 import { useFulfilmentCaps } from "@/lib/fulfilment-caps";
 import { useInvoiceFirstBusiness } from "@/lib/invoice-first-business";
@@ -22,9 +23,9 @@ export function useInvoiceStartBasis(
   React.useEffect(() => {
     if (!startMode || startApplied.current) return;
     startApplied.current = true;
-    if (startMode === "sale") setBasis((cur) => cur ?? "newSale");
+    if (startsOnSale(startMode)) setBasis((cur) => cur ?? "newSale");
   }, [startMode, setBasis]);
-  const saleStart = startMode === "sale";
+  const saleStart = startsOnSale(startMode);
   return { saleStart, startLoading: isLoading || (saleStart && !startApplied.current) };
 }
 

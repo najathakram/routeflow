@@ -19,6 +19,8 @@ export interface DashboardWidgetCtx {
   // add-on and fulfilment gates
   routesAccess: boolean;
   reserveRoutesSlot: boolean;
+  /** W-2923: "Invoices only": nothing about orders, routes or drivers is drawn. */
+  invoicesOnly?: boolean;
   capsLoading: boolean;
   shippingAccount: boolean;
   reserveShipSlots: boolean;
@@ -66,4 +68,5 @@ export type DashboardGateCtx = Pick<
   | "readsBusinessData"
   | "routesAccess"
   | "reserveRoutesSlot"
+  | "invoicesOnly"
 >;

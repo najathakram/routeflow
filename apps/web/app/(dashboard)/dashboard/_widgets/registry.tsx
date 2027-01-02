@@ -96,7 +96,7 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
     band: "full",
     component: OrderPipelineSlot,
     mayUse: (p) => tileMayUse(p, "pipeline"),
-    drawnFor: (g) => g.isOperator,
+    drawnFor: (g) => g.isOperator && !g.invoicesOnly,
   },
   {
     id: "ar-aging",
@@ -132,7 +132,7 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
     component: UrgentOrdersSlot,
     mayUse: (p) => tileMayUse(p, "urgent-orders"),
     queryKeys: () => [ordersKey(URGENT_ORDERS_PARAMS)],
-    drawnFor: (g) => g.isOperator,
+    drawnFor: (g) => g.isOperator && !g.invoicesOnly,
   },
   {
     id: "route-runs",
@@ -188,7 +188,7 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
     // A CUSTOMER reads its own orders through the same list; the staff tile gate is for staff (A10).
     mayUse: (p) => p.role === "CUSTOMER" || tileMayUse(p, "recent-orders"),
     queryKeys: () => [ordersKey(RECENT_ORDERS_PARAMS)],
-    drawnFor: (g) => g.readsBusinessData,
+    drawnFor: (g) => g.readsBusinessData && !g.invoicesOnly,
   },
 ];
 

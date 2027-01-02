@@ -60,6 +60,9 @@ import { poStatusBadge } from "../inventory/_components/PurchaseOrdersTab";
 import { billablePurchaseOrders, PO_STATUS_FILTERS } from "./po-status";
 import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
+import { PoRefusalNote } from "./_components/PoRefusalNote";
+import { RaisePoToggle } from "@/components/RaisePoToggle";
+import { raisePoBlocker } from "@/lib/raise-po";
 import { BillScanBox } from "./_components/BillScanBox";
 import { withScanned } from "./_components/bill-scan";
 import { useBillScans } from "./_components/use-bill-scans";
@@ -69,6 +72,7 @@ import { CasePackHint, ofOrder, orderItemsOf, qtyUnitWord } from "./_components/
 import { invalidProps, useRevealFirst } from "@/lib/use-reveal-first";
 import { billProblems, dropLine, LineErrors, stillWrong } from "./_components/bill-errors";
 import { addDaysIso } from "@/lib/invoice-terms";
+import { useLastPrices } from "./_components/last-prices";
 import { useBillSaved } from "./_components/bill-saved-toast";
 import { KPI_CELL, StatTile } from "./_components/StatTile";
 import { BillCreateAnswer } from "./_components/DuplicateBillBanner";
@@ -143,15 +147,17 @@ const fillLine = (row: LineItemRow, product: ProductOption) =>
 function CreateBillModal({
   isOpen,
   onClose,
+  scanOpen,
   fromPo = null,
 }: {
   isOpen: boolean;
+  scanOpen: boolean;
   onClose: () => void;
   /** SA-1207 P2b: fill the bill from this purchase order (a "From PO" chip, quantities editable). */
   fromPo?: PurchaseOrder | null;
 }) {
   const { toast } = useToast();
-  const billSaved = useBillSaved();
+  const billSaved = useBillSaved(isOpen || scanOpen);
   const createBill = useCreateVendorBill();
   const keys = React.useRef(newKeySet()); // W-3004: renewed for every new form
   const [saved, setSaved] = React.useState<SavedTry | null>(null);
@@ -210,7 +216,16 @@ function CreateBillModal({
     const blank = rows.length === 1 && !one.productId && !one.description && !figure;
     return withScanned<LineItemRow>(blank ? [] : rows, product, (fresh) => fresh);
   };
-  const lines = useLineScans(scans, lineItems, setLineItems, add, fillLine, createBill.isPending);
+  const [purchaseOrderId, setPurchaseOrderId] = React.useState("");
+  const [raisePo, setRaisePo] = React.useState(false);
+  // W-2994: a linked order, or one raised from these lines, never both.
+  React.useEffect(() => void (purchaseOrderId && setRaisePo(false)), [purchaseOrderId]);
+  // W-3053: the lines as shown and sent, at this supplier's last prices; `lineItems` never holds one.
+  const last = useLastPrices(isOpen ? supplierId : "", lineItems, lineProducts, !!purchaseOrderId);
+  const { shown, isLast } = last;
+  const blocker = raisePoBlocker(supplierId, shown.map(billItemFromRow), lineProducts);
+  const busy = createBill.isPending;
+  const lines = useLineScans(scans, lineItems, setLineItems, add, fillLine, busy, isLast);
   const lineItemsRef = React.useRef(lineItems);
   React.useEffect(() => {
     lineItemsRef.current = lineItems;
@@ -220,7 +235,6 @@ function CreateBillModal({
   // W-1477 S2b: a closed or cancelled PO can't be billed (the server refuses it), so the picker leaves it out.
   const purchaseOrders: Array<{ id: string; poNumber: string; status?: string }> =
     billablePurchaseOrders((posData as any)?.data ?? []);
-  const [purchaseOrderId, setPurchaseOrderId] = React.useState("");
   const [poRefusal, setPoRefusal] = React.useState<PoBillRefusal | null>(null);
   const keptPoRef = React.useRef<{ supplierId: string; id: string } | null>(null);
   const kept = useBillDraft(
@@ -233,6 +247,7 @@ function CreateBillModal({
       orders: purchaseOrders,
       allOrders: (posData as any)?.data ?? [],
       suppliers,
+      keep: last.keep,
       billDate,
       dueDate,
       terms: termsLabel,
@@ -241,6 +256,7 @@ function CreateBillModal({
       termsPicked: termsPickedRef.current,
       invoiceNumber: supplierInvoiceNumber,
       notes,
+      raisePo,
       lines: lineItems,
     },
     startForm,
@@ -260,8 +276,10 @@ function CreateBillModal({
     seededSupplierRef.current = seeded ? sid || null : null;
     keptPoRef.current = was?.po?.supplierId === sid ? was.po : null;
     const rows = was?.lines ?? [emptyLineItem()];
+    last.restore(was);
     setSupplierId(sid);
     setPurchaseOrderId(keptPoRef.current?.id ?? "");
+    setRaisePo(!!was?.raisePo);
     setBillDate(date);
     setDueDate(due);
     setTermsLabel(terms);
@@ -363,13 +381,13 @@ function CreateBillModal({
   }
 
   const lineTotal = roundMoney(
-    lineItems.reduce(
+    shown.reduce(
       (sum, row) => sum + (parseFloat(row.qty) || 0) * (parseFloat(row.unitCost) || 0),
       0,
     ),
   );
 
-  const validate = () => billProblems(supplierId, billDate, dueDate, lineItems);
+  const validate = () => billProblems(supplierId, billDate, dueDate, shown);
   const errors = stillWrong(flagged, validate());
 
   function createAnyway() {
@@ -382,11 +400,13 @@ function CreateBillModal({
   }
 
   function postBill(allowDuplicate: boolean) {
-    const items: CreateVendorBillItem[] = lineItems.map(billItemFromRow);
+    const items: CreateVendorBillItem[] = shown.map(billItemFromRow);
+    last.hold();
     createBill.mutate(
       {
         supplierId,
         purchaseOrderId: purchaseOrderId || undefined,
+        ...(raisePo && !purchaseOrderId && !blocker ? { createPurchaseOrder: true } : {}),
         billDate,
         dueDate,
         termsLabel: termsLabel || undefined,
@@ -399,7 +419,7 @@ function CreateBillModal({
       {
         onSuccess: (bill) => {
           kept.clear(bill);
-          billSaved(supplierId, purchaseOrderId, items, bill);
+          billSaved(supplierId, purchaseOrderId, items, bill, raisePo ? blocker : null);
           scans.sayLeftOut();
           onClose();
         },
@@ -563,22 +583,7 @@ function CreateBillModal({
             invoiceNumber={supplierInvoiceNumber}
             onCreateAnyway={createAnyway}
           />
-          {poRefusal && (
-            <div
-              role="alert"
-              className="rounded-lg border border-danger/40 bg-danger/5 px-3 py-2.5 text-sm text-navy"
-            >
-              <p className="font-medium text-danger">
-                This bill is more than {poRefusal.poNumber} authorised
-              </p>
-              <ul className="mt-1 list-disc space-y-0.5 pl-5 text-navy/80">
-                {poRefusal.lines.map((l) => (
-                  <li key={l}>{l}</li>
-                ))}
-              </ul>
-              <p className="mt-1.5 text-navy/70">{poRefusal.advice}</p>
-            </div>
-          )}
+          {poRefusal && <PoRefusalNote refusal={poRefusal} />}
           <BillScanBox
             key={scans.formNo}
             scans={scans}
@@ -599,6 +604,7 @@ function CreateBillModal({
                 value={supplierId}
                 onChange={(id: string) => {
                   keptPoRef.current = null;
+                  if (!kept.unanswered()) last.restore(null);
                   setSupplierId(id);
                   setDuplicate(null);
                   precheckSupplierInvoiceNumber(id);
@@ -654,6 +660,9 @@ function CreateBillModal({
               ))}
             </select>
           </div>
+          {!purchaseOrderId && !fromPo && (
+            <RaisePoToggle checked={raisePo} blocker={blocker} onChange={setRaisePo} />
+          )}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1.5 block text-sm font-medium text-navy/80">Bill date</label>
@@ -813,7 +822,7 @@ function CreateBillModal({
                             ? "Case Cost ($)"
                             : "Unit Cost ($)"}
                       </label>
-                      <CostField value={row.unitCost} label={`Cost, line ${i + 1}`}>
+                      <CostField value={shown[i].unitCost} label={`Cost, line ${i + 1}`}>
                         <input
                           id={`vb-cost-${i}`}
                           type="number"
@@ -822,8 +831,8 @@ function CreateBillModal({
                           // line (mirrors mobile scan-to-bill since #791); the server-side
                           // MONEY_INVARIANT check catches a bill that nets negative overall.
                           step="0.0001"
-                          value={row.unitCost}
-                          {...caseCostHintProps(row, i, errors[`cost_${i}`] && `vb-cost-err-${i}`)}
+                          value={shown[i].unitCost}
+                          {...caseCostHintProps(shown[i], i, !!errors[`cost_${i}`])}
                           onChange={(e) =>
                             updateLineItem(i, {
                               unitCost: e.target.value,
@@ -837,7 +846,6 @@ function CreateBillModal({
                           )}
                         />
                       </CostField>
-                      <CaseCostHint row={row} i={i} />
                     </div>
                     <button
                       type="button"
@@ -847,6 +855,8 @@ function CreateBillModal({
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
+                    {/* Its own grid row, or the bottom-aligned fields would shift. */}
+                    <CaseCostHint row={shown[i]} i={i} className="col-span-2 col-start-3 !mt-0" />
                   </div>
                   <CasePackHint
                     row={row}
@@ -858,14 +868,14 @@ function CreateBillModal({
                   />
                   <LineErrors errors={errors} i={i} />
                   {parseFloat(row.qty) > 0 &&
-                    row.unitCost !== "" &&
-                    !Number.isNaN(parseFloat(row.unitCost)) && (
+                    shown[i].unitCost !== "" &&
+                    !Number.isNaN(parseFloat(shown[i].unitCost)) && (
                       <div className="text-right text-xs text-navy/70">
                         Subtotal:{" "}
                         <Cost>
                           {fmt(
                             roundMoney(
-                              (parseFloat(row.qty) || 0) * (parseFloat(row.unitCost) || 0),
+                              (parseFloat(row.qty) || 0) * (parseFloat(shown[i].unitCost) || 0),
                             ),
                           )}
                         </Cost>
@@ -1543,6 +1553,7 @@ function InventoryPurchasesTab() {
 
       <CreateBillModal
         isOpen={isCreateOpen}
+        scanOpen={scanOpen}
         fromPo={fromPo}
         onClose={() => {
           setIsCreateOpen(false);

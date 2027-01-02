@@ -30,26 +30,28 @@ export function movableDraftOf(order: OrderForMove): string | null {
 
 export function OrderChangeCustomer({ order }: { order: OrderForMove }) {
   const router = useRouter();
-  const [open, setOpen] = React.useState(false);
+  /** The invoice the window was opened on: it stays on that one, whatever the order reads meanwhile (W-3910). */
+  const [openId, setOpenId] = React.useState<string | null>(null);
   const denied = useDeniedGroups().includes("FINANCE");
   const role = useOptionalAuth()?.user?.role; // fails closed outside an AuthProvider
   const changeOn = useChangeCustomerOn(); // W-1954 A4: off hides the button; support (SUPER_ADMIN) keeps it
   const routed = !!order.routeRunStopId;
   // W-1913 PR-B: moving a route order is for admins only (the server says 403 otherwise).
   const adminOnly = routed && role !== "TENANT_ADMIN" && role !== "SUPER_ADMIN";
-  const invoiceId =
+  const draftId =
     denied || adminOnly || (!changeOn && role !== "SUPER_ADMIN") ? null : movableDraftOf(order);
+  const invoiceId = openId ?? draftId;
   const { data: invoice } = useInvoice(invoiceId ?? "");
   if (!invoiceId || !invoice) return null;
   return (
     <>
-      <Button variant="secondary" size="sm" className="mt-3" onClick={() => setOpen(true)}>
+      <Button variant="secondary" size="sm" className="mt-3" onClick={() => setOpenId(invoiceId)}>
         Change customer
       </Button>
-      {open && (
+      {openId && (
         <ChangeCustomerDialog
           open
-          onClose={() => setOpen(false)}
+          onClose={() => setOpenId(null)}
           invoice={invoice}
           from="order"
           canMoveSent={role === "TENANT_ADMIN"}

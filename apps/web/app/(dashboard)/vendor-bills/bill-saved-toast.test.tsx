@@ -1,5 +1,7 @@
 import * as React from "react";
 import { screen, within, fireEvent, waitFor, renderWithProviders } from "@/test-utils/render";
+import { useToast } from "@routeflow/ui/web";
+import { CostDisplayContext } from "@/components/cost/CostDisplay";
 import VendorBillsPage from "./page";
 
 /** W-3048: after Create bill, say what the save did to stock, and link to the bill. */
@@ -13,10 +15,11 @@ jest.mock("next/navigation", () => ({
 }));
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
 const mockPost = jest.fn();
+const mockGet = jest.fn(async (..._: unknown[]) => ({ data: {} }));
 const mockPatch = jest.fn(async (..._: unknown[]) => ({ data: {} }));
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
-    get: jest.fn(async () => ({ data: {} })),
+    get: (...a: unknown[]) => mockGet(...a),
     post: (...a: unknown[]) => mockPost(...a),
     patch: (...a: unknown[]) => mockPatch(...a),
   },
@@ -66,16 +69,21 @@ const answer = (bill: object) =>
 beforeEach(() => {
   jest.clearAllMocks();
   localStorage.clear();
+  mockQuery = "tab=inventory";
 });
 
-async function create(build: (d: HTMLElement) => Promise<void> | void) {
-  renderWithProviders(<VendorBillsPage />);
+async function create(
+  build: (d: HTMLElement) => Promise<void> | void,
+  page: React.ReactElement = <VendorBillsPage />,
+) {
+  const view = renderWithProviders(page);
   fireEvent.click((await screen.findAllByRole("button", { name: "New bill" }))[0]);
   const d = await screen.findByRole("dialog", { name: /New supplier bill/ });
   fireEvent.change(within(d).getAllByRole("combobox")[0], { target: { value: "s2" } });
   await build(d);
   fireEvent.click(within(d).getByRole("button", { name: "Create bill" }));
   await screen.findByText(/^Bill saved/);
+  return view;
 }
 
 const productLine = async (d: HTMLElement) => {
@@ -136,4 +144,110 @@ describe("After Create bill (W-3048)", () => {
       screen.getByText("Bill saved. Its purchase order moves the stock, not this bill."),
     ).toBeInTheDocument();
   });
+});
+
+describe("the same numbers as the paper of a scanned bill (W-3053)", () => {
+  const looksLike = {
+    id: "b0",
+    billNumber: "BILL-0012",
+    billDate: "2026-12-03T00:00:00.000Z",
+    totalOwed: 30,
+  };
+  const saved = {
+    id: "b1",
+    billNumber: "BILL-0031",
+    status: "DRAFT",
+    totalOwed: "30.00",
+    looksLike,
+  };
+  const text = (amount: string) =>
+    `BILL-0031 has the same quantities, prices and total as the paper scanned for BILL-0012 (${DAY}${amount}). If it is the same paper, void BILL-0031. If it is a new delivery, leave it.`;
+  // The year is left out only in the year of the bill.
+  const DAY = new Date().getFullYear() === 2026 ? "Dec 3" : "Dec 3, 2026";
+
+  it("one press saves, and the message names the earlier bill with date, amount and a way to it", async () => {
+    answer(saved);
+    await create(productLine);
+    expect(mockPost.mock.calls.filter(([url]) => url === "/vendor-bills")).toHaveLength(1);
+    expect(screen.queryByRole("dialog", { name: /New supplier bill/ })).not.toBeInTheDocument();
+    expect(screen.getByText(STOCK)).toBeInTheDocument();
+    expect(screen.getByText(text(", $30.00"))).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "View BILL-0012" }));
+    expect(mockPush).toHaveBeenCalledWith("/vendor-bills/b0");
+  });
+
+  it.each([
+    ["corrected after its scan", { totalOwed: 33 }, `(${DAY}, $33.00 now)`],
+    ["without a date", { billDate: null }, "($30.00)"],
+  ])("the earlier bill %s", async (_, other, facts) => {
+    answer({ ...saved, looksLike: { ...looksLike, ...other } });
+    await create(productLine);
+    expect(screen.getByText(text("").replace(`(${DAY})`, facts))).toBeInTheDocument();
+  });
+
+  it("only the quantities are the same: says no more, and no now", async () => {
+    answer({ ...saved, totalOwed: "36.00", looksLike: { ...looksLike, costsDiffer: true } });
+    await create(productLine);
+    const said = text(", $30.00").replace("quantities, prices and total", "quantities");
+    expect(screen.getByText(said)).toBeInTheDocument();
+  });
+
+  it.each(["the button", "an order", "a link", "the scan window"])(
+    "a window opened from %s closes this message, and no other",
+    async (road) => {
+      const Other = () => {
+        const { toast } = useToast();
+        return <button onClick={() => toast({ title: "Other", duration: Infinity })}>Say</button>;
+      };
+      const page = () => (
+        <>
+          <Other />
+          <VendorBillsPage />
+        </>
+      );
+      answer(saved);
+      const { rerender } = await create(productLine, page());
+      fireEvent.click(screen.getByText("Say"));
+      expect(screen.getByText(text(", $30.00"))).toBeInTheDocument();
+      if (road === "the button")
+        fireEvent.click((await screen.findAllByRole("button", { name: "New bill" }))[0]);
+      else if (road === "the scan window")
+        fireEvent.click(screen.getByRole("button", { name: "Scan invoice" }));
+      else {
+        mockQuery = road === "an order" ? "tab=inventory&fromPo=po1" : "fromPo=po1";
+        rerender(page());
+      }
+      if (road !== "the scan window")
+        await screen.findByRole("dialog", { name: /New supplier bill/ });
+      await waitFor(() => expect(screen.queryByText(text(", $30.00"))).not.toBeInTheDocument());
+      expect(screen.getByText("Other")).toBeInTheDocument();
+    },
+  );
+
+  it("costs hidden: no amount", async () => {
+    answer(saved);
+    const hidden = { shown: false, canToggle: false, toggle: () => {} };
+    await create(
+      productLine,
+      <CostDisplayContext.Provider value={hidden}>
+        <VendorBillsPage />
+      </CostDisplayContext.Provider>,
+    );
+    expect(screen.getByText(text(""))).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("30.00");
+  });
+
+  it("nothing like it: the message is as before", async () => {
+    answer({ ...saved, looksLike: undefined });
+    await create(productLine);
+    expect(screen.queryByText(/the paper scanned for/)).not.toBeInTheDocument();
+  });
+});
+
+it("New bill opened from an order reads no last prices (W-3053)", async () => {
+  mockQuery = "fromPo=po1";
+  renderWithProviders(<VendorBillsPage />);
+  const d = await screen.findByRole("dialog", { name: /New supplier bill/ });
+  await waitFor(() => expect(within(d).getByLabelText("Supplier")).toHaveValue("s1"));
+  expect(mockGet.mock.calls.map(([url]) => url)).not.toContain("/vendor-bills/last-prices");
 });

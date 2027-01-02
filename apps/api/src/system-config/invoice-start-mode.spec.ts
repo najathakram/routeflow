@@ -17,7 +17,7 @@ import { quickKeysSettingsStubProvider } from "../testing/quick-keys-settings-st
 /**
  * IF-1b (decision 2026-12-01 invoice-first, PR 8): how web /invoices/new starts for a business. GET/PATCH /settings
  * `invoiceStartMode`, stored in SystemConfig `invoices.startMode`: `chooser` (the default, what every business has
- * today) or `sale` (open straight on the sale form). Only a tenant admin sets it; checked before any write.
+ * today), `sale` (open straight on the sale form) or `invoices_only` (that, with orders off the screen). Only a tenant admin sets it; checked before any write.
  */
 describe("SettingsController: invoiceStartMode (IF-1b)", () => {
   let controller: SettingsController;
@@ -65,7 +65,7 @@ describe("SettingsController: invoiceStartMode (IF-1b)", () => {
     expect((await controller.getSettings()).invoiceStartMode).toBe("chooser");
   });
 
-  it.each(["sale", "chooser"])(
+  it.each(["sale", "chooser", "invoices_only"])(
     "an admin's PATCH %s stores it under invoices.startMode",
     async (mode) => {
       const res = await controller.updateSettings({ invoiceStartMode: mode }, admin);
@@ -74,12 +74,14 @@ describe("SettingsController: invoiceStartMode (IF-1b)", () => {
     },
   );
 
-  it.each(["Sale", "counter", "", null, 1, true])(
+  it.each(["Sale", "counter", "invoices-only", "", null, 1, true])(
     "PATCH %p is a 400 and writes nothing, not even the other fields",
     async (bad) => {
       await expect(
         controller.updateSettings({ invoiceStartMode: bad, taxRate: 5 }, admin),
-      ).rejects.toBeInstanceOf(BadRequestException);
+      ).rejects.toEqual(
+        new BadRequestException("invoiceStartMode must be chooser, sale or invoices_only"),
+      );
       expect(svc.set).not.toHaveBeenCalled();
     },
   );

@@ -38,7 +38,7 @@ import { DOOR_LINK } from "./_components/RefusalNotice";
 import { EditOnOrderLink } from "../_components/EditOnOrder";
 import { useStartCarry } from "./_components/useStartCarry";
 import { lineChangesOf, lineWords } from "./_components/line-changes";
-import { ChargeNameField } from "./_components/ChargeNameField";
+import { ChargeNameField, LineWording, fixedWhy, orderPart } from "./_components/LineWording";
 import { UnitLineQty } from "./_components/UnitLineQty";
 import { NewLineUnit, pickedUnitFields, withChosenUnit } from "./_components/NewLineUnit";
 import { StoredLineUnit } from "./_components/StoredLineUnit";
@@ -958,8 +958,8 @@ export default function EditInvoicePage() {
   /** W-3150: a line, the discount or the shipping is not as opened, so the order changes too. */
   function saleMoved() {
     const { lines, header } = opened.current ?? {};
-    const was = [lines, header?.discount, header?.shippingFee];
-    return JSON.stringify([items, discount, shippingFee]) !== JSON.stringify(was);
+    const was = [orderPart(lines), header?.discount, header?.shippingFee];
+    return JSON.stringify([orderPart(items), discount, shippingFee]) !== JSON.stringify(was);
   }
 
   // ── Validation ────────────────────────────────────────────────────────────────
@@ -1789,11 +1789,8 @@ export default function EditInvoicePage() {
                   {errors.items}
                 </p>
               )}
-              {saleEdit && (
-                <ReadOnlyWhy>Wording and tax stay as billed on a sent sale.</ReadOnlyWhy>
-              )}
-              {mirrorEdit && !short && (
-                <ReadOnlyWhy>Wording and tax can&apos;t be changed from the invoice.</ReadOnlyWhy>
+              {(saleEdit || (mirrorEdit && !short)) && (
+                <ReadOnlyWhy>{fixedWhy(saleEdit)}</ReadOnlyWhy>
               )}
               {!orderLines && items.some((it) => it.productId) && (
                 <ReadOnlyWhy>
@@ -1850,11 +1847,11 @@ export default function EditInvoicePage() {
                     <div className="col-span-3 row-start-1 min-w-0 md:col-span-1 md:row-start-auto">
                       <ProductSearchInput
                         keepWording={orderLines || !!item.productId}
-                        charge={item.charge}
+                        charge={item.charge || (saleEdit && !item.productId && !!item.orderItemId)}
                         fixedText={
                           (!!item.unitLabel && !!item.id) ||
                           (orderLines && isNsfLine(item)) ||
-                          (saleEdit && !!item.id && !item.productId) // W-2653: a stored charge keeps its name
+                          (saleEdit && !!item.id && !item.productId && !item.orderItemId) // the invoice's own fee
                         }
                         value={item.description}
                         tierPriceFor={tierPriceFor}
@@ -1937,6 +1934,7 @@ export default function EditInvoicePage() {
                           });
                         }}
                       />
+                      {saleEdit && <LineWording item={item} onChange={updateItem} />}
                       {saleEdit &&
                         !item.locked &&
                         !!item.orderItemId &&
