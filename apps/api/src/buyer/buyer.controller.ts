@@ -50,6 +50,7 @@ import { takeTypedPrices } from "../orders/typed-prices";
 import { CreateChangeRequestDto } from "../orders/dto/create-change-request.dto";
 import { InvoicesService } from "../invoices/invoices.service";
 import { neverIssuedVoidIds } from "./buyer-invoice-visibility";
+import { ownNotes } from "../invoices/invoice-moved-from";
 import { InvoicePdfService } from "../invoices/invoice-pdf.service";
 import { StatementService } from "./statement.service";
 import { StatementPdfService } from "./statement-pdf.service";
@@ -333,6 +334,7 @@ export class BuyerController {
     // findOne was called without a user, so its customer redaction didn't fire —
     // strip upsell bases and staff-only fields here at the buyer boundary.
     redactUpsellForCustomer(invoice);
+    await ownNotes(this.prisma.forTenant(), invoice);
     const zone = await tenantTimeZone(this.prisma);
     // W-3064: each payment also names the business's day; paidAt stays the moment.
     for (const p of invoice.payments ?? [])
@@ -631,6 +633,7 @@ export class BuyerController {
             day,
           })
         : await this.ordersService.findActiveOrder(ctx.customerId);
+    if (order) await ownNotes(this.prisma.forTenant(), order);
     return toCustomerOrder(order);
   }
 
@@ -1106,6 +1109,7 @@ export class BuyerController {
       buyerLineIds: true,
     });
     void this.staffOrderEmail?.notifyBuyerOrderEdited(id); // SA-1063
+    await ownNotes(this.prisma.forTenant(), edited);
     return toCustomerOrder(edited);
   }
 
@@ -1279,6 +1283,7 @@ export class BuyerController {
     if (items.length === 0) {
       // No low items — no-op: return the active order (or null) unchanged.
       const active = await this.ordersService.findActiveOrder(ctx.customerId);
+      if (active) await ownNotes(this.prisma.forTenant(), active);
       return toCustomerOrder(active);
     }
     // Delegate to the EXACT create/merge path the buyer cart uses (@Post("orders")):

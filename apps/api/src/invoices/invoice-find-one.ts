@@ -26,6 +26,7 @@ import { invoiceLinesInOrder } from "./invoice-line-position";
 import { dropForeignParents, LINE_NAME_PRODUCT_SELECT, withFamilyNames } from "./invoice-line-name";
 import * as iGate from "./invoice-restriction-gate";
 import { revisionFieldsOf } from "./invoice-revisions";
+import { ownNotes } from "./invoice-moved-from";
 import { listRowFlags } from "./invoice-row-flags";
 import { resolveInvoiceVariant } from "./invoice-stage";
 import { seesStaffNote } from "./invoice-staff-note";
@@ -131,6 +132,7 @@ export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?
     if (inv.status === InvoiceStatus.DRAFT) throw new NotFoundException("Invoice not found");
     // A customer must never see an upsell's base price on their invoice.
     redactUpsellForCustomer(inv);
+    await ownNotes(deps.prisma.forTenant(), inv);
   }
   // Rides the payload (/settings/invoice is staff-only), so a CUSTOMER viewer honours the layout too.
   const layout = await readInvoiceLayout(deps.systemConfig); // + SA-1197: the account block's switch

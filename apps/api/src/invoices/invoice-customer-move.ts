@@ -58,7 +58,7 @@ import { returnToDraftInTx } from "./invoice-draft-return";
 import { externalPaidOn, lockInvoiceRow, REVERTABLE_STATUSES } from "./invoice-send-guard";
 import { isNsfLine, type NsfLineFacts } from "./nsf-line";
 import { changedMeanwhile, movedSaleOf, readMoveSet, type MoveSet } from "./customer-move-set";
-import { lastCustomerMove } from "./invoice-moved-from";
+import { lastCustomerMove, notesAtMove } from "./invoice-moved-from";
 import { movedLines } from "./moved-prices";
 import {
   lockMoveRun,
@@ -1314,6 +1314,7 @@ export class InvoiceCustomerMove {
           actor: auditActorOf(user),
           before: { customerId: fromCustomerId },
           after: { customerId: now.targetId },
+          extra: { notes: await notesAtMove(tx, orderId) },
           refs: [],
         });
       // W-3620: delivery bills from the order's lines, so they carry what was said for the new customer, not for the old one.

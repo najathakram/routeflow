@@ -35,7 +35,7 @@ import { creditedOrderLineIdsOf } from "../invoices/invoice-edit-policy";
 import { editRevertedInvoicesFor, seesSentRevertConfirm } from "../invoices/order-edit-revert-set";
 import { wayBack } from "./back-to-delivered";
 import { attachLineEditModes } from "./delivered-line-facts";
-import { requestsOfCustomer } from "../invoices/invoice-moved-from";
+import { ownNotes, requestsOfCustomer } from "../invoices/invoice-moved-from";
 import { attachToBill } from "../invoices/remaining-to-bill";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { OrdersService } from "./orders.service";
@@ -153,8 +153,9 @@ export async function findOneImpl(self: OrdersService, id: string, user: JwtPayl
     if (!customer || customer.id !== order.customerId) throw new ForbiddenException();
     // A customer must never see an upsell's base price / that they were upsold.
     redactUpsellForCustomer(order);
-    const requests = order.changeRequests ?? [];
-    order.changeRequests = await requestsOfCustomer(self.prisma.forTenant(), order, requests); // W-3910
+    const [db, requests] = [self.prisma.forTenant(), order.changeRequests];
+    if (requests) order.changeRequests = await requestsOfCustomer(db, order, requests); // W-3910
+    await ownNotes(db, order);
   }
 
   // F2-005: a DRIVER may only read an order that is on a run they are the

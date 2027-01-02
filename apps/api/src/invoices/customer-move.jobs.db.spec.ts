@@ -6,7 +6,8 @@
  * Collected only by jest.db.config.js. Throwaway `qa-w3620-<run>-<n>` tenants (`assertTestTenant`), acme data.
  */
 jest.mock("@react-pdf/renderer", () => ({
-  renderToBuffer: async (el: { props: { invoice: object } }) => mockRealPdf(el.props.invoice),
+  renderToBuffer: async ({ props }: { props: { invoice?: object; pages?: object[] } }) =>
+    props.invoice ? mockRealPdf(props.invoice) : Buffer.from(JSON.stringify(props.pages)), // a packing slip: its data
 }));
 jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 jest.mock("../notifications/notifications.service", () => ({
@@ -26,10 +27,16 @@ import { AuthorizationOverridesService } from "../authorizations/authorization-o
 import { describeDb, waitForBlockedSession } from "../common/testing/db-spec";
 import { warmLockPool } from "../common/testing/warm-lock-pool";
 import { EstimatesService } from "../estimates/estimates.service";
+import { CustomersService } from "../customers/customers.service";
+import { ReceiptService } from "../documents/receipt.service";
 import { ChangeRequestsService } from "../orders/change-requests.service";
+import { OrdersController } from "../orders/orders.controller";
+import { PackingSlipService } from "../orders/packing-slip.service";
+import { PlatformAdminService } from "../platform-admin/platform-admin.service";
 import { OrderTemplatesService } from "../order-templates/order-templates.service";
 import { ProductLabelsService } from "../product-labels/product-labels.service";
 import { RecurringInvoicesService } from "../recurring-invoices/recurring-invoices.service";
+import { BuyerController } from "../buyer/buyer.controller";
 import { RegulatedVisibilityService } from "../buyer/regulated-visibility.service";
 import { RoutesService } from "../routes/routes.service";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
@@ -1632,16 +1639,22 @@ describeDb("W-3620: the customer was wrong, and the person can still finish the 
     };
 
     /** a's own order from the portal, delivered. */
-    async function portal(t: Biz): Promise<Sale> {
-      const dto = { customerId: t.a, items: [{ productId: t.product, qty: 5 }] };
+    async function portal(t: Biz, own: { notes?: string; line?: string; lines?: number; open?: boolean } = {}): Promise<Sale> {
+      const items = [{ productId: t.product, qty: 5, notes: own.line }];
+      if (own.lines === 2) {
+        const second = { name: "Gadget", unit: "ea", pricePerUnit: 10, currentStock: 100, tenantId: t.tenantId };
+        const { id } = await h.prisma.product.create({ data: second });
+        items.push({ productId: id, qty: 1, notes: own.line });
+      }
+      const dto = { customerId: t.a, notes: own.notes, items };
       const who = await buyer(t);
       const order: any = await t.run(() => h.orders.create(dto, who));
       const row = await h.prisma.order.findUniqueOrThrow({ where: { id: order.id } });
       expect([row.source, row.sourceRecorded]).toEqual(["APP", true]);
       const s = await invoiceOf(t, order.id);
-      await t.status(s, "CONFIRMED", "DELIVERED");
+      if (!own.open) await t.status(s, "CONFIRMED", "DELIVERED");
       return s;
-    }
+    } // prettier-ignore
 
     /** a's standing order of 5 for every day, made 30 days ago. */
     async function standing(t: Biz) {
@@ -1796,6 +1809,206 @@ describeDb("W-3620: the customer was wrong, and the person can still finish the 
       expect(await t.book(s)).toMatchObject({ customers: [t.b], live: 1, total: 100 });
       expect(await t.onShelf()).toBe(95);
     }, 60_000); // prettier-ignore
+
+    /** Which of the note lines each door gives: to `reader` (a customer), and on every paper, which goes to the customer. */
+    async function doorsOf(t: Biz, s: Sale, reader: string) {
+      const { prisma } = h;
+      const { userId } = await prisma.customer.findUniqueOrThrow({ where: { id: reader } });
+      const login = { ...t.user, sub: userId, role: "CUSTOMER" } as JwtPayload;
+      const ctx = { tenantId: t.tenantId, tenantSlug: t.user.tenantSlug, customerId: reader, userId };
+      const store = Object.assign(Object.create(BuyerController.prototype), {
+        prisma, invoicesService: h.invoicesService, invoicePdfService: pdfs, ordersService: h.orders,
+      }); // prettier-ignore
+      const staffRoute = Object.assign(Object.create(OrdersController.prototype), { ordersService: h.orders });
+      const customers = Object.assign(Object.create(CustomersService.prototype), { prisma });
+      const sheets = { upload: async (_key: string, pdf: Buffer) => void (slip = pdf), presignedUrl: async () => "slip" };
+      const all = { resolve: async (_t: string, key: string) => (key.endsWith("Notes") ? "show" : "all_paths") };
+      const slips = new PackingSlipService(prisma, sheets as never, all as never);
+      let slip = Buffer.alloc(0);
+      let mail = "";
+      const send = async (m: { html: string; text: string }) => ((mail = m.html + m.text), { delivered: true });
+      const receipts = new ReceiptService(prisma, { send, tenantLook: async () => ({ kind: "neutral" }) } as never);
+      const doors: Record<string, () => Promise<unknown>> = {
+        "order page": () => store.getOrder(s.orderId, ctx),
+        "order list": () => store.getOrders(ctx, {}),
+        "order list, own login": () => h.orders.findAll({} as never, login),
+        "customer's orders": () => customers.findOrders(reader, login),
+        "order answer": async () => staffRoute.forCaller(login, await prisma.order.findUniqueOrThrow({ where: { id: s.orderId }, include: { lineItems: true } })),
+        "invoice page": () => store.getInvoice(s.invoiceId, ctx),
+        "invoice page, own login": () => h.invoicesService.findOne(s.invoiceId, login),
+        "invoice list": () => store.getInvoices(ctx, {}),
+        "invoice list, own login": () => h.invoicesService.findAll({} as never, login),
+        "invoice PDF": async () => (await pdfs.getOrGenerate(s.invoiceId), pdfText(printed)),
+        "slip of the order": async () => (await slips.generate([s.orderId]), slip.toString()),
+        "slip of the invoice": async () => (await slips.generate([], [s.invoiceId]), slip.toString()),
+        receipt: async () => (await receipts.send(s.orderId, { channel: "email", to: "x@example.invalid" } as never), mail),
+        "staff's order page": () => h.orders.findOne(s.orderId, t.user),
+        "staff's invoice page": () => h.invoicesService.findOne(s.invoiceId, t.user),
+      };
+      const out: Record<string, string> = {};
+      for (const [door, read] of Object.entries(doors)) {
+        const text = JSON.stringify(await t.run(read));
+        out[door] = ["a-order", "a-line", "office", "our-own"].filter((w) => text.includes(w)).join(" ");
+      }
+      return out;
+    } // prettier-ignore
+
+    /** The doors with each line kept or left out; the business's own words on the invoice always stay. */
+    const give = (order: string, line: string, staff = `${order} ${line}`) => {
+      const both = `${order} ${line}`.trim();
+      const bill = `${line} our-own`.trim();
+      return {
+        "order page": both,
+        "order list": both,
+        "order list, own login": both,
+        "customer's orders": order,
+        "order answer": both,
+        "invoice page": bill,
+        "invoice page, own login": bill,
+        "invoice list": "our-own",
+        "invoice list, own login": "our-own",
+        "invoice PDF": bill,
+        "slip of the order": order,
+        "slip of the invoice": order,
+        receipt: line,
+        "staff's order page": staff,
+        "staff's invoice page": "a-line our-own",
+      };
+    };
+
+    /** a's delivered online order with a note on it and the same note on two lines, and the business's words on its invoice. */
+    async function noted(t: Biz) {
+      const s = await portal(t, { notes: "a-order", line: "a-line", lines: 2 });
+      await h.prisma.invoice.update({ where: { id: s.invoiceId }, data: { notes: "our-own" } });
+      const issue = () => t.run(() => h.invoicesService.send(s.invoiceId));
+      await issue();
+      const to = async (customer: string, more = {}) => {
+        const answer = await t.move(s, customer, more);
+        await issue();
+        return answer;
+      };
+      return { s, to };
+    }
+
+    it("the notes follow the customer they were written for, at every door, and come back with Undo", async () => {
+      const t = await business("orders-first");
+      const { s, to } = await noted(t);
+      const stored = () =>
+        h.prisma.order.findUniqueOrThrow({ where: { id: s.orderId }, include: { lineItems: { select: { notes: true } } } }); // prettier-ignore
+      const before = await stored();
+      expect(await doorsOf(t, s, t.a)).toEqual(give("a-order", "a-line"));
+      const { customerMoveId } = await to(t.b);
+      expect(await doorsOf(t, s, t.b)).toEqual(give("", "", "a-order a-line"));
+      // The office adds a line for the new customer.
+      await t.run(() => h.orders.updateOrderItems(s.orderId, { items: [], orderNotes: "office" }, t.user));
+      if ((await t.invoice(s)).status === "DRAFT") await t.run(() => h.invoicesService.send(s.invoiceId));
+      expect(await doorsOf(t, s, t.b)).toEqual(give("office", "", "a-order a-line office"));
+      expect([(await stored()).notes, (await stored()).lineItems]).toEqual([
+        `${before.notes}\noffice`,
+        before.lineItems,
+      ]);
+      await to(t.a, { undoOf: customerMoveId });
+      expect(await doorsOf(t, s, t.a)).toEqual(give("a-order", "a-line", "a-order a-line office"));
+    }, 240_000); // prettier-ignore
+
+    it("moved on to a third customer, and moved back: each reads their own lines", async () => {
+      const t = await business("orders-first");
+      const { s, to } = await noted(t);
+      await to(t.b);
+      const { notes } = await h.prisma.order.findUniqueOrThrow({ where: { id: s.orderId } });
+      await h.prisma.order.update({
+        where: { id: s.orderId },
+        data: { notes: `${notes}\noffice` },
+      });
+      const staff = "a-order a-line office";
+      expect(await doorsOf(t, s, t.b)).toEqual(give("office", "", staff));
+      await to(t.c);
+      expect(await doorsOf(t, s, t.c)).toEqual(give("", "", staff));
+      await to(t.b);
+      expect(await doorsOf(t, s, t.b)).toEqual(give("office", "", staff));
+      await to(t.a);
+      expect(await doorsOf(t, s, t.a)).toEqual(give("a-order", "a-line", staff));
+    }, 240_000);
+
+    it("an invoice made after the move takes the lines' notes along, and the rule with them", async () => {
+      const t = await business("orders-first");
+      const { s, to } = await noted(t);
+      await to(t.b);
+      await t.run(() => h.invoicesService.voidInvoice(s.invoiceId, t.user as never));
+      await t.run(() => h.invoicesService.createInvoiceFromOrder(s.orderId));
+      const made = await h.prisma.invoice.findFirstOrThrow({
+        where: { orderId: s.orderId, status: { not: "VOID" } },
+        include: { items: true },
+      });
+      expect(made.items.map((i) => i.notes)).toEqual(["a-line", "a-line"]);
+      await h.prisma.invoice.update({ where: { id: made.id }, data: { notes: "our-own" } });
+      await t.run(() => h.invoicesService.send(made.id));
+      expect(await doorsOf(t, { ...s, invoiceId: made.id }, t.b)).toEqual(
+        give("", "", "a-order a-line"),
+      );
+    }, 120_000);
+
+    it("an open order: the cart's read, the saved edit and the running-low button follow it too", async () => {
+      const t = await business("orders-first");
+      const s = await portal(t, { notes: "a-order", line: "a-line", open: true });
+      const read = async (reader: string) => {
+        const { userId } = await h.prisma.customer.findUniqueOrThrow({ where: { id: reader } });
+        const ctx = { tenantId: t.tenantId, tenantSlug: t.user.tenantSlug, customerId: reader, userId };
+        const store = Object.assign(Object.create(BuyerController.prototype), {
+          prisma: h.prisma, ordersService: h.orders, shelfService: { lowItems: async () => [] },
+        });
+        const { id } = await h.prisma.orderItem.findFirstOrThrow({ where: { orderId: s.orderId } });
+        // A moved open order joins no cart; one that was moved delivered and opened again does.
+        await h.prisma.order.update({ where: { id: s.orderId }, data: { skipAutoMerge: false } });
+        const answers = [
+          await t.run(() => store.getActiveOrder(ctx)),
+          await t.run(() => store.addAllLow(ctx)),
+          await t.run(() => store.updateOrderItems(s.orderId, { items: [{ orderItemId: id, productId: t.product, qty: 5 }] }, ctx)),
+        ];
+        return answers.map((o: any) => [o.id === s.orderId, o.notes ?? null, o.lineItems[0].notes]);
+      }; // prettier-ignore
+      expect(await read(t.a)).toEqual(Array(3).fill([true, "a-order", "a-line"]));
+      await t.move(s, t.b);
+      expect(await read(t.b)).toEqual(Array(3).fill([true, null, null]));
+      await t.move(s, t.a);
+      expect(await read(t.a)).toEqual(Array(3).fill([true, "a-order", "a-line"]));
+    }, 120_000);
+
+    it("an office order reads as before the move, and its audit row holds no notes", async () => {
+      const t = await business("orders-first");
+      const { s, to } = await noted(t);
+      await h.prisma.order.update({ where: { id: s.orderId }, data: { source: "PHONE" } });
+      await to(t.b);
+      expect(await doorsOf(t, s, t.b)).toEqual(give("a-order", "a-line"));
+      const { meta } = await h.prisma.auditLog.findFirstOrThrow({
+        where: { entityId: s.orderId, action: "order.customer-moved" },
+      });
+      expect((meta as any).extra).toEqual({ notes: "[]" });
+    }, 120_000);
+
+    it("the notes kept with a move are in no feed, no History and no platform log", async () => {
+      const t = await business("orders-first");
+      const { s, to } = await noted(t);
+      await to(t.b);
+      const kept = await h.prisma.auditLog.findFirstOrThrow({
+        where: { entityId: s.orderId, action: "order.customer-moved" },
+      });
+      expect((kept.meta as any).extra.notes).toBe(JSON.stringify(["a-order", ...Array(4).fill("a-line")]));
+      const feed = async (entity?: { type: AuditEntityType; id: string }) =>
+        readAuditHistory(h.prisma, {
+          tenantId: t.tenantId, tenantContext: null, entity, limit: 50, costVisible: true,
+        } as never);
+      const platform = Object.assign(Object.create(PlatformAdminService.prototype), { prisma: h.prisma });
+      const log = await platform.getAuditLogs({ tenantId: t.tenantId });
+      expect(log.data.some((l: any) => l.id === kept.id)).toBe(true);
+      const sent = [
+        await feed(),
+        await feed({ type: "Order", id: s.orderId }),
+        await feed({ type: "invoice", id: s.invoiceId }),
+        log,
+      ];
+      expect(JSON.stringify(sent)).not.toMatch(/a-order|a-line/);
+    }, 120_000); // prettier-ignore
 
     /** Agents at 5% from 60 days ago: `of` names each customer's. Returns what each agent has on the sale. */
     async function agents(t: Biz, of: { a: string; b: string }, stoppedAt?: Date) {
