@@ -582,13 +582,20 @@ export async function updateUnitLine(
  * W-2801, the credit limit: the edited order's total with each unit line at its whole units, where its loose pieces were
  * already on it before the save (`held`) and its count stays. A credit refusal is judged on it (`CreditFacts.refusalTotal`),
  * so pieces the save only keeps never cause one; the order stores its full total. Same formula, tax and discount included.
+ * W-3487: a line staff's Merge rebuilt counts as it was without the new order's price (`asBefore`, by its new id): a
+ * newer price is saved, never refused over the limit, and goods over it are refused as before.
  */
 export async function totalWithoutKeptPieces(
   tx: unknown,
   lines: readonly any[],
   held: readonly any[],
   order: { discountAmount?: unknown } & DiscountModeDoc,
-  o: { taxRate: number; isTaxExempt: boolean; shipping: number },
+  o: {
+    taxRate: number;
+    isTaxExempt: boolean;
+    shipping: number;
+    asBefore?: Map<string, object>;
+  },
 ): Promise<number> {
   const before = new Map(held.map((l) => [l.id, l]));
   const keeps = (li: any, was: any) =>
@@ -597,7 +604,7 @@ export async function totalWithoutKeptPieces(
     (["productId", "unitLabel"] as const).every((k) => li[k] === was?.[k]) &&
     (["qty", "boxes", "pieces"] as const).every((k) => Number(li[k]) === Number(was?.[k]));
   const whole = lines.map((li) => {
-    if (!keeps(li, before.get(li.id))) return { ...li };
+    if (!keeps(li, before.get(li.id))) return { ...li, ...o.asBefore?.get(li.id) };
     const boxes = Number(li.boxes ?? 0);
     const unitsPerBox = Number(li.unitsPerBox);
     const split = { qty: boxes * unitsPerBox, boxes, pieces: 0 };

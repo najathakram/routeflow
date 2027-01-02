@@ -61,7 +61,7 @@ export interface LineItemState extends NewLineUnitFields {
   unitPrice: number;
   taxRate: number;
   discount: number;
-  keepsDiscount?: boolean; // W-3647: that discount is its order line's: shown, never sent
+  keepsDiscount?: boolean; // W-3647: that discount is its order line's, in full
   fullDiscount?: number; // its order line's discount as the box first shows it
   savedBelow?: number; // the discount of a row saved below 0.00, as an older invoice can hold
   /** Set when the product has box packaging (unitsPerBox > 1). `qty` stays in
@@ -240,6 +240,8 @@ export function editBody({
       // W-2583: a unit line sends its stored unit name and the count; the server takes no split or free units with it.
       // On a sent sale the order engine works the free units out; a rescaled figure is refused.
       const freeUnits = orderLines || it.unitLabel ? 0 : lineFreeUnits(it);
+      const was = it.productId && !it.unitLabel && current?.items?.find((x) => x.id === it.id);
+      const typed = it.priceEdited && was && !was.unitLabel;
       return {
         ...(it.id ? { id: it.id } : {}),
         productId: it.productId,
@@ -252,6 +254,8 @@ export function editBody({
             ? { unitLabel: "" }
             : {}),
         unitPrice: Number(it.unitPrice),
+        // W-3965: the same price typed again. The server can't see it, so the page says it.
+        ...(typed && Number(was.unitPrice) === Number(it.unitPrice) ? { priceTyped: true } : {}),
         // #2656: a fee line goes as 0; on a sent sale it goes back at its stored rate (a fee row must be unchanged).
         taxRate: isNsfLine(it)
           ? orderLines
@@ -260,8 +264,15 @@ export function editBody({
           : it.taxRate != null
             ? Number(it.taxRate)
             : undefined,
-        discount:
-          !it.keepsDiscount && Number(it.discount ?? 0) !== 0 ? Number(it.discount) : undefined,
+        // W-3164: an order line's goes as shown, 0 too, unless the answer carried none or one below 0
+        discount: (
+          it.keepsDiscount
+            ? Number(it.discount) >= 0 &&
+              current?.items?.find((x) => x.id === it.id)?.discount != null
+            : Number(it.discount ?? 0) !== 0
+        )
+          ? Number(it.discount)
+          : undefined,
         ...(it.locked
           ? { boxes: it.storedBoxes ?? 0, pieces: it.storedPieces ?? 0 }
           : // Row 688: any boxed line posts its split, product or not; a bare qty re-bills qty × box price.

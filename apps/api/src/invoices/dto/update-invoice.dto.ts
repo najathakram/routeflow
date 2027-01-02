@@ -2,6 +2,7 @@ import { OmitType, PartialType } from "@nestjs/mapped-types";
 import {
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsISO8601,
@@ -20,6 +21,7 @@ import { Trim } from "../../common/transforms/trim.transform";
 import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
 import { MAX_SHIPPING_CARRIER, MAX_SHIPPING_TRACKING } from "../../orders/shipment-text";
 import { CreateInvoiceDto, CreateInvoiceItemDto } from "./create-invoice.dto";
+import { PaidCutChoiceDto } from "./paid-cut-choice.dto";
 
 /** IF-1S PR 3: what happened to a shipped line an invoice-led sale correction cuts or removes. */
 // A local literal (L-261: the API never value-imports @routeflow/types); pinned to the shared values by shipped-line-answers-parity.spec.ts.
@@ -54,6 +56,8 @@ export class UpdateInvoiceItemDto extends CreateInvoiceItemDto {
   declare qty: number;
   @IsOptional() @IsUUID() id?: string;
   @IsOptional() @IsInt() @Min(2) unitsPerBox?: number;
+  /** W-3965: somebody typed this price, be it the same again; false: Undo of that. Only its time is kept; it moves no figure and refuses nothing. */
+  @IsOptional() @IsBoolean() priceTyped?: boolean;
 }
 
 /** IF-1S PR 3: one shipped line's answer on an invoice-led sale correction (see `UpdateInvoiceDto.shippedLines`). */
@@ -151,4 +155,7 @@ export class UpdateInvoiceDto extends PartialType(
 
   /** IF-1S PR 3: why an invoice-led sale was corrected (optional); kept on its `invoice.revised` row. */
   @IsOptional() @IsString() @MaxLength(500) @Trim() revisionReason?: string;
+
+  /** W-3353: credit (also when absent) or a wrong payment, when this save leaves the invoice paid past its new total. */
+  @IsOptional() @ValidateNested() @Type(() => PaidCutChoiceDto) paidCut?: PaidCutChoiceDto;
 }

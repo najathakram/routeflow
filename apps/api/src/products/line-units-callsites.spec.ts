@@ -111,6 +111,9 @@ const BASELINE: Record<string, number> = {
   // pack. Count-pinned rather than exempted, so a third read still fails the build. (Train S2: this ratchet
   // landed on master after #3437 branched.)
   "orders/buyer-replace-keep.ts": 2,
+  // W-3965 (typedOnInvoice): reads the live pack only to COMPARE it with the box an invoice line stored: a price typed for
+  // another box gets no time. It derives no line factor, quantity or price and writes no pack.
+  "orders/typed-prices.ts": 1,
 };
 
 // Files that legitimately read a product's pack and are not line writers.

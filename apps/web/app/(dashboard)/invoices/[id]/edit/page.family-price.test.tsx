@@ -749,7 +749,7 @@ describe("a line with a discount", () => {
     });
   });
 
-  it("a sent sale saves only the price; each Undo gives it back, the discount is never sent", async () => {
+  it("a sent sale saves only the price; each Undo gives it back, the discount goes as it was", async () => {
     orderKeeps("10");
     const body = async () => {
       await sent(user);
@@ -758,7 +758,7 @@ describe("a line with a discount", () => {
     const user = await openRead([line("Lime"), line("Mango"), line("Peach", 13, ten)], sale);
     await type(user, 0, "12");
     const before = await body();
-    expect(before[2].discount).toBeUndefined();
+    expect(before[2].discount).toBe(10); // W-3164
     await tap(user, "Make the other 2 $12.00");
     expect(await body()).toEqual(before.map((i) => ({ ...i, unitPrice: 12 })));
     clock += 700;
@@ -774,4 +774,29 @@ describe("a line with a discount", () => {
     await tap(user, "Make it $12.00 too");
     expect((await save(user)).items[1]).toMatchObject({ unitPrice: 12, discount: 10 });
   });
+});
+
+// W-3965
+it("two flavors moved to 12.00 and back to 13.00: both are sent as typed, the third is not", async () => {
+  const user = await open([line("Lime"), line("Mango"), line("Peach", 9)]);
+  await type(user, 0, "12");
+  await tap(user, "Make it $12.00 too");
+  await type(user, 0, "13");
+  await tap(user, "Make it $13.00 too");
+  const { items } = await save(user);
+  expect(items.map((i: { priceTyped?: true }) => i.priceTyped)).toEqual([true, true, undefined]);
+});
+
+it("the price of an old box says so; a line in today's box says nothing", async () => {
+  await open([
+    line("Lime", 13, {
+      unitsPerBox: 24,
+      qty: 48,
+      product: { ...line("Lime").product, unitsPerBox: 12 },
+    }),
+    line("Mango"),
+  ]);
+  expect(screen.getAllByText(/^For a box of/).map((el) => el.textContent)).toEqual([
+    "For a box of 24. Today's box is 12.",
+  ]);
 });

@@ -438,9 +438,9 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
   it("own draft 20.00 to 10.00 and saved twice; the switch goes off; finished", async () => {
     const t = await world(INVOICES_ONLY, true);
     const mine = await t.draft();
-    const save = async (unitPrice: number) => {
+    const save = async (unitPrice: number, more: object = {}) => {
       const l = (await t.stored(mine.id)).items[0]!;
-      const items = [{ id: l.id, productId: t.product.id, description: l.description, qty: 5, unitPrice }]; // prettier-ignore
+      const items = [{ id: l.id, productId: t.product.id, description: l.description, qty: 5, unitPrice, ...more }]; // prettier-ignore
       return [await code(t.edit(mine.id, { items })), Number((await t.stored(mine.id)).total)];
     };
     expect(await save(10)).toEqual(["saved", 50]);
@@ -449,6 +449,11 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     await h.prisma.user.update({ where: { id }, data: { grantedCapabilities: [] } });
     expect(await save(10)).toEqual(["saved", 50]);
     expect(await save(8)).toEqual([NO_PRICE, 50]);
+    // W-3965: the old price put back says so; it is taken, and no time is stored
+    const at = (await t.stored(mine.id)).items[0]!.pricedAt;
+    expect(await save(10, { priceTyped: true })).toEqual(["saved", 50]);
+    expect((await t.stored(mine.id)).items[0]!.pricedAt).toEqual(at);
+    expect(await save(8, { priceTyped: true })).toEqual([NO_PRICE, 50]);
     const grantedCapabilities = ["EDIT_LINE_PRICE"];
     await h.prisma.user.update({ where: { id }, data: { grantedCapabilities } });
     await h.tenantCtx.run(t.tenantId, () => t.finish(mine.key));
@@ -950,17 +955,32 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     expect((await s.figures()).slice(0, 2)).toEqual(["SENT", 100]);
   }, 180_000);
 
-  it.each([LATER_DRAFT, {}])("O9 a line with a discount (%j): still follows its order, the discount kept", async (extra) => {
-    const s = await ordered(extra);
-    const where = { invoiceId: s.id };
-    await h.prisma.invoiceItem.updateMany({ where, data: { discount: 20, subtotal: 80 } });
-    await h.prisma.invoice.update({ where: { id: s.id }, data: { subtotal: 80, total: 80 } });
+  /** 20.00 off the line, on the invoice alone. */
+  const lessTwenty = async (id: string) => {
+    await h.prisma.invoiceItem.updateMany({ where: { invoiceId: id }, data: { discount: 20, subtotal: 80 } }); // prettier-ignore
+    await h.prisma.invoice.update({ where: { id }, data: { subtotal: 80, total: 80 } });
+  };
+
+  it("O9 a draft's line with a discount: still follows its order, the discount kept", async () => {
+    const s = await ordered(LATER_DRAFT);
+    await lessTwenty(s.id);
     const read = await s.t.read(s.id);
     expect(read.editAction).toBe("EDIT_ORDER");
     expect(read.linesEditableBeforeDelivery ?? false).toBe(false);
     expect(await refusedWith(s.t.edit(s.id, await s.to({ unitPrice: 10 })))).toMatchObject({ message: "This change can't be saved. Ask your admin." });
     expect((await s.figures())[1]).toBe(80);
   }, 120_000); // prettier-ignore
+
+  it("O9 a sent line with a discount (W-3164): a price saves, the discount stays on both", async () => {
+    const s = await ordered();
+    await lessTwenty(s.id);
+    expect((await s.t.read(s.id)).editAction).toBe("EDIT");
+    const change = { unitPrice: 10, discount: 20 };
+    noCost(await s.t.edit(s.id, await s.to(change)));
+    expect(await s.figures()).toEqual(["SENT", 30, "DELIVERED", 30, 95, []]);
+    noCost(await s.t.edit(s.id, await s.to(change)));
+    expect(await s.figures()).toEqual(["SENT", 30, "DELIVERED", 30, 95, []]);
+  }, 120_000);
 
   it("O10 on a route, not delivered: a sent one saves; a draft follows its order", async () => {
     const sent = await ordered(LATER);
@@ -1107,10 +1127,11 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     await h.prisma.order.update({ where: { id: partDelivered.orderId }, data: { status: "PARTIALLY_DELIVERED", deliveredAt: null } }); // prettier-ignore
     expect(await answers(partDelivered)).toEqual([null, "PART_OF_ORDER", "ORDER_LINKED"]);
 
-    const discounted = await ordered();
-    await h.prisma.invoiceItem.updateMany({ where: { invoiceId: discounted.id }, data: { discount: 20, subtotal: 80 } }); // prettier-ignore
-    await h.prisma.invoice.update({ where: { id: discounted.id }, data: { subtotal: 80, total: 80 } }); // prettier-ignore
-    expect(await answers(discounted)).toEqual(["EDIT_ORDER", "ORDER_LINKED", "ORDER_LINKED"]);
+    const discounted = await ordered(); // W-3164: the invoice takes it
+    await lessTwenty(discounted.id);
+    expect((await discounted.t.read(discounted.id, discounted.t.admin)).editAction).toBe("EDIT");
+    expect(await byAdmin(discounted, { unitPrice: 10, discount: 20 })).toBeNull();
+    expect((await discounted.figures()).slice(0, 4)).toEqual(["SENT", 30, "DELIVERED", 30]);
   }, 180_000);
 
   it.each([true, false])("A4 two invoices on one order (made as one group: %s)", async (grouped) => {

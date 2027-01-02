@@ -128,6 +128,7 @@ import {
   ORDER_HAS_NO_LIVE_DELIVERED_LINE,
 } from "./delivered-line-lock";
 import { confirmedEditReverts, deliveredLineEdit, ofOpts } from "./delivered-line-correction";
+import { headerOnto, joinedNotes } from "./merge-header";
 import { lockEditedOrder, editGuards, assertStatusUnchanged } from "./replace-after-delivery";
 import { assertPartKeepsALine, readPartLines } from "../invoices/assert-part-keeps-a-line";
 import { unbilledDiscount } from "../invoices/order-discount-share";
@@ -162,7 +163,7 @@ import {
   cancelImpact,
 } from "./order-cancel-impact";
 import { cancelOrderInTx, lockDeleteLines, type CancelOrderTxOptions } from "./order-cancel-tx";
-import { claimReopenInTx } from "./order-reopen-claim";
+import { claimReopenInTx, type AskRestore } from "./order-reopen-claim";
 import { judgeUnlessDraft, reopenTarget } from "./offline/reopen-target";
 import { assertNoCashRefundOnOrder } from "../invoices/invoice-cash-refund-guard";
 import {
@@ -243,7 +244,7 @@ import { decideAddedLinePrice, decideEditedLinePrice, isOverride } from "./staff
 import { linesPriceAtCustomerTier, typedLinePrice } from "./driver-line-price";
 import {
   buildExistingLineMaps,
-  buildReplaceAllLineData,
+  mergedLineData,
   buildReplaceAllPairing,
   type ReplaceAllLineBuildCtx,
 } from "./replace-all-line-build";
@@ -1878,7 +1879,7 @@ export class OrdersService implements OnApplicationBootstrap {
     assertCancelImpactAllows(await this.cancelImpact(id)); // see that judgment in order-cancel-impact.ts
   }
 
-  async reopenOrder(id: string, user?: JwtPayload, ack?: rGate.Ack) {
+  async reopenOrder(id: string, user?: JwtPayload, ack?: rGate.Ack, sale?: AskRestore) {
     const order = await this.prisma.forTenant().order.findUnique({
       where: { id },
       include: { lineItems: true },
@@ -1900,40 +1901,39 @@ export class OrdersService implements OnApplicationBootstrap {
         `Cannot reopen order: invoice ${paidInvoice.invoiceNumber} is ${paidInvoice.status}. Void or credit the invoice before reopening.`,
       );
     }
-    // F-05 (SA-272): reopening a LIVE order moves it to PENDING (a cancelled DRAFT comes back as a DRAFT: SA-1136), so EVERY line goes live — a new sale of the whole order,
-    // not only of the item-CANCELLED lines (cancelling a DRAFT never marks its lines CANCELLED, and drafts are
-    // written without the check). Staff-only path; no delta, so every catalog line is checked, before any write.
+    // F-05 (SA-272): a LIVE order goes to PENDING (a cancelled DRAFT to DRAFT, SA-1136), so EVERY catalog line goes live: all checked, no delta, before any write. Staff-only path.
     const tenant = rGate.tenantId(this.prisma, user, order.tenantId);
     const target = await reopenTarget(this.prisma.forTenant(), id); // SA-1134 R-1: DRAFT while a gate flag is open
+    const back = await sale?.(); // W-3626: the questions of the invoice first; a credit limit never stops a restore
+    const lines = order.lineItems.filter((li) => back?.lines?.includes(li.id) ?? true);
     const restriction = await judgeUnlessDraft(target, () =>
       this.sellingRestrictions.assertLinesSellable({
-        ...rGate.whole({ tenant, order, user, lines: order.lineItems, dto: ack, allLive: true }),
+        ...rGate.whole({ tenant, order, user, lines, dto: ack, allLive: true }),
         channel: "STAFF", // a staff-only route; the principal below decides who may override
       }),
     );
-    const creditHold = await reopenCreditHold(this, order, target, user); // W-1963 C4: a take site
+    const creditHold = back ? null : await reopenCreditHold(this, order, target, user); // W-1963 C4: a take site
     return this.stockTx(
       "orders.reopen",
       async (tx) => {
+        const only = await back?.before(tx);
         await creditHold?.inTx(tx); // C4: customer-credit lock first, then the judge (Block + a limit only)
         await claimReopenInTx(tx, id, target, user, order.customerId); // B695: Order lock + CANCELLED -> target CAS; the loser gets the 409
         // Row 510: under that lock, the override re-judged against the locked lines (every line goes live).
-        const judged = new Set(order.lineItems.map((li) => li.productId as string));
-        const stamped = await rGate.recheck(tx, restriction, id, judged, { allLive: true });
-        // B64: the item-CANCELLED lines, read BEFORE they flip below — exactly what an F07 cancel credited
-        // back (a pre-F07 cancel left lines untouched: empty, nothing re-decremented).
+        const judged = new Set(lines.map((li) => li.productId as string));
+        const stamped = await rGate.recheck(tx, restriction, id, judged, { allLive: true, only });
+        // B64: the item-CANCELLED lines, read BEFORE they flip: what an F07 cancel credited back (a pre-F07 one: none).
         const live = target !== OrderStatus.DRAFT; // SA-1136: a DRAFT held no stock; no flip, no re-take
         const cancelledLines = live
           ? await tx.orderItem.findMany({
-              where: { orderId: id, status: ItemStatus.CANCELLED },
+              where: { orderId: id, status: ItemStatus.CANCELLED, AND: only },
               select: STOCK_SALE_LINE_SELECT,
             })
           : [];
 
-        // Revert cancelled line items back to PENDING
         if (live)
           await tx.orderItem.updateMany({
-            where: { orderId: id, status: ItemStatus.CANCELLED },
+            where: { orderId: id, status: ItemStatus.CANCELLED, AND: only },
             data: { status: ItemStatus.PENDING },
           });
 
@@ -1953,6 +1953,7 @@ export class OrdersService implements OnApplicationBootstrap {
           },
         });
         await appendReopenRevisionInTx(tx, this.prisma.getTenantId(), id); // row 372: lines went live again
+        await back?.after(tx);
         return reopened;
       },
       { timeout: 15_000 }, // headroom: the stock re-decrement above runs settleStockForEdit's per-product loop
@@ -2086,7 +2087,8 @@ export class OrdersService implements OnApplicationBootstrap {
       mergesCart: opts?.isCreateMerge || (user?.role === UserRole.CUSTOMER && !opts?.buyerLineIds),
     });
     await dl.assertPre(); // B1234: before any side effect (SA-1506: the decider's CORRECT / LOCKED)
-    const { carrier, postDeliveryEdit } = await editGuards(this, order, user, dto, isDiffPayload); // B1083 D2, B215, W-861, W-871
+    const guards = await editGuards(this, order, user, dto, isDiffPayload, opts); // B1083 D2, B215, W-861, W-871
+    const { carrier, postDeliveryEdit } = guards;
     // Lane R: a banned product added by this edit warns / refuses BEFORE the invoice revert and any write; a draft is
     // judged at its promotion UNLESS it has a live (non-VOID) linked invoice: the reconcile after this edit copies the
     // order's lines onto that sent mirror. Re-judged under the row lock (order-edit-restrictions.ts).
@@ -2219,6 +2221,7 @@ export class OrdersService implements OnApplicationBootstrap {
         await assertCreditKeyCurrent(tx, orderId, order.customerId); // C3: a customer move since the read is a retryable conflict
         await assertRevisionCurrent(tx, orderId, dto.expectedRevisionNumber); // row 372: stale -> 409, nothing written
         let lineIdentity: "stable" | "recreated" = "stable"; // B1050: deleteMany + re-create flips it
+        const asBefore = new Map<string, object>(); // W-3487
         let markerCarry: Map<string, number> | undefined; // SA-716 M2: the create-merge fold only
         const heldItems = await tx.orderItem.findMany(heldLinesOf(orderId)); // B709: the LOCKED lines
         const authorOf = authorship.editedLineAuthors(heldItems, dto.items ?? [], user); // SA ruling #3418
@@ -2713,11 +2716,12 @@ export class OrdersService implements OnApplicationBootstrap {
                 await unitEdit.createUnitLine(uctx, orderId, product, unitRow, item, pos++, true);
                 continue;
               }
-              const built = buildReplaceAllLineData(itemCtx, item, product, soldPacks.get(item));
-              if (!built) continue;
+              const { line, was } = mergedLineData(itemCtx, item, product, soldPacks.get(item));
+              if (!line) continue;
               const made = await tx.orderItem.create({
-                data: { orderId, ...built, position: pos++, authorChannel: authorOf(product.id) },
+                data: { orderId, ...line, position: pos++, authorChannel: authorOf(product.id) },
               });
+              if (was) asBefore.set(made.id, was);
               await carry.restore(tx, made.id, item);
             }
           } else {
@@ -3270,12 +3274,12 @@ export class OrdersService implements OnApplicationBootstrap {
         }
 
         if (!(user?.role === UserRole.CUSTOMER && !isDiffPayload))
-          await settleSplitFreeUnits(tx, orderId, [...heldById.values()], settlePromos);
+          await settleSplitFreeUnits(tx, orderId, [...heldById.values()], settlePromos, asBefore);
         await this.syncCompositions(tx, orderId);
         // Recalculate order totals from all non-cancelled items
         const figures = editedFigures(dto, user, opts?.sale, stored);
         const priced = { ...order, ...stored, ...figures }; // W-3150: with the discount and shipping this edit leaves
-        const activeItems = await ld.refit(tx, orderId, priced, heldItems, stored);
+        const activeItems = await ld.refit(tx, orderId, priced, heldItems, stored, opts?.sale);
         const subtotal = roundMoney(activeItems.reduce((s, li) => s + Number(li.subtotal), 0));
         // RF-4: re-derive + persist each regulated line's category tax from the
         // edited set and fold Σ into the total (kept out of the `tax` column, which
@@ -3325,7 +3329,7 @@ export class OrdersService implements OnApplicationBootstrap {
         // OUT_FOR_DELIVERY orders too (R1 allows editing them) — a qty
         // increase there means more goods physically went out, symmetric with
         // create()'s decrement at order time.
-        const corrected = await dl.applyCorrections(tx, modes, heldItems, lineIdentity); // SA-1506: after the line writes, before the settle
+        const corrected = await dl.applyCorrections(tx, modes, heldItems, lineIdentity, opts); // SA-1506: after the line writes, before the settle
         let creditGate: (() => Promise<unknown>) | null = null; // re-run after an inline return (SA-221)
         if (order.status !== "DRAFT" && (!opts?.askOnly || dl.letsIn())) {
           const settleHeld = heldFloored; // SA-763r: input only; the same read as the per-line floor (SA-1149 F1)
@@ -3343,17 +3347,18 @@ export class OrdersService implements OnApplicationBootstrap {
               {
                 customerId: order.customerId,
                 excludeOrderId: orderId,
-                // The exact total the order.update below writes — Σ of stored
-                // computeLineSubtotal results + regular tax + category tax, cents-
-                // rounded, less the order's discount (W-762).
+                // The exact total the order.update below writes: the stored computeLineSubtotal results
+                // + regular tax + category tax, cents-rounded, less the order's discount (W-762).
                 projectedTotal: total,
                 written: !!opts?.sale, // W-3802
+                merged: opts?.isCreateMerge,
                 storedTotal: () => dl.totalBefore(tx, stored.total, total),
                 refusalTotal: () =>
                   unitEdit.totalWithoutKeptPieces(tx, activeItems, [...heldById.values()], priced, {
                     taxRate,
                     isTaxExempt,
-                    shipping: shippingFee,
+                    asBefore,
+                    shipping: opts?.isCreateMerge ? Number(stored.shippingFee ?? 0) : shippingFee,
                   }),
                 // B577: do the issued invoices survive this edit? Only a delivered, partially invoiced
                 // order (re-sync skipped) is SURE to; pre-delivery a deposit mirror is rewritten.
@@ -3387,20 +3392,18 @@ export class OrdersService implements OnApplicationBootstrap {
             total,
             ...figures,
             hasRegulated: activeItems.some((li) => li.trackedCategoryId != null), // from the edited line set
-            requestedDeliveryDate: opts?.requestedDeliveryDate, // W-3578: undefined leaves it
+            ...headerOnto(order, opts?.header), // W-3578, W-3487: undefined leaves a field as it is
             ...(shouldRevert ? { status: "PENDING" } : {}),
             ...(dto.orderNotes !== undefined
               ? { notes: (order.notes ?? "") + (revertNote ?? "") + "\n" + dto.orderNotes }
               : revertNote
-                ? { notes: (order.notes ?? "") + revertNote }
+                ? { notes: (joinedNotes(order.notes, opts?.header?.notes) ?? "") + revertNote }
                 : {}),
           },
         });
-        // SA-1156 E5: refuse before commit
-        const shrinking = await settleShrinkPayments(tx, orderId, total);
+        const shrinking = await settleShrinkPayments(tx, orderId, total); // SA-1156 E5: refuse before commit
         await assertNoSourceGoneRestore(tx, shrinking);
-        // SA-763r P-3 (M4/M5): an edit never creates an overpayment; judged at the TAIL of this tx
-        // (edit-overpay-judge.ts), `skipInPlaceResync` from the in-tx HELD lines. A refusal rolls back all.
+        // SA-763r P-3 (M4/M5): no edit creates an overpayment; judged at this tx's TAIL on the HELD lines, a refusal rolls all back
         skipInPlaceResync = await judgeEditTail(
           {
             invoices: plansTyped(this.invoicesService, opts?.sale),
@@ -3411,6 +3414,7 @@ export class OrdersService implements OnApplicationBootstrap {
           {
             heldItems,
             postDeliveryEdit,
+            paidCut: guards.paidCut, // W-3353
             role: user?.role,
             priorOrderTotal: stored.total,
             invoiceUpdate: invoiceUpdateOf(dto, this.fromOrder, user), // B1659 C1b

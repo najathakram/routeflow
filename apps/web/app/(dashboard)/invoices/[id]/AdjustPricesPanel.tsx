@@ -11,6 +11,7 @@ import {
   roundMoney,
 } from "@routeflow/pricing";
 import { Button, Card, useToast } from "@routeflow/ui/web";
+import { OldBoxNote } from "@/components/OldBoxNote";
 import { useAdjustInvoicePrices, type Invoice } from "@/lib/api/invoices";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { storedFamilyLine, useFamilyPriceOffer } from "@/lib/hooks/useFamilyPriceOffer";
@@ -315,6 +316,7 @@ export function AdjustPricesPanel({
                     Whole cents only, e.g. ${roundMoney(subCent).toFixed(2)}
                   </p>
                 )}
+                <OldBoxNote line={item} />
               </div>
               {fam.under(item.id)}
             </div>

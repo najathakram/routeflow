@@ -222,6 +222,43 @@ describe("W-2604 Undo after saving a sent sale", () => {
     expect(invalidate).toHaveBeenCalledWith(expect.anything(), "inv-1");
   });
 
+  it("W-3965: the same price typed again: Undo takes that back too, on that line alone", async () => {
+    mockInvoice = invoice([line, mint]);
+    checks(preview(88, 110, -2));
+    saves(
+      saved([
+        { ...line, id: "li-9", qty: 6 },
+        { ...mint, id: "li-8" },
+      ]),
+    );
+    undoCheck(preview(110, 88, 2, [cut(6, 4)]));
+    renderWithProviders(<EditInvoicePage />);
+    const [price] = screen.getAllByLabelText(/price/i);
+    fireEvent.change(price!, { target: { value: "11" } });
+    fireEvent.change(price!, { target: { value: "10" } });
+    await press("6");
+    const marks = (body: any) => body.items.map((i: any) => i.priceTyped);
+    await waitFor(() => expect(updateMutate).toHaveBeenCalled());
+    expect(marks(updateMutate.mock.calls[0][0])).toEqual([true, undefined]);
+    await undo();
+    await waitFor(() => expect(patch).toHaveBeenCalled());
+    expect(patch.mock.calls[0][1].items[0]).toMatchObject({ id: "li-9", qty: 4, unitPrice: 10 });
+    expect(marks(patch.mock.calls[0][1])).toEqual([false, undefined]);
+  });
+
+  it("W-3164: 5.00 off the line: Undo sends the 0 it was", async () => {
+    checks(preview(44, 38.5, 0, [], { stock: [] }));
+    saves(saved([{ ...line, discount: 5, lineDiscount: 5 }]));
+    undoCheck(preview(38.5, 44, 0, [], { stock: [] }));
+    renderWithProviders(<EditInvoicePage />);
+    fireEvent.change(screen.getByLabelText("Disc. $"), { target: { value: "5" } });
+    await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
+    await undo();
+    await waitFor(() => expect(patch).toHaveBeenCalled());
+    expect(updateMutate.mock.calls[0][0].items[0].discount).toBe(5);
+    expect(patch.mock.calls[0][1].items[0].discount).toBe(0);
+  });
+
   const net15 = () => ({
     ...invoice(),
     issueDate: "2026-09-20T00:00:00.000Z",

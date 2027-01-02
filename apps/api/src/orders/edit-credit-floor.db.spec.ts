@@ -48,13 +48,18 @@ import { CommissionEngineService } from "../sales-agents/commission-engine.servi
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { EstimatesService } from "../estimates/estimates.service";
 import { NumberingService } from "../import/numbering.service";
+import { InlineReturnsQuoteService } from "../returns/inline-returns-quote.service";
+import { InlineReturnsService } from "../returns/inline-returns.service";
 import { ReturnsService } from "../returns/returns.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { IdempotencyService } from "../common/idempotency.service";
 import { UpdateFromOrderService } from "../invoices/update-from-order";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { _resetLockPoolForTests } from "../common/db-locks";
 import { applyStockMovements } from "../inventory/stock-movements";
 import { assertNoCutBelowCredit } from "./edit-overpay-judge";
+import { OrdersController } from "./orders.controller";
 import { OrdersService } from "./orders.service";
 import { captureProductsReturn } from "./testing/capture-products-return";
 import { orderStockReference } from "./order-stock";
@@ -219,6 +224,7 @@ describeDb(
         (prev, tenantId) => prev.then(() => cleanupTenant(tenantId).catch(() => undefined)),
         Promise.resolve<unknown>(undefined),
       );
+      await _resetLockPoolForTests();
       await prisma?.$disconnect();
     }, 120_000);
 
@@ -2319,6 +2325,422 @@ describeDb(
         data: { status: "VOID" },
       });
       expect(await outcome(setA(s, 3))).toBe("resolved");
+    }, 120_000);
+
+    it.each(["DRAFT", "SENT"] as const)(
+      "W-3487: staff's Merge at a lower price, credit given on the %s invoice: the open prices stay, and the answer says so",
+      async (invoice) => {
+        const s = await seed({ order: "CONFIRMED", invoice });
+        await prisma.order.update({ where: { id: s.order.id }, data: { status: "PENDING" } });
+        const door = { prisma, ordersService: orders, logger: new Logger("w3487") };
+        const merge = (items: object[], more = {}) =>
+          tenantCtx.run(s.tenantId, () =>
+            Object.assign(Object.create(OrdersController.prototype), door).create(
+              { customerId: s.customerId, mergeChoice: "merge", items, ...more },
+              s.principal,
+            ),
+          );
+        const kept = async () => [
+          Number((await prisma.order.findUniqueOrThrow({ where: { id: s.order.id } })).total),
+          Number((await invoiceRow(s.invoice.id)).total),
+        ];
+
+        const saved = await merge(
+          [
+            { productId: s.pA.id, qty: 1, unitPrice: 5 },
+            { productId: s.pB.id, qty: 1, unitPrice: 10 },
+          ],
+          { shippingFee: 25, notes: "B" },
+        );
+        expect(saved).toMatchObject({ id: s.order.id, notes: "B" });
+        expect(saved.pricesStayed).toEqual([{ name: s.pA.name, unitPrice: 10 }]);
+        expect(await kept()).toEqual([245, 245]);
+
+        const next = await merge([{ productId: s.pB.id, qty: 1, unitPrice: 12 }]);
+        expect(next.pricesStayed).toBeUndefined();
+        expect(await kept()).toEqual([279, 279]);
+      },
+      120_000,
+    );
+
+    it.each([
+      ["a credit memo", "line", 0],
+      ["a credit memo", "line", 1],
+      ["a return", "return", 0],
+      ["a return", "return", 1],
+    ] as const)(
+      "W-3487: one product on two lines, %s (%s) on line %i, 3 at 9.00 typed on the first: the other keeps its free units",
+      async (_what, credit, creditedAt) => {
+        const totals: number[][] = [];
+        for (const door of ["page", "merge"]) {
+          const s = await seed({ order: "CONFIRMED", invoice: "DRAFT", bProduct: "A", credit });
+          const two = creditedAt ? [s.lineB, s.lineA] : [s.lineA, s.lineB];
+          const free = { promoFreeUnits: 3, subtotal: 70 };
+          for (const [position, { id }] of two.entries()) {
+            const data = { position, ...(position === 1 && free) };
+            await prisma.orderItem.update({ where: { id }, data });
+          }
+          await prisma.invoiceItem.updateMany({
+            where: { orderItemId: two[1].id },
+            data: { subtotal: 70 },
+          });
+          const sums = { subtotal: 170, total: 170 };
+          await prisma.invoice.update({ where: { id: s.invoice.id }, data: sums });
+          const data = { ...sums, status: "PENDING" as const };
+          await prisma.order.update({ where: { id: s.order.id }, data });
+          const save = (items: object[]) =>
+            orders.updateOrderItems(s.order.id, { items }, s.principal);
+          const parts = { prisma, ordersService: orders, logger: new Logger("w3487") };
+          const lines = [{ productId: s.pA.id, qty: 3, unitPrice: 9 }];
+          const dto = { customerId: s.customerId, mergeChoice: "merge", items: lines };
+          await tenantCtx.run(s.tenantId, () =>
+            door === "page"
+              ? save([{ id: two[0].id, action: "UPDATE", qty: 13, unitPrice: 9 }])
+              : Object.assign(Object.create(OrdersController.prototype), parts).create(
+                  dto,
+                  s.principal,
+                ),
+          );
+          const both = async () => {
+            const o = await prisma.order.findUniqueOrThrow({
+              where: { id: s.order.id },
+              include: { lineItems: true },
+            });
+            totals.push([Number(o.total), Number((await invoiceRow(s.invoice.id)).total)]);
+            return o.lineItems.map((l) => ({ id: l.id, qty: Number(l.qty) }));
+          };
+          const plain = await both();
+          await tenantCtx.run(s.tenantId, () => save(plain));
+          await both();
+        }
+        expect(totals).toEqual([1, 2, 3, 4].map(() => [187, 187]));
+      },
+      120_000,
+    );
+
+    /** W-3487: an open order of two lines `[qty, price, free units]`, billed, credit given on its first line; list price 10.00. */
+    async function openWithMemo(o: Parameters<typeof seed>[0], lines: [number, number, number?][]) {
+      const s = await seed({ order: "CONFIRMED", invoice: "DRAFT", ...o });
+      for (const [i, [qty, unitPrice, free = 0]] of lines.entries()) {
+        const { id } = [s.lineA, s.lineB][i];
+        const data = { qty, unitPrice, subtotal: (qty - free) * unitPrice };
+        const priceType = unitPrice < 10 ? ("DISCOUNTED" as const) : ("MANUAL" as const);
+        const agreed = unitPrice !== 10 && { priceType, originalPrice: 10 };
+        await prisma.orderItem.update({
+          where: { id },
+          data: { ...data, ...agreed, promoFreeUnits: free || null, invoicedQty: qty, position: i },
+        });
+        await prisma.invoiceItem.updateMany({ where: { orderItemId: id }, data });
+      }
+      const total = lines.reduce((n, [qty, price, free = 0]) => n + (qty - free) * price, 0);
+      const sums = { subtotal: total, total };
+      await prisma.invoice.update({ where: { id: s.invoice.id }, data: sums });
+      const data = { ...sums, status: "PENDING" as const };
+      await prisma.order.update({ where: { id: s.order.id }, data });
+      const merge = (
+        items: object[],
+        more = {},
+        ordersService: object = orders,
+        by = s.principal,
+        key?: string,
+      ) =>
+        tenantCtx.run(s.tenantId, () =>
+          Object.assign(Object.create(OrdersController.prototype), {
+            prisma,
+            ordersService,
+            logger: new Logger("w3487"),
+          }).create({ customerId: s.customerId, mergeChoice: "merge", items, ...more }, by, key),
+        );
+      const read = async () => {
+        const order = await prisma.order.findUniqueOrThrow({
+          where: { id: s.order.id },
+          include: { lineItems: { orderBy: { position: "asc" } } },
+        });
+        return {
+          totals: [Number(order.total), Number((await invoiceRow(s.invoice.id)).total)],
+          lines: order.lineItems.map((l) => [Number(l.qty), Number(l.unitPrice)]),
+        };
+      };
+      /** Order and invoice say this, and still do after one more save with nothing changed. */
+      const expectKept = async (sum: number, lines?: number[][]) => {
+        const saved = await read();
+        expect(saved).toEqual({ totals: [sum, sum], lines: lines ?? saved.lines });
+        const held = await prisma.orderItem.findMany({ where: { orderId: s.order.id } });
+        const items = held.map((l) => ({ id: l.id, qty: Number(l.qty) }));
+        await tenantCtx.run(s.tenantId, () =>
+          orders.updateOrderItems(s.order.id, { items }, s.principal),
+        );
+        expect(await read()).toEqual(saved);
+      };
+      return { ...s, merge, expectKept };
+    }
+
+    async function noPricing({ slug, tenantId, principal }: Seeded) {
+      const username = `n-${slug}`;
+      const role = "OPERATOR" as const;
+      const { id } = await prisma.user.create({
+        data: {
+          email: `${username}@example.invalid`,
+          username,
+          role,
+          tenantId,
+          deniedPermissionGroups: ["PRICING"],
+        },
+      });
+      return { ...principal, sub: id, username, role } as JwtPayload;
+    }
+
+    describe.each(["DRAFT", "SENT"] as const)(
+      "W-3487: Merge, credit on the %s invoice",
+      (invoice) => {
+        it.each([
+          ["the list-price line", true],
+          ["the agreed line", true],
+          ["the list-price line", false],
+          ["the agreed line", false],
+        ] as const)(
+          "the list price fell by a cent, credit on %s, may change prices %s: the open prices stay",
+          async (credited, mayPrice) => {
+            const lines: [number, number][] = [
+              [1, 10],
+              [4, 8.5],
+            ];
+            if (credited === "the agreed line") lines.reverse();
+            const cn = { qty: 0.1, amount: 1 };
+            const s = await openWithMemo({ invoice, bProduct: "A", cn }, lines);
+            await prisma.product.update({ where: { id: s.pA.id }, data: { pricePerUnit: 9.99 } });
+            const by = mayPrice ? s.principal : await noPricing(s);
+
+            const saved = await s.merge([{ productId: s.pB.id, qty: 7 }], {}, orders, by);
+            expect(saved.pricesStayed ?? []).toEqual([]);
+            await s.expectKept(114, [...lines, [7, 10]]);
+          },
+          120_000,
+        );
+
+        it.each<[string, number, [number, number, number?][], number, number, object[]]>([
+          // [what, the memo, the lines, today's list price, the total, the new order]
+          [
+            "one of Plum at 10.00, the list price fell by a cent",
+            10,
+            [
+              [10, 10, 3],
+              [4, 8.5],
+            ],
+            9.99,
+            114,
+            [{ of: "B", qty: 1 }],
+          ],
+          [
+            "3.00 typed on the agreed line",
+            40,
+            [
+              [10, 8],
+              [10, 10, 3],
+            ],
+            10,
+            158,
+            [{ of: "A", qty: 1, unitPrice: 3 }],
+          ],
+          [
+            "3.00 typed on the agreed line, and a Plum",
+            40,
+            [
+              [10, 8],
+              [10, 10, 3],
+            ],
+            10,
+            168,
+            [
+              { of: "A", qty: 1, unitPrice: 3 },
+              { of: "B", qty: 1 },
+            ],
+          ],
+          [
+            "3.00 typed on a line that staff set to 12.00",
+            40,
+            [
+              [10, 12],
+              [10, 10, 3],
+            ],
+            10,
+            202,
+            [{ of: "A", qty: 1, unitPrice: 3 }],
+          ],
+          [
+            "3.00 typed on the line with free units",
+            40,
+            [
+              [10, 10, 3],
+              [10, 8],
+            ],
+            10,
+            160,
+            [{ of: "A", qty: 1, unitPrice: 3 }],
+          ],
+        ])(
+          "free units beside a price of staff's stay, %s",
+          async (_what, amount, lines, pricePerUnit, total, add) => {
+            const cn = { qty: amount / 10, amount };
+            const s = await openWithMemo({ invoice, bProduct: "A", cn }, lines);
+            await prisma.product.update({ where: { id: s.pA.id }, data: { pricePerUnit } });
+            await s.merge(
+              add.map(({ of, ...l }: any) => ({ productId: of === "A" ? s.pA.id : s.pB.id, ...l })),
+            );
+            await s.expectKept(total);
+          },
+          120_000,
+        );
+
+        it("5.00 typed after the list price rose: the line stays at 10.00, and the answer says $10.00", async () => {
+          const s = await openWithMemo({ invoice }, [
+            [10, 10],
+            [3, 10],
+          ]);
+          await prisma.product.update({ where: { id: s.pA.id }, data: { pricePerUnit: 14 } });
+
+          const saved = await s.merge([{ productId: s.pA.id, qty: 1, unitPrice: 5 }]);
+          expect(saved.pricesStayed).toEqual([{ name: s.pA.name, unitPrice: 10 }]);
+          await s.expectKept(140, [
+            [11, 10],
+            [3, 10],
+          ]);
+        }, 120_000);
+      },
+    );
+
+    // A colleague saves the order page while staff's Merge runs: `at` is how many of its saves are behind it by then.
+    const COLLEAGUE = {
+      "adds a box at 60.00": [225, { qty: 1 }],
+      "changes the price to 12.00": [187, { unitPrice: 12, overrideReason: "x" }],
+      "changes the quantity to 20": [265, { qty: 20 }],
+      "writes an order note": [165, { orderNotes: "C" }],
+    } as const;
+    it.each(
+      Object.entries(COLLEAGUE).flatMap(([what, [total, change]]) =>
+        [0, 1].map((at) => [what, at, total, change] as const),
+      ),
+    )(
+      "W-3487: a colleague %s before save %i of a Merge that credit refuses: both are kept",
+      async (what, at, total, change) => {
+        const s = await openWithMemo({}, [
+          [10, 10],
+          [3, 10],
+        ]);
+        const data = { name: `box ${s.slug}`, unit: "ea", pricePerUnit: 60, currentStock: 9 };
+        const box = await prisma.product.create({ data: { ...data, tenantId: s.tenantId } });
+        const line = what.startsWith("adds")
+          ? { productId: box.id, ...change }
+          : { id: s.lineA.id, qty: 10, ...change };
+        const dto = "orderNotes" in change ? { items: [], ...change } : { items: [line] };
+        let saves = 0;
+        const updateOrderItems: typeof orders.updateOrderItems = async (...args) => {
+          if (saves++ === at) await orders.updateOrderItems(s.order.id, dto, s.principal);
+          return orders.updateOrderItems(...args);
+        };
+        const beside = Object.assign(Object.create(orders), { updateOrderItems });
+
+        await s.merge(
+          [{ productId: s.pA.id, qty: 1, unitPrice: 5 }],
+          { shippingFee: 25, notes: "B" },
+          beside,
+        );
+        const { notes } = await prisma.order.findUniqueOrThrow({ where: { id: s.order.id } });
+        const said = notes!.split("\n").filter(Boolean);
+        const typed = "orderNotes" in change ? ["B", "C"] : ["B"];
+        expect(said).toEqual(expect.arrayContaining(typed));
+        expect(new Set(said).size).toBe(said.length);
+        await s.expectKept(total);
+      },
+      120_000,
+    );
+
+    it("W-3487: an invoice that bills more than its order: the Merge saves, and the invoice follows the order", async () => {
+      const s = await openWithMemo({}, [
+        [10, 10],
+        [3, 10],
+      ]);
+      const agreed = { unitPrice: 8, priceType: "DISCOUNTED" as const, originalPrice: 10 };
+      const data = { ...agreed, subtotal: 80 };
+      await prisma.orderItem.update({ where: { id: s.lineA.id }, data });
+      const sums = { subtotal: 110, total: 110 };
+      await prisma.order.update({ where: { id: s.order.id }, data: sums });
+
+      await s.merge([{ productId: s.pB.id, qty: 1 }]);
+      await s.expectKept(120, [
+        [10, 8],
+        [4, 10],
+      ]);
+    }, 120_000);
+
+    it("W-3487: a Merge with a return and a chosen credit, refused at first and sent twice: everything once", async () => {
+      const s = await openWithMemo({}, [
+        [10, 10],
+        [3, 10],
+      ]);
+      const { systemConfig } = orders as any;
+      const gateway = { emitCreditNoteCreated: jest.fn() };
+      const ledger = new RegulatedLedgerService(prisma);
+      const numbering = new NumberingService(prisma);
+      const creditNotes = Object.assign(Object.create(CreditNotesService.prototype), {
+        prisma,
+        gateway,
+        ledger,
+        numbering,
+        commissionEngine: {
+          syncInvoiceCommissionSafe: async () => undefined,
+          syncOrderInvoices: async () => undefined,
+          removeInvoiceCommission: async () => undefined,
+        },
+        logger: new Logger("w3487"),
+      });
+      const inlineReturns = Object.assign(Object.create(InlineReturnsService.prototype), {
+        prisma,
+        gateway,
+        ledger,
+        creditNotes,
+        numbering,
+        addonService: { hasAddon: async () => true },
+        quoteService: new InlineReturnsQuoteService(prisma, systemConfig),
+        idempotency: new IdempotencyService(),
+      });
+      const real = Object.assign(Object.create(orders), { creditNotes, inlineReturns });
+      const chosen = await prisma.creditNote.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          creditNoteNumber: `CN-W3487-${RUN}`,
+          amount: 30,
+          status: "ISSUED",
+        },
+      });
+      const press = () =>
+        s.merge(
+          [{ productId: s.pA.id, qty: 1, unitPrice: 5 }],
+          {
+            shippingFee: 25,
+            appliedCreditNotes: [{ creditNoteId: chosen.id, amount: 30 }],
+            inlineReturn: { items: [{ productId: s.pB.id, qty: 2 }], returnKey: `r-${RUN}` },
+          },
+          real,
+          s.principal,
+          `w3487-${RUN}`,
+        );
+      await Promise.all([press(), press()]);
+
+      const where = { tenantId: s.tenantId };
+      const moved = await prisma.stockMovement.findMany({ where });
+      const stock = (id: string) =>
+        moved.filter((m) => m.productId === id).reduce((n, m) => n + Number(m.quantity), 0);
+      const used = await prisma.orderCreditNote.findMany({ where: { creditNoteId: chosen.id } });
+      expect({
+        keys: await prisma.orderIdempotencyKey.count({ where }),
+        returns: await prisma.return.count({ where }),
+        memos: await prisma.creditNote.count({ where }),
+        stock: [stock(s.pA.id), stock(s.pB.id)],
+        used: used.map((u) => Number(u.amount)),
+      }).toEqual({ keys: 1, returns: 1, memos: 3, stock: [-11, -10], used: [30] });
+      await s.expectKept(165);
     }, 120_000);
   },
 );

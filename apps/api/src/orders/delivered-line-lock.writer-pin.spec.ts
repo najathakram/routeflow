@@ -134,6 +134,11 @@ const REGISTRY: Record<string, Entry> = {
     reason:
       "W-3802: an order line takes the figures its own invoice line stores, never a sent one; first step of the guarded sale edit",
   },
+  "orders/delivered-stamp.ts::markSaleDelivered": {
+    kind: "not-a-lock-column",
+    reason:
+      "W-3626: writes deliveredQty back to the count the void recorded, under the order row lock its status write took",
+  },
   "orders/delivered-stamp.ts::stampAddedCharges": {
     kind: "not-a-lock-column",
     reason: "writes deliveredQty on the product-less lines the same sale edit just added",
@@ -151,6 +156,11 @@ const REGISTRY: Record<string, Entry> = {
     kind: "not-a-lock-column",
     reason:
       "W-2783: writes notes only, under the order row lock (lockEditedOrder first), so it can't race a quantity",
+  },
+  "orders/typed-prices.ts::stampTypedPrices": {
+    kind: "not-a-lock-column",
+    reason:
+      "W-3965: writes pricedAt only (when the price was chosen), never a quantity or an amount",
   },
   "orders/held-short-counts.ts::carryBilledCounts": {
     kind: "not-a-lock-column",

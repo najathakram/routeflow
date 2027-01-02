@@ -64,6 +64,7 @@ import { saveInvoiceAddresses } from "./invoice-addresses";
 import { saveInvoiceStaffNote } from "./invoice-staff-note";
 import { UpdateShipmentDto } from "../orders/dto/update-shipment.dto";
 import { MB, uploadLimits } from "../common/upload-limits";
+import { stampTypedPrices, takeTypedPrices, typedOnInvoice } from "../orders/typed-prices";
 
 import { RequirePermission } from "../auth/permissions/permission.decorators";
 @RequirePermission("FINANCE")
@@ -261,7 +262,11 @@ export class InvoicesController {
   ) {
     await assertNoNewProductLines(this.prisma, dto.items, id); // W-2587 G1
     // SA-837 row 500 step 1: the client identity only feeds the missing-token warn log.
-    return this.invoicesService.update(id, dto, user, { userAgent, appVersion, xClient });
+    const typed = await typedOnInvoice(this.prisma, id, dto.items); // W-3965
+    const client = { userAgent, appVersion, xClient };
+    const inv = await this.invoicesService.update(id, dto, user, client);
+    if (typed) await stampTypedPrices(this.prisma, user, ...typed);
+    return inv;
   }
 
   /** IF-2p: the read-only "What changes" step for the same body as `PATCH :id` (writes nothing). */
@@ -272,6 +277,7 @@ export class InvoicesController {
     @Body() dto: UpdateInvoiceDto,
     @CurrentUser() user: JwtPayload,
   ) {
+    takeTypedPrices(dto.items);
     return this.invoicesService.previewEdit(id, dto, user);
   }
 
@@ -418,7 +424,6 @@ export class InvoicesController {
   @Post(":id/unvoid")
   @Roles(UserRole.OPERATOR)
   unvoid(@Param("id") id: string, @Body() dto: UnvoidInvoiceDto, @CurrentUser() user: JwtPayload) {
-    assertReasonGiven(dto?.reason);
     return this.invoicesService.unvoidInvoice(id, user, dto);
   }
 

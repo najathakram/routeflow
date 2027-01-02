@@ -449,7 +449,7 @@ describe("CreateOrderModal - the customer's price layer (S19b slice B)", () => {
       expect(screen.getByLabelText("Price")).toHaveAttribute("placeholder", "45.00");
     });
 
-    it("T27 guard: no memory, typing list sends nothing and asks no reason", async () => {
+    it("T27 guard: no memory, typing list sends it (W-3487) and asks no reason", async () => {
       cust.pricingTier = 1;
       history = {};
       await addWidgetForCustomer();
@@ -457,7 +457,7 @@ describe("CreateOrderModal - the customer's price layer (S19b slice B)", () => {
       openEditor("$42.00 / each");
       expect(screen.queryByLabelText(/Reason/)).not.toBeInTheDocument();
       closeEditor();
-      expect((await saved()).unitPrice).toBeUndefined();
+      expect((await saved()).unitPrice).toBe(42);
     });
 
     it("T28 guard: a layer row beats the memory, typing its price then clearing sends nothing", async () => {

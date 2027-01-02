@@ -19,6 +19,7 @@ import { InlineReturnLinesDto } from "../../returns/dto/capture-inline-return.dt
 import { RestrictionAckDto } from "../../selling-restrictions/dto/restriction-ack.dto";
 import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
 import { MAX_UNIT_PRICE } from "@routeflow/pricing";
+import { PaidCutChoiceDto } from "../../invoices/dto/paid-cut-choice.dto";
 import { UpdateFromOrderInvoiceBlockDto } from "../../invoices/dto/update-from-order.dto";
 
 class UpdateOrderItemDto {
@@ -136,6 +137,9 @@ class UpdateOrderItemDto {
   @IsOptional() @IsInt() @Min(0) @Max(100_000) boxes?: number;
   @IsOptional() @IsInt() @Min(0) @Max(100_000) pieces?: number;
 
+  /** W-3965: somebody typed this price, be it the same again. Only its time is kept; it moves no figure and refuses nothing. */
+  @IsOptional() @IsBoolean() priceTyped?: boolean;
+
   @IsOptionalNotNull()
   @IsNumber()
   @Min(0)
@@ -210,6 +214,12 @@ export class UpdateOrderItemsDto extends RestrictionAckDto {
   @IsOptional()
   @IsBoolean()
   previewReturn?: boolean;
+
+  /** W-3353, staff only: credit or a wrong payment, when this save leaves an invoice paid past its new total. */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => PaidCutChoiceDto)
+  paidCut?: PaidCutChoiceDto;
 
   /**
    * B1659 C1b (amendments 3 and 4), STAFF only: bring the order's DRAFT invoice in step with this edit in the SAME

@@ -48,7 +48,7 @@ export function liveInvoicesOfSale(
   });
 }
 
-/** Is a line of this sale's invoices sold at a discount of its own? A sale's edit would drop it (W-3647). */
+/** Is a line of this sale's invoices sold at a discount of its own (W-3647)? */
 export async function hasLineDiscount(
   db: { invoiceItem: { findMany(args: object): Promise<unknown[]> } },
   orderId: string,

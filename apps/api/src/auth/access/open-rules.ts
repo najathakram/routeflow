@@ -161,7 +161,9 @@ const draftEdit: Rule = (body, { draft, mayEdit }) => {
     items: rows(line),
   });
 };
-const DRAFT_LINE = any("id productId description qty unitLabel unitPrice boxes pieces notes");
+const DRAFT_LINE = any(
+  "id productId description qty unitLabel unitPrice priceTyped boxes pieces notes",
+);
 
 const INVOICE_LIST: Record<string, Check> = {
   ...any(

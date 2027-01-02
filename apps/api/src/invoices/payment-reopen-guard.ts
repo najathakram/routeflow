@@ -1,6 +1,6 @@
 import { ConflictException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { REVERSED_SUFFIX } from "../customers/advance-balance-write";
+import { NOT_REVERSED_ADVANCE_WHERE, REVERSED_SUFFIX } from "../customers/advance-balance-write";
 
 /**
  * W-1503 H-3 M2 (decision.md Amendment 1 part 2): voiding a route stop's last confirmed door payment reverses the stop's
@@ -45,24 +45,32 @@ async function runAdvanceReversed(tx: any, orderId: string): Promise<boolean> {
 export async function receiptPaymentIds(
   tx: any,
   payment: { id: string; paymentGroupId?: string | null },
+  only: object = {},
 ): Promise<string[]> {
   if (!payment.paymentGroupId) return [payment.id];
   const rows: Array<{ id: string }> = await tx.invoicePayment.findMany({
-    where: { paymentGroupId: payment.paymentGroupId },
+    where: { paymentGroupId: payment.paymentGroupId, ...only },
     select: { id: true },
   });
   return rows.map((r) => r.id);
 }
 
-/** Is an advance sourced to this row's receipt (its group, or the row alone) reversed? */
-async function keptCreditReversed(
-  tx: any,
-  payment: { id: string; paymentGroupId?: string | null },
-): Promise<boolean> {
-  const ids = await receiptPaymentIds(tx, payment);
-  const reversed = await tx.advancePayment.findFirst({
-    where: { sourcePaymentId: { in: ids }, reference: { endsWith: REVERSED_SUFFIX } },
+type ReceiptRow = { id: string; paymentGroupId?: string | null };
+
+/** Is there an advance sourced to this row's receipt (its group, or the row alone) that fits the filter? */
+async function receiptAdvance(tx: any, payment: ReceiptRow, where: object): Promise<boolean> {
+  const sourcePaymentId = { in: await receiptPaymentIds(tx, payment) };
+  const found = await tx.advancePayment.findFirst({
+    where: { sourcePaymentId, ...where },
     select: { id: true },
   });
-  return !!reversed;
+  return !!found;
 }
+
+/** Does credit this row's receipt left still stand? */
+export const receiptStillHoldsCredit = (tx: any, payment: ReceiptRow) =>
+  receiptAdvance(tx, payment, NOT_REVERSED_ADVANCE_WHERE);
+
+/** Is credit this row's receipt left reversed? */
+const keptCreditReversed = (tx: any, payment: ReceiptRow) =>
+  receiptAdvance(tx, payment, { reference: { endsWith: REVERSED_SUFFIX } });

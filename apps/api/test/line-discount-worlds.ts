@@ -154,7 +154,6 @@ export async function lineDiscountWorlds() {
     /** What the invoice page sends: the stored lines, `change` on the named one. */
     const body = async (change: Record<string, any> = {}, header = {}) => {
       const s = await inv();
-      const own = !h.switchOn.has(tenantId); // the draft's own page sends its box, in full; a sale's sends none
       return {
         expectedUpdatedAt: s.updatedAt.toISOString(),
         ...(s.status === "DRAFT"
@@ -169,7 +168,7 @@ export async function lineDiscountWorlds() {
           ...(r.boxes != null && !r.unitLabel ? { boxes: r.boxes, pieces: r.pieces ?? 0 } : {}),
           ...(r.promoFreeUnits ? { promoFreeUnits: r.promoFreeUnits } : {}),
           unitPrice: Number(r.unitPrice),
-          discount: Number((own ? r.lineDiscount : null) ?? r.discount),
+          discount: Number(r.lineDiscount ?? r.discount), // the box, in full
           taxRate: Number(r.taxRate),
           notes: r.notes,
           ...change[nameOf(r)],
@@ -406,6 +405,45 @@ export async function lineDiscountWorlds() {
           },
         });
     }
+    /** Each line on an invoice of its own, by its category, all of the same sale; their ids. */
+    const split = async (rate = 0) => {
+      const {
+        items,
+        payments: _p,
+        id: _id,
+        createdAt: _c,
+        updatedAt: _u,
+        ...head
+      } = (await inv()) as any;
+      (void _p, _c, _u);
+      const group = { invoiceGroupId: randomUUID() };
+      const ids: string[] = [_id];
+      for (const row of [...items].sort((x: any, y: any) => nameOf(x).localeCompare(nameOf(y)))) {
+        const [subtotal, taxAmount] = [
+          Number(row.subtotal),
+          roundMoney(Number(row.subtotal) * rate),
+        ];
+        const figures = { ...group, subtotal, taxAmount, total: roundMoney(subtotal + taxAmount) };
+        const name = nameOf(row);
+        if (name === "A") {
+          await p.invoice.update({ where: { id: _id }, data: figures });
+          continue;
+        }
+        const data = { ...head, ...figures, invoiceNumber: `${head.invoiceNumber}-${name}` };
+        const { id } = await p.invoice.create({ data });
+        const own = { tenantId, name, invoiceTreatment: "SEPARATE_INVOICE" };
+        const { id: trackedCategoryId } = await p.trackedCategory.create({ data: own as any });
+        const tracked = { data: { trackedCategoryId } };
+        await p.product.update({ where: { id: row.productId }, ...tracked });
+        await p.orderItem.update({ where: { id: row.orderItemId }, ...tracked });
+        await p.invoiceItem.update({
+          where: { id: row.id },
+          data: { invoiceId: id, trackedCategoryId },
+        });
+        ids.push(id);
+      }
+      return ids;
+    };
     /** What a save leaves on the order: each line's discount. */
     const record = async (orderId: string) => {
       for (const l of await p.orderItem.findMany({ where: { orderId } })) {
@@ -440,6 +478,7 @@ export async function lineDiscountWorlds() {
       pay,
       adjust,
       voidAt,
+      split,
       editPay,
       onRun,
       run,

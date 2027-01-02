@@ -65,6 +65,7 @@ import {
 import { readInvoiceRevisions, revisionSides } from "./invoice-revisions";
 import * as du from "./invoice-display-unit"; // SA-827 display units
 import { relinkExactPairs } from "./invoice-line-relink";
+import { paidCutAnswerOf } from "./paid-cut-choice";
 import { preflightOrderSiblings } from "./order-backsync-preflight";
 import { recomputeOrderFromInvoices } from "./order-backsync";
 import { saveWithOrder } from "./save-with-order";
@@ -208,7 +209,7 @@ import { finishedCounts, planOrderDraft, soleDraftTarget } from "./order-draft-p
 import { DEPOSIT_MIRROR_STATUSES } from "./invoice-status-sets";
 import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
 import type { SaleEditPort, SaleRevision, UnissuedSaleVoider } from "./correction/sale-revision";
-import { placeShipping, type TypedFigures } from "./correction/typed-figures";
+import { asKept, placeShipping, type TypedFigures } from "./correction/typed-figures";
 import * as invAudit from "./invoice-audit";
 import { auditRestatement, countLinesChanged, REVISION_SELECT } from "./invoice-audit";
 import { rebuildKeptItems } from "./kept-invoice-lines";
@@ -1940,12 +1941,12 @@ export class InvoicesService {
       pd.total = roundMoney(pd.subtotal - pd.discount + pd.shippingFee + pd.taxAmount);
       if (typed?.discount === undefined || typed.invoiceId !== pd.draft.id)
         pd.given = moreGiven(pd.draft, pd.discount, pd.taxAmount); // a typed one is a cut, held to its credit memos
-      pd.kept = keptDiscounts(pd.itemsData, { isTaxExempt });
+      pd.kept = keptDiscounts(asKept(pd.itemsData, typed), { isTaxExempt });
     }
 
     // SA-763r P-3: the overpay judge asks "what would this re-sync write?", never writing (one builder).
     if (opts?.planOnly)
-      return perDraft.map((pd) => ({ ...pd, id: pd.draft.id, lines: pd.itemsData }));
+      return perDraft.map((pd) => ({ ...pd, id: pd.draft.id, lines: asKept(pd.itemsData, typed) }));
     const updated: any[] = [];
     for (const [i, pd] of perDraft.entries()) {
       // Status: the sibling-draft callers force DRAFT (open pending mirrors). R1's
@@ -2676,6 +2677,7 @@ export class InvoicesService {
       issueDate,
       due,
       creditCheck,
+      paidCut: await paidCutAnswerOf(this.prisma, actor, dto.paidCut), // W-3353
     }; // SA-1508
 
     // units_v1: BOTH rewrite paths — the item replace (re-split at the LIVE pack) and the
@@ -3404,7 +3406,7 @@ export class InvoicesService {
     return reverted;
   }
 
-  async unvoidInvoice(id: string, actor?: JwtPayload, ack?: iGate.Ack & { reason?: string }) {
+  async unvoidInvoice(id: string, actor?: JwtPayload, ack?: uGate.UnvoidAck, inTx?: uGate.InTx) {
     const inv = await this.findOneOrThrow(id);
     if (inv.status !== InvoiceStatus.VOID) {
       throw new BadRequestException(
@@ -3420,7 +3422,8 @@ export class InvoicesService {
     // Voiding RELEASED this invoice's invoicedQty back to the order; bringing it
     // back to DRAFT re-claims that qty so a later invoice can't double-bill the
     // same lines, and re-books the regulated ledger (SA-839 / B706). Atomic with the status flip.
-    return this.prisma.tenantTransaction(async (tx) => {
+    const run: uGate.InTx = inTx ?? ((unvoid) => this.prisma.tenantTransaction(unvoid));
+    return run(async (tx) => {
       // SA-760 R-1: Order -> Invoice before the invoicedQty write; the VOID check is re-read under them.
       const locked = await lockInvoiceRow(tx, id, inv.orderId);
       if (locked?.status !== InvoiceStatus.VOID)
@@ -3451,7 +3454,8 @@ export class InvoicesService {
       const { amendedPeriod } = await this.resyncInvoiceLedger(id, inv.orderId, items, tx, {
         restoresVoid: true,
       });
-      return { ...restored, amendedPeriod, invoicesRestated };
+      const credit = await voidTx.reopenSourcedNotesInTx(tx, this.ledger, restored, !!inTx); // W-3626
+      return { ...restored, amendedPeriod, invoicesRestated, credit };
     });
   }
 

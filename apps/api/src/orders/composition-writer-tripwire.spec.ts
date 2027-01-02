@@ -118,6 +118,10 @@ const REGISTRY: Record<string, Entry> = {
     kind: "exempt",
     reason: "SA-763r: writes only OrderItem.deliveredQty, on lines with no delivery evidence",
   },
+  "orders/delivered-stamp.ts::markSaleDelivered": {
+    kind: "exempt",
+    reason: "W-3626: writes only OrderItem.deliveredQty, back to the count the void recorded",
+  },
   "orders/delivered-stamp.ts::stampAddedCharges": {
     kind: "exempt",
     reason:
@@ -132,6 +136,11 @@ const REGISTRY: Record<string, Entry> = {
     kind: "exempt",
     reason:
       "W-2783: writes notes only, under the order row lock (lockEditedOrder first), so it can't race a quantity",
+  },
+  "orders/typed-prices.ts::stampTypedPrices": {
+    kind: "exempt",
+    reason:
+      "W-3965: writes pricedAt only (when the price was chosen), never a quantity or an amount",
   },
   "orders/held-short-counts.ts::carryBilledCounts": {
     kind: "exempt",

@@ -18,7 +18,9 @@ jest.mock("../notifications/notifications.service", () => ({
 
 import { randomUUID } from "crypto";
 import { Test } from "@nestjs/testing";
+import { lastGivenStart } from "@routeflow/pricing";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { STAFF_CAPABILITY_RULES } from "../auth/permissions/staff-capabilities";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { describeDb } from "../common/testing/db-spec";
@@ -30,12 +32,17 @@ import {
 } from "../invoices/correction/testing/invoice-led-db-harness";
 import { followInvoiceLines } from "../invoices/correction/follow-invoice-lines";
 import { InvoiceCustomerMove } from "../invoices/invoice-customer-move";
+import { InvoicesController } from "../invoices/invoices.controller";
 import { PolicyService } from "../policy/policy.service";
 import { PrismaService } from "../prisma/prisma.service";
+import { recordBoxSize } from "../products/price-reading";
 import { ProductsService } from "../products/products.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { ChangeRequestsService } from "./change-requests.service";
+import { loadCustomerPriceHistory } from "./customer-price-history-query";
+import { latestEditRevisionNumber } from "./order-revisions";
+import { OrdersController } from "./orders.controller";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -102,7 +109,7 @@ describeDb(
       const tenantId = (await p.tenant.create({ data: { slug, name: slug } })).id;
       tenantIds.push(tenantId);
       const as = <T>(fn: () => Promise<T>) => h.tenantCtx.run(tenantId, fn);
-      const user = async (tag: string, role: "CUSTOMER" | "TENANT_ADMIN") => {
+      const user = async (tag: string, role: "CUSTOMER" | "TENANT_ADMIN" | "OPERATOR") => {
         const name = `${tag}-${slug}`;
         const { id } = await p.user.create({
           data: { email: `${name}@example.invalid`, username: name, role, tenantId },
@@ -134,6 +141,15 @@ describeDb(
             skipAutoMerge: true,
           }),
         );
+      const save = (dto: object) =>
+        as(() =>
+          products.update(soda, { packReading: "piece", ...dto } as never, {
+            packPrecondition: "internal",
+            costVia: "STAFF",
+            actorId: admin.sub,
+            viewer: admin,
+          }),
+        );
       const sell = (customerId = buyer, unitPrice = 12.6) => order(customerId, { unitPrice });
       const status = (id: string, to: "CONFIRMED" | "DELIVERED" | "CANCELLED") =>
         p.order.update({ where: { id }, data: { status: to } });
@@ -160,22 +176,111 @@ describeDb(
         { can: async () => false } as never,
         { assertAuthorizedOrThrow: async () => undefined } as never,
       );
+      const orderDoor: any = Object.assign(Object.create(OrdersController.prototype), {
+        ordersService: h.orders,
+        prisma: p,
+        logger,
+      });
+      const invoiceDoor: any = Object.assign(Object.create(InvoicesController.prototype), {
+        invoicesService: h.invoicesService,
+        prisma: p,
+      });
+      /** `back`: the cut goods came back, as Undo says */
+      const invoiceBody = async (invoiceId: string, { back, ...change }: { back?: boolean }) => {
+        const l = await p.invoiceItem.findFirstOrThrow({
+          where: { invoiceId },
+          include: { invoice: true },
+        });
+        const line = { id: l.id, productId: soda, description: l.description, qty: 1 };
+        const { orderId } = l.invoice;
+        return {
+          expectedUpdatedAt: l.invoice.updatedAt.toISOString(),
+          ...(orderId && {
+            expectedOrderRevisionNumber: await latestEditRevisionNumber(p, orderId),
+          }),
+          ...(back && { shippedLines: [{ orderItemId: l.orderItemId, answer: "CAME_BACK" }] }),
+          items: [{ ...line, unitPrice: Number(l.unitPrice), ...change }],
+        };
+      };
       return {
         buyer,
         other,
         soda,
+        admin,
+        /** staff the admin gave no right to type a price */
+        clerk: async () => {
+          const clerk = await user("clerk", "OPERATOR");
+          const deniedPermissionGroups = [STAFF_CAPABILITY_RULES.EDIT_LINE_PRICE.group];
+          await p.user.update({ where: { id: clerk.sub }, data: { deniedPermissionGroups } });
+          return clerk;
+        },
+        asBuyer: async () => {
+          const { userId } = await p.customer.findUniqueOrThrow({ where: { id: buyer } });
+          return { sub: userId, role: "CUSTOMER", tenantId, customerId: buyer } as never;
+        },
+        /** PATCH /orders/:id/items, as the order page sends it */
+        patchOrder: async (orderId: string, change: object, who: JwtPayload = admin) => {
+          const { id } = await p.orderItem.findFirstOrThrow({ where: { orderId } });
+          const items = [{ id, action: "UPDATE", ...change }];
+          const dto = { items, ...(who.role === "CUSTOMER" && { namesLines: true }) };
+          return as(() => orderDoor.updateOrderItems(orderId, dto, who)) as Promise<any>;
+        },
+        /** POST /orders/:id/items/total: what that save would store */
+        askTotal: async (orderId: string, change: object) => {
+          const { id } = await p.orderItem.findFirstOrThrow({ where: { orderId } });
+          const dto = { items: [{ id, action: "UPDATE", ...change }] };
+          return as(() => orderDoor.updateOrderItemsTotal(orderId, dto, admin)) as Promise<any>;
+        },
+        /** PATCH /invoices/:id, as the invoice page sends it */
+        patchInvoice: async (invoiceId: string, change: object, who: JwtPayload = admin) => {
+          const dto = await invoiceBody(invoiceId, change);
+          return as(() => invoiceDoor.update(invoiceId, dto, who)) as Promise<any>;
+        },
         order,
         sell,
         status,
+        /** the product page's save, nobody asked what its prices were for */
+        save,
         /** the box size changes and its prices are answered "for one piece" */
-        answer: (size = 12) =>
-          as(() =>
-            products.update(
-              soda,
-              { packReading: "piece", unitsPerBox: size, priceAnswer: "piece" } as never,
-              { packPrecondition: "internal", costVia: "STAFF", actorId: admin.sub, viewer: admin },
-            ),
-          ),
+        answer: (unitsPerBox: number | null = 12) => save({ unitsPerBox, priceAnswer: "piece" }),
+        /** the variants table's two writes of 12, not saved yet when the page, which read 24, answers 12 */
+        answerBesideTable: async () => {
+          let page: Promise<unknown> = Promise.resolve();
+          await p.$transaction(async (tx: any) => {
+            await tx.product.update({ where: { id: soda }, data: { unitsPerBox: 12 } });
+            const change = { tenantId, productId: soda, from: 24, to: 12 };
+            await recordBoxSize(tx, change, { userId: admin.sub } as never);
+            page = save({ unitsPerBox: 12, priceAnswer: "piece" });
+            await new Promise((done) => setTimeout(done, 400));
+          });
+          await page;
+          const rows = await p.auditLog.findMany({
+            where: {
+              entityId: soda,
+              action: { startsWith: "product." },
+              meta: { path: ["to"], gt: 0 },
+            },
+            orderBy: { createdAt: "asc" },
+          });
+          const steps = rows.map(({ meta }: any) => [meta.from, meta.to]);
+          expect(steps).toEqual([
+            [24, 12],
+            [12, 24],
+            [24, 12],
+          ]);
+        },
+        /** straight to the table, as a change from before the marks */
+        unmarked: (data: object) => p.product.update({ where: { id: soda }, data }),
+        /** sold one by one at a list price of 3.50, and 24 of them ordered */
+        loose: async (unitPrice = 3.4) => {
+          await p.product.update({
+            where: { id: soda },
+            data: { unitsPerBox: null, pricePerUnit: 3.5 },
+          });
+          return order(buyer, { qty: 24, unitPrice });
+        },
+        storedBox: async (orderId: string) =>
+          (await p.orderItem.findFirstOrThrow({ where: { orderId } })).unitsPerBox,
         setList: (pricePerUnit: number) =>
           p.product.update({ where: { id: soda }, data: { pricePerUnit } }),
         /** one more box is asked for, and it goes to the next delivery */
@@ -203,7 +308,13 @@ describeDb(
         mergeIntoNewer: async (oldId: string, how: "itself" | "hand") => {
           const newer = await order(buyer, { productId: water });
           await p.order.updateMany({ where: { tenantId }, data: { skipAutoMerge: false } });
-          await p.order.update({ where: { id: newer.id }, data: { notes: "Back door" } });
+          // the newest time wins, and two saves can fall in one millisecond: both are set here
+          const at = (ms: number) => ({ updatedAt: new Date(Date.now() + ms) });
+          await p.order.update({ where: { id: oldId }, data: at(0) });
+          await p.order.update({
+            where: { id: newer.id },
+            data: { notes: "Back door", ...at(60_000) },
+          });
           const merged: any = await as(() =>
             how === "itself"
               ? h.orders.mergeAllPendingForCustomer(buyer)
@@ -304,6 +415,26 @@ describeDb(
         },
         /** what one box costs on that customer's next order, no price typed */
         nextBox: async (customerId: string) => Number((await order(customerId, {})).subtotal),
+        /** what the order page starts that customer's line with: a discount from the last sale too, which the order alone never books */
+        pageStart: async (customerId: string) => {
+          const hist = (await as(() => loadCustomerPriceHistory(p.forTenant(), customerId)))[soda];
+          const now = await p.product.findUniqueOrThrow({ where: { id: soda } });
+          const listPrice = Number(now.pricePerUnit);
+          const start = lastGivenStart({
+            linePrice: {
+              price: listPrice,
+              listPrice,
+              isSpecial: false,
+              priceType: "STANDARD",
+              layered: false,
+            },
+            listPrice,
+            hist,
+            rowUnitsPerBox: hist?.lastUnitsPerBox,
+            productUnitsPerBox: now.unitsPerBox,
+          });
+          return start?.unitPrice ?? listPrice;
+        },
       };
     }
     type Shop = Awaited<ReturnType<typeof shop>>;
@@ -704,7 +835,496 @@ describeDb(
       ],
     ];
 
+    const TYPED_ALONE = { priceTyped: true };
+    const UNDO = { qty: 1, priceTyped: false, back: true };
+    const UNDONE = [{ qty: 2, priceTyped: true }, UNDO] as const;
+    const PLAIN_UNDONE = [{ qty: 2 }, { qty: 1, back: true }] as const;
+    const billedAfter = async (s: Shop) => {
+      const { id } = await s.sell();
+      await s.answer();
+      await s.status(id, "DELIVERED");
+      const bill = await s.bill(id);
+      await s.send(bill.id);
+      return bill;
+    };
+    const AGAIN: Row[] = [
+      ...(
+        [
+          ["", {}],
+          [" with another count", { qty: 2 }],
+          [" with a note", { notes: "Back door" }],
+        ] as const
+      ).map(([beside, more]): Row => [
+        `12.60 typed again on the old order${beside}`,
+        12.6,
+        async (s) => {
+          const { id } = await s.sell();
+          await s.answer();
+          await s.patchOrder(id, { priceTyped: true, ...more });
+          return s.buyer;
+        },
+      ]),
+      [
+        "12.60 typed again on the old order, which has a sent invoice",
+        12.6,
+        async (s) => {
+          const { id } = await s.sell();
+          await s.status(id, "DELIVERED");
+          await s.send((await s.bill(id)).id);
+          await s.answer();
+          await s.patchOrder(id, { priceTyped: true });
+          return s.buyer;
+        },
+      ],
+      [
+        "10.50 agreed at an old list price of 10.00, answered for 20, typed again",
+        10.5,
+        async (s) => {
+          await s.setList(10);
+          const { id } = await s.sell(s.buyer, 10.5);
+          await s.setList(12);
+          await s.answer(20);
+          await s.patchOrder(id, { priceTyped: true });
+          return s.buyer;
+        },
+      ],
+      // an invoice line that stores the old box: 12.60 is its price for 24, typed again or not
+      [
+        "12.60 typed again on the old plain invoice",
+        6,
+        async (s) => {
+          const { id } = await s.invoice();
+          await s.send(id);
+          await s.answer();
+          await s.patchInvoice(id, { priceTyped: true });
+          return s.buyer;
+        },
+      ],
+      [
+        "12.60 typed again on the old order's own invoice",
+        6,
+        async (s) => {
+          const { id } = await s.sell();
+          await s.status(id, "DELIVERED");
+          const bill = await s.bill(id);
+          await s.answer();
+          await s.patchInvoice(bill.id, { priceTyped: true });
+          return s.buyer;
+        },
+      ],
+      // the sale is billed after the answer, so its invoice stores today's box: a plain count, the mark, and Undo
+      ...(
+        [
+          ["another count on its sent invoice", 6, [{ qty: 2 }]],
+          ["another count, saved once more", 6, [{ qty: 2 }, { qty: 2 }]],
+          ["another count, then Undo", 6, PLAIN_UNDONE],
+          ["that, saved once more after the Undo", 6, [...PLAIN_UNDONE, { qty: 1 }]],
+          ["12.60 typed again with another count", 12.6, [{ qty: 2, priceTyped: true }]],
+          ["the same, saved once more", 12.6, [{ qty: 2, priceTyped: true }, { qty: 2 }]],
+          ["12.60 typed again with another count, then Undo", 6, UNDONE],
+          ["the same, saved once more after the Undo", 6, [...UNDONE, { qty: 1 }]],
+          [
+            "typed again, with another count, and Undo of only that",
+            12.6,
+            [TYPED_ALONE, ...UNDONE],
+          ],
+          ["typed again twice, then Undo of the second", 12.6, [TYPED_ALONE, TYPED_ALONE, UNDO]],
+        ] as const
+      ).map(([name, right, saves]): Row => [
+        `sold at 12.60, billed after the answer, ${name}`,
+        right,
+        async (s) => {
+          const bill = await billedAfter(s);
+          for (const change of saves) await s.patchInvoice(bill.id, change); // eslint-disable-line no-await-in-loop
+          return s.buyer;
+        },
+      ]),
+      [
+        "typed again on the order page, then again with another count on its invoice, then Undo",
+        12.6,
+        async (s) => {
+          const bill = await billedAfter(s);
+          await s.patchOrder(bill.orderId!, { priceTyped: true });
+          for (const change of UNDONE) await s.patchInvoice(bill.id, change); // eslint-disable-line no-await-in-loop
+          return s.buyer;
+        },
+      ],
+      [
+        "12.60 typed again on an old plain invoice whose line stores no box",
+        12.6,
+        async (s) => {
+          const { id } = await s.invoice();
+          await h.prisma.invoiceItem.updateMany({
+            where: { invoiceId: id },
+            data: { unitsPerBox: null },
+          });
+          await s.send(id);
+          await s.answer();
+          await s.patchInvoice(id, { priceTyped: true });
+          return s.buyer;
+        },
+      ],
+      ...([12.6, 12.7] as const).map((unitPrice): Row => [
+        `${unitPrice} typed on the old order's invoice, billed after the answer`,
+        unitPrice,
+        async (s) => {
+          const { id } = await s.sell();
+          await s.status(id, "DELIVERED");
+          await s.answer();
+          const bill = await s.bill(id);
+          await s.patchInvoice(bill.id, { unitPrice, priceTyped: true });
+          return s.buyer;
+        },
+      ]),
+      ...([12.6, 12.7] as const).map((unitPrice): Row => [
+        `${unitPrice} typed on the old order, which got its box of 24 from a saved invoice`,
+        unitPrice === 12.6 ? 6 : 12.7,
+        async (s) => {
+          const { id } = await s.sell();
+          await s.status(id, "DELIVERED");
+          await s.patchInvoice((await s.bill(id)).id, { qty: 2 });
+          expect(await s.storedBox(id)).toBe(24);
+          await s.answer();
+          await s.patchOrder(id, unitPrice === 12.6 ? { priceTyped: true } : { qty: 2, unitPrice });
+          return s.buyer;
+        },
+      ]),
+      ...(["clerk", "asBuyer"] as const).map((who): Row => [
+        `the same said by ${who === "clerk" ? "staff without the price right" : "the customer"}`,
+        6,
+        async (s) => {
+          const { id } = await s.sell();
+          await s.answer();
+          const line = await h.prisma.orderItem.findFirstOrThrow({ where: { orderId: id } });
+          const own = { id: undefined, action: undefined, orderItemId: line.id, qty: 1 };
+          const list = who === "asBuyer" ? { ...own, productId: s.soda } : {};
+          await s.patchOrder(id, { priceTyped: true, ...list }, await s[who]());
+          return s.buyer;
+        },
+      ]),
+      ...(["a plain invoice", "an order's invoice"] as const).map((kind): Row => [
+        `${kind} moves, takes the customer's price, and Undo gives 12.60 back`,
+        6,
+        async (s) => {
+          let id: string;
+          if (kind === "a plain invoice") ({ id } = await s.invoice());
+          else {
+            const order = await s.sell();
+            await s.status(order.id, "DELIVERED");
+            ({ id } = await s.bill(order.id));
+          }
+          await s.answer();
+          await s.moveToOther({ id });
+          await s.patchInvoice(id, { unitPrice: 6 });
+          await s.patchInvoice(id, { unitPrice: 12.6 });
+          await s.send(id);
+          return s.other;
+        },
+      ]),
+    ];
+
+    const oneBox = { qty: 24, boxes: 1, pieces: 0, unitPrice: 12.6 };
+    /** The old order is saved as 2 boxes of today's size: the line stores a box its price was never for. */
+    const savedAsTwoBoxes = async (s: Shop, id: string, size = 12) => {
+      await s.patchOrder(id, { boxes: 2, pieces: 0 });
+      expect(await s.storedBox(id)).toBe(size);
+    };
+    /** The box was 12 before, and somebody was sold one then. */
+    const older = async (s: Shop) => {
+      await s.save({ unitsPerBox: 12 });
+      await s.order(s.other, { ...oneBox, qty: 12 });
+      await s.save({ unitsPerBox: 24 });
+    };
+    /** The old order, still on its way, is saved as 2 boxes after the answer, and one more box goes to the next delivery. */
+    const copiedAsBoxes = async (s: Shop) => {
+      const { id } = await s.sell();
+      await s.status(id, "CONFIRMED");
+      await s.answer();
+      await savedAsTwoBoxes(s, id);
+      expect((await s.nextDelivery(id)).unitsPerBox).toBe(12);
+      return s.buyer;
+    };
+    const MARKS: Row[] = [
+      [
+        "a line that stores 24, then 12 with a list price of 6.00, nobody asked",
+        6,
+        async (s) => {
+          await s.order(s.buyer, oneBox);
+          await s.save({ unitsPerBox: 12, pricePerUnit: 6 });
+          return s.buyer;
+        },
+      ],
+      [
+        "the same on a line that stores no box",
+        12.6,
+        async (s) => {
+          await s.sell();
+          await s.save({ unitsPerBox: 12, pricePerUnit: 6 });
+          return s.buyer;
+        },
+      ],
+      [
+        "12 and 24 again, both for one piece, then 12 for a box",
+        12.6,
+        async (s) => {
+          await s.sell();
+          await s.answer();
+          await s.answer(24);
+          await s.save({ unitsPerBox: 12, priceAnswer: "box" });
+          return s.buyer;
+        },
+      ],
+      [
+        "the variants table sets 12 while the page answers 12 for one piece",
+        6,
+        async (s) => {
+          await s.sell();
+          await s.answerBesideTable();
+          return s.buyer;
+        },
+      ],
+      [
+        "the old order is saved as 2 boxes after the answer",
+        6,
+        async (s) => {
+          const { id } = await s.sell();
+          await s.answer();
+          await savedAsTwoBoxes(s, id);
+          return s.buyer;
+        },
+      ],
+      [
+        "billed after the answer, and that invoice is saved with another count",
+        6,
+        async (s) => {
+          const { id } = await s.sell();
+          await s.status(id, "DELIVERED");
+          await s.answer();
+          await s.patchInvoice((await s.bill(id)).id, { qty: 2 });
+          expect(await s.storedBox(id)).toBe(12);
+          return s.buyer;
+        },
+      ],
+      [
+        "the old order is saved as 2 boxes, and an older sale stores 12 too",
+        6,
+        async (s) => {
+          await older(s);
+          const { id } = await s.sell();
+          await s.answer();
+          await savedAsTwoBoxes(s, id);
+          return s.buyer;
+        },
+      ],
+      [
+        "the same, and one more box goes to the next delivery",
+        6,
+        async (s) => {
+          await older(s);
+          return copiedAsBoxes(s);
+        },
+      ],
+      [
+        "the old order is saved as 2 boxes, then 24 again",
+        12.6,
+        async (s) => {
+          const { id } = await s.sell();
+          await s.answer();
+          await savedAsTwoBoxes(s, id);
+          await s.answer(24);
+          return s.buyer;
+        },
+      ],
+      [
+        "saved as 2 boxes, one more to the next delivery, then 24 and 12 again",
+        6,
+        async (s) => {
+          await copiedAsBoxes(s);
+          await s.answer(24);
+          await s.answer(12);
+          return s.buyer;
+        },
+      ],
+      [
+        "our customer's own sale at 12 from before the marks, then 24, 12 again and the next delivery",
+        12.6,
+        async (s) => {
+          await s.unmarked({ unitsPerBox: 12 });
+          const { id } = await s.order(s.buyer, { ...oneBox, qty: 12 });
+          await s.unmarked({ unitsPerBox: 24 });
+          await s.status(id, "CONFIRMED");
+          await s.answer();
+          await s.nextDelivery(id);
+          return s.buyer;
+        },
+      ],
+      [
+        "saved as 2 boxes after an answer whose row doesn't say when 12 was used: as on master",
+        12.6,
+        async (s) => {
+          const { id } = await s.sell();
+          await s.answer();
+          await h.prisma.auditLog.updateMany({
+            where: { entityId: s.soda, action: "product.prices-per-piece" },
+            data: { meta: { from: 24, to: 12, inUse: false } },
+          });
+          await savedAsTwoBoxes(s, id);
+          return s.buyer;
+        },
+      ],
+      [
+        "a line that stores 12, made 24 before the marks, then 12 again for one piece",
+        12.6,
+        async (s) => {
+          await s.unmarked({ unitsPerBox: 12 });
+          await s.order(s.buyer, { ...oneBox, qty: 12 });
+          await s.unmarked({ unitsPerBox: 24 });
+          await s.answer();
+          return s.buyer;
+        },
+      ],
+      [
+        "a line that stores 24, 12.70 typed on it while the box is 12, then 24 again",
+        12.7,
+        async (s) => {
+          const { id } = await s.order(s.buyer, oneBox);
+          await s.answer();
+          await s.patchOrder(id, { ...oneBox, unitPrice: 12.7 });
+          await s.answer(24);
+          return s.buyer;
+        },
+      ],
+      [
+        "24 loose pieces get a first box of 4, their saved invoice stores it, and 14.40 is typed on the order",
+        14.4,
+        async (s) => {
+          const { id } = await s.loose();
+          await s.status(id, "DELIVERED");
+          await s.answer(4);
+          await s.patchInvoice((await s.bill(id)).id, { qty: 28 });
+          expect(await s.storedBox(id)).toBe(4);
+          await s.patchOrder(id, { qty: 28, unitPrice: 14.4 });
+          expect(await s.storedBox(id)).toBeNull();
+          return s.buyer;
+        },
+      ],
+      [
+        "a box of 24 from a saved invoice, taken away before the marks, a first box of 4, and 14.40 typed",
+        14.4,
+        async (s) => {
+          const { id } = await s.sell();
+          await s.status(id, "DELIVERED");
+          await s.patchInvoice((await s.bill(id)).id, { qty: 2 });
+          expect(await s.storedBox(id)).toBe(24);
+          await s.unmarked({ unitsPerBox: null, pricePerUnit: 3.5 });
+          await s.answer(4);
+          await s.patchOrder(id, { qty: 2, unitPrice: 14.4 });
+          expect(await s.storedBox(id)).toBeNull();
+          return s.buyer;
+        },
+      ],
+    ];
+
+    /** A price on the loose order of 24 pieces, sold at 3.40 where the list says 3.50. */
+    const typeOnLoose = async (s: Shop, id: string, unitPrice: number) => {
+      await s.patchOrder(id, { qty: 24, unitPrice, priceTyped: true });
+      const line = await h.prisma.orderItem.findFirstOrThrow({ where: { orderId: id } });
+      expect([Number(line.unitPrice), line.unitsPerBox]).toEqual([unitPrice, null]);
+    };
+    const LOOSE: Row[] = [
+      ...([3.4, 3.3, 3.6] as const).flatMap((price) =>
+        (["piece", "box"] as const).map((priceAnswer): Row => [
+          `a first box of 4 for one ${priceAnswer}, then ${price} typed`,
+          priceAnswer === "piece" ? 14 : price,
+          async (s) => {
+            const { id } = await s.loose();
+            await s.save({ unitsPerBox: 4, priceAnswer });
+            await typeOnLoose(s, id, price);
+            return s.buyer;
+          },
+        ]),
+      ),
+      [
+        "a first box of 4 for one piece, 3.30 typed, no box again, a box of 12 for a box, the line saved as 2",
+        3.3,
+        async (s) => {
+          const { id } = await s.loose();
+          await s.answer(4);
+          await typeOnLoose(s, id, 3.3);
+          await s.answer(null);
+          await s.save({ unitsPerBox: 12, priceAnswer: "box" });
+          await savedAsTwoBoxes(s, id);
+          return s.buyer;
+        },
+      ],
+      // 14.40 and 13.30 are nearer the box's 14.00 than one piece's 3.50: typed for the box
+      ...([14.4, 13.3] as const).map((price): Row => [
+        `a first box of 4 for one piece, then ${price} typed for the box`,
+        price,
+        async (s) => {
+          const { id } = await s.loose();
+          await s.answer(4);
+          await typeOnLoose(s, id, price);
+          return s.buyer;
+        },
+      ]),
+      [
+        "a first box of 4 for one piece, 14.40 typed for the box, then no box again",
+        3.5,
+        async (s) => {
+          const { id } = await s.loose();
+          await s.answer(4);
+          await typeOnLoose(s, id, 14.4);
+          await s.answer(null);
+          return s.buyer;
+        },
+      ],
+      [
+        "sold at 3.60, a first box of 4 for one piece, 3.60 typed again",
+        14,
+        async (s) => {
+          const { id } = await s.loose(3.6);
+          await s.answer(4);
+          await typeOnLoose(s, id, 3.6);
+          return s.buyer;
+        },
+      ],
+      [
+        "a first box of 4 for one piece, a saved invoice stores it, then 3.60 typed",
+        14,
+        async (s) => {
+          const { id } = await s.loose();
+          await s.status(id, "DELIVERED");
+          await s.answer(4);
+          await s.patchInvoice((await s.bill(id)).id, { qty: 28 });
+          expect(await s.storedBox(id)).toBe(4);
+          await s.patchOrder(id, { qty: 28, unitPrice: 3.6 });
+          expect(await s.storedBox(id)).toBeNull();
+          return s.buyer;
+        },
+      ],
+    ];
+    it("a box of 4 is sold, no box, 4 again, 14.40 typed, no box, all for one piece: the order page starts at 3.50", async () => {
+      const s = await shop();
+      await s.unmarked({ unitsPerBox: 4, pricePerUnit: 14 });
+      const { id } = await s.sell(s.buyer, 14.2);
+      await s.answer(null);
+      await s.answer(4);
+      await s.patchOrder(id, { qty: 1, unitPrice: 14.4 });
+      await s.answer(null);
+      expect(await s.pageStart(s.buyer)).toBe(3.5);
+    });
+    it.each(LOOSE)(
+      "24 loose pieces, %s: the order page starts at %d",
+      async (_name, right, play) => {
+        const s = await shop();
+        expect(await s.pageStart(await play(s))).toBe(right);
+      },
+    );
+
     describe.each([
+      ["someone types the same price again", AGAIN],
+      ["the box a price was for", MARKS],
       ["the old line goes through a door", DOORS],
       ["someone types a price after the answer", TYPED],
       ["the box size changes again", SIZES],
@@ -712,6 +1332,90 @@ describeDb(
       it.each(rows)("%s: the next box is %d", async (_name, right, play) => {
         const s = await shop();
         expect(await s.nextBox(await play(s))).toBe(right);
+      });
+    });
+
+    describe("the same price typed again moves nothing else", () => {
+      const figures = async (orderId: string) => {
+        const without = ({ id: _i, pricedAt: _p, createdAt: _c, updatedAt: _u, ...rest }: any) => {
+          for (const k of Object.keys(rest)) if (/(Id|Number|At|By)$/.test(k)) delete rest[k];
+          return rest;
+        };
+        const order = await h.prisma.order.findUniqueOrThrow({
+          where: { id: orderId },
+          include: { lineItems: true, invoices: { include: { items: true } } },
+        });
+        const { lineItems, invoices, ...head } = order as any;
+        return JSON.parse(
+          JSON.stringify({
+            head: without(head),
+            lines: lineItems.map(without),
+            invoices: invoices.map(({ items, ...inv }: any) => ({
+              ...without(inv),
+              items: items.map(without),
+            })),
+          }),
+        );
+      };
+      const sent = async (s: Shop) => {
+        const { id } = await s.sell();
+        await s.status(id, "DELIVERED");
+        const bill = await s.bill(id);
+        await s.send(bill.id);
+        await s.answer();
+        return { id, bill };
+      };
+      const savedAt = async (orderId: string) =>
+        (await h.prisma.orderItem.findFirstOrThrow({ where: { orderId } })).pricedAt?.getTime();
+
+      it("alone on a sent sale: the order and its invoice read the same, the invoice stays sent, and the answer is the order", async () => {
+        const s = await shop();
+        const { id, bill } = await sent(s);
+        const before = await figures(id);
+        const answer = await s.patchOrder(id, { priceTyped: true });
+        expect(answer.id).toBe(id);
+        expect((await s.askTotal(id, { priceTyped: true })).total).toBe(12.6);
+        expect(await figures(id)).toEqual(before);
+        const now = await h.prisma.invoice.findUniqueOrThrow({ where: { id: bill.id } });
+        expect(now.status).toBe("SENT");
+        expect(await savedAt(id)).toBeDefined();
+      });
+
+      it("beside another change, on the order and on the invoice: as the same save without the flag", async () => {
+        const [a, b] = [await shop(), await shop()];
+        const both = [await a.sell(), await b.sell()];
+        await a.patchOrder(both[0].id, { qty: 3, notes: "Back door", priceTyped: true });
+        await b.patchOrder(both[1].id, { qty: 3, notes: "Back door" });
+        expect(await figures(both[0].id)).toEqual(await figures(both[1].id));
+
+        const bills = [await a.bill(both[0].id), await b.bill(both[1].id)];
+        await a.patchInvoice(bills[0].id, { qty: 2, priceTyped: true });
+        await b.patchInvoice(bills[1].id, { qty: 2 });
+        expect(await figures(both[0].id)).toEqual(await figures(both[1].id));
+      });
+
+      it("a plain save after it writes no new time", async () => {
+        const s = await shop();
+        const { id } = await s.sell();
+        await s.patchOrder(id, { priceTyped: true });
+        const at = await savedAt(id);
+        await s.patchOrder(id, { qty: 1 });
+        expect(at).toBeDefined();
+        expect(await savedAt(id)).toBe(at);
+      });
+
+      it("a customer who names another customer's order with only the flag is refused as today", async () => {
+        const s = await shop();
+        const { id } = await s.sell(s.other);
+        const who = await s.asBuyer();
+        const refusal = (flag: object) =>
+          s.patchOrder(id, { action: undefined, ...flag }, who).then(
+            () => "saved",
+            (e: any) => [e.getStatus(), e.message],
+          );
+        const today = await refusal({});
+        expect(today[0]).toBe(403);
+        expect(await refusal({ priceTyped: true })).toEqual(today);
       });
     });
   },
