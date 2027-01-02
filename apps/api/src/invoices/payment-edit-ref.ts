@@ -38,8 +38,8 @@ export interface StoredPaymentKey {
 
 /** The edit body fields the identity reads (UpdatePaymentDto). */
 export interface PaymentEditBody {
-  method: PaymentMethod;
-  amount: number;
+  method?: PaymentMethod;
+  amount?: number;
   reference?: string | null;
   /** W-1474 R2: a CHECK's number is its reference (payment-check-fields.ts). */
   checkNumber?: string | null;
@@ -53,6 +53,16 @@ export interface EditKey {
   amount: number;
 }
 
+/** W-3635: an edit with the stored amount and method where it sends none: a page opened earlier never puts an old one back. */
+export const withStored = <D extends PaymentEditBody>(
+  dto: D,
+  stored: { amount: unknown; method: string },
+) => ({
+  ...dto,
+  amount: dto.amount ?? Number(stored.amount),
+  method: dto.method ?? (stored.method as PaymentMethod),
+});
+
 const inSet = (status: string | null | undefined) =>
   (DEDUPE_STATUSES as readonly string[]).includes(status ?? "PAID");
 
@@ -61,7 +71,8 @@ const inSet = (status: string | null | undefined) =>
  * set (stored VOID -> DRAFT/PAID), or, while in the set, its method, normalised effective reference or cents change.
  * An edit to VOID, DRAFT <-> PAID with the same key, and a row with no effective reference never get one.
  */
-export function editDedupeKey(stored: StoredPaymentKey, dto: PaymentEditBody): EditKey | null {
+export function editDedupeKey(stored: StoredPaymentKey, body: PaymentEditBody): EditKey | null {
+  const dto = withStored(body, stored);
   const status = dto.status ?? stored.status ?? "PAID";
   if (!inSet(status)) return null;
   const sent = resolveCheckFields(dto).reference; // W-1474 R2: a check number is the reference
