@@ -23,6 +23,7 @@ import { StockAvailabilityService } from "./stock-availability.service";
 import { OrdersService } from "./orders.service";
 import { ChangeRequestsService } from "./change-requests.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { noRevisions } from "./testing/no-revisions";
 
 /** "YYYY-MM-DD" offset from today — negative n yields a future date. */
 const isoDaysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
@@ -73,6 +74,7 @@ describe("OrdersController — merge choice vs orderDate", () => {
       create: jest.fn().mockResolvedValue({ id: "ord-new", customerId: "cust-1" }),
       // W-870: a PICKUP request reads the operator's denied groups (none denied here)
       prisma: {
+        ...noRevisions,
         user: {
           findFirst: jest
             .fn()

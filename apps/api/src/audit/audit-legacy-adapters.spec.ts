@@ -238,7 +238,7 @@ describe("legacy audit rows map through one adapter per stored action (T31)", ()
     [
       "product.box-size-changed",
       "Product",
-      { from: 24, to: 12, inUse: false },
+      { from: 24, to: 12, usedAt: null },
       { label: "Box size changed from 24 to 12", area: "PRICES", before: null, after: null },
     ],
     [
