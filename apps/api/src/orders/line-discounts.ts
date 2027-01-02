@@ -50,9 +50,17 @@ export interface HeldOrderLine extends HeldLineMoney, Pick<PricedLine, "pricedAt
 const freeUnits = (r: any) => Number(r.promoFreeUnits ?? 0) > 0;
 const same = (a: unknown, b: unknown) => Math.abs(Number(a) - Number(b)) <= 0.0005;
 
-/** No void bill and no free units: with either, a line is as before W-3647. */
-const plain = ({ invoiceItems: rows = [], ...line }: HeldOrderLine): boolean =>
-  !rows.some((r) => r.invoice?.status === "VOID") && ![line, ...rows].some(freeUnits); // scan-ok: draft-payment-not-void (invoices, not payments)
+const withFree = ({ invoiceItems: rows = [], ...line }: HeldOrderLine): boolean =>
+  [line, ...rows].some(freeUnits);
+
+/** No bill, or one of all of it. */
+const inFull = ({ invoiceItems: rows = [], qty }: HeldOrderLine): boolean =>
+  rows.length <= 1 && rows.every((r) => same(r.qty, qty));
+
+/** No void bill, and free units only on a `inFull` line (W-3856): any other line is as before W-3647. */
+const plain = (line: HeldOrderLine): boolean =>
+  !(line.invoiceItems ?? []).some((r) => r.invoice?.status === "VOID") && // scan-ok: draft-payment-not-void (invoices, not payments)
+  (inFull(line) || !withFree(line));
 
 /** The discount a line itself records; null: none is, or it no longer counts. */
 export const recordedDiscount = (line: any): number | null =>
@@ -60,12 +68,9 @@ export const recordedDiscount = (line: any): number | null =>
 
 /**
  * W-3647, the one question: does this line keep its discount? Yes without a bill, or with one live bill of all of it, and
- * none void. Any other line (billed in parts, voided, with free units) is written as before W-3647 (W-3856).
+ * none void. Any other line (billed in parts, voided) is written as before W-3647 (W-3856).
  */
-export const keepsDiscount = (line: HeldOrderLine): boolean =>
-  (line.invoiceItems ?? []).length <= 1 &&
-  plain(line) &&
-  (line.invoiceItems ?? []).every((r) => same(r.qty, line.qty));
+export const keepsDiscount = (line: HeldOrderLine): boolean => inFull(line) && plain(line);
 
 /** Is a bill of `qty` one of the whole line, beside no other? `mine`: the invoice being rebuilt, no other bill. */
 const billsWhole = (line: any, qty: number, mine?: string): boolean =>
@@ -220,7 +225,8 @@ export async function refit(
   const asIs = ![...(typed?.values() ?? [])].some((t) => t.now !== t.before);
   const all = lines.map((l) => {
     const h = held.find((x) => x.id === l.id) ?? l;
-    const full = recordedDiscount(l) ?? orderLineDiscount(l.lineDiscount == null ? h : l);
+    const full =
+      recordedDiscount({ ...l, qty: h.qty }) ?? orderLineDiscount(l.lineDiscount == null ? h : l); // its bill still has the old count
     const was = Number(l.subtotal);
     const { now, before = 0 } = typed?.get(l.id) ?? {};
     if (now === undefined) {
@@ -238,7 +244,7 @@ export async function refit(
     // the goods are worth what the line's count, packs, price and free units give now, whatever its amount was
     const worth = roundMoney(was + heldLineDiscount(l, Math.max(full, before)));
     // the box comes off that; where nobody typed one, a discount every save dropped before W-3164 may go (below)
-    const gone = asIs && (h.onlyBilled || !keepsDiscount(h));
+    const gone = asIs && (h.onlyBilled || withFree(h) || !keepsDiscount(h));
     return { l, full: now, was: lessDiscount(worth, now).subtotal, own: worth, typed: true, gone };
   });
   // it goes only where that invoice would be left at 0.00, which can't be saved, as before W-3164
