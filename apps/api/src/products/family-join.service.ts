@@ -77,7 +77,9 @@ export class FamilyJoinService {
         parent: { select: { name: true } },
       },
     });
-    const find = (of: typeof rows) => findProductLines(of, [], { families: true });
+    // nobody is asked here, so a pack behind the flavor is no reason to join: the card offers those
+    const find = (of: typeof rows) =>
+      findProductLines(of, [], { families: true, skipsPack: false });
     const byId = new Map(rows.map((r) => [r.id, r]));
     const fits: Array<{ id: string; name: string; flavor: string; families: FamilyRef[] }> = [];
     const unsure: FamilyJoinDto["unsure"] = [];

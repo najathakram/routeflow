@@ -19,6 +19,10 @@ const heading = {
   starter: "Acme Starter Set",
   set: "Starter Set",
   golden: "Golden Acme",
+  fifty: "Acme 50K",
+  mint50: "Acme 50K - Mint",
+  acme15: "Acme 15K",
+  bar5: "Acme Bar 5ct",
 };
 let n = 0;
 const flavor = (
@@ -245,6 +249,30 @@ describe("W-3743: a new flavor joins its family by itself", () => {
     ],
   ])("only when sure, %s: %s %j, new %s", async (_c, family, old, name, want) => {
     const { run } = setup([...old.map((o) => flavor(family, o)), fresh("n", name)]);
+    const out = await run("n");
+    expect(out?.joined.length ? "joined" : (out?.unsure[0].why ?? "")).toBe(want);
+  });
+
+  // W-4027: the card reads past a pack at the end; here nobody is asked, so such a name joins nothing by itself
+  it.each<[string, keyof typeof heading, string[], string, string]>([
+    ["a new flavor", "fifty", ["Mint - 5ct", "Kiwi - 5ct"], "Acme 50K - Grape - 5ct", ""],
+    ["5cts", "fifty", ["Mint - 5ct", "Kiwi - 5ct"], "Acme 50K - Grape - 5cts", ""],
+    ["5 ct", "fifty", ["Mint - 5ct", "Kiwi - 5ct"], "Acme 50K - Grape - 5 ct", ""],
+    ["there already", "fifty", ["Mint - 5ct", "Kiwi - 5ct"], "Acme 50K - Mint - 5 cts", ""],
+    ["another pack", "fifty", ["Mint - 5ct", "Kiwi - 5ct"], "Acme 50K - Grape - 10ct", ""],
+    ["no pack", "fifty", ["Mint - 5ct", "Kiwi - 5ct"], "Acme 50K - Grape", ""],
+    ["one flavor only", "fifty", ["Mint - 5ct"], "Acme 50K - Grape - 5ct", ""],
+    ["no dash in the new one", "fifty", ["Mint - 5ct", "Kiwi - 5ct"], "Acme 50K - Grape 5ct", ""],
+    ["no dash in the family", "fifty", ["Mint 5ct", "Kiwi 5ct"], "Acme 50K - Grape - 5ct", ""],
+    ["no dash at all", "fifty", ["Mint 5ct", "Kiwi 5ct"], "Acme 50K - Grape 5ct", "joined"],
+    ["pack in the middle", "bar5", ["=Acme Bar 5ct - Mint"], "Acme Bar 5ct - Grape", "joined"],
+    // read past the pack, these three would join a family they don't belong to
+    ["a family of packs", "mint50", ["Mint - 5ct"], "Acme 50K - Mint Ice - 5ct", ""],
+    ["a family of packs", "mint50", ["Mint - 5ct"], "Acme 50K - Mint Ice 5ct", ""],
+    ["another product", "acme15", ["=Acme 15K - Mint - 5ct"], "Acme - Wrap 15K 5ct", ""],
+  ])("a pack at the end, %s: %s %j, new %s: %j", async (_c, family, old, name, want) => {
+    const whole = (o: string) => (o.startsWith("=") ? o.slice(1) : `Acme 50K - ${o}`);
+    const { run } = setup([...old.map((o) => flavor(family, whole(o))), fresh("n", name)]);
     const out = await run("n");
     expect(out?.joined.length ? "joined" : (out?.unsure[0].why ?? "")).toBe(want);
   });

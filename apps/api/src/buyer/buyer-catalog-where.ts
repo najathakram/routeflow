@@ -6,7 +6,7 @@
 const ci = (value: string) => ({ contains: value, mode: "insensitive" as const });
 
 /** Matches the product's own name/codes, its variant label, or its family's name/SKU. */
-export function buyerSearchWhere(search: string): Record<string, unknown> {
+function anyFieldWhere(search: string): Record<string, unknown> {
   return {
     OR: [
       { name: ci(search) },
@@ -19,6 +19,11 @@ export function buyerSearchWhere(search: string): Record<string, unknown> {
     ],
   };
 }
+
+/** Every word (the first 20) must match, each in any field: "acme mint" finds "Acme 50K - Mint". */
+export const buyerSearchWhere = (search: string): Record<string, unknown> => ({
+  AND: search.split(/\s+/, 20).map(anyFieldWhere),
+});
 
 /**
  * B1608: "no category of its own" is null OR blank (''). Categories are stored as typed, so a cleared field can
