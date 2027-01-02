@@ -39,6 +39,8 @@ const PO = {
 };
 let kind: string | undefined;
 let lastPrices: object[];
+/** The product's cost a piece; without one no last price is filled. */
+let averageCost: string | undefined;
 /** What the saved bill answers besides its own fields. */
 let extra: object;
 let next: "save" | "duplicate" | "lose";
@@ -55,12 +57,13 @@ beforeEach(() => {
   jest.clearAllMocks();
   localStorage.clear();
   mockQuery = "tab=inventory";
-  [kind, lastPrices, extra, next, sent] = [undefined, [], {}, "save", []];
+  [kind, averageCost, lastPrices, extra, next, sent] = [undefined, undefined, [], {}, "save", []];
   mockGet.mockImplementation(async (url: string, o?: { params?: { ids?: string } }) => {
     if (url === "/inventory/suppliers") return { data: [{ id: "s1", name: "Acme Supply" }] };
     if (url === "/inventory/purchase-orders") return { data: { data: [PO] } };
     if (url === "/inventory/purchase-orders/po1") return { data: PO };
-    if (url === "/products") return { data: { data: [{ ...COLA, kind: o?.params?.ids && kind }] } };
+    if (url === "/products")
+      return { data: { data: [{ ...COLA, averageCost, kind: o?.params?.ids && kind }] } };
     if (url === "/vendor-bills/last-prices") return { data: lastPrices };
     if (url === "/vendor-bills") return { data: { data: [], meta: { total: 0, totalPages: 1 } } };
     return { data: {} };
@@ -256,8 +259,10 @@ const ROWS: [string, (d: HTMLElement) => unknown, string, string, string][] = [
 
 describe("New supplier bill raises the purchase order (W-2994)", () => {
   it.each(ROWS)("%s", async (name, steps, bill, raised, shows) => {
-    if (name.startsWith("the last price"))
+    if (name.startsWith("the last price")) {
+      averageCost = "0.60"; // 14.40 a case: near the last price, and not the same
       lastPrices = [{ productId: "p1", packSize: 24, unitCost: 15.6, billedOn: "2026-12-03" }];
+    }
     const d = await started();
     await steps(d);
     await settled();
