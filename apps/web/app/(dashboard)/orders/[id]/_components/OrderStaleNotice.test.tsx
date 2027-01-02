@@ -50,6 +50,43 @@ describe("useOrderStaleRevision (row 372)", () => {
     expect(screen.getByTestId("expected")).toHaveTextContent("4");
   });
 
+  // W-3662: judged on the customer at edit-open, through a refetch that already shows the new one and a reopen.
+  it.each([
+    ["Acme B", "Acme B"],
+    ["Acme Inc.", "Acme Inc"],
+    [undefined, "another customer"],
+  ])("movedNote() names the customer the order went to: %s", (businessName, said) => {
+    const qc = new QueryClient();
+    const open = { id: "o1", revisionNumber: 4, customerId: "c1", lineItems: [] };
+    function M({ order }: { order: any }) {
+      const s = useOrderStaleRevision(order, true);
+      const [, again] = React.useReducer((n: number) => n + 1, 0);
+      return (
+        <>
+          <span data-testid="note">{s.movedNote()}</span>
+          <button onClick={() => (s.adopt(true), again())}>reopened</button>
+        </>
+      );
+    }
+    const show = (order: any) => {
+      qc.setQueryData(["orders", "o1"], order);
+      return (
+        <QueryClientProvider client={qc}>
+          <M order={order} />
+        </QueryClientProvider>
+      );
+    };
+    const { rerender } = render(show(open));
+    expect(screen.getByTestId("note")).toBeEmptyDOMElement();
+    rerender(show({ ...open, customerId: "c2", customer: { businessName } }));
+    const note = `This order now belongs to ${said}. Your changes were saved there.`;
+    expect(screen.getByTestId("note")).toHaveTextContent(note);
+    fireEvent.click(screen.getByText("reopened"));
+    expect(screen.getByTestId("note")).toHaveTextContent(note);
+    rerender(show(open)); // moved back
+    expect(screen.getByTestId("note")).toBeEmptyDOMElement();
+  });
+
   it("a server that does not send revisionNumber leaves expected undefined (the field is not sent)", () => {
     setup({ id: "o1" });
     expect(screen.getByTestId("expected")).toHaveTextContent("undefined");
