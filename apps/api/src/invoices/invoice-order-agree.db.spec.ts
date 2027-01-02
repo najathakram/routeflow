@@ -507,6 +507,46 @@ describeDb("the invoice and its order agree after Adjust prices, real Postgres",
     T,
   );
 
+  /** One rate for the whole order: an open draft without the changed line follows too. */
+  const pageB = (price: number) => (w: World) => w.edit({ B: { unitPrice: price } });
+  const rateNow = (rate: string) => (w: World) => all.taxNow(w.tenantId, rate);
+  type Step = (w: World) => Promise<any>;
+  it.each<[string, number[], number, string, Bill[], Step[], number]>([
+    ["9.99, A 200.00", [50, 10], 480, "8.25", P64, [pageB(9.99), onEach("A", 200)], 1699.47],
+    ["10.01, A 200.00", [50, 10], 480, "8.25", P64, [pageB(10.01), onEach("A", 200)], 1699.58],
+    [
+      "3.18 after Adjust prices, A 93.24",
+      [7.77, 3.19],
+      33.33,
+      "6.625",
+      P64,
+      [onEach("A", 31.08), pageB(3.18), onEach("A", 93.24)],
+      975.58,
+    ],
+    [
+      "3.18 after the rate moves to 9.5 %, A 77.70",
+      [7.77, 3.19],
+      33.33,
+      "6.625",
+      P3,
+      [rateNow("9.5"), pageB(3.18), onEach("A", 77.7)],
+      831.74,
+    ],
+  ])(
+    "B on the order page, A on every draft: B %s: goods at %j, %d off, %s %%, drafts %j",
+    async (_what, [a, b], off, taxRate, drafts, steps, total) => {
+      const lines = [
+        { ...LINES[0], price: a },
+        { ...LINES[1], price: b },
+      ];
+      const w = await taxed("NO_BILL", off, true, { lines, taxRate });
+      for (const d of drafts) await part(w, d);
+      for (const step of steps) await step(w);
+      expect(await sums(w)).toEqual([total, total]);
+    },
+    T,
+  );
+
   const pack = { line: { pieces: 0, unitsPerBox: 12 }, product: { unitsPerBox: 12 } };
   const UNITS: Record<string, (n: number, price: number) => Line> = {
     loose: (n, price) => ({ qty: n, price, less: 0 }),

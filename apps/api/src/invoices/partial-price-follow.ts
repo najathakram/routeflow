@@ -5,7 +5,12 @@ import { InvoiceStatus } from "@prisma/client";
 import { draftBillsLessThanOrder } from "./invoice-partition";
 import { isNsfLine } from "./nsf-line";
 import { settleOrderCents } from "./finalize-order-recompute";
-import { tenantPreferredRate } from "./stored-tax-state";
+import {
+  differsBeyond,
+  judgedTotalsOf,
+  orderAllocationToleranceCents,
+  tenantPreferredRate,
+} from "./stored-tax-state";
 import { REVISION_SELECT } from "./invoice-audit";
 import { auditDiscount, handBack, shiftDiscount, unbilledDiscount } from "./order-discount-share";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
@@ -156,6 +161,10 @@ export async function planPartialPriceFollow(
   const orderMode = discountModeOf(order); // SA-1141 R4: a derived draft takes the ORDER's mode
 
   const billedBefore = new Map<string, number>(); // orderItemId -> qty billed by EARLIER live invoices
+  // W-3453: read back from a few cents of tax it is off: first the business's own, then the line's, where that gives the order's tax
+  const base = taxRateBaseOf(+order.subtotal, +(order.discountAmount ?? 0), orderMode);
+  const gives = (r: number | null) => !!r && roundMoney(base * r) === Number(order.tax);
+  const still: FollowDraftPlan[] = []; // W-3453: no price moved on them
   const plan: FollowPlan = { drafts: [], issuedPartialsUnchanged: [], hand: new Map() };
   for (const inv of invoices) {
     const priorOf = (orderItemId: string) => billedBefore.get(orderItemId) ?? 0;
@@ -196,15 +205,24 @@ export async function planPartialPriceFollow(
       if (stale) fresh.set(it.id, f);
     }
     const rows = inv.items.filter((it: any) => !deps.drop?.includes(it.id));
-    if (fresh.size > 0 || rows.length < inv.items.length) {
+    const moved = fresh.size > 0 || rows.length < inv.items.length;
+    const at = { discount: 0, shipping: 0, isTaxExempt, discountBase: orderMode };
+    // W-3453: one rate for the whole order: an open draft whose own lines give its tax follows where another one does
+    const joins =
+      inv.status === InvoiceStatus.DRAFT &&
+      !(deps.drop || deps.only || isTaxExempt) &&
+      gives(business) &&
+      !differsBeyond(
+        judgedTotalsOf(rows, at, inv.discount).tax,
+        inv.taxAmount,
+        orderAllocationToleranceCents(invoices.length),
+      );
+    if (moved || joins) {
       if (inv.status !== InvoiceStatus.DRAFT) {
         plan.issuedPartialsUnchanged.push({ invoiceId: inv.id, invoiceNumber: inv.invoiceNumber });
       } else {
         await deps.applyMsrp(db, order.customerId, [...fresh.values()]);
         const rate = deps.taxRateOf(order, isTaxExempt, orderMode);
-        // W-3453: read back from a few cents of tax it is off: first the business's own, then the line's, where that gives the order's tax
-        const base = taxRateBaseOf(+order.subtotal, +(order.discountAmount ?? 0), orderMode);
-        const gives = (r: number | null) => !!r && roundMoney(base * r) === Number(order.tax);
         const rateOf = (it: any) => {
           const own = Number(it.taxRate ?? 0);
           if (isNsfLine(it)) return 0;
@@ -256,7 +274,7 @@ export async function planPartialPriceFollow(
           const sums = sumInvoiceTotalsStrict(priced, { ...at, discountBase: orderMode });
           return { subtotal: sums.subtotal, discount, taxAmount: sums.tax, total: sums.total };
         };
-        plan.drafts.push({
+        (moved ? plan.drafts : still).push({
           invoiceId: inv.id,
           invoiceNumber: inv.invoiceNumber,
           status: inv.status,
@@ -273,6 +291,7 @@ export async function planPartialPriceFollow(
       if (it.orderItemId)
         billedBefore.set(it.orderItemId, priorOf(it.orderItemId) + Number(it.qty ?? 0));
   }
+  if (plan.drafts.length) plan.drafts.push(...still);
   // W-3086: each discount follows its goods: cut to fit, or back where a save cut it
   const goods = new Map(plan.drafts.map((d) => [d.invoiceId, d.subtotal]));
   plan.hand = await handBack(db, invoices, goods);
