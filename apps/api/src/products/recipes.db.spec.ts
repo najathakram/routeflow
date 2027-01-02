@@ -180,6 +180,30 @@ describeDb("#2717 M2 recipes — real Postgres", () => {
     return { v1, v2, v3 };
   }
 
+  it("W-4043: a family that gets its regulated type on its page, with products without one: a recipe of them is taken, a mix is not", async () => {
+    const tenantId = await seedTenant("typed-family");
+    const c = await seedCatalog(tenantId);
+    const type = await prisma.trackedCategory.create({ data: { tenantId, name: "Acme Type" } });
+    const setType = (id: string) =>
+      inTenant(tenantId, () =>
+        products.update(id, { trackedCategoryId: type.id } as never, {
+          packPrecondition: "internal",
+          actorId: null,
+        }),
+      );
+    await setType(c.family.id);
+    const plain = { tenantId, parentProductId: c.family.id, trackedCategoryId: null };
+    expect(await prisma.product.count({ where: plain })).toBe(3);
+    await setType(c.variants[2].id);
+    const make = (components: unknown[]) =>
+      inTenant(tenantId, () => recipes.create({ ...draftDto(c), components } as never)).catch((e) =>
+        e.getResponse(),
+      );
+    const part = (i: number, qty: number) => ({ componentProductId: c.variants[i].id, qty });
+    expect(await make([part(0, 8), part(2, 4)])).toMatchObject({ reason: "CATEGORY_MISMATCH" });
+    expect(await make([part(0, 8), part(1, 4)])).toMatchObject({ status: "DRAFT" });
+  });
+
   it("9 RACE (4 rounds): concurrent activate(v2) and activate(v3) -> exactly one ACTIVE, the loser is a 409 RECIPE_ACTIVE_CONFLICT, the lock is taken twice", async () => {
     const tenantId = await seedTenant("race-activate");
     for (let round = 0; round < 4; round += 1) {

@@ -1135,15 +1135,17 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
       try {
         const was = await types();
         const own = { trackedCategoryId: renamed.id };
-        const [F, G] = [fresh(), fresh()];
-        await marked(F, 1, own);
-        await marked(G, 1, own);
+        const [F, G, K] = [fresh(), fresh(), fresh()];
+        for (const f of [F, G, K]) await marked(f, 1, own);
         await run(move(F, 1));
         await run(`${H},${G}-1,,Yes,${G},V1\n`);
-        for (const f of [F, G]) {
-          expect([f, await mark({ sku: `${f}-1` })]).toEqual([f, [true, renamed.id]]);
-          expect([f, await mark({ name: f })]).toEqual([f, [true, renamed.id]]);
-        }
+        await run(`Item Name,SKU,Rate,Family,Variant Name\n,${K}-1,,${K},V1\n`); // no Tobacco column
+        const got = [];
+        for (const f of [F, G, K]) got.push(await mark({ sku: `${f}-1` }), await mark({ name: f }));
+        expect(got).toEqual(got.map(() => [true, renamed.id]));
+        await add((await main(K)).id, "Table");
+        const next = await mark({ parentProductId: (await main(K)).id, variantName: "Table" });
+        expect(next[1]).toBe(renamed.id);
         expect(await types()).toBe(was);
       } finally {
         // a second Tobacco type, if one appeared, must not fail the tests after this one
@@ -1162,10 +1164,12 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
       await run(move(G, 1));
       const file = `${move(F, 1)}${F} New,${F}-N,4,No,${F},New\n`;
       expect((await run(file)).skippedRows.map((r) => r.row)).toEqual([2]);
-      const other = `${H}${G} New,${G}-N,4,Yes,${G},New\n`;
-      for (const [csv, f, saved] of [
-        [file, F, true],
-        [other, G, false],
+      const line = (f: string, n: string, cell: string) =>
+        `${H}${f} ${n},${f}-${n},4,${cell},${f},${n}\n`;
+      for (const [csv, sku, saved] of [
+        [line(F, "Second", "No"), `${F}-Second`, true], // another file under that main
+        [file, `${F}-N`, true], // the same file again
+        [line(G, "New", "Yes"), `${G}-New`, false],
       ] as const) {
         const plan = (await run(csv, true)).rows.find((r) => r.action === "create")!;
         expect(plan.changes!.isTobacco).toEqual({ from: null, to: saved });
@@ -1173,7 +1177,7 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
         const out = await run(csv);
         expect([out.created, out.skippedRows]).toEqual([1, []]);
         expect(out.rows.find((r) => r.action === "create")).toEqual(plan);
-        expect((await mark({ sku: `${f}-N` }))[0]).toBe(saved);
+        expect((await mark({ sku }))[0]).toBe(saved);
       }
     });
 
