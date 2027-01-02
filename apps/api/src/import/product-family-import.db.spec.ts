@@ -1123,6 +1123,83 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
       expect(await mark({ id: old.id })).toEqual([true, tobacco]);
     });
 
+    it("the business renamed its Tobacco type: the main gets the type its products keep, and no second type appears", async () => {
+      const types = () => prisma.trackedCategory.count({ where: { tenantId } });
+      const renamed = await prisma.trackedCategory.create({
+        data: { tenantId, name: `${RUN} Leaf` },
+      });
+      // no type is called Tobacco for the length of this test
+      const rename = (name: string) =>
+        prisma.trackedCategory.update({ where: { id: tobacco }, data: { name } });
+      await rename(`${RUN} Old`);
+      try {
+        const was = await types();
+        const own = { trackedCategoryId: renamed.id };
+        const [F, G] = [fresh(), fresh()];
+        await marked(F, 1, own);
+        await marked(G, 1, own);
+        await run(move(F, 1));
+        await run(`${H},${G}-1,,Yes,${G},V1\n`);
+        for (const f of [F, G]) {
+          expect([f, await mark({ sku: `${f}-1` })]).toEqual([f, [true, renamed.id]]);
+          expect([f, await mark({ name: f })]).toEqual([f, [true, renamed.id]]);
+        }
+        expect(await types()).toBe(was);
+      } finally {
+        // a second Tobacco type, if one appeared, must not fail the tests after this one
+        await prisma.trackedCategory.updateMany({
+          where: { tenantId, name: "Tobacco" },
+          data: { name: `${RUN} Second` },
+        });
+        await rename("Tobacco");
+      }
+    });
+
+    it("a new row that says another Tobacco than its marked main: the preview shows what is saved, with a note", async () => {
+      const [F, G] = [fresh(), fresh()];
+      await marked(F, 1);
+      await marked(G, 1, { isTobacco: false, trackedCategoryId: vape });
+      await run(move(G, 1));
+      const file = `${move(F, 1)}${F} New,${F}-N,4,No,${F},New\n`;
+      expect((await run(file)).skippedRows.map((r) => r.row)).toEqual([2]);
+      const other = `${H}${G} New,${G}-N,4,Yes,${G},New\n`;
+      for (const [csv, f, saved] of [
+        [file, F, true],
+        [other, G, false],
+      ] as const) {
+        const plan = (await run(csv, true)).rows.find((r) => r.action === "create")!;
+        expect(plan.changes!.isTobacco).toEqual({ from: null, to: saved });
+        expect(JSON.stringify(plan)).toContain("takes its family's mark");
+        const out = await run(csv);
+        expect([out.created, out.skippedRows]).toEqual([1, []]);
+        expect(out.rows.find((r) => r.action === "create")).toEqual(plan);
+        expect((await mark({ sku: `${f}-N` }))[0]).toBe(saved);
+      }
+    });
+
+    it("import, undo, import with the mark, undo, import without it: the main follows each time", async () => {
+      const F = fresh();
+      await seed(`${F}-1`, `${F} 1`);
+      const undo = (linkId: string) =>
+        tenantCtx.run(tenantId, () =>
+          links.undo({ linkId }, { actorId: "user-1", actorName: null }),
+        );
+      const give = (isTobacco: boolean, trackedCategoryId: string | null) =>
+        prisma.product.updateMany({
+          where: { tenantId, sku: `${F}-1` },
+          data: { isTobacco, trackedCategoryId },
+        });
+      await undo((await run(move(F, 1))).familyJoin!.linkId);
+      await give(true, tobacco);
+      await undo((await run(move(F, 1))).familyJoin!.linkId);
+      expect(await mark({ name: F })).toEqual([true, tobacco]);
+      await give(false, null);
+      const last = await run(`${move(F, 1)}${F} New,${F}-N,4,,${F},New\n`);
+      expect([last.created, last.updated, last.skippedRows]).toEqual([1, 1, []]);
+      expect(await mark({ name: F })).toEqual([false, null]);
+      expect(await mark({ sku: `${F}-N` })).toEqual([false, null]);
+    });
+
     it("a mark a person gave a switched-off main stays, and goes on to a new variant", async () => {
       const F = fresh();
       await seed(`${F}-1`, `${F} 1`);
