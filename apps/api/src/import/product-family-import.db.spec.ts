@@ -1110,6 +1110,8 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
 
     let seq = 0;
     const fresh = () => `${RUN} M${++seq}`;
+    /** Its own SKU: two invented ones (three letters and four hex digits) can be the same. */
+    const ownSku = () => `${RUN}-S${++seq}`;
     const actor = { actorId: "user-1", actorName: null };
     const as = <R>(fn: () => Promise<R>) => tenantCtx.run(tenantId, fn);
     const mark = async (where: Record<string, unknown>) => {
@@ -1147,9 +1149,11 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
     };
 
     const page = (parentProductId: string, over: Record<string, unknown> = {}) => {
-      const dto = { name: "New", variantName: "New", unit: "each", pricePerUnit: "4.00", ...over };
+      const dto = { name: "New", variantName: "New", unit: "each", pricePerUnit: "4.00" };
       return as(() =>
-        products.create({ ...dto, parentProductId } as never, { reparentVia: "editor" }),
+        products.create({ ...dto, sku: ownSku(), ...over, parentProductId } as never, {
+          reparentVia: "editor",
+        }),
       );
     };
     const byFile = async (F: string, cell: string) => {
@@ -1169,6 +1173,7 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
       split: async (_F, id) => {
         const parent = await prisma.product.findUniqueOrThrow({ where: { id } });
         const stock = new InventoryService(prisma as never, {} as never) as any;
+        stock.generateVariantSku = ownSku;
         return as(() =>
           prisma.tenantTransaction((tx) => stock.createVariantRowInTx(tx, parent, "New")),
         );
@@ -1178,6 +1183,7 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
           new VariantResolutionService(prisma, products, {} as never).createVariant({
             parentProductId: id,
             variantName: "New",
+            sku: ownSku(),
           }),
         ),
       blank: (F) => byFile(F, ""),
