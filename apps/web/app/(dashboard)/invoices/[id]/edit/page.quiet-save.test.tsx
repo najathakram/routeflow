@@ -170,6 +170,25 @@ describe("W-2602 quiet save", () => {
     expect(screen.getByRole("button", { name: /save changes/i })).toBeDisabled();
   });
 
+  it("W-3985: a new price on a line billed in single pieces: the page's tax is the save's, so no step", async () => {
+    const levy = { trackedCategoryId: "cat", categoryTaxType: "EXCISE_PER_UNIT" };
+    const rate = {
+      categoryTaxRate: "0.1",
+      categoryPriceIncludesTax: false,
+      categoryTaxAmount: "2.4",
+    };
+    const singles = { qty: 24, unitPrice: 3.5, subtotal: 84, unitsPerBox: 1, packAtNewPrice: 4 };
+    mockInvoice = invoice({ items: [{ ...line, ...levy, ...rate, ...singles, taxRate: 0 }] });
+    answers(preview({}, { totalAfter: 91.2 })); // 81.60 and the tax of 9.60 the save stores
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.clear(screen.getByLabelText("Unit price"));
+    await user.type(screen.getByLabelText("Unit price"), "3.4");
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(reviewStep()).toBeNull();
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+  });
+
   it("the toast says what left stock, and no status that didn't change", async () => {
     answers(preview());
     updateMutate.mockImplementation((_d, o) => o.onSuccess({ status: "SENT" }));
@@ -235,6 +254,19 @@ describe("W-2602 quiet save", () => {
     expect(screen.getByText("Order #1042 goes back to Pending.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(toast.mock.calls.at(-1)?.[0].title).toBe("Invoice updated. The order changed too.");
+  });
+
+  it("W-3164: only a product's words changed: saved at once, nothing is said of the order", async () => {
+    answers(preview({}, { totalAfter: 44, stock: [] }));
+    updateMutate.mockImplementation((_d, o) => o.onSuccess({ status: "SENT" }));
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Change the wording, Gum" }));
+    await user.type(screen.getByLabelText("Wording, Gum"), ", mint");
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(reviewStep()).toBeNull();
+    expect(updateMutate.mock.calls[0][0].items[0]).toMatchObject({ description: "Gum, mint" });
+    expect(toast.mock.calls.at(-1)?.[0].title).toBe("Invoice updated");
   });
 
   it("W-3734: only the notes changed: nothing is said of the order", async () => {

@@ -4,6 +4,7 @@ import { ChangeRequestStatus, OrderReviewFlagKind, OrderStatus, UserRole } from 
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { JwtPayload } from "../auth/jwt-payload.interface";
 import type { InvoiceLedConfig } from "../invoices/invoice-led";
+import { ownNotes } from "../invoices/invoice-moved-from";
 import { attachToBill } from "../invoices/remaining-to-bill";
 import type { PrismaService } from "../prisma/prisma.service";
 import { ordersFor } from "../common/staff-only-fields";
@@ -99,6 +100,8 @@ export async function findAllOrdersImpl(
     prisma.forTenant().order.count({ where }),
   ]);
 
+  if (user.role === UserRole.CUSTOMER || user.type === "BUYER")
+    await ownNotes(prisma.forTenant(), ...data);
   const rows = ordersFor(user, dropForeignParents(data)); // W-2424 / B1211: no other tenant's family name // customer-facing fields only for the customer
   // W-3435: one customer's orders are what "Bill an order" offers, so they say what can be billed
   if (customerId) await attachToBill(prisma.forTenant(), rows, user.role, featureConfig);

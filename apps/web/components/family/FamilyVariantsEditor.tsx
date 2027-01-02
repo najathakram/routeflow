@@ -15,6 +15,7 @@ import {
   validateRows,
   type GridRow,
 } from "@/lib/family-grid";
+import { AddVariantLine, type MainPrice } from "./AddVariantLine";
 import { FamilyVariantsGrid, type CellMessage } from "./FamilyVariantsGrid";
 
 export interface FamilyVariantSource {
@@ -58,11 +59,13 @@ export function FamilyVariantsEditor({
   familyId,
   variants,
   familyName,
+  main,
   onTakeOut,
 }: {
   familyId: string;
   variants: FamilyVariantSource[];
   familyName?: string;
+  main?: MainPrice;
   onTakeOut?: (id: string, family: FamilyRef) => void;
 }) {
   const { user } = useAuth();
@@ -82,6 +85,13 @@ export function FamilyVariantsEditor({
   const [baseline, setBaseline] = React.useState<GridRow[]>(live);
   const original = editing ? baseline : live;
   const [rows, setRows] = React.useState<GridRow[]>(live);
+  // A variant added while the grid is open joins it at the end, so every typed cell keeps its place.
+  React.useEffect(() => {
+    const fresh = live.filter((r) => !baseline.some((b) => b.key === r.key));
+    if (!editing || !fresh.length) return;
+    setBaseline([...baseline, ...fresh]);
+    setRows((open) => [...open, ...fresh]);
+  }, [editing, live, baseline]);
   const [showErrors, setShowErrors] = React.useState(false);
   const [serverCells, setServerCells] = React.useState<Record<string, CellMessage>>({});
   const [summary, setSummary] = React.useState<string | null>(null);
@@ -265,6 +275,7 @@ export function FamilyVariantsEditor({
             : undefined
         }
       />
+      {canEdit && <AddVariantLine key={familyId} familyId={familyId} main={main} />}
     </div>
   );
 }

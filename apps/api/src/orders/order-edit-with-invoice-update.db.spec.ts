@@ -18,7 +18,8 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { Logger } from "@nestjs/common";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
-import { PrismaService } from "../prisma/prisma.service";
+import { afterCommit, PrismaService } from "../prisma/prisma.service";
+import { stockSaves } from "./line-stock-record";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { EncryptionService } from "../common/encryption.service";
 import { SystemConfigService } from "../system-config/system-config.service";
@@ -640,6 +641,23 @@ describeDb("B1659 C1b: one request saves the order edit and updates the invoice"
     expect(
       await raw.auditLog.count({ where: { tenantId, entityId: { in: [f.o.id, f.invs[0].id] } } }),
     ).toBe(0);
+  }, 60_000);
+
+  it("W-3345: the preview is no save for the stock comparison; the confirm after it is one", async () => {
+    const f = await a1();
+    const seen: string[] = [];
+    stockSaves.note = (one) => afterCommit.getStore()!.push(() => void seen.push(one.order.id));
+    try {
+      const invoiceUpdate = { invoiceId: f.invs[0].id, choices: {}, dryRun: true };
+      const out = await dry(f.o.id, { ...add(f), invoiceUpdate });
+      expect(seen).toEqual([]);
+      const confirm = block(f, out.invoicePreview);
+      expect(await outcome(edit(f.o.id, { ...add(f), invoiceUpdate: confirm }))).toEqual(saved);
+      await new Promise((r) => setTimeout(r, 0));
+      expect(seen).toEqual([f.o.id]);
+    } finally {
+      stockSaves.note = undefined;
+    }
   }, 60_000);
 
   it("C1-27b: a dry run with an inline return reserves no credit memo number", async () => {

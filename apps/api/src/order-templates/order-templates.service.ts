@@ -643,7 +643,9 @@ export class OrderTemplatesService {
     // B1054: a repeat press (double click, retried request) answers with the order the first one
     // placed, before any side effect. The locked re-check inside the order transaction closes the
     // concurrent case this unlocked read cannot.
-    const replay = await findReplayOrder(this.prisma.forTenant(), template.id, replaySince);
+    const replay = await findReplayOrder(this.prisma.forTenant(), template.id, replaySince, {
+      customerId: template.customerId,
+    });
     if (replay) return replay;
     const runCtx: { ban: null; restricted?: BuyerReorderSkippedLine[] } = {
       ban: null,
@@ -1466,7 +1468,7 @@ export class OrderTemplatesService {
             template.id,
             restrictionTenantId,
             replaySince,
-            unattended ? targetDay : undefined,
+            unattended ? { requestedDeliveryDate: targetDay } : { customerId: template.customerId },
           );
           if (prior) {
             replayed = true;

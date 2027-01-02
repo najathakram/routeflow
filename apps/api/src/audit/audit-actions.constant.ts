@@ -71,8 +71,10 @@ export const AUDIT_ACTIONS = {
   PRODUCT_PACK_INTRODUCED: "product.pack_introduced",
   /** W-3898: a box size changed and the prices were for one piece; meta {from, to, readAt, usedAt, list, customerPrices, standingLines, recurringLines}; readAt is the product's updatedAt it replaced; usedAt as below; list is the new box's price. */
   PRODUCT_PRICES_PER_PIECE: "product.prices-per-piece",
-  /** W-3965: any other change of a box size (the prices were for a box, or nobody was asked); meta {from, to, usedAt}; usedAt: the newest price time on a sale or quote line that stored the new size already, null: none did. */
+  /** W-3965: any other change of a box size (the prices were for a box, or nobody was asked); meta {from, to, usedAt, prices}; prices is "box" when that was the answer; usedAt: the newest price time on a sale or quote line that stored the new size already, null: none did. */
   PRODUCT_BOX_SIZE_CHANGED: "product.box-size-changed",
+  /** W-3985: a box size typed as 1, or changed from it; meta {from, to}, null: none. Bills made meanwhile store a 1 of their own (invoices/loose-line-pack.ts). */
+  PRODUCT_BOX_SIZE_ONE: "product.box-size-one",
   /**
    * Row 510: a staff member sold a restricted product with a reason. ONE row per newly stamped line, written in the
    * write's own tx (selling-restrictions/restriction-override-audit.ts); entityType OrderItem | InvoiceItem, entityId the
@@ -93,7 +95,9 @@ export const AUDIT_ACTIONS = {
   IMPORT_PRODUCTS_APPLIED: "import.products.applied",
   /** SA-823 (row 655 PR-2): the product import created an empty family container; the mark a re-run reads to reuse it if every row failed; entityId = the family, meta {name}. */
   IMPORT_FAMILY_CREATED: "import.family.created",
-  /** SA-823 (row 655 PR-2): an import re-run reactivated the empty family an earlier import made; meta {reason}. Written in the reactivation's own transaction. */
+  /** W-4027: an Undo emptied a heading a press had made, and archived it; meta {archivedAt}: its updatedAt then, so a later change by a person shows. */
+  PRODUCT_FAMILY_UNDO_ARCHIVED: "product.family.undo-archived",
+  /** SA-823 (row 655 PR-2): an import re-run, or an Undo, reactivated the empty family an earlier import made; meta {reason}. Written in the reactivation's own transaction. */
   PRODUCT_FAMILY_REACTIVATED: "product.family.reactivated",
   /** SA-824 race ruling 4: one POST /invoices/payments/by-key/:key/resolve; meta {keyHash (sha256, never the raw key), outcome found|tombstoned, scope, invoiceId, customerId, paymentGroupId, advancePaymentId}. */
   PAYMENT_KEY_RESOLVE: "payment-key.resolve",

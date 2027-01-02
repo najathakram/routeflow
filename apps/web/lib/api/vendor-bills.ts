@@ -82,11 +82,14 @@ export interface VendorBill {
   id: string;
   /** W-3320: put back to draft and not received since: its goods are out of stock. */
   takenOutOfStock?: boolean;
+  looksLike?: Pick<VendorBill, "id" | "billNumber" | "billDate" | "totalOwed"> & {
+    costsDiffer?: boolean;
+  }; // W-3053
   billNumber: string;
   supplierId: string;
   supplier?: { id: string; name: string; contactName?: string; address?: string };
   purchaseOrderId?: string;
-  purchaseOrder?: { id: string; poNumber: string };
+  purchaseOrder?: { id: string; poNumber: string; status?: string };
   status: VendorBillStatus;
   billDate?: string;
   dueDate?: string;
@@ -247,6 +250,8 @@ export interface CreateVendorBillItem {
   sku?: string;
   /** Units per box/case, only when the line explicitly printed one. */
   packSize?: number;
+  /** Create only: the cost a last price took the place of; the same-lines check reads it (W-3053). */
+  fillCost?: number;
   /** Create only: the line states its own unit (a lot, "5 Boxes + 2 Pieces"). */
   unitLabel?: string;
   /** Line amount as printed. Evidence from the document, not derived from
@@ -288,7 +293,11 @@ export function useCreateVendorBill() {
   >({
     meta: { localErrorToast: isSavedTry },
     mutationFn: ({ keys, ...dto }) => postWithKey("/vendor-bills", dto, keys),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["vendor-bills"] }),
+    onSuccess: (_bill, { createPurchaseOrder }) => {
+      // Not awaited: the window closes without waiting for the orders.
+      if (createPurchaseOrder) void qc.invalidateQueries({ queryKey: ["inventory"] });
+      return qc.invalidateQueries({ queryKey: ["vendor-bills"] });
+    },
   });
 }
 

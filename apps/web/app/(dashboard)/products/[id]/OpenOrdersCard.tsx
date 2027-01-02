@@ -45,10 +45,13 @@ function qtyText(qty: number, unitsPerBox: number | null, unitLabel: string | nu
 export function OpenOrdersCard({
   productId,
   unitsPerBox,
+  hideEmpty,
 }: {
   productId: string;
   /** The product's pack, for the total chip. */
   unitsPerBox?: number | null;
+  /** W-2923, Invoices only: no card when no order is open. */
+  hideEmpty?: boolean;
 }) {
   const { data, isLoading, isError, refetch } = useProductOpenOrders(productId);
   const lines = data?.lines ?? [];
@@ -69,6 +72,7 @@ export function OpenOrdersCard({
     ? normalizeBoxesPieces({ qty: data.summary.totalQty, unitsPerBox: totalPack })
     : null;
 
+  if (hideEmpty && empty) return null;
   return (
     <div className="overflow-hidden rounded-lg border border-surface-border bg-white shadow-card">
       <div className="border-b border-surface-border px-5 py-3.5">

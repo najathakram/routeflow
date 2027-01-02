@@ -238,7 +238,7 @@ export * from "./api/list-screens"; // SA-1300: list kit registry and stored col
 export * from "./api/list-columns"; // W-2855: the business's column choice per list
 export * from "./api/list-kit-rollout"; // W-1374 P-61d: the business list kit rollout map and its one parser
 export * from "./api/list-page-size"; // IF-9b: rows per page (person, then business default, then 20)
-export * from "./api/invoice-start-mode"; // IF-1b: how a new invoice starts (chooser or sale)
+export * from "./api/invoice-start-mode"; // IF-1b: how a new invoice starts (chooser, sale or invoices_only)
 export * from "./api/invoice-cc"; // IF-8b: the business CC list on invoice emails
 export * from "./api/import";
 export * from "./api/analytics-insights";

@@ -40,6 +40,7 @@ async function boot() {
     changeStatus: jest.fn().mockResolvedValue(row),
     updateOrderItems: jest.fn().mockResolvedValue(row),
     toggleUrgent: jest.fn().mockResolvedValue(row),
+    prisma: { forTenant: () => ({ auditLog: { findMany: jest.fn().mockResolvedValue([]) } }) }, // W-3910: never moved
   };
   const moduleRef = await Test.createTestingModule({
     controllers: [OrdersController],

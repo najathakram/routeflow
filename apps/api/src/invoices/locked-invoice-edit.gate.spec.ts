@@ -154,7 +154,7 @@ describe("assertModeUnderLock: r87 and the token", () => {
 });
 
 describe("assertEditableUnderLock: money gates only for a money edit", () => {
-  const pending = [{ status: "PENDING" }];
+  const pending = [{ amount: 51, status: "PENDING" }];
   const confirmed = [{ status: "PAID" }];
 
   it("DRAFT mode judges nothing here", async () => {
@@ -178,7 +178,7 @@ describe("assertEditableUnderLock: money gates only for a money edit", () => {
   });
 
   it.each([
-    ["a payment waiting", lockedOf({}, pending), {}, "PENDING_PAYMENT"],
+    ["a payment waiting above the new total", lockedOf({}, pending), {}, "PENDING_PAYMENT"],
     ["a confirmed payment", lockedOf({}, confirmed), {}, "PAID"],
     ["a credit note", lockedOf(), { credits: 1 }, "CREDIT"],
     ["a return against a line", lockedOf(), { returns: 1 }, "CREDIT"],

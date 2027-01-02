@@ -8,7 +8,9 @@ import { lockInvoiceRow } from "../invoice-send-guard";
 import { auditTermsChanged, nextTerms } from "../invoice-terms-edit";
 import { afterIssuedEditInTx } from "../issued-invoice-edit";
 import { assertInvoiceCurrent, assertModeUnderLock } from "../locked-invoice-edit";
+import { withOrderBillingLock } from "../order-billing-lock";
 import { termDays } from "../payment-terms";
+import { appendStoredRevisionInTx } from "../../orders/order-revisions";
 import { monthRange, periodBucketOf } from "../../regulated/period";
 import {
   SaleEditDryRun,
@@ -156,6 +158,8 @@ export async function saveSaleHeader(
 ): Promise<void> {
   const tenantId = prisma.getTenantId() ?? null;
   await prisma.tenantTransaction(async (tx: any) => {
+    // W-3164: a charge's name is the order's too
+    if (header.wording) await withOrderBillingLock(tx, tenantId, header.wording.orderId);
     const invoice = await lockInvoiceRow(tx, id, null);
     if (!invoice) throw new NotFoundException("Invoice not found");
     assertModeUnderLock(invoice, "ISSUED", opts.expectedUpdatedAt);
@@ -167,6 +171,22 @@ export async function saveSaleHeader(
   });
 }
 
+/** W-3164: the new texts; a charge's is its order line's name too, and an order page open on the old one goes stale. */
+async function writeWording(
+  tx: any,
+  storedRows: any[],
+  { actor }: SaleHeader,
+  { orderId, texts }: NonNullable<SaleHeader["wording"]>,
+  tenantId: string | null,
+): Promise<void> {
+  for (const [id, description] of texts)
+    await tx.invoiceItem.update({ where: { id }, data: { description } });
+  const charges = storedRows.filter((r) => texts.has(r.id) && !r.productId);
+  for (const { id, orderItemId } of charges)
+    await tx.orderItem.update({ where: { id: orderItemId }, data: { name: texts.get(id) } });
+  if (charges.length > 0) await appendStoredRevisionInTx(tx, tenantId, orderId, "EDIT", actor);
+}
+
 /** The write itself, on an invoice row the caller locked and judged: this file's save and an order's moved day (W-3627). */
 export async function saveSaleHeaderInTx(
   tx: any,
@@ -175,7 +195,8 @@ export async function saveSaleHeaderInTx(
   header: SaleHeader,
   tenantId: string | null,
 ): Promise<any> {
-  const storedRows = await tx.invoiceItem.findMany({ where: { invoiceId: invoice.id } });
+  const storedRows: any[] = await tx.invoiceItem.findMany({ where: { invoiceId: invoice.id } });
+  if (header.wording) await writeWording(tx, storedRows, header, header.wording, tenantId);
   const written = await tx.invoice.update({
     where: { id: invoice.id },
     data: { ...header.data, pdfUrl: null },

@@ -5,11 +5,11 @@ import InvoiceDetailPage from "./page";
 
 /**
  * W-769 (owner 7b = A, SA-910 Part 2 step 4, SA-922 answer 4): a payment row the api marks `noLongerFits` (an unconfirmed row
- * that real money displaced) shows the ONE flag sentence on the invoice page, with a Void action (Edit and Delete keep their
- * existing rules: never-lose-a-feature). Void goes through the EXISTING payment PATCH with `status: "VOID"`. A row that still fits shows
- * nothing new. Master: no sentence, and the invoice page has no Void action (the RED).
+ * that real money displaced) shows the ONE flag sentence on the invoice page, with a Void action. A row that still fits shows
+ * no sentence. W-3635: on a PAID invoice the row has the ordinary Edit and Void, so its Void asks first, then voids.
  */
 const mockPatch = jest.fn();
+const mockDelete = jest.fn();
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
   useToast: () => ({ toast: jest.fn() }),
@@ -30,7 +30,7 @@ jest.mock("@/lib/api-client", () => ({
     get: jest.fn().mockResolvedValue({ data: {} }),
     post: jest.fn(),
     patch: (...a: unknown[]) => mockPatch(...a),
-    delete: jest.fn(),
+    delete: (...a: unknown[]) => mockDelete(...a),
   },
 }));
 jest.mock("@/lib/api/invoices", () => {
@@ -50,7 +50,8 @@ jest.mock("@/lib/api/invoices", () => {
   return {
     ...actual,
     ...hooks,
-    useUpdateInvoicePayment: actual.useUpdateInvoicePayment, // the REAL hook: the Void PATCH goes through it
+    useUpdateInvoicePayment: actual.useUpdateInvoicePayment, // the REAL hooks: the Void goes through one of them
+    useDeleteInvoicePayment: actual.useDeleteInvoicePayment,
     useInvoice: () => ({
       data: {
         id: "inv-1",
@@ -123,18 +124,17 @@ describe("invoices/[id]: an unconfirmed payment that no longer fits (W-769)", ()
     expect(await screen.findAllByText(FLAG)).toHaveLength(1);
   });
 
-  // The invoice is PAID (real money filled it), where master hides every row action: the flagged row still needs Void.
-  it("Void is offered on the flagged row of a PAID invoice, and sends the existing payment PATCH with status VOID", async () => {
+  it("Void is offered once on the flagged row of a PAID invoice, asks first, then voids that row", async () => {
     seedSession("OPERATOR");
-    mockPatch.mockResolvedValue({ data: { id: "inv-1" } });
+    mockDelete.mockResolvedValue({ data: {} });
     renderWithProviders(<InvoiceDetailPage />);
-    await screen.findAllByText(FLAG);
-    fireEvent.click(screen.getByTitle("Void payment"));
-    const dialog = screen.queryByRole("dialog");
-    if (dialog) fireEvent.click(within(dialog).getByRole("button", { name: /^void/i }));
-    await waitFor(() => expect(mockPatch).toHaveBeenCalled());
-    const [url, body] = mockPatch.mock.calls[0];
-    expect(url).toBe("/invoices/inv-1/payments/pay-d");
-    expect(body).toMatchObject({ status: "VOID", amount: 100, method: "CHECK" });
+    const row = within((await screen.findByText(FLAG)).closest("li")!);
+    fireEvent.click(row.getByRole("button", { name: "Void payment" })); // one, not two
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("so the balance due doesn't change");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Void payment" }));
+    await waitFor(() => expect(mockDelete).toHaveBeenCalledTimes(1));
+    expect(mockDelete.mock.calls[0][0]).toBe("/invoices/inv-1/payments/pay-d");
+    expect(mockPatch).not.toHaveBeenCalled();
   });
 });

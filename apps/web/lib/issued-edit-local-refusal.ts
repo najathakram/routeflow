@@ -1,4 +1,5 @@
 import { API_ERROR_CODES } from "@routeflow/types";
+import { paidCutAskOf } from "./paid-cut";
 
 /**
  * IF-2.13: the refusals the issued-edit screens word themselves (the review step, the stale notice, the fixed copy
@@ -33,6 +34,7 @@ export const isIssuedEditLocalRefusal = (err: unknown): boolean => {
   const res = (err as Refused)?.response;
   return (
     isServerWordedEditRefusal(err) ||
+    paidCutAskOf(err) !== null || // W-3353: the review asks it
     (res?.status === 409 && typeof res.data?.code === "string" && LOCAL.has(res.data.code))
   );
 };

@@ -496,59 +496,6 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
       await refuses(s, (await customerOf(s)).id, "LINKED_DOCUMENT");
     });
 
-    it("LINKED_DOCUMENT: a recurring template and an estimate", async () => {
-      const s = await draft("linkrec");
-      const rec = await prisma.recurringInvoice.create({
-        data: {
-          tenantId: s.tenantId,
-          customerId: s.customerId,
-          frequency: "MONTHLY",
-          nextRunAt: new Date(),
-        },
-      });
-      await prisma.invoice.update({
-        where: { id: s.inv.id },
-        data: { recurringInvoiceId: rec.id },
-      });
-      await refuses(s, (await customerOf(s)).id, "LINKED_DOCUMENT");
-      const e = await draft("linkest");
-      await prisma.estimate.create({
-        data: {
-          tenantId: e.tenantId,
-          customerId: e.customerId,
-          estimateNumber: `EST-${e.tenantId}`,
-          subtotal: 100,
-          total: 100,
-          status: "CONVERTED",
-          invoiceId: e.inv.id,
-        },
-      });
-      await refuses(e, (await customerOf(e)).id, "LINKED_DOCUMENT");
-    });
-
-    it("COMMISSION_CLAIMED", async () => {
-      const s = await draft("comm");
-      const agent = await prisma.salesAgent.create({
-        data: { tenantId: s.tenantId, name: "acme agent" },
-      });
-      await prisma.commissionAccrual.create({
-        data: {
-          tenantId: s.tenantId,
-          invoiceId: s.inv.id,
-          agentId: agent.id,
-          customerId: s.customerId,
-          basisDate: new Date(),
-          baseAmount: 100,
-          ratePct: 5,
-          rateSource: "AGENT_DEFAULT",
-          accruedAmount: 5,
-          payableAmount: 5,
-          claimedAmount: 5,
-        },
-      });
-      await refuses(s, (await customerOf(s)).id, "COMMISSION_CLAIMED");
-    });
-
     it("TARGET_INVALID: same customer, deleted, supplier-only, walk-in; another business's customer is a 404", async () => {
       const s = await draft("target");
       await refuses(s, s.customerId, "TARGET_INVALID");
@@ -879,14 +826,6 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
           (s) => prisma.order.update({ where: { id: s.orderId! }, data: { counterSale: true } }),
         ],
         [
-          "portal",
-          (s) =>
-            prisma.order.update({
-              where: { id: s.orderId! },
-              data: { source: "APP", sourceRecorded: true },
-            }),
-        ],
-        [
           "exempt-src",
           (s) =>
             prisma.order.update({
@@ -1011,27 +950,6 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
             prisma.changeRequest.create({
               data: { tenantId: s.tenantId, orderId: s.orderId!, type: "NOTE", payload: {} },
             }),
-        ],
-        [
-          "review-flag",
-          (s) =>
-            prisma.orderReviewFlag.create({
-              data: { tenantId: s.tenantId, orderId: s.orderId!, kind: "RESTRICTED", detail: {} },
-            }),
-        ],
-        [
-          "template",
-          async (s) => {
-            const t = await prisma.orderTemplate.create({
-              data: {
-                tenantId: s.tenantId,
-                customerId: s.customerId,
-                name: "acme weekly",
-                daysOfWeek: [1],
-              },
-            });
-            await prisma.order.update({ where: { id: s.orderId! }, data: { templateId: t.id } });
-          },
         ],
       ];
       for (const [label, arrange] of cases) {

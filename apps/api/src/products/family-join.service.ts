@@ -28,11 +28,12 @@ export class FamilyJoinService {
     ids: string[],
     actor: { actorId: string | null },
     via?: "auto",
+    linkId: string = randomUUID(),
   ): Promise<FamilyJoinDto | undefined> {
     if (!ids.length) return undefined;
     try {
       const { fits, unsure } = await this.look(ids);
-      const out: FamilyJoinDto = { linkId: randomUUID(), joined: [], unsure };
+      const out: FamilyJoinDto = { linkId, joined: [], unsure };
       const byFamily = new Map<string, typeof fits>();
       for (const p of fits) {
         const { id } = p.families[0];
@@ -77,7 +78,9 @@ export class FamilyJoinService {
         parent: { select: { name: true } },
       },
     });
-    const find = (of: typeof rows) => findProductLines(of, [], { families: true });
+    // nobody is asked here, so a pack behind the flavor is no reason to join: the card offers those
+    const find = (of: typeof rows) =>
+      findProductLines(of, [], { families: true, skipsPack: false });
     const byId = new Map(rows.map((r) => [r.id, r]));
     const fits: Array<{ id: string; name: string; flavor: string; families: FamilyRef[] }> = [];
     const unsure: FamilyJoinDto["unsure"] = [];

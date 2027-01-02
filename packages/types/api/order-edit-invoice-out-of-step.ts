@@ -58,20 +58,29 @@ export const EXCESS_HOLD_SENTENCES: Record<ExcessHold, string> = {
 
 /**
  * W-3353: the answer to "The customer paid 100.00. The new total is 80.00.": CREDIT keeps the rest as credit, PAYMENT says
- * the payment was typed wrong. PAYMENT sends back the payment and both figures shown; if one no longer holds, nothing is saved.
+ * the payment was typed wrong. PAYMENT sends back the payment and both figures shown, CREDIT the credit shown; if one no longer
+ * holds, nothing is saved. CREDIT without the amount (an older page) keeps whatever is over.
  */
 export interface PaidCutChoice {
   answer: "CREDIT" | "PAYMENT";
+  credit?: number;
   paymentId?: string;
   from?: number;
   to?: number;
 }
+
+/** W-3353: a sent answer no longer fits; the same question comes back with today's figures. */
+export const PAYMENTS_CHANGED = "The amounts changed, so nothing was saved. Choose again.";
 
 /** W-3353: what the person can choose: the credit, and the payment's correction or why its amount stays. */
 export interface PaidCutChoices {
   credit: number;
   correctPayment?: { invoiceId: string; paymentId: string; from: number; to: number };
   whyNot?: string;
+  /** Applied credit this save gives back whatever is chosen; absent when none. */
+  creditReturned?: number;
+  /** The answer just sent no longer fits: the page says `PAYMENTS_CHANGED`. */
+  changed?: true;
 }
 
 /** The part of an order-edit response the screens read for this; absent or null on an edit that kept its invoice in step. */
