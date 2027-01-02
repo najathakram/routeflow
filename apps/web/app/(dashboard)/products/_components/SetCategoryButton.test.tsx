@@ -19,6 +19,36 @@ jest.mock("@/lib/api-client", () => ({
 const rows = new Map([
   ["a", { category: "Mint" }],
   ["b", { category: null }],
+  [
+    "mixed",
+    {
+      category: "Mint",
+      variants: [
+        { id: "v5", category: "Snacks" },
+        { id: "v6", category: "Gum" },
+      ],
+    },
+  ],
+  [
+    "main",
+    {
+      category: "Mint",
+      variants: [
+        { id: "v1", category: "Snacks" },
+        { id: "v2", category: " " },
+      ],
+    },
+  ],
+  [
+    "plain",
+    {
+      category: "Mint",
+      variants: [
+        { id: "v3", category: null },
+        { id: "v4", category: "" },
+      ],
+    },
+  ],
 ]);
 const deal = (category: string, over = {}) => ({
   scope: "CATEGORY",
@@ -304,6 +334,19 @@ describe("SetCategoryButton", () => {
     expect(screen.queryAllByText(/\bdeals?\b/i).map((p) => p.textContent)).toEqual(
       Array(times).fill(DEALS),
     );
+  });
+
+  it.each([
+    ["a main product with a variant that has its own", ["main"], true],
+    ["that variant is ticked as well", ["main", "v1"], false],
+    ["two have their own and one of them is ticked", ["mixed", "v5"], true],
+    ["no variant has its own", ["plain"], false],
+    ["products without variants", ["a", "b"], false],
+  ])("variants that aren't ticked keep their own category: %s", async (_, ids, says) => {
+    const user = await open(ids);
+    await user.type(field(), "New");
+    const line = "Variants you didn't tick keep their own category.";
+    expect(screen.queryAllByText(line)).toHaveLength(says ? 1 : 0);
   });
 
   it("who may not read the deals is told too", async () => {
