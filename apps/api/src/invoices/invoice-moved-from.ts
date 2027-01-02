@@ -84,7 +84,7 @@ export async function requestsOfCustomer<T extends { createdAt: Date }>(
 }
 
 const noteLines = (row: any): string[] =>
-  (notesWithoutStatusLines(row.notes as string) ?? "").split("\n").filter((line) => line.trim());
+  ((notesWithoutStatusLines(row.notes) ?? "") as string).split("\n").filter((line) => line.trim());
 
 /** An order with its lines; of an invoice the lines only, its own note is the business's words. */
 const noted = (paper: any): any[] =>
