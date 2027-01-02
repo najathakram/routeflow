@@ -15,6 +15,8 @@ import { REVISION_SELECT } from "./invoice-audit";
 import { auditDiscount, handBack, shiftDiscount, unbilledDiscount } from "./order-discount-share";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
 import { keptDiscounts, roundMoney, taxRateBaseOf, type DiscountTaxBase } from "@routeflow/pricing";
+import { BLOCKING_PAYMENT } from "./payment-predicates";
+import { creditByLineOf } from "./invoice-edit-policy";
 import { discountModeOf } from "../common/discount-tax-mode";
 import { sumInvoiceTotalsStrict } from "../common/money-invariants.util";
 import { UnitLineSplitError } from "../orders/unit-line-split";
@@ -291,7 +293,15 @@ export async function planPartialPriceFollow(
       if (it.orderItemId)
         billedBefore.set(it.orderItemId, priorOf(it.orderItemId) + Number(it.qty ?? 0));
   }
-  if (plan.drafts.length) plan.drafts.push(...still);
+  // never one left below what is paid, pending or credited on it: that would stop the save
+  for (const d of plan.drafts.length ? still : []) {
+    const where = { invoiceId: d.invoiceId, ...BLOCKING_PAYMENT };
+    const paid: any[] = await db.invoicePayment.findMany({ where, select: { amount: true } });
+    const ids = d.storedRows.map((r) => r.id);
+    const { creditedSum = 0 } = await creditByLineOf(db, d.invoiceId, ids);
+    const held = roundMoney(paid.reduce((t, p) => t + Number(p.amount), creditedSum));
+    if (held <= d.priceAt(Math.min(+d.was.discount, d.subtotal)).total) plan.drafts.push(d);
+  }
   // W-3086: each discount follows its goods: cut to fit, or back where a save cut it
   const goods = new Map(plan.drafts.map((d) => [d.invoiceId, d.subtotal]));
   plan.hand = await handBack(db, invoices, goods);

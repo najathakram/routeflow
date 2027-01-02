@@ -547,6 +547,49 @@ describeDb("the invoice and its order agree after Adjust prices, real Postgres",
     T,
   );
 
+  /** A draft the price change doesn't touch never stops the save for the money on it: at a lower rate it stays as it is. */
+  const SHORT: Bill[] = [{ B: 5 }, { A: 6 }]; // 4 A not billed yet
+  it.each<["credit memo" | "uncleared check", string, Bill[], string, number, number[]]>([
+    ["credit memo", "7", P64, "B", 9, [324.75, 262.15]],
+    ["uncleared check", "7", SHORT, "A", 49, [54.13, 314.58]],
+    ["credit memo", "9.5", P64, "B", 9, [328.5, 268.28]],
+    ["uncleared check", "9.5", SHORT, "A", 49, [54.75, 321.93]],
+  ])(
+    "a %s for all of the first draft, the business then at %s %%, drafts %j, %s to %d: %j",
+    async (held, rate, drafts, line, unitPrice, totals) => {
+      const w = await taxed("NO_BILL", 0, true, { taxRate: "8.25" });
+      for (const d of drafts) await part(w, d);
+      const bills = () =>
+        w.p.invoice.findMany({
+          where: { tenantId: w.tenantId },
+          orderBy: { createdAt: "asc" },
+          include: { items: true },
+        });
+      const [{ id: invoiceId, total: amount, items }] = await bills();
+      const on = { tenantId: w.tenantId, invoiceId, amount };
+      if (held === "credit memo") {
+        const [{ id: invoiceItemId, qty, subtotal }] = items;
+        const item = { tenantId: w.tenantId, invoiceItemId, qty, amount: subtotal };
+        const memo = { customerId: w.customer.id, creditNoteNumber: "CM-ALL", status: "ISSUED" };
+        await w.p.creditNote.create({ data: { ...on, ...memo, items: { create: [item] } } });
+      } else {
+        const { id, lineItems } = await w.order();
+        const data = { status: "DELIVERED", deliveredAt: new Date() };
+        await w.p.order.update({ where: { id }, data });
+        for (const l of lineItems)
+          await w.p.orderItem.update({
+            where: { id: l.id },
+            data: { status: "DELIVERED", deliveredQty: l.qty },
+          });
+        await w.p.invoicePayment.create({ data: { ...on, method: "CHECK", status: "PENDING" } });
+      }
+      await rateNow(rate)(w);
+      await w.edit({ [line]: { unitPrice } });
+      expect((await bills()).map((i: any) => Number(i.total))).toEqual(totals);
+    },
+    T,
+  );
+
   const pack = { line: { pieces: 0, unitsPerBox: 12 }, product: { unitsPerBox: 12 } };
   const UNITS: Record<string, (n: number, price: number) => Line> = {
     loose: (n, price) => ({ qty: n, price, less: 0 }),
