@@ -1691,7 +1691,13 @@ export function EditableLineItems({
       ))}
 
       {/* ── Add Item / Scan row ── */}
-      <div ref={addRef} className={STICKY_ADD_BOTTOM}>
+      <div
+        ref={addRef}
+        className={STICKY_ADD_BOTTOM}
+        onBlur={(e) =>
+          e.relatedTarget && !e.currentTarget.contains(e.relatedTarget) && setAddOpen(false)
+        }
+      >
         <EditScanBar
           inputRef={addInputRef}
           value={addSearch}
