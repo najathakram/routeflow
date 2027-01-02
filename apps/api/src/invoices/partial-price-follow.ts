@@ -293,14 +293,17 @@ export async function planPartialPriceFollow(
       if (it.orderItemId)
         billedBefore.set(it.orderItemId, priorOf(it.orderItemId) + Number(it.qty ?? 0));
   }
-  // never one left below what is paid, pending or credited on it: that would stop the save
+  // never one left below what is paid, pending or credited on it (that would stop the save), nor a sent one that goes up
   for (const d of plan.drafts.length ? still : []) {
     const where = { invoiceId: d.invoiceId, ...BLOCKING_PAYMENT };
     const paid: any[] = await db.invoicePayment.findMany({ where, select: { amount: true } });
     const ids = d.storedRows.map((r) => r.id);
     const { creditedSum = 0 } = await creditByLineOf(db, d.invoiceId, ids);
     const held = roundMoney(paid.reduce((t, p) => t + Number(p.amount), creditedSum));
-    if (held <= d.priceAt(Math.min(+d.was.discount, d.subtotal)).total) plan.drafts.push(d);
+    const { total } = d.priceAt(Math.min(+d.was.discount, d.subtotal));
+    const sent = d.was.sentAt || d.was.internalNotes?.includes("reverted to Draft");
+    const up = sent && roundMoney(total - Number(d.was.total)) > 0.01; // a cent is the exact tax
+    if (held <= total && !up) plan.drafts.push(d);
   }
   // W-3086: each discount follows its goods: cut to fit, or back where a save cut it
   const goods = new Map(plan.drafts.map((d) => [d.invoiceId, d.subtotal]));

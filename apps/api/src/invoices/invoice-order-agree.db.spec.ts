@@ -547,13 +547,21 @@ describeDb("the invoice and its order agree after Adjust prices, real Postgres",
     T,
   );
 
-  /** A draft the price change doesn't touch never stops the save for the money on it: at a lower rate it stays as it is. */
+  /**
+   * A draft the price change doesn't touch never stops the save for the money on it: at a lower rate it stays as it is.
+   * One that was sent before the save never goes up.
+   */
   const SHORT: Bill[] = [{ B: 5 }, { A: 6 }]; // 4 A not billed yet
-  it.each<["credit memo" | "uncleared check", string, Bill[], string, number, number[]]>([
+  it.each<
+    ["credit memo" | "uncleared check" | "sent invoice", string, Bill[], string, number, number[]]
+  >([
     ["credit memo", "7", P64, "B", 9, [324.75, 262.15]],
     ["uncleared check", "7", SHORT, "A", 49, [54.13, 314.58]],
     ["credit memo", "9.5", P64, "B", 9, [328.5, 268.28]],
     ["uncleared check", "9.5", SHORT, "A", 49, [54.75, 321.93]],
+    ["sent invoice", "7", P64, "B", 9, [321, 262.15]],
+    ["sent invoice", "8.25", P64, "B", 9, [324.75, 265.21]],
+    ["sent invoice", "9.5", P64, "B", 9, [324.75, 268.28]],
   ])(
     "a %s for all of the first draft, the business then at %s %%, drafts %j, %s to %d: %j",
     async (held, rate, drafts, line, unitPrice, totals) => {
@@ -572,6 +580,9 @@ describeDb("the invoice and its order agree after Adjust prices, real Postgres",
         const item = { tenantId: w.tenantId, invoiceItemId, qty, amount: subtotal };
         const memo = { customerId: w.customer.id, creditNoteNumber: "CM-ALL", status: "ISSUED" };
         await w.p.creditNote.create({ data: { ...on, ...memo, items: { create: [item] } } });
+      } else if (held === "sent invoice") {
+        const data = { status: "SENT", sentAt: new Date() };
+        await w.p.invoice.update({ where: { id: invoiceId }, data });
       } else {
         const { id, lineItems } = await w.order();
         const data = { status: "DELIVERED", deliveredAt: new Date() };
@@ -584,8 +595,10 @@ describeDb("the invoice and its order agree after Adjust prices, real Postgres",
         await w.p.invoicePayment.create({ data: { ...on, method: "CHECK", status: "PENDING" } });
       }
       await rateNow(rate)(w);
-      await w.edit({ [line]: { unitPrice } });
-      expect((await bills()).map((i: any) => Number(i.total))).toEqual(totals);
+      for (const save of [{ [line]: { unitPrice } }, { A: {}, B: {} }]) {
+        await w.edit(save); // then once more with nothing changed
+        expect((await bills()).map((i: any) => Number(i.total))).toEqual(totals);
+      }
     },
     T,
   );
