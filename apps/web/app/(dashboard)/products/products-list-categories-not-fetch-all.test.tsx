@@ -1,4 +1,5 @@
 import * as React from "react";
+import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen } from "@/test-utils/render";
 import ProductsPage from "./page";
 
@@ -10,6 +11,7 @@ import ProductsPage from "./page";
  */
 const mockUseProducts = jest.fn();
 const mockUseProductCategories = jest.fn();
+const mockExport = jest.fn();
 
 const PAGE_ROWS = [
   {
@@ -54,7 +56,9 @@ jest.mock("@/components/AssignToSectionModal", () => ({ AssignToSectionModal: ()
 jest.mock("@/components/family/NewFamilyButton", () => ({ NewFamilyButton: () => null }));
 jest.mock("@/components/restrictions/RestrictMenu", () => ({ RestrictMenu: () => null }));
 jest.mock("@/components/restrictions/SelectAllMatching", () => ({ SelectAllMatching: () => null }));
-jest.mock("./_components/ProductsExportButton", () => ({ ProductsExportButton: () => null }));
+jest.mock("./_components/ProductsExportButton", () => ({
+  ProductsExportButton: (props: unknown) => mockExport(props) ?? null,
+}));
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -89,5 +93,16 @@ describe("/products category dropdown does not fetch the whole catalog", () => {
     const options = screen.getAllByRole("option").map((o) => o.textContent);
     expect(options).toEqual(expect.arrayContaining(["All categories", "Beverages"]));
     expect(options).not.toContain("Snacks");
+  });
+
+  it("No category asks for the products without one, and the export gets the same filter", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ProductsPage />);
+    const option = screen.getByRole("option", { name: "No category" });
+    await user.selectOptions(option.closest("select")!, option);
+    const list = mockUseProducts.mock.calls.at(-1)![0];
+    expect([list.uncategorized, list.category]).toEqual([true, undefined]);
+    const sent = mockExport.mock.calls.at(-1)![0].filters;
+    expect([sent.uncategorized, sent.category]).toEqual([true, undefined]);
   });
 });
