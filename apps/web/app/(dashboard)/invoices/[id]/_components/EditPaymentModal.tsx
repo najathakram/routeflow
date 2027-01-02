@@ -33,7 +33,8 @@ export function EditPaymentModal({
 }: {
   isOpen: boolean;
   onClose: () => void;
-  onSave: (data: PaymentFormState) => void;
+  /** W-3635: only the fields this person changed; the rest stays as stored, also where a colleague changed it. */
+  onSave: (data: Partial<PaymentFormState>) => void;
   payment: InvoicePayment | null;
   /** The invoice's total, the discounts its lines keep and its payments: judged as the server does (`mayHold`). */
   money: { total: number; kept: number; payments: readonly InvoicePayment[] };
@@ -70,20 +71,21 @@ export function EditPaymentModal({
   const deletePaymentImage = useDeletePaymentImage();
   const getPaymentImageUrl = useGetPaymentImageUrl();
 
+  const stored = (p: InvoicePayment): PaymentFormState => ({
+    method: p.method as PaymentFormState["method"],
+    amount: roundMoney(Number(p.amount)).toFixed(2),
+    paidAt: tenantDateOf(p.paidAt ?? p.createdAt, zone),
+    settledAt: tenantDateOf(p.settledAt, zone),
+    reference: p.reference ?? "",
+    notes: p.notes ?? "",
+  });
   const seen = React.useRef<{ id: string; form: PaymentFormState } | null>(null);
   React.useEffect(() => {
     if (!isOpen || !payment) {
       seen.current = null;
       return;
     }
-    const next: PaymentFormState = {
-      method: payment.method as PaymentFormState["method"],
-      amount: roundMoney(Number(payment.amount)).toFixed(2),
-      paidAt: tenantDateOf(payment.paidAt ?? payment.createdAt, zone),
-      settledAt: tenantDateOf(payment.settledAt, zone),
-      reference: payment.reference ?? "",
-      notes: payment.notes ?? "",
-    };
+    const next = stored(payment);
     const was = seen.current?.id === payment.id ? seen.current.form : null;
     seen.current = { id: payment.id, form: next };
     // W-3140: the payment changed under the open form: only the fields nobody touched follow it
@@ -137,7 +139,9 @@ export function EditPaymentModal({
       return;
     }
     setAmountError("");
-    onSave(form);
+    const was = payment && stored(payment);
+    const typed = ([k, v]: [string, unknown]) => v !== was?.[k as keyof PaymentFormState];
+    onSave(Object.fromEntries(Object.entries(form).filter(typed)));
   }
 
   return (

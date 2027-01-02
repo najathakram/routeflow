@@ -1163,8 +1163,9 @@ export function useRecordInvoicePayment() {
 export interface UpdateInvoicePaymentDto {
   invoiceId: string;
   paymentId: string;
-  method: SelectablePaymentMethod;
-  amount: number;
+  /** W-3635: omit the method or the amount to keep the stored one. */
+  method?: SelectablePaymentMethod;
+  amount?: number;
   paidAt?: string;
   /** Omit to keep the stored bank date; send null to clear it. */
   settledAt?: string | null;

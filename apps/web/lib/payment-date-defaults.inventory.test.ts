@@ -151,7 +151,7 @@ describe("payment-date defaults inventory (SA-943)", () => {
       path.join(WEB, "app/(dashboard)/invoices/[id]/_components/EditPaymentModal.tsx"),
       "utf8",
     );
-    expect(src).toMatch(/paidAt: tenantDateOf\(payment\.paidAt \?\? payment\.createdAt, zone\)/);
+    expect(src).toMatch(/paidAt: tenantDateOf\(p\.paidAt \?\? p\.createdAt, zone\)/);
     expect(src).not.toMatch(/function dateInputValue/);
   });
 

@@ -1068,19 +1068,20 @@ export default function InvoiceDetailPage() {
     });
   };
 
-  const handleSavePayment = (data: PaymentFormState, recordAnyway = false) => {
+  const handleSavePayment = (data: Partial<PaymentFormState>, recordAnyway = false) => {
     if (!editingPayment) return;
+    const cleared = (v?: string) => (v === undefined ? v : v.trim() || null); // undefined: not typed, so kept
     const body = {
       invoiceId: invoice.id,
       paymentId: editingPayment.id,
       method: data.method,
-      amount: parseFloat(data.amount),
+      amount: data.amount === undefined ? undefined : parseFloat(data.amount),
       paidAt: data.paidAt || undefined,
       // Explicit null so emptying the field clears the stored bank date.
-      settledAt: data.settledAt || null,
+      settledAt: cleared(data.settledAt),
       // W-663: an emptied field is sent as null so the server clears it (as settledAt); undefined kept the old value
-      reference: data.reference.trim() || null,
-      notes: data.notes.trim() || null,
+      reference: cleared(data.reference),
+      notes: cleared(data.notes),
     };
     dupEdit.drop();
     updatePayment.mutate(

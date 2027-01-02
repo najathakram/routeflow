@@ -30,19 +30,23 @@ export function PaymentRowActions({
   onVoid: (payment: InvoicePayment) => void;
 }) {
   if (!(isStaff && isPaymentEditable(payment, invoiceStatus))) return null;
+  // W-3635: the provider's own record of a card payment must keep matching (refunds, disputes)
+  const fixed = invoiceStatus === "PAID" && payment.paidOnline;
   return (
     <>
-      <button
-        onClick={() => onEdit(payment)}
-        className={cn(
-          TAP_TARGET,
-          "rounded p-1 text-navy/70 transition-colors hover:text-brand-500",
-        )}
-        title="Edit payment"
-        aria-label="Edit payment"
-      >
-        <Pencil className="h-3.5 w-3.5" />
-      </button>
+      {!fixed && (
+        <button
+          onClick={() => onEdit(payment)}
+          className={cn(
+            TAP_TARGET,
+            "rounded p-1 text-navy/70 transition-colors hover:text-brand-500",
+          )}
+          title="Edit payment"
+          aria-label="Edit payment"
+        >
+          <Pencil className="h-3.5 w-3.5" />
+        </button>
+      )}
       <button
         onClick={() => onVoid(payment)}
         className={cn(TAP_TARGET, "rounded p-1 text-navy/70 transition-colors hover:text-danger")}

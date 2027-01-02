@@ -221,6 +221,57 @@ describeDb("W-1899 editing a payment whose receipt kept credit — real Postgres
       60_000,
     );
 
+    /** R-6099: B's page was opened before A's correction. What B didn't type isn't sent, so A's figure stays. */
+    const note = { amount: undefined, method: undefined, paidAt: undefined, settledAt: undefined };
+    it.each([
+      ["A 80.00, then B's note", [{ amount: 80 }, { ...note, notes: "counted" }]],
+      [
+        "B's note, then A 80.00",
+        [
+          { ...note, notes: "counted" },
+          { ...note, amount: 80 },
+        ],
+      ],
+    ])(
+      "two pages, %s: 80.00, 20.00 due, and the note",
+      async (_order, [first, second]) => {
+        const p = await paidBy("pages", [100]);
+        await p.save(first);
+        await p.save({
+          reference: undefined,
+          ...(second.amount ? { notes: undefined } : {}),
+          ...second,
+        });
+        expect(await p.money()).toEqual({ status: "PARTIAL", paid: 80, due: 20, stamped: false });
+        expect((await p.s.pay(p.ids[0])).notes).toBe("counted");
+      },
+      60_000,
+    );
+
+    it("two pages at the same time: 80.00, 20.00 due, and the note", async () => {
+      const p = await paidBy("race", [100]);
+      await Promise.all([
+        p.save({ ...note, amount: 80, notes: undefined }),
+        p.save({ ...note, notes: "counted" }),
+      ]);
+      expect(await p.money()).toEqual({ status: "PARTIAL", paid: 80, due: 20, stamped: false });
+      expect((await p.s.pay(p.ids[0])).notes).toBe("counted");
+    }, 60_000);
+
+    it("A's new method stays when B saves a note", async () => {
+      const p = await paidBy("method", [100]);
+      await p.save({ method: "ZELLE" });
+      await p.save({ ...note, notes: "counted" });
+      expect((await p.s.pay(p.ids[0])).method).toBe("ZELLE");
+    }, 60_000);
+
+    it("an older invoice of 100.00 with 130.00 on it stays Paid when only the note is saved", async () => {
+      const p = await paidBy("older", [130]);
+      await p.save({ ...note, notes: "counted" });
+      await p.save({ amount: 130, notes: "again" }); // an old client sends the amount along
+      expect(await p.money()).toMatchObject({ status: "PAID", paid: 130 });
+    }, 60_000);
+
     it("60.00 and 40.00, the 40.00 voided: 60.00 paid, 40.00 due; a save of the 60.00 moves nothing", async () => {
       const p = await paidBy("two", [60, 40]);
       await p.voidIt(p.ids[1]);

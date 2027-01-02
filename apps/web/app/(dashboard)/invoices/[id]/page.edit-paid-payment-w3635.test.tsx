@@ -138,6 +138,24 @@ const check = (checkStatus: string, over = {}) => pay({ method: "CHECK", checkSt
 const waiting = (noLongerFits: boolean) => check("RECORDED", { status: "DRAFT", noLongerFits });
 
 describe("which payment rows have Edit and Void", () => {
+  it.each([
+    ["PAID", { edit: 0, void: 1 }],
+    ["PARTIAL", BOTH],
+  ])("a card payment from the provider on a %s invoice", (status, want) => {
+    show("no order", [pay({ method: "CREDIT_CARD", paidOnline: true })], status);
+    expect(buttons()).toEqual(want);
+  });
+
+  it("a save sends only what was typed, so a colleague's newer amount stays (R-6099)", async () => {
+    show("no order");
+    fireEvent.click(screen.getByRole("button", { name: "Edit payment" }));
+    const form = within(await screen.findByRole("dialog"));
+    fireEvent.change(form.getAllByRole("textbox").at(-1)!, { target: { value: "counted" } });
+    fireEvent.click(form.getByRole("button", { name: "Save Changes" }));
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(JSON.stringify(mockPatch.mock.calls[0][1]))).toEqual({ notes: "counted" });
+  });
+
   it.each(ALL)("%s, Paid by one payment: one Edit and one Void", (kind) => {
     show(kind);
     expect(buttons()).toEqual(BOTH);
@@ -198,13 +216,13 @@ describe.each(ALL)("on a Paid invoice, %s", (kind) => {
     edit("100.00", "80.00");
     const [url, body] = await sent();
     expect(url).toBe("/invoices/inv-1/payments/pay-1");
-    expect(body).toMatchObject({ amount: 80, method: "CASH" });
+    expect(body).toEqual({ amount: 80 }); // nothing else was typed
   });
 
-  it("only the reference: sent with the 100.00 unchanged", async () => {
+  it("only the reference: sent alone, so the stored amount stays", async () => {
     show(kind, [pay({ reference: "REF 1" })]);
     edit("REF 1", "REF 2");
-    expect((await sent())[1]).toMatchObject({ amount: 100, reference: "REF 2" });
+    expect((await sent())[1]).toEqual({ reference: "REF 2" });
   });
 
   it("130.00 is answered as on a paid sale: above what is owed, nothing sent", async () => {
