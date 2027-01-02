@@ -11,6 +11,7 @@ function serviceReading(orders: object[]) {
   const service = Object.assign(Object.create(CustomersService.prototype), {
     prisma: {
       forTenant: () => ({
+        auditLog: { findMany: jest.fn().mockResolvedValue([]) }, // W-3910: never moved
         customer: {
           findUnique: jest.fn().mockResolvedValue({ id: "cust-1", userId: "user-cust" }),
         },

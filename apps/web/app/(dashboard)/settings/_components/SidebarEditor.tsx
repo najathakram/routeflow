@@ -100,8 +100,20 @@ export function SidebarEditor() {
 
   const atDefault = sameNavLayout(current, DEFAULT_NAV_LAYOUT);
   const edit = (next: NavLayout) => setDraft(next);
-  const move = (id: string, to: number) =>
-    edit({ ...current, order: moveRow(rows, current.order, id, to) });
+  // W-2923: a move counts the rows "Invoices only" hides too, so the saved order never loses Dispatch.
+  const allRows =
+    editorRows(
+      buildOperatorNavIndex({
+        ...navCtx,
+        invoicesOnly: false,
+        navLayout: { ...DEFAULT_NAV_LAYOUT, preset },
+      }),
+      current.order,
+    ) ?? rows;
+  const move = (id: string, to: number) => {
+    const at = allRows.findIndex((r) => r.id === rows[to]?.id);
+    edit({ ...current, order: moveRow(allRows, current.order, id, at) });
+  };
   const onDrag = ({ movedId, toIndex }: LineMove) => move(movedId, toIndex);
 
   const save = () =>

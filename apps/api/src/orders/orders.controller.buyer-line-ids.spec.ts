@@ -31,7 +31,10 @@ const principal = (role: JwtPayload["role"]): JwtPayload => ({
 });
 
 async function boot() {
-  const ordersService = { updateOrderItems: jest.fn().mockResolvedValue(leakyOrder()) };
+  const ordersService = {
+    updateOrderItems: jest.fn().mockResolvedValue(leakyOrder()),
+    prisma: { forTenant: () => ({ auditLog: { findMany: jest.fn().mockResolvedValue([]) } }) }, // W-3910: never moved
+  };
   const moduleRef = await Test.createTestingModule({
     controllers: [OrdersController],
     providers: [

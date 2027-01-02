@@ -38,6 +38,7 @@ import {
 } from "./invoice-display-unit";
 import type { AccessLimit } from "../auth/access/invoices-only";
 import { EntitlementsService } from "../billing/entitlements.service";
+import { ownNotes } from "./invoice-moved-from";
 import { orderQrUrl } from "./invoice-qr";
 import { withoutOverrideStamp } from "../common/restriction-override-columns";
 
@@ -108,6 +109,7 @@ export class InvoicePdfService {
         include: SEND_SNAPSHOT_INCLUDE,
       }));
     if (!inv) throw new NotFoundException("Invoice not found");
+    await ownNotes(this.prisma.forTenant(), inv); // W-3910: staff print and mail it to the customer
 
     // F3: the invoice raised at shipment is FINAL (resolveInvoiceVariant), not the pre-delivery proforma.
     const variant =

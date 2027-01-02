@@ -46,6 +46,7 @@ export function useLineScans<Row extends Line>(
   add: (rows: Row[], product: ProductOption, inLine?: boolean) => Row[], // one more on the bill
   fill: (row: Row, product: ProductOption) => Row, // the product on a line that has none
   busy?: boolean,
+  isLast: (row: Row) => boolean = () => false, // its cost box shows a last price, not the row's own cost
 ) {
   const { toast } = useToast();
   const costs = useCostDisplay();
@@ -178,7 +179,7 @@ export function useLineScans<Row extends Line>(
       const at = newest.current.findIndex((r) => r[LINE] === line); // its number and figure as they are now
       const now = newest.current[at];
       const figures = key && `is ${now?.[key] || "empty"}, it was ${old[key] || "empty"}`;
-      const hidden = key === "unitCost" && !costs.shown;
+      const hidden = key === "unitCost" && (!costs.shown || isLast(old) || (now && isLast(now)));
       const description = key && `${FIELDS[key]} ${hidden ? "has changed" : figures}.`;
       const title = `Check line ${at + 1}: ${whole} may be one code.`;
       if (now && (!key || now[key] !== old[key])) toast({ title, description, variant: "warning" });

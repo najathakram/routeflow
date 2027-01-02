@@ -44,4 +44,16 @@ describe("IF-1b: invoices.startMode changes no API behaviour", () => {
       .sort();
     expect(importers).toEqual(MODULE_READERS);
   });
+
+  it("W-2923: no endpoint asks for `invoices_only`, so sell, price history, stock, order items, the uninvoiced list and counter sale answer as before", () => {
+    const named = files
+      .filter((f) => fs.readFileSync(f, "utf8").includes("invoices_only"))
+      .map(rel)
+      .sort();
+    expect(named).toEqual([
+      "invoices/invoice-led-change-guard.ts", // another setting: a future value of the invoice-led switch (W-2545 R7a)
+      "system-config/invoice-start-mode.ts", // the list of modes
+      "system-config/settings.controller.ts", // the words of the 400
+    ]);
+  });
 });
