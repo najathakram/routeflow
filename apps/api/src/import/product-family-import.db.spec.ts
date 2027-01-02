@@ -946,6 +946,118 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
       expect((await undo(out)).done).toEqual([rows[0].id]);
       expect(await place(rows[0].id)).toEqual([`${F} 12oz`, null, false, "STANDARD", null]);
     });
+
+    describe("two imports, undone in either order", () => {
+      /** X makes the family A for two products, Y moves both on to the new family B. */
+      const both = async () => {
+        const [A, B] = [fresh(), fresh()];
+        const { rows, lines } = await two(A);
+        const ids = rows.map((r) => r.id);
+        const alone = await Promise.all(ids.map(place));
+        const x = await run(HEAD + lines);
+        const inA = await Promise.all(ids.map(place));
+        const y = await run(`${HEAD},${A}-1,8,${B},12oz\n,${A}-2,9,${B},1L\n`);
+        expect((await place(ids[0]))[4]).toBe((await heading(B))!.id);
+        return { A, B, ids, alone, inA, x, y };
+      };
+      const places = (ids: string[]) => Promise.all(ids.map(place));
+      const isOn = async (F: string) => (await heading(F))?.isActive;
+      const history = () => prisma.auditLog.count({ where: { tenantId } });
+      const remove = (id: string) => tenantCtx.run(tenantId, () => products.remove(id));
+
+      it("the first, then the second: back in A, which is on again; then the first once more", async () => {
+        const { A, B, ids, alone, inA, x, y } = await both();
+        const worth = async () =>
+          (
+            await prisma.product.findMany({ where: { id: { in: ids } }, orderBy: { id: "asc" } })
+          ).map((p) => [
+            p.pricePerUnit,
+            p.priceTier2,
+            p.standardCost,
+            p.currentStock,
+            p.unitsPerBox,
+          ]);
+        const was = await worth();
+        expect((await undo(x)).kept).toHaveLength(2);
+        expect(await isOn(A)).toBe(false);
+        expect((await last()).last).toMatchObject({ linkId: y.familyJoin!.linkId, products: 2 });
+        const { done, kept } = await undo(y);
+        expect([done.length, kept]).toEqual([2, []]);
+        expect(await places(ids)).toEqual(inA);
+        expect([await isOn(A), await isOn(B)]).toEqual([true, false]);
+
+        // the same press again writes nothing
+        const rows = [await history(), await heading(A)];
+        expect((await undo(y)).done).toHaveLength(2);
+        expect([await history(), await heading(A)]).toEqual(rows);
+
+        // and the older one behind it is in reach again
+        expect((await last()).last).toMatchObject({ linkId: x.familyJoin!.linkId, products: 2 });
+        expect((await undo(x)).done).toHaveLength(2);
+        expect(await places(ids)).toEqual(alone);
+        expect(await isOn(A)).toBe(false);
+        expect(await worth()).toEqual(was);
+      });
+
+      it("the second, then the first, as before: no heading is switched on", async () => {
+        const { A, B, ids, alone, inA, x, y } = await both();
+        const on = () =>
+          prisma.auditLog.count({ where: { tenantId, action: "product.family.reactivated" } });
+        const was = await on();
+        expect((await undo(y)).done).toHaveLength(2);
+        expect([await places(ids), await isOn(A)]).toEqual([inA, true]);
+        expect((await undo(x)).done).toHaveLength(2);
+        expect(await places(ids)).toEqual(alone);
+        expect([await isOn(A), await isOn(B), await on()]).toEqual([false, false, was]);
+      });
+
+      it.each([
+        ["before the first Undo", false],
+        ["after it, when a person had switched it on again", true],
+      ])("a heading a person archived %s stays archived", async (_c, isAfter) => {
+        const { A, ids, x, y } = await both();
+        const { id } = (await heading(A))!;
+        if (isAfter) {
+          await undo(x);
+          await tenantCtx.run(tenantId, () =>
+            products.update(id, { isActive: true } as never, { packPrecondition: "internal" }),
+          );
+        }
+        expect(await isOn(A)).toBe(true);
+        await remove(id);
+        if (!isAfter) await undo(x);
+        const was = await places(ids);
+        const { done, kept } = await undo(y);
+        expect([done, kept.map((k) => k.reason)]).toEqual([
+          [],
+          Array(2).fill("The parent product is inactive"),
+        ]);
+        expect([await places(ids), await isOn(A)]).toEqual([was, false]);
+      });
+
+      it("its name is another product's now: it stays archived, and the reason names it", async () => {
+        const { A, ids, x, y } = await both();
+        await undo(x);
+        await seed(`${A}-T`, A);
+        const was = await places(ids);
+        const { done, kept } = await undo(y);
+        expect(done).toEqual([]);
+        for (const k of kept) expect(k.reason).toContain("already");
+        expect([await places(ids), await isOn(A)]).toEqual([was, false]);
+      });
+
+      it("nothing came back to it: archived again", async () => {
+        const { A, ids, x, y } = await both();
+        await undo(x);
+        const other = await fam(fresh());
+        const assignments = ids.map((id, i) => ({ id, variantName: `V${i}` }));
+        await tenantCtx.run(tenantId, () =>
+          links.link({ parentProductId: other.id, assignments } as never, actor),
+        );
+        expect((await undo(y)).kept).toHaveLength(2);
+        expect(await isOn(A)).toBe(false);
+      });
+    });
   });
 
   it("R6: family pricing (mixed_packs) ON refuses the whole file and writes nothing", async () => {
