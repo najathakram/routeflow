@@ -2,6 +2,7 @@ import { ConflictException } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
 import { allocateCentsLargestRemainder, roundMoney, toCents } from "@routeflow/pricing";
 import type { InvoiceRevisionSource } from "@routeflow/types";
+import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { discountModeOf } from "../common/discount-tax-mode";
 import { assertMoneyInvariantsOrThrow } from "../common/money-invariants.util";
 import { currentRequestUserId } from "../tenant/impersonation-context";
@@ -403,7 +404,13 @@ export async function shiftDiscount(
     .sort((a, b) => open(b) - open(a) || a.createdAt - b.createdAt);
   const hand = new Map(shift?.hand);
   let less: number[] = [];
-  if (!shift) {
+  // W-3627: the order's discount was changed after the void, so the restored one takes its share of today's
+  const action = AUDIT_ACTIONS.ORDER_DISCOUNT_CHANGED;
+  const newer = gone && { entityId: orderId, action, createdAt: { gt: gone.createdAt } };
+  const today = newer && (await tx.auditLog.count({ where: newer })) > 0;
+  const restored = today && live.find((i) => i.id === not[0]);
+  if (restored) hand.set(restored.id, share(restored) - num(restored.discount));
+  else if (!shift) {
     const off = await movedOff(tx, live);
     const had = (i: any) =>
       num(gone.meta.extra?.discounts?.[i.id] ?? (i.createdAt > gone.createdAt ? 0 : i.discount));
@@ -428,7 +435,7 @@ export async function shiftDiscount(
     const include = { items: true };
     const now = await tx.invoice.update({ where: { id: draft.id }, data, include });
     const moved = roundMoney(back + Math.min(take, Math.max(0, left - own)));
-    await auditDiscount(tx, { ...draft, moved }, now, source);
+    await auditDiscount(tx, { ...draft, moved: today ? undefined : moved }, now, source);
     left = roundMoney(left - take);
   }
   return roundMoney(cut - left);

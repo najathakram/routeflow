@@ -1,25 +1,31 @@
-// W-3627: the Summary's discount and how the office changes it: here while nothing is billed, on the invoice once the live
-// invoices bill all the goods (the order follows). Every figure and limit is the server's.
+// W-3627: the Summary's discount and how the office changes it: here while nothing is billed, on the invoice where that
+// page opens for the whole order (the order follows). Every figure and limit is the server's.
 import * as React from "react";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { Button, Modal, TAP_TARGET, cn, useToast } from "@routeflow/ui/web";
 import { MoneyInput } from "@/components/MoneyInput";
+import { fetchInvoice } from "@/lib/api/invoices";
+import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { useOrderEditTotal } from "@/lib/api/order-edit-total";
 import { askOrderEditTotal, useUpdateOrderItems, type Order } from "@/lib/api/orders";
 import { outcomeUnknown, UNCONFIRMED_COPY } from "@/lib/credit-note-error-copy";
 import { formatMoney } from "@/lib/format";
 import { ownedErrorLine } from "@/lib/read-only-refusal";
-import { mirrorRefusalWords } from "../../../invoices/[id]/edit/_components/mirror-edit";
+import {
+  mirrorLines,
+  mirrorRefusalWords,
+} from "../../../invoices/[id]/edit/_components/mirror-edit";
 
 const LINK = cn(TAP_TARGET, "-my-3 text-xs text-brand-700 hover:underline");
 const NOTE = "basis-full text-xs font-normal text-navy/70";
-const STUCK = "Part of this order is billed, so the discount can't be changed here yet.";
-const DRAFT = "Its invoice is still a draft. Once it is sent, change the discount on the invoice.";
+const NOT_YET = ", so the discount can't be changed here yet.";
+const CANCELLED = "This order was cancelled, so its discount can't change.";
 const SAID: Record<string, string> = {
   [API_ERROR_CODES.MONEY_INVARIANT]: "The discount can't be more than the order's goods.",
   [API_ERROR_CODES.ORDER_REVISION_STALE]:
-    "This order changed since you opened it. Close this, check the order and try again.",
+    "This order changed since you opened it. Check the new total, then save again.",
 };
 
 function refusalOf(err: unknown): string | null {
@@ -30,7 +36,10 @@ function refusalOf(err: unknown): string | null {
 
 export function OrderDiscountLine({ order, staff }: { order: Order; staff: boolean }) {
   const { toast } = useToast();
-  const save = useUpdateOrderItems({ localErrorToast: true });
+  const qc = useQueryClient();
+  // closed while it saves: the app-wide message says what this dialog no longer can
+  const dialog = React.useRef<HTMLDivElement>(null);
+  const save = useUpdateOrderItems({ localErrorToast: () => !!dialog.current });
   const opener = React.useRef<HTMLButtonElement>(null);
   // The order as the dialog opened: the page reads it again behind it, and someone else's change is not one made here.
   const [opened, setOpened] = React.useState<Order | null>(null);
@@ -42,10 +51,26 @@ export function OrderDiscountLine({ order, staff }: { order: Order; staff: boole
     (l) =>
       l.status !== "CANCELLED" && (l.toBill ?? Number(l.qty) - Number(l.invoicedQty ?? 0)) > 0.001,
   );
-  const mayEdit = staff && order.status !== "CANCELLED";
-  // a discount typed on a draft doesn't reach every order's own, so no link leads there
-  const stuck = live.length > 0 && (unbilled || live.some((i) => i.status === "DRAFT"));
-  const links = mayEdit && !stuck ? live : [];
+  const mayEdit = usePriceEditAllowed() && staff && order.status !== "CANCELLED";
+  const reads = useQueries({
+    queries: (mayEdit && !unbilled ? live : []).map(({ id }) => ({
+      queryKey: ["invoices", id],
+      queryFn: () => fetchInvoice(id),
+    })),
+  });
+  const sale = reads.flatMap((q) => q.data ?? []);
+  // the rule of the server's `isEditableSaleGroup`, and each invoice's own answer that its page opens
+  const group = sale[0]?.invoiceGroupId;
+  const opens =
+    sale.length === live.length &&
+    (live.length === 1 ||
+      (!!group && sale.every((i) => i.invoiceGroupId === group && !i.deliveryBatchId))) &&
+    sale.every((i) =>
+      i.status === "DRAFT" ? mirrorLines(i) : i.issuedEditOn && i.editAction === "EDIT",
+    );
+  const stuck = mayEdit && live.length > 0 && !opens && !reads.some((q) => q.isLoading);
+  const draft = live.length === 1 && live[0]?.status === "DRAFT";
+  const billed = `${unbilled ? "Part of this order" : "This order"} is billed`;
   const changed = !!opened && (typed ?? 0) !== Number(opened.discountAmount ?? 0);
   const body = { id: order.id, items: [], replaceAll: false, discountAmount: typed ?? 0 };
   const asked = useOrderEditTotal(changed ? body : null, askOrderEditTotal, save.isPending);
@@ -63,7 +88,13 @@ export function OrderDiscountLine({ order, staff }: { order: Order; staff: boole
           toast({ title: "Discount saved", variant: "success" });
           setOpened(null);
         },
-        onError: (err) => setRefusal(refusalOf(err)),
+        onError: async (err) => {
+          setRefusal(refusalOf(err));
+          // the next save goes against the order as it is now; what was typed stays
+          await qc.invalidateQueries({ queryKey: ["orders", order.id] });
+          const now = qc.getQueryData<Order>(["orders", order.id]);
+          setOpened((was) => was && (now ?? was));
+        },
       },
     );
   };
@@ -86,12 +117,17 @@ export function OrderDiscountLine({ order, staff }: { order: Order; staff: boole
             Edit
           </button>
         )}
-        {links.map((i) => (
+        {(mayEdit && opens ? live : []).map((i) => (
           <Link key={i.id} href={`/invoices/${i.id}/edit`} className={LINK}>
             Edit on {i.invoiceNumber}
           </Link>
         ))}
-        {mayEdit && stuck && <span className={NOTE}>{unbilled ? STUCK : DRAFT}</span>}
+        {stuck && (
+          <span className={NOTE}>
+            {draft && !unbilled ? "Its invoice is a draft" : billed}
+            {NOT_YET}
+          </span>
+        )}
         <Modal
           open={!!opened}
           onClose={() => setOpened(null)}
@@ -112,7 +148,7 @@ export function OrderDiscountLine({ order, staff }: { order: Order; staff: boole
             </>
           }
         >
-          <div className="space-y-2 text-left text-sm font-normal text-navy">
+          <div ref={dialog} className="space-y-2 text-left text-sm font-normal text-navy">
             <label htmlFor="order-discount" className="font-medium">
               Discount in dollars
             </label>
@@ -125,7 +161,7 @@ export function OrderDiscountLine({ order, staff }: { order: Order; staff: boole
               aria-describedby="order-discount-refusal"
             />
             <p id="order-discount-refusal" role="alert" className="font-medium text-danger">
-              {refusal}
+              {refusal && order.status === "CANCELLED" ? CANCELLED : refusal}
             </p>
             <p role="status" className="flex justify-between font-semibold">
               New total <span className="money">{total == null ? "—" : formatMoney(total)}</span>

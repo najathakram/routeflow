@@ -28,6 +28,7 @@ import {
   type World,
 } from "../../test/line-discount-worlds";
 import { describeDb } from "../common/testing/db-spec";
+import { UpdateFromOrderService } from "../invoices/update-from-order";
 import { askEditTotal } from "./order-edit-total";
 import { latestEditRevisionNumber } from "./order-revisions";
 
@@ -121,6 +122,29 @@ describeDb("W-3627: the discount of a saved order, real Postgres", () => {
     const { id } = await w.order();
     return w.run(() => all.h.invoicesService.createInvoiceFromOrder(id));
   };
+  /** "Update from order" on the oldest live invoice, the order's figures on every row. */
+  const update = async (w: World) => {
+    const { id } = await w.inv();
+    const service = new UpdateFromOrderService(all.h.prisma, all.h.invoicesService);
+    await w.run(async () => {
+      const { rows } = await service.preview(id, {});
+      const differs = rows.filter((r) => r.allowed.length);
+      const choices = Object.fromEntries(differs.map((r) => [r.key, "USE_ORDER" as const]));
+      const p = await service.preview(id, choices);
+      const expected = {
+        expectedNewTotal: p.newInvoiceTotal!,
+        expectedOrderTotal: p.orderTotalAfter!,
+      };
+      await service.apply(id, { choices, expectedUpdatedAt: p.updatedAt, ...expected }, null);
+    });
+  };
+  /** What the invoice's own read says of it, as the order page asks before it links there. */
+  const opens = async (w: World) => {
+    const { id } = await w.inv();
+    const i: any = await w.run(() => all.h.invoicesService.findOne(id, w.users.TENANT_ADMIN));
+    const sent = i.status !== "DRAFT";
+    return [i.linesEditableBeforeDelivery, sent ? i.issuedEditOn && i.editAction : i.pendingMirror];
+  };
   const invoiceTo = async (w: World, status: string) => {
     const i = await w.inv();
     await w.p.invoice.update({ where: { id: i.id }, data: { status, sentAt: new Date() } as any });
@@ -199,6 +223,83 @@ describeDb("W-3627: the discount of a saved order, real Postgres", () => {
     T,
   );
 
+  const WHOLE = { 0: "DRAFT 108 (0)", 10: "DRAFT 97.2 (10)" };
+  const PART = { 0: "DRAFT 64.8 (0)", 10: "DRAFT 58.32 (6)" };
+  const REST = { 0: "DRAFT 43.2 (0)", 10: "DRAFT 38.88 (4)" };
+  it.each([
+    [0, 10],
+    [10, 0],
+  ] as const)(
+    "void, the discount from %d to %d, then unvoid: the invoice takes its share of today's discount",
+    async (from, to) => {
+      const unvoid = async (w: World) => {
+        const { id } = await w.inv();
+        await w.voidAt(0);
+        await change(w, to);
+        await w.run(() =>
+          all.h.invoicesService.unvoidInvoice(id, w.users.TENANT_ADMIN, { reason: "test" }),
+        );
+        return (await seen(w)).invoices;
+      };
+      const got: string[][] = [];
+      const whole = await at("NO_BILL", { off: from });
+      await rest(whole);
+      got.push(await unvoid(whole));
+      await update(whole);
+      got.push((await seen(whole)).invoices);
+      for (const next of [update, rest]) {
+        const part = await at("NO_BILL", { off: from });
+        await part.part(10);
+        got.push(await unvoid(part));
+        await next(part);
+        got.push((await seen(part)).invoices);
+      }
+      const now = [PART[to]];
+      expect(got).toEqual([[WHOLE[to]], [WHOLE[to]], now, [WHOLE[to]], now, [PART[to], REST[to]]]);
+    },
+    T,
+  );
+
+  it(
+    "the stored discount sent again changes nothing: no History row, no order edit",
+    async () => {
+      const w = await at("NO_BILL", { off: 10 });
+      const { id } = await w.order();
+      const [was, edit] = [await w.order(), await latestEditRevisionNumber(w.p, id)];
+      await send(w, await body(w, 10));
+      expect(await w.order()).toEqual(was);
+      expect([await latestEditRevisionNumber(w.p, id), (await seen(w)).history]).toEqual([
+        edit,
+        [],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "staff who may not change a line's price or discount here may not change the order's",
+    async () => {
+      const w = await at();
+      const admin = w.users.TENANT_ADMIN;
+      const data = { tenantId: w.tenantId, role: "OPERATOR", username: `op-${w.tenantId}` };
+      const own = {
+        email: `op-${w.tenantId}@example.invalid`,
+        deniedPermissionGroups: ["PRICING"],
+      };
+      const { id: sub } = await w.p.user.create({ data: { ...data, ...own } as any });
+      const operator = { ...admin, sub, role: "OPERATOR" as const };
+      const dto = await body(w, 10);
+      const { id } = await w.order();
+      const save = () => all.h.orders.updateOrderItems(id, dto, operator);
+      expect(await refusal(w.run(save))).toMatch(/^403 /);
+      expect(await seen(w)).toMatchObject({ order: "108 / 0 / 8", history: [] });
+      await w.p.user.update({ where: { id: sub }, data: { deniedPermissionGroups: [] } });
+      await w.run(save);
+      expect((await seen(w)).order).toBe("97.2 / 10 / 7.2");
+    },
+    T,
+  );
+
   it(
     "row 4: more than the goods is refused",
     async () => {
@@ -218,10 +319,12 @@ describeDb("W-3627: the discount of a saved order, real Postgres", () => {
       expect(n((await one.order()).lineItems[0].lineDiscount)).toBe(5);
 
       const two = await at("NO_BILL", { lines: [{ qty: 1, price: 12, less: 5 }] });
+      await orderTo(two, { notes: "back door" });
       await change(two, 10);
-      expect((await seen(two)).order).toBe("0 / 10 / 0");
+      expect(await seen(two)).toMatchObject({ order: "0 / 10 / 0", status: "CONFIRMED" });
       await change(two, 0);
-      expect((await seen(two)).order).toBe("7.56 / 0 / 0.56");
+      expect(await seen(two)).toMatchObject({ order: "7.56 / 0 / 0.56", status: "CONFIRMED" });
+      expect((await two.order()).notes).toBe("back door");
       expect(n((await two.order()).lineItems[0].lineDiscount)).toBe(5);
       await refused(two, await body(two, 12.01), /cannot exceed subtotal \(12\)/);
     },
@@ -374,9 +477,10 @@ describeDb("W-3627: the discount of a saved order, real Postgres", () => {
   );
 
   it(
-    "the draft of an order not delivered yet, 10.00 typed on it: both 97.20",
+    "the draft of an order not delivered yet: its page opens it, 10.00 typed on it: both 97.20",
     async () => {
       const w = await at("UNDELIVERED");
+      expect(await opens(w)).toEqual([true, true]);
       await w.save({}, { discount: 10 });
       expect(await seen(w)).toMatchObject({
         order: "97.2 / 10 / 7.2",
@@ -391,6 +495,7 @@ describeDb("W-3627: the discount of a saved order, real Postgres", () => {
     async () => {
       const w = await at("UNDELIVERED");
       await invoiceTo(w, "SENT");
+      expect(await opens(w)).toEqual([undefined, "EDIT"]);
       await w.save({}, { discount: 10 });
       const want = { order: "97.2 / 10 / 7.2", invoices: ["SENT 97.2 (10)"] };
       expect(await seen(w)).toMatchObject(want);
@@ -403,6 +508,7 @@ describeDb("W-3627: the discount of a saved order, real Postgres", () => {
     async () => {
       const w = await at("SENT");
       await w.p.invoice.update({ where: { id: (await w.inv()).id }, data: { status: "DRAFT" } });
+      expect(await opens(w)).toEqual([false, false]);
       await w.save({}, { discount: 10 });
       expect(await seen(w)).toMatchObject({
         order: "97.2 / 0 / 7.2",
