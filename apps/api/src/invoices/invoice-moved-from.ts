@@ -46,6 +46,37 @@ export async function lastCustomerMove(
   });
 }
 
+/**
+ * W-3910: an order's change requests, for the customer it has now: those made while it was theirs. The first move after a
+ * request says whose the order was then (`before`).
+ */
+export async function requestsOfCustomer<T extends { createdAt: Date }>(
+  db: any,
+  order: { id: string; customerId: string },
+  requests: T[],
+): Promise<T[]> {
+  if (!requests.length) return requests;
+  const invoices: Array<{ id: string }> = await db.invoice.findMany({
+    where: { orderId: order.id },
+    select: { id: true },
+  });
+  const rows: Array<{ createdAt: Date; meta: any }> = await db.auditLog.findMany({
+    where: {
+      entityType: "invoice",
+      action: CUSTOMER_MOVE_ACTION,
+      entityId: { in: invoices.map((i) => i.id) },
+    },
+    orderBy: { createdAt: "asc" },
+    select: { createdAt: true, meta: true },
+  });
+  // A void invoice that followed later (`sale.order` false) moved no order.
+  const moves = rows.filter((m) => JSON.parse(m.meta?.extra?.sale ?? "{}").order !== false);
+  return requests.filter((r) => {
+    const next = moves.find((m) => m.createdAt > r.createdAt);
+    return !next || readMoveMeta(next.meta)?.fromId === order.customerId;
+  });
+}
+
 /** W-3621: a line as the invoice's last move wrote it down, when its price was no staff discount then. */
 export async function lineBeforeMove(db: any, tenantId: string | null | undefined, id: string) {
   const move = await lastCustomerMove(db, tenantId, id);

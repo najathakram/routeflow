@@ -23,6 +23,7 @@ import { AuthorizationGuardService } from "../authorizations/authorization-guard
 import { AuthorizationOverridesService } from "../authorizations/authorization-overrides.service";
 import { describeDb, waitForBlockedSession } from "../common/testing/db-spec";
 import { warmLockPool } from "../common/testing/warm-lock-pool";
+import { ChangeRequestsService } from "../orders/change-requests.service";
 import { ProductLabelsService } from "../product-labels/product-labels.service";
 import { RoutesService } from "../routes/routes.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
@@ -1355,6 +1356,108 @@ describeDb("W-3620: the customer was wrong, and the person can still finish the 
     expect((await t.book(s)).customers).toEqual([t.a]);
     expect(await t.moves(s)).toBe(0);
   }, 60_000);
+
+  describe("change requests follow the customer the order had when they were made", () => {
+    const BY = ["own login", "staff", "driver"] as const;
+    async function asking() {
+      const { prisma } = h;
+      const t = await business("orders-first");
+      const s = await t.sell(t.a);
+      await t.status(s, "CONFIRMED", "DELIVERED");
+      const login = async (customerId: string) =>
+        ({
+          ...t.user,
+          sub: (await prisma.customer.findUniqueOrThrow({ where: { id: customerId } })).userId,
+          role: "CUSTOMER",
+        }) as JwtPayload;
+      const driverUser = await prisma.user.create({
+        data: { email: `d-${t.tenantId}@example.invalid`, username: `d-${t.tenantId}`, role: "DRIVER", tenantId: t.tenantId },
+      }); // prettier-ignore
+      const driver = { ...t.user, sub: driverUser.id, role: "DRIVER" } as JwtPayload;
+      /** One answered request by each of the three, while the order is `customerId`'s. */
+      const ask = async (customerId: string, tag: string) => {
+        const by = { "own login": await login(customerId), staff: t.user, driver };
+        for (const who of BY)
+          await prisma.changeRequest.create({
+            data: {
+              tenantId: t.tenantId, orderId: s.orderId, type: "NOTE", status: "APPROVED", note: `${tag} ${who}`,
+              payload: { text: tag }, requestedById: by[who].sub, requestedByRole: by[who].role,
+            } as never,
+          }); // prettier-ignore
+        return BY.map((who) => `${tag} ${who}`);
+      };
+      const requests: ChangeRequestsService = Object.assign(
+        Object.create(ChangeRequestsService.prototype),
+        { prisma },
+      );
+      const notes = (rows: any[]) => rows.map((r) => r.note).sort();
+      const list = async (who: JwtPayload): Promise<any[]> =>
+        t.run(() => requests.listForOrder(s.orderId, who));
+      const listed = async (who: JwtPayload) => notes(await list(who));
+      const onOrder = async (who: JwtPayload) =>
+        notes(((await t.run(() => h.orders.findOne(s.orderId, who))) as any).changeRequests);
+      /** What a customer reads, in the list and on the order: the two must agree. */
+      const sees = async (customerId: string) => {
+        const who = await login(customerId);
+        const rows = await listed(who);
+        expect(await onOrder(who)).toEqual(rows);
+        return rows;
+      };
+      return { t, s, driver, login, ask, sees, list, listed, onOrder };
+    }
+
+    it("never moved: all of them, as before", async () => {
+      const { t, ask, sees } = await asking();
+      const a = await ask(t.a, "a");
+      expect(await sees(t.a)).toEqual([...a].sort());
+    }, 60_000);
+
+    it("moved to b, back by Undo, then to b and on to c; staff and the driver read them all", async () => {
+      const { t, s, driver, ask, sees, listed, onOrder } = await asking();
+      const a1 = await ask(t.a, "a1");
+      const { customerMoveId } = await t.move(s, t.b);
+      expect(await sees(t.b)).toEqual([]);
+      const b1 = await ask(t.b, "b1");
+      expect(await sees(t.b)).toEqual([...b1].sort());
+      await t.move(s, t.a, { undoOf: customerMoveId });
+      expect(await sees(t.a)).toEqual([...a1].sort());
+      const a2 = await ask(t.a, "a2");
+      expect(await sees(t.a)).toEqual([...a1, ...a2].sort());
+      await t.move(s, t.b);
+      expect(await sees(t.b)).toEqual([...b1].sort());
+      await t.move(s, t.c);
+      const c1 = await ask(t.c, "c1");
+      expect(await sees(t.c)).toEqual([...c1].sort());
+
+      const all = [...a1, ...b1, ...a2, ...c1].sort();
+      expect([await listed(t.user), await onOrder(t.user), await listed(driver)]).toEqual([all, all, all]);
+      const { id: driverId } = await h.prisma.driver.create({
+        data: { userId: driver.sub, tenantId: t.tenantId } as never,
+      });
+      const routeId = await t.plan([t.a]);
+      const { id: routeRunId } = await h.prisma.routeRun.create({
+        data: { routeId, driverId, scheduledDate: new Date(), tenantId: t.tenantId },
+      });
+      await h.prisma.order.update({ where: { id: s.orderId }, data: { routeRunId } });
+      expect(await onOrder(driver)).toEqual(all);
+    }, 60_000); // prettier-ignore
+
+    it("a void invoice that follows the order later is no move of the order", async () => {
+      const { t, s, ask, sees } = await asking();
+      await t.run(() => h.invoicesService.voidInvoice(s.invoiceId, t.user as never));
+      await t.run(() => h.invoicesService.createInvoiceFromOrder(s.orderId));
+      const live = await h.prisma.invoice.findFirstOrThrow({
+        where: { orderId: s.orderId, status: { not: "VOID" } },
+      });
+      await ask(t.a, "a1");
+      await t.move({ ...s, invoiceId: live.id }, t.b);
+      const b1 = await ask(t.b, "b1");
+      const { updatedAt } = await h.prisma.invoice.findUniqueOrThrow({ where: { id: live.id } });
+      const siblings = [{ invoiceId: live.id, expectedUpdatedAt: updatedAt.toISOString() }];
+      await t.move(s, t.b, { siblings });
+      expect(await sees(t.b)).toEqual([...b1].sort());
+    }, 60_000);
+  });
 
   it("L2 every table the list says moves has no row left on a: an open order, then a delivered route order", async () => {
     const { prisma } = h;

@@ -4,6 +4,7 @@ import {
   lineProductName,
   safeParentName,
 } from "../invoices/invoice-line-name";
+import { requestsOfCustomer } from "../invoices/invoice-moved-from";
 import {
   BadRequestException,
   ConflictException,
@@ -400,10 +401,12 @@ export class ChangeRequestsService {
         .customer.findFirst({ where: { userId: user.sub } });
       if (!customer || customer.id !== order.customerId) throw new ForbiddenException();
     }
-    return this.prisma.forTenant().changeRequest.findMany({
+    const rows = await this.prisma.forTenant().changeRequest.findMany({
       where: { orderId },
       orderBy: { createdAt: "desc" },
     });
+    if (user.role !== UserRole.CUSTOMER) return rows;
+    return requestsOfCustomer(this.prisma.forTenant(), order, rows); // W-3910
   }
 
   async resolve(orderId: string, crId: string, dto: ResolveChangeRequestDto, user: JwtPayload) {
