@@ -654,6 +654,28 @@ const TABLE: Record<string, Case> = {
     total: "195.00",
     note: "",
   },
+  "X1 a case of 24 whose cost rounds up": {
+    steps: [...START, "qty13"],
+    p12: { averageCost: "0.4167", unitsPerBox: 24 },
+    prices: [last(10, 24)],
+    cost: "10.0008",
+    total: "130.01",
+    note: "",
+  },
+  "X2 a box of 12 at 10.01, a cent above the rounding": {
+    steps: START,
+    prices: [last(10.01)],
+    cost: F,
+    total: "10.00",
+    note: "",
+  },
+  "X3 a box of 12 at 10.005, just above the rounding": {
+    steps: START,
+    prices: [last(10.005)],
+    cost: F,
+    total: "10.00",
+    note: "",
+  },
   "S13 read still out at Create, answer lost": {
     steps: ["slow", ...LOST, "arrive"],
     cost: F,
