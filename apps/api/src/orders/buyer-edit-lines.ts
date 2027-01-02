@@ -73,6 +73,8 @@ export interface BuyerEditEntry {
   carriedLine?: Record<string, unknown>;
   /** INTERNAL likewise (W-3100): added quantity sold in this repacked line's pack, from its price before any deal. */
   packLineId?: string;
+  /** INTERNAL likewise (W-2973): added quantity split off the raise of this line; it costs what the line does. */
+  raisedFrom?: string;
   unitPrice?: number;
   overrideReason?: string | null;
 }
@@ -270,6 +272,7 @@ export function resolveBuyerEditLines(args: ResolveBuyerEditArgs): BuyerEditEntr
           : {
               ...withQty(base, wantCmp - haveCmp, upb, piecesCompare || payloadInPieces),
               ...(upb !== livePack ? { packLineId: own.id } : {}),
+              raisedFrom: own.id,
             },
       );
       continue;

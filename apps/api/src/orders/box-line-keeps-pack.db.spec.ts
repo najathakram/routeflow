@@ -898,19 +898,13 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
       ["24 to 48", [], BOX, 48, ["1+0/24 @60 STANDARD =60", "1+0/24 @60 STANDARD =60"]],
       ["24 to 30", [], BOX, 30, ["1+0/24 @60 STANDARD =60", "0+6/24 @60 STANDARD =15"]],
       ["25% off from 48", FROM48, BOX, 48, ["1+0/24 @45 PROMO =45", "1+0/24 @45 PROMO =45"]],
-      [
-        "a promotion ended",
-        [],
-        PROMO45,
-        48,
-        ["1+0/24 @60 STANDARD =60", "1+0/24 @60 STANDARD =60"],
-      ],
+      ["a promotion ended", [], PROMO45, 48, ["1+0/24 @45 PROMO =45", "1+0/24 @45 PROMO =45"]],
       [
         "agreed 50.00",
         [],
         { ...BOX, ...DEAL, unitPrice: 50 },
         48,
-        ["1+0/24 @50 DISCOUNTED =50", "1+0/24 @60 STANDARD =60"],
+        ["1+0/24 @50 DISCOUNTED =50", "1+0/24 @50 DISCOUNTED =50"],
       ],
       [
         "72.00 by hand, above the list, 25% off from 48",

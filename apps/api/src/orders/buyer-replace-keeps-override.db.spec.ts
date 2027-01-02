@@ -505,7 +505,7 @@ describeDb("row 497 — a buyer's full-list replace keeps unchanged overrides, r
     expect((await rows(o.id)).map(shape)).toEqual(before);
   });
 
-  it("R12: a legacy box-split override (unitsPerBox null) stays as stored untouched; a changed quantity re-prices", async () => {
+  it("R12: a legacy box-split override (unitsPerBox null) keeps its price untouched and at a changed quantity", async () => {
     const p = await product("r12");
     const o = await order([packLine(p, { ...OVERRIDE, unitsPerBox: null })]);
     await buyerEdit(o.id, [{ productId: p, qty: 18, orderItemId: o.lineItems[0].id }]);
@@ -514,14 +514,8 @@ describeDb("row 497 — a buyer's full-list replace keeps unchanged overrides, r
 
     const y = await order([packLine(p, { ...OVERRIDE, unitsPerBox: null })]);
     await buyerEdit(y.id, [{ productId: p, qty: 30, orderItemId: y.lineItems[0].id }]);
-    // hand: 2 boxes + 6 pieces at the tier $12 box price: 24 + 6 = $30.00, no stamp
-    expect(shape((await rows(y.id))[0])).toMatchObject({
-      unitPrice: 12,
-      priceType: "STANDARD",
-      subtotal: 30,
-      overrideReason: null,
-      overriddenBy: null,
-    });
+    // W-2973: its own split says a box of 12. Hand: 2 boxes + 6 pieces at $8: 16 + 4 = $20.00
+    expect(shape((await rows(y.id))[0])).toMatchObject({ ...KEPT, subtotal: 20 });
   });
 
   it("R6 (row 496): a staff edit with a formula-led overrideReason is a 400 and writes nothing", async () => {

@@ -481,14 +481,11 @@ describe("OrdersService.updateOrderItems: a buyer's full-list replace keeps unch
     expect(created()[0]).toMatchObject({ ...OVERRIDE, qty: 18, boxes: 1, pieces: 6, subtotal: 12 });
   });
 
-  it("a LEGACY box-split row holding an override prices fresh at a changed quantity (fail closed)", async () => {
-    // the box size it was sold at is unknown, so the kept $8 box price could be re-split at a different size
+  it("a LEGACY box-split row holding an override keeps its price at a changed quantity", async () => {
     prime([line({ ...OVERRIDE, unitsPerBox: null, qty: 30, boxes: 2, subtotal: 20 })]);
     await replace([{ productId: "prod-a", qty: 18, orderItemId: "li-1" }]);
-    // hand: 1 box + 6 pieces at the tier $12 box price: 12 + 6 x (12 / 12) = $18.00
-    expect(created()[0]).toMatchObject({ unitPrice: 12, priceType: "STANDARD", subtotal: 18 });
-    expect(created()[0].overrideReason ?? null).toBeNull();
-    expect(created()[0].overriddenBy ?? null).toBeNull();
+    // W-2973: its own split says a box of 12. Hand: 1 box + 6 pieces at $8: 8 + 4 = $12.00
+    expect(created()[0]).toMatchObject({ ...OVERRIDE, subtotal: 12 });
   });
 
   it("a box-UNAWARE selling-unit override (boxes null, unitsPerBox null) is still kept", async () => {

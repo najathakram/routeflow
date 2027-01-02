@@ -54,7 +54,7 @@ const REGISTRY: Record<string, Array<{ arg: string; settledBy: string }>> = {
     {
       arg: "(a.isBuyerEdit ? a.buyerPromos : a.bogoPromos) ?? []",
       settledBy:
-        "B1036 driver replace-all kept line (same rescale as the diff qty edit) -> settleSplitFreeUnits at the updateOrderItems tail; W-3100 a customer's repacked line: worked out in its own pack, never shared with the product's other lines",
+        "B1036 driver replace-all kept line (same rescale as the diff qty edit) -> settleSplitFreeUnits at the updateOrderItems tail; W-3100 a customer's repacked line: and every line of a customer's list (W-2973): worked out on the product's lines together, priceProduct",
     },
   ],
   "orders/product-free-units.ts": [
@@ -115,6 +115,10 @@ describe("every `promos:` argument site is registered with the settle that cover
       .filter((f) => /\ballocateFreeUnits\(/.test(fs.readFileSync(f, "utf8")))
       .map((f) => path.relative(SRC, f).replace(/\\/g, "/"))
       .sort();
-    expect(callers).toEqual(["orders/product-free-units.ts", "orders/split-promo-group.ts"]);
+    expect(callers).toEqual([
+      "orders/buyer-replace-keep.ts",
+      "orders/product-free-units.ts",
+      "orders/split-promo-group.ts",
+    ]);
   });
 });
