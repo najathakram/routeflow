@@ -334,7 +334,7 @@ describeDb("B299: unvoid re-claims invoicedQty only when the quantity is still f
         code: "ORDER_BILLING_CHANGED",
         reason: "LINE_REDUCED",
         message:
-          "The order line now holds less than this invoice bills. Raise the order line, or create a new invoice from the order.",
+          "The order line now holds less than this invoice bills. Raise the order line, or create a new invoice from the order. If the order is cancelled, reopen it first.",
       }),
     });
     expect(await readBack(s)).toEqual({ status: "VOID", invoicedQty: 0 });

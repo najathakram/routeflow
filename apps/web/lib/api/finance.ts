@@ -459,9 +459,23 @@ export function useCreateExpense(options?: LocalErrorToastOption) {
 
 export function useBulkCreateExpenses(options?: LocalErrorToastOption) {
   const qc = useQueryClient();
-  return useMutation<{ created: number; errors: string[] }, Error, CreateExpenseDto[]>({
-    mutationFn: (expenses) =>
-      apiClient.post("/bookkeeping/expenses/bulk", { expenses }).then((r) => r.data),
+  return useMutation<
+    {
+      created: number;
+      replayed?: number;
+      errors: string[];
+      failed?: { rowKey?: string; code?: string }[];
+    },
+    Error,
+    (CreateExpenseDto & { id: string })[]
+  >({
+    // W-3715: the row's id is its one-time key, so a repeat saves only what is missing
+    mutationFn: (rows) =>
+      apiClient
+        .post("/bookkeeping/expenses/bulk", {
+          expenses: rows.map(({ id, ...dto }) => ({ ...dto, rowKey: id })),
+        })
+        .then((r) => r.data),
     meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["expenses"] });

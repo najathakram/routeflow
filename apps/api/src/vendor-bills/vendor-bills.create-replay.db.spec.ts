@@ -271,7 +271,7 @@ describeDb("W-3004 a lost answer on a bill or expense create — real Postgres",
     const SAME = { billDate: "2026-01-15" };
     const FILL = { unitCost: 10, fillCost: 9.5 };
 
-    it.each<[string, object, object, object, boolean]>([
+    it.each<[string, object, object, Record<string, unknown>, boolean]>([
       ["A1 10.00 over 9.50, same day", FILL, SAME, {}, false],
       ["A6b 10.00 over 10.00, other day", { unitCost: 10, fillCost: 10 }, {}, {}, false],
       ["A5 12.00 over 10.00, same day", { unitCost: 12, fillCost: 10 }, SAME, {}, true],

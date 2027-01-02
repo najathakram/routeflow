@@ -1,6 +1,7 @@
 import * as React from "react";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ToastProvider } from "@routeflow/ui/web";
 
 // B1660 triage (c): a credit given from the form can change what an invoice page shows, so a save must also drop
 // the invoice caches (the invoice page was stale after a products save until a reload).
@@ -15,7 +16,9 @@ function keysAfter(hook: () => { mutate: (v: never) => void }, response: object)
   const spy = jest.spyOn(qc, "invalidateQueries");
   const { result } = renderHook(hook, {
     wrapper: ({ children }: { children: React.ReactNode }) => (
-      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+      <QueryClientProvider client={qc}>
+        <ToastProvider>{children}</ToastProvider>
+      </QueryClientProvider>
     ),
   });
   return { result, spy };

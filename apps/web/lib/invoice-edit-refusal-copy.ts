@@ -31,7 +31,7 @@ export const INVOICE_EDIT_REFUSAL_COPY: Record<InvoiceEditBlockReason, string> =
   PENDING_PAYMENT: "A payment is waiting to be confirmed. Confirm or remove it first, then edit.",
   PAID: "This invoice has a payment, so it can't be changed yet. Add a credit memo instead.",
   CREDIT: `A credit memo or return covers part of this invoice, ${UP_ONLY}`,
-  VOID: "This invoice is void. Restore it first, then edit it.",
+  VOID: "This invoice is void. Unvoid it first, then edit it.",
   WRITTEN_OFF: WRITTEN_OFF_LOCKED_DEFAULT_COPY,
   FILED: "This invoice is in a tax month that was already filed.",
   ISSUE_DATE: "The invoice date can't change on an issued invoice.",
@@ -50,16 +50,8 @@ export const INVOICE_EDIT_REFUSAL_COPY: Record<InvoiceEditBlockReason, string> =
 export const INVOICE_LOCKED_BY_CREDIT =
   "A credit memo or return covers this invoice, so it can't be changed.";
 
-/** A void invoice whose order is cancelled can't be unvoided (W-2857), so the way on is a new one. */
-export const VOID_ORDER_CANCELLED_COPY =
-  "This invoice is void and its order is cancelled. Make a new invoice instead.";
-
 /** The sentence for a whole-invoice lock: CREDIT gets the whole-invoice wording, every other reason its fixed copy. */
-export function invoiceLockedCopy(
-  reason: string | null | undefined,
-  orderStatus?: string | null,
-): string {
-  if (reason === "VOID" && orderStatus === "CANCELLED") return VOID_ORDER_CANCELLED_COPY;
+export function invoiceLockedCopy(reason: string | null | undefined): string {
   return reason === "CREDIT" ? INVOICE_LOCKED_BY_CREDIT : invoiceEditRefusalCopy(reason);
 }
 
@@ -94,14 +86,10 @@ export function voidDisabledReason(status: string): string | null {
  * W-1761: the sentence under the disabled Edit item, from the server's reason alone plus the invoice status. A paid
  * invoice can't be voided, so the part-of-order advice drops "void it" and names Give credit.
  */
-export function invoiceEditHint(
-  reason: string | null | undefined,
-  status: string,
-  orderStatus?: string | null,
-): string {
+export function invoiceEditHint(reason: string | null | undefined, status: string): string {
   if (reason === "PART_OF_ORDER" && status === "PAID")
     return "This invoice covers only part of its order. Give credit instead.";
-  return invoiceLockedCopy(reason, orderStatus);
+  return invoiceLockedCopy(reason);
 }
 
 /** W-1761: the visible line under a disabled Void item (so it reads on touch too); undefined while Void is on. */

@@ -11,8 +11,16 @@ import type { OrderAppliedCreditRow } from "@routeflow/types";
 import { formatMoney } from "@/lib/format";
 import { MoneyInput } from "@/components/MoneyInput";
 import { fmtCalendarDate } from "@/lib/formatting";
+import { SavedTryNotice } from "@/components/SavedTryNotice";
+import {
+  changedMemoTry,
+  isSpentKey,
+  pressAgainCopy,
+  type SavedTry,
+  useNoticeWait,
+} from "@/lib/create-key";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
-import { creditNoteErrorCopy } from "@/lib/credit-note-error-copy";
+import { creditNoteErrorCopy, outcomeUnknown } from "@/lib/credit-note-error-copy";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -79,6 +87,8 @@ export function CreditNotePicker({
   const [createReason, setCreateReason] = React.useState("");
   const [createExpiresAt, setCreateExpiresAt] = React.useState("");
   const [createError, setCreateError] = React.useState("");
+  const [firstTry, setFirstTry] = React.useState<SavedTry | null>(null);
+  const { waiting, waitFor, pressed } = useNoticeWait(createOpen);
 
   const selectedIds = new Set(value.map((v) => v.creditNoteId));
   // Rows = ISSUED credits with an open balance (mirrors the credit-note detail
@@ -121,6 +131,7 @@ export function CreditNotePicker({
   // minted credit: it is ISSUED with its full balance open.
   function submitCreate() {
     setCreateError("");
+    setFirstTry(null);
     // Re-narrow: the `!customerId` early return above doesn't narrow a prop
     // inside a closure, and a credit note is always customer-scoped.
     if (!customerId) return;
@@ -140,6 +151,7 @@ export function CreditNotePicker({
         return;
       }
     }
+    pressed.current = document.activeElement as HTMLElement;
     createCreditNote.mutate(
       {
         customerId,
@@ -151,13 +163,15 @@ export function CreditNotePicker({
       {
         onSuccess: (created) => {
           setJustCreated((prev) => [...prev, created]);
-          onChange([...value, { creditNoteId: created.id }]);
+          if (!selectedIds.has(created.id)) onChange([...value, { creditNoteId: created.id }]);
           setCreateOpen(false);
           setCreateAmount(null);
           setCreateReason("");
           setCreateExpiresAt("");
         },
         onError: (err) => {
+          if (isSpentKey(err)) return void waitFor(changedMemoTry(err, amount)).then(setFirstTry);
+          if (outcomeUnknown(err)) return setCreateError(pressAgainCopy("Create"));
           // Coded credit-note refusals (bad expiry, amount over headroom...) are fixed per-code sentences; the rest is generic copy.
           setCreateError(
             creditNoteErrorCopy(
@@ -183,6 +197,7 @@ export function CreditNotePicker({
           type="button"
           onClick={() => {
             setCreateError("");
+            setFirstTry(null);
             setCreateOpen((v) => !v);
           }}
           className="text-xs font-medium text-brand-500 hover:text-brand-600"
@@ -237,13 +252,14 @@ export function CreditNotePicker({
             <button
               type="button"
               onClick={submitCreate}
-              disabled={createCreditNote.isPending}
+              disabled={createCreditNote.isPending || waiting}
               className="h-9 rounded bg-brand-500 px-3 text-sm font-medium text-white hover:bg-brand-600 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {createCreditNote.isPending ? "Creating…" : "Create"}
             </button>
           </div>
           {createError && <p className="text-xs text-danger">{createError}</p>}
+          {firstTry && <SavedTryNotice saved={firstTry} />}
         </div>
       )}
       {rows.length === 0 ? (

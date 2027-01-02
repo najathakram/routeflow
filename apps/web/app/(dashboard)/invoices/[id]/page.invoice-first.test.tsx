@@ -764,7 +764,7 @@ describe("W-2860: a deliver-later draft (its goods went out when it was saved)",
   );
 });
 
-it("W-2860: a deliver-later sale cancelled by Void has no Unvoid; Sell again opens it as a new sale", async () => {
+it("W-2860: a deliver-later sale cancelled by Void: Unvoid, and Sell again opens it as a new sale", async () => {
   mockInvoice = {
     ...DRAFT,
     status: "VOID",
@@ -775,12 +775,13 @@ it("W-2860: a deliver-later sale cancelled by Void has no Unvoid; Sell again ope
     order: { ...DRAFT.order, status: "CANCELLED" },
   };
   const { user } = mount();
-  expect(await moreItems(user)).not.toContain("Unvoid");
+  expect(within(bar()).getByRole("button", { name: "Unvoid" })).toBeInTheDocument(); // W-3626
+  await moreItems(user);
   await user.click(screen.getByRole("menuitem", { name: "Sell again" }));
   expect(mockPush).toHaveBeenCalledWith("/invoices/new?customerId=c-1&orderId=o-1");
 });
 
-describe("W-2857: Unvoid on a void invoice", () => {
+describe("Unvoid on a void invoice", () => {
   const realMatchMedia = window.matchMedia;
   const setNarrow = (narrow: boolean) =>
     Object.defineProperty(window, "matchMedia", {
@@ -803,24 +804,25 @@ describe("W-2857: Unvoid on a void invoice", () => {
     }),
   );
 
-  it.each([
-    ["CANCELLED", false],
-    ["DELIVERED", true],
-  ])("order %s: offered %s, in the bar and in the folded menu", async (status, offered) => {
-    mockInvoice = {
-      ...DRAFT,
-      status: "VOID",
-      issueSaleOffered: false,
-      pendingMirror: false,
-      sendLocked: null,
-      order: { ...DRAFT.order, status },
-    };
-    setNarrow(false);
-    const wide = mount();
-    expect(within(bar()).queryByRole("button", { name: "Unvoid" }) !== null).toBe(offered);
-    wide.unmount();
-    setNarrow(true);
-    const { user } = mount();
-    expect((await moreItems(user)).includes("Unvoid")).toBe(offered);
-  });
+  // W-3626: with its order cancelled too, where W-2857 had none
+  it.each(["CANCELLED", "DELIVERED"])(
+    "order %s: in the bar and in the folded menu",
+    async (status) => {
+      mockInvoice = {
+        ...DRAFT,
+        status: "VOID",
+        issueSaleOffered: false,
+        pendingMirror: false,
+        sendLocked: null,
+        order: { ...DRAFT.order, status },
+      };
+      setNarrow(false);
+      const wide = mount();
+      expect(within(bar()).getByRole("button", { name: "Unvoid" })).toBeInTheDocument();
+      wide.unmount();
+      setNarrow(true);
+      const { user } = mount();
+      expect(await moreItems(user)).toContain("Unvoid");
+    },
+  );
 });
