@@ -747,15 +747,17 @@ describeDb("W-3345: a line's own stock", () => {
         0,
       );
 
-    it.each([false, true])(
-      "10 singles, Pieces, back to draft, saved as 4 boxes of 12: placed 62 are out, cancelled 110 came back (cleared: %s)",
-      async (cleared) => {
+    it.each(["as it is", "then cleared", "taken off the draft first"])(
+      "10 singles, Pieces, back to draft, saved as 4 boxes of 12: placed 62 are out, cancelled 110 came back (%s)",
+      async (how) => {
         const p = await product();
         const o = await place([{ productId: p, qty: 10 }]);
         await answer(p, "piece");
         await status(o, "DRAFT");
+        if (how === "taken off the draft first")
+          await save(o, [{ productId: await product(), qty: 1, unitPrice: 5 }], true);
         await save(o, [{ productId: p, boxes: 4, pieces: 0, qty: 48, unitPrice: 5 }], true);
-        if (cleared) await clear(p);
+        if (how === "then cleared") await clear(p);
         await status(o, "PENDING");
         const placed = [await own(o), await rowsOut(p)];
         await status(o, "CANCELLED");
