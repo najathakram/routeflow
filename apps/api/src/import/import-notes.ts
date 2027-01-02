@@ -140,7 +140,7 @@ export const variantNameIgnoredNote: ImportNote = {
 
 export const familyMarkNote = (isTobacco: boolean): ImportNote => ({
   text: `Tobacco is ${isTobacco ? "Yes" : "No"}: a new product takes its family's mark, not the Tobacco cell.`,
-  next: "If that is wrong, fill in Tobacco and give the row another Family, then import again.",
+  next: "If that is wrong, fill in Tobacco and give the row another Family, then import again. Set Tobacco to Yes before you import this file again: on a saved product, No takes the mark off.",
 });
 
 export const familyDeactivatedNote = (name: string): ImportNote => ({

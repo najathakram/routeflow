@@ -3148,7 +3148,9 @@ export class ImportService {
           createdPlan.isTobacco = { from: null, to: mark.isTobacco };
           createNotes.notes.push(IN.familyMarkNote(mark.isTobacco));
         }
-        const isNewType = mark?.trackedCategoryId === NEW_TOBACCO_TYPE;
+        // a family that was there before this file: create() asks the database, where the rows above are saved already
+        const isPlanned = !fam?.target.id || !!fam.target.reactivate;
+        const isNewType = isPlanned && mark?.trackedCategoryId === NEW_TOBACCO_TYPE;
         if (isNewType) dto.isTobacco = true;
         else if (mark?.isTobacco && !dto.isTobacco) delete dto.isTobacco; // no flag by hand: the mark brings it
         IN.addRowNotes(sink, rowNumber, label, createNotes.notes);
@@ -3185,7 +3187,7 @@ export class ImportService {
               nameIsWhole: true, // the plan's names, as previewed
               reparentVia: "import",
               actorId: userId,
-              mark: isNewType ? undefined : mark,
+              mark: isPlanned && !isNewType ? mark : undefined,
             });
             this.familyImport!.markAssigned(famPlan!, fam, id);
             anyWrite = true;

@@ -1252,7 +1252,7 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
         ["T", ["P"], "T", CLASS],
         ["P", ["T"], "T", ADDON],
         ["P", ["V"], "V", CLASS],
-        ["P", ["L", "L0"], "L", "P"],
+        ["P", ["L", "L0"], "L", "L"],
         ["P", [], "P", "P"],
         ["P", ["P"], "P", "P"],
         ["P", ["T", "P"], "P", "P"],
@@ -1313,6 +1313,45 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
       }
       const { F } = await family("P", ["P"]);
       expect(JSON.stringify(await run(H + line(F, "New", "No")))).not.toContain(NOTE);
+    });
+
+    // each row is saved in turn, so a new row sees what the rows above it did to a family that is there
+    it.each<[Mark, Mark, string, string, string, Mark]>([
+      ["P", "P", "Yes", "", "", "T"],
+      ["T", "T", "No", "No", "No", "P"],
+      ["T", "T", "No", "No", "", "P"],
+      ["P", "T", "", "No", "No", "P"],
+      ["P", "T", "", "No", "", "P"],
+    ])(
+      "a file that changes the marks of a family that is there (main %s, variants %s; cells %j, %j) and adds one (%j) below: %s",
+      async (own, variant, mainCell, cell, newCell, want) => {
+        const change = async () => {
+          const { F, id } = await family(own, [variant, variant]);
+          await prisma.product.update({ where: { id }, data: { sku: `${F}-MAIN` } });
+          const of = (sku: string, c: string) => (c ? `,${F}-${sku},,${c},,\n` : "");
+          return { F, rows: of("MAIN", mainCell) + of("0", cell) + of("1", cell) };
+        };
+        const below = await change();
+        const out = await run(H + below.rows + line(below.F, "New", newCell));
+        expect(out.skippedRows).toEqual([]);
+        expect(await mark({ sku: `${below.F}-New` })).toBe(want);
+        // above them it gets what the family has then
+        const above = await change();
+        await run(H + line(above.F, "New") + above.rows);
+        expect(await mark({ sku: `${above.F}-New` })).toBe(own === "T" ? "T" : variant);
+      },
+    );
+
+    it("the same file with No twice: No takes the mark off the saved product, as the note says", async () => {
+      const { F } = await family("P", ["T"]);
+      const csv = `Item Name,SKU,Rate,Tobacco,Family\n${F} New,${F}-New,4,No,${F}\n`;
+      expect(JSON.stringify(await run(csv))).toContain(
+        "Set Tobacco to Yes before you import this file again: on a saved product, No takes the mark off.",
+      );
+      expect(await mark({ sku: `${F}-New` })).toBe("T");
+      const again = await run(csv);
+      expect([again.updated, again.skippedRows]).toEqual([1, []]);
+      expect(await mark({ sku: `${F}-New` })).toBe("P");
     });
 
     it("a new family whose first row says Yes: its blank rows are tobacco too, a No is skipped, the main has no mark", async () => {
