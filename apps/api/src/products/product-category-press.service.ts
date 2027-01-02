@@ -48,20 +48,22 @@ export class ProductCategoryPressService {
     private readonly products: ProductsService,
   ) {}
 
-  async set({ pressId, ids, category: to }: BulkSetCategoryDto, user: JwtPayload) {
-    assertSafeProductCategory(to);
+  async set({ pressId, ids: sent, category: typed }: BulkSetCategoryDto, user: JwtPayload) {
+    assertSafeProductCategory(typed);
+    const ids = [...new Set(sent)];
     return this.write<BulkSetCategoryResult>(async (tx, tenantId) => {
-      await lockLabelCategoriesForText(tx, tenantId, [to]); // the label before the products, as everywhere
+      await lockLabelCategoriesForText(tx, tenantId, [typed]); // the label before the products, as everywhere
       const press = pressRow(tenantId, pressId, AUDIT_ACTIONS.PRODUCT_CATEGORY_SET);
       const { first, rows } = await this.begin(tx, press, ids);
       if (first) return { out: first };
+      const { to, isNew } = await this.spelling(tx, tenantId, typed);
       const others = rows.filter((r) => r.category !== to);
       // its regulated type gives the category: a save of it alone keeps the type's too
       const regulated = others.filter((r) => r.trackedSubcategoryId).map((r) => r.shown);
       const moving = others.filter((r) => !r.trackedSubcategoryId);
       const unchanged = rows.length - others.length;
       const gone = ids.length - rows.length;
-      const out = { changed: moving.length, unchanged, regulated, gone };
+      const out = { category: to, isNew, changed: moving.length, unchanged, regulated, gone };
       if (!moving.length) return { out };
 
       const where = { id: { in: moving.map((r) => r.id) }, tenantId };
@@ -79,6 +81,21 @@ export class ProductCategoryPressService {
       await this.log(tx, press, { to, changes, label, result: out }, changes);
       return { out, wrote: true };
     });
+  }
+
+  /** Of the spellings of one name: the one with a deal (it matches to the letter), the typed one in use, the most used. */
+  private async spelling(tx: CatalogTx, tenantId: string, typed: string) {
+    const alike = (rows: { category: string | null }[]) =>
+      rows.flatMap((r) => (labelNameKey(r.category) === labelNameKey(typed) ? [r.category!] : []));
+    // active as where a sale takes its deal (PromotionsService.activeForCatalog), or still to start
+    const live = { tenantId, scope: "CATEGORY", isActive: true, endsAt: { gte: new Date() } };
+    const orderBy = [{ _count: { category: "desc" } }, { category: "asc" }];
+    const spellings = { by: ["category"], orderBy };
+    const dealt = alike(await tx.promotion.groupBy({ ...spellings, where: live }));
+    const inUse = alike(await tx.product.groupBy({ ...spellings, where: { tenantId } }));
+    const typedIsThere = [...dealt, ...inUse].includes(typed);
+    const to = dealt.length === 1 ? dealt[0] : typedIsThere ? typed : (inUse[0]?.trim() ?? typed);
+    return { to, isNew: !inUse.length };
   }
 
   /** Puts back what each product had, if it still has what the press wrote. Any other one stays and is named. */

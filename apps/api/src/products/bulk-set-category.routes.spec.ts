@@ -35,7 +35,7 @@ describe("W-4027: the routes of one category for many products", () => {
     (await validate(plainToInstance(BulkSetCategoryDto, body))).length === 0;
   const body = { pressId: "p", ids: ["a"], category: "Snacks" };
 
-  it("takes 1 to 1,000 different products and a category, trimmed", async () => {
+  it("takes 1 to 1,000 products and a category, trimmed", async () => {
     const ids = Array.from({ length: 1001 }, (_, i) => `p${i}`);
     expect(await ok(body)).toBe(true);
     expect(await ok({ ...body, ids: ids.slice(1) })).toBe(true);
@@ -45,7 +45,6 @@ describe("W-4027: the routes of one category for many products", () => {
       { ids: "a" },
       { ids: { 0: "a", length: 1 } },
       { ids: null },
-      { ids: ["a", "a"] },
       { ids: [1] },
       { category: "  " },
       { category: null },

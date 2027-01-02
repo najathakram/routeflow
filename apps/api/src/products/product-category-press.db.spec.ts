@@ -195,7 +195,8 @@ describeDb("W-4027: no category, and one category for many products (real Postgr
     const label = (t: string, name: string) =>
       prisma.productCategory.create({ data: { tenantId: t, name } });
     const labelled = (t: string) => prisma.productCategoryLabel.count({ where: { tenantId: t } });
-    const ALL = { regulated: [], gone: 0 };
+    const NEW = { category: "Snacks", isNew: true };
+    const ALL = { ...NEW, regulated: [], gone: 0 };
 
     it("all three end in it, the count is the real one, and Undo gives each what it had", async () => {
       const t = await seedTenant("three");
@@ -208,7 +209,7 @@ describeDb("W-4027: no category, and one category for many products (real Postgr
       const other = await mk(t, "Widget E", { category: "Mint" });
       await label(t, "snacks");
       const id = randomUUID();
-      expect(await set(t, id, rows)).toEqual({ changed: 3, unchanged: 1, ...ALL });
+      expect(await set(t, id, rows)).toEqual({ changed: 3, unchanged: 1, ...ALL, isNew: false });
       expect(await categories(...rows, other)).toEqual([...Array(4).fill("Snacks"), "Mint"]);
       expect(await labelled(t)).toBe(3);
       const log = await prisma.auditLog.findMany({
@@ -269,6 +270,7 @@ describeDb("W-4027: no category, and one category for many products (real Postgr
       let t: string;
       let reg: { id: string };
       let same: { id: string };
+      const USED = { category: "Snacks", isNew: false };
       beforeAll(async () => {
         t = await seedTenant("mixed");
         const type = await prisma.trackedCategory.create({ data: { tenantId: t, name: "Type" } });
@@ -288,7 +290,7 @@ describeDb("W-4027: no category, and one category for many products (real Postgr
       });
 
       it("all regulated: nothing is written or sent, and a repeat says the same", async () => {
-        const none = { changed: 0, unchanged: 0, regulated: ["Widget R"], gone: 0 };
+        const none = { ...USED, changed: 0, unchanged: 0, regulated: ["Widget R"], gone: 0 };
         const id = randomUUID();
         expect([await set(t, id, [reg]), await set(t, id, [reg])]).toEqual([none, none]);
         expect(await undo(t, id)).toEqual({ changed: 0, kept: [] });
@@ -301,7 +303,7 @@ describeDb("W-4027: no category, and one category for many products (real Postgr
         const a = await mk(t, "Widget A", { category: "Vape" });
         const theirs = await mk(await seedTenant("other"), "Widget X");
         const id = randomUUID();
-        const mixed = { changed: 1, unchanged: 1, regulated: ["Widget R"], gone: 2 };
+        const mixed = { ...USED, changed: 1, unchanged: 1, regulated: ["Widget R"], gone: 2 };
         expect(await set(t, id, [a, reg, same, { id: randomUUID() }, theirs])).toEqual(mixed);
         expect(await categories(a, reg, same, theirs)).toEqual(["Snacks", "Mint", "Snacks", null]);
         // the press id decides: a repeat gets the first answer, also with another list, and writes nothing
@@ -479,9 +481,92 @@ describeDb("W-4027: no category, and one category for many products (real Postgr
       const t = await seedTenant("spelling");
       const p = await mk(t, "Widget A", { category: "SNACKS" });
       await label(t, "Snacks");
-      await set(t, randomUUID(), [p]);
+      // the one spelling there is stays, whatever capitals are typed
+      const same = { changed: 0, unchanged: 1, ...ALL, category: "SNACKS", isNew: false };
+      expect(await set(t, randomUUID(), [p])).toEqual(same);
+      await mk(t, "Widget B", { category: "Snacks" });
+      const id = randomUUID();
+      await set(t, id, [p]);
       expect(await categories(p)).toEqual(["Snacks"]);
       expect(await labelled(t)).toBe(0);
+      await undo(t, id);
+      expect(await categories(p)).toEqual(["SNACKS"]);
+    });
+
+    describe("which spelling is saved", () => {
+      const day = 86_400_000;
+      /** A category deal that runs from `from` to `to` days from now. */
+      const deal = (t: string, category: string, from = -1, to = 9, isActive = true) =>
+        prisma.promotion.create({
+          data: {
+            tenantId: t,
+            name: "Acme deal",
+            scope: "CATEGORY",
+            category,
+            isActive,
+            startsAt: new Date(Date.now() + from * day),
+            endsAt: new Date(Date.now() + to * day),
+          },
+        });
+      type Deal = [string, number?, number?, boolean?];
+      it.each<[string, string, string[], Deal[], string]>([
+        ["a running deal's", "snacks", ["snacks"], [["Snacks"]], "Snacks"],
+        ["the one of a deal that starts tomorrow", "snacks", ["snacks"], [["Snacks", 1]], "Snacks"],
+        ["a deal's, before any product has it", "snacks", [], [["Snacks"]], "Snacks"],
+        [
+          "the typed one, when a product has it",
+          "Snacks",
+          ["snacks", "snacks", "Snacks"],
+          [],
+          "Snacks",
+        ],
+        [
+          "the typed one: the deal is paused",
+          "snacks",
+          ["snacks"],
+          [["Snacks", -1, 9, false]],
+          "snacks",
+        ],
+        ["the typed one: the deal has ended", "snacks", ["snacks"], [["Snacks", -9, -1]], "snacks"],
+        [
+          "the typed one of two with a deal",
+          "SNACKS",
+          ["snacks"],
+          [["Snacks"], ["SNACKS"]],
+          "SNACKS",
+        ],
+        [
+          "the one in use, of two others with a deal",
+          "snacks",
+          ["sNacks"],
+          [["Snacks"], ["SNACKS"]],
+          "sNacks",
+        ],
+        ["the one in use", "SNACKS", ["Snacks"], [], "Snacks"],
+        ["the one most products have", "SNACKS", ["Snacks", "snacks", "snacks"], [], "snacks"],
+        ["the typed one, as nobody has it", "Snacks", ["Iced Snacks"], [["Iced Snacks"]], "Snacks"],
+      ])("%s", async (_, typed, used, deals, saved) => {
+        const t = await seedTenant("spelling");
+        await Promise.all(used.map((category, i) => mk(t, `Gadget ${i}`, { category })));
+        await Promise.all(deals.map((d) => deal(t, ...d)));
+        const rows = [await mk(t, "Widget A"), await mk(t, "Widget B", { category: "Mint" })];
+        const id = randomUUID();
+        const isNew = !used.some((c) => /^snacks$/i.test(c));
+        const out = { category: saved, isNew, changed: 2, unchanged: 0, regulated: [], gone: 0 };
+        const answer = await set(t, id, rows, typed);
+        expect(await categories(...rows)).toEqual([saved, saved]);
+        expect(answer).toEqual(out);
+        await deal(t, typed.toUpperCase()); // what comes later changes nothing for the same press
+        expect(await set(t, id, rows, typed)).toEqual(out);
+        expect(await undo(t, id)).toEqual({ changed: 2, kept: [] });
+        expect(await categories(...rows)).toEqual([null, "Mint"]);
+      });
+
+      it("a name no product has is new, and a product sent twice counts once", async () => {
+        const t = await seedTenant("new");
+        const a = await mk(t, "Widget A");
+        expect(await set(t, randomUUID(), [a, a])).toEqual({ changed: 1, unchanged: 0, ...ALL });
+      });
     });
 
     it("500 products, 100 of them in 50 families, in one press and one Undo", async () => {

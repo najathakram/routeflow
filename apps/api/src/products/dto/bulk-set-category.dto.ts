@@ -1,5 +1,5 @@
 import { Transform } from "class-transformer";
-import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsString, Length } from "class-validator";
+import { ArrayMaxSize, ArrayMinSize, IsString, Length } from "class-validator";
 import { RULE_TARGETS_MAX_PER_REQUEST } from "../../selling-restrictions-admin/dto/rule-targets.dto";
 
 /** POST /products/bulk-category/undo. */
@@ -12,7 +12,6 @@ export class UndoSetCategoryDto {
 export class BulkSetCategoryDto extends UndoSetCategoryDto {
   @ArrayMinSize(1)
   @ArrayMaxSize(RULE_TARGETS_MAX_PER_REQUEST)
-  @ArrayUnique()
   @IsString({ each: true })
   ids: string[];
 

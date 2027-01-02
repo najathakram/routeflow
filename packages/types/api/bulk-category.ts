@@ -1,5 +1,7 @@
-/** W-4027: POST /products/bulk-category. `unchanged` had it already; `regulated` (all names) keep their type's; `gone` aren't there. */
+/** W-4027: POST /products/bulk-category. `category`: as saved; `isNew`: no product had it. `unchanged` had it already; `regulated` (all names) keep their type's; `gone` aren't there. */
 export interface BulkSetCategoryResult {
+  category: string;
+  isNew: boolean;
   changed: number;
   unchanged: number;
   regulated: string[];
