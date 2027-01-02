@@ -51,6 +51,8 @@ export interface SaleHeader {
   data: Record<string, any>;
   terms: { label: string | null; dueDate: Date | null } | null;
   actor?: JwtPayload;
+  /** W-3164: the new text of the invoice's stored lines, by row id. */
+  wording?: { orderId: string; texts: ReadonlyMap<string, string> };
 }
 
 /** What the restated invoice and the stock rows read, in the edit transaction, just before a dry run rolls back. */
@@ -226,8 +228,11 @@ export function saleRevisionOf(
       );
       if (d.blocked) throw invoiceEditRefusal(d.blocked);
       await assertSalesNotLockedForEdit(db, { tenantId, invoiceId: invoice.id });
-      const { terms = null, actor } = input.header ?? {};
+      const { terms = null, actor, wording } = input.header ?? {};
       await auditTermsChanged(db, tenantId, invoice, terms, actor); // its status is on the `invoice.revised` row
+      // W-3164: the rebuild reads the rows right after this, and keeps a sent line's text (`keepSentWording`)
+      for (const [id, description] of wording?.texts ?? [])
+        await db.invoiceItem.update({ where: { id }, data: { description } });
     },
     headerOf: (invoiceId) => (invoiceId === input.invoiceId ? input.header?.data : undefined),
     auditExtra(invoiceId) {

@@ -129,6 +129,30 @@ const takesDiscount = (it: EditItem, row: StoredRow | null) =>
 const uncarried = (it: EditItem, row: StoredRow | null) =>
   uncarriedFigures(it, row).filter((f) => f !== "discount" || !takesDiscount(it, row));
 
+/**
+ * W-3164: the stored lines given new words, and the save without them: words alone never go through the order edit, which
+ * would tax the sale again. Anything left in `items` keeps its answer (no text, the returned-check fee, a line that is
+ * replaced by another product or goes back to its plain pack).
+ */
+function wordingOf(stored: readonly StoredRow[], items: readonly EditItem[]) {
+  const texts = new Map<string, string>();
+  const rest = items.map((it) => {
+    const row = stored.find((r) => r.id === it.id);
+    if (!row || !takesDiscount(it, row) || !uncarriedFigures(it, row).includes("description"))
+      return it;
+    // a charge's is cleaned and limited as its name on the order is (`added`)
+    const description = row.productId
+      ? text(it.description)
+      : stripHtml(text(it.description)).trim();
+    const plainPack = !!text(row.unitLabel) && it.unitLabel !== undefined && !text(it.unitLabel);
+    const tooLong = !row.productId && description.length > 256;
+    if (!description || tooLong || plainPack || isNsfLine({ ...row, description })) return it;
+    texts.set(row.id, description);
+    return { ...it, description: undefined } as unknown as EditItem;
+  });
+  return { texts, rest };
+}
+
 /** A figure the order line cannot carry (tax rate, free units, unit, wording) must be unchanged. */
 function assertCarriable(it: EditItem, row: StoredRow | null, newUnit = false): void {
   // the list itself: invoices/order-carriable.ts (shared with the recurring sale shape). W-3149: a product NEW to the
@@ -391,6 +415,7 @@ export function toOrderEdit(
   items: readonly EditItem[],
   answers: ReadonlyMap<string, ShippedLineAnswer>,
   units: UnitChanges = new Map(),
+  texts: ReadonlyMap<string, string> = new Map(),
 ): Entry[] {
   const rowById = new Map(stored.map((r) => [r.id, r]));
   const lineById = new Map(lines.map((l) => [l.id, l]));
@@ -436,6 +461,14 @@ export function toOrderEdit(
     const line = seen.has(row.id) ? undefined : lineOfRow(row);
     if (line) entries.push(removed(line, answers));
   }
+  // W-3164: a charge's new name goes in its line's own entry: the order edit takes each line once
+  for (const row of stored) {
+    const line = !row.productId && texts.has(row.id) ? lineOfRow(row) : undefined;
+    if (!line) continue;
+    const entry = entries.find((e) => e.id === line.id);
+    if (entry) entry.name = texts.get(row.id);
+    else entries.push({ id: line.id, name: texts.get(row.id) });
+  }
   return entries;
 }
 
@@ -469,6 +502,8 @@ interface SaleLineReads {
 
 /** W-2580: the invoice's own details this save changes (null: none), and the line edit (null: every line is as stored). */
 interface SaleEditReads {
+  /** W-3164: the save without its new words, which are in `header`. */
+  dto: UpdateInvoiceDto;
   header: SaleHeader | null;
   lineEdit: SaleLineReads | null;
   /** W-2592: an undelivered order's draft, not a sent invoice. */
@@ -516,10 +551,10 @@ async function readSaleEdit(
   }
   const refused = refusedWords(inv, dto);
   if (refused) throw lineRefused(refused, API_ERROR_CODES.INVOICE_SALE_DETAIL_REFUSED);
-  const header = saleHeaderOf(inv, dto, actor);
+  const details = saleHeaderOf(inv, dto, actor);
 
   const db = deps.prisma.forTenant();
-  const counted = await regulatedMonthWords(db, inv, header);
+  const counted = await regulatedMonthWords(db, inv, details);
   if (counted) throw lineRefused(counted, API_ERROR_CODES.INVOICE_SALE_DETAIL_REFUSED);
   const stored: StoredRow[] = dto.items
     ? await db.invoiceItem.findMany({
@@ -530,10 +565,16 @@ async function readSaleEdit(
   // W-2583: a save since the screen opened re-creates the lines it changes, so on an old token a gone id is stale.
   if (preview && dto.items?.some((it) => it.id && !stored.some((r) => r.id === it.id)))
     assertInvoiceCurrent(inv, dto.expectedUpdatedAt);
+  const { texts, rest } = wordingOf(mirror ? [] : stored, dto.items ?? []);
+  if (texts.size > 0) dto = { ...dto, items: rest };
+  const header =
+    texts.size > 0
+      ? { data: {}, terms: null, actor, ...details, wording: { orderId, texts } }
+      : details;
   const asIs = !dto.items || sameLines(stored, dto.items);
   const typedLines = typedLinesOf(stored, dto.items ?? []);
   if (asIs && !typedFiguresOf(inv, dto, [], {}, typedLines))
-    return { header, lineEdit: null, mirror };
+    return { dto, header, lineEdit: null, mirror };
   const items = dto.items ?? [];
   const live = await liveInvoicesOfSale(db, orderId);
   if (!isEditableSaleGroup(live)) throw saleHasSiblings(orderId); // IF-1S PR 8: only one sibling group is one sale
@@ -607,7 +648,7 @@ async function readSaleEdit(
   // W-3151: the unit of a stored line changes on a sent sale only; a draft's mirror answers as it did
   const units = mirror ? new Map<string, never>() : await loadUnitChanges(db, stored, items);
   const typed = typedFiguresOf(inv, dto, live, was, typedLines);
-  return { header, lineEdit: { orderId, live, lines, stored, units, typed, asIs }, mirror };
+  return { dto, header, lineEdit: { orderId, live, lines, stored, units, typed, asIs }, mirror };
 }
 
 /** W-2956: a refused loose-pieces take-off is left out, as it always used to be; `said` tells the person why. */
@@ -689,6 +730,7 @@ export async function translateInvoiceEdit(
 ): Promise<unknown> {
   const reads = await readSaleEdit(deps, inv, dto, actor, false);
   if (!reads) return null;
+  dto = reads.dto;
   const { header, lineEdit, mirror } = reads;
   if (!lineEdit) {
     const { expectedUpdatedAt } = dto;
@@ -702,7 +744,14 @@ export async function translateInvoiceEdit(
     return deps.invoices.findOne(inv.id, actor); // nothing changed: nothing written, the invoice as it is
   }
   const { orderId, live, lines, stored, units, typed, asIs } = lineEdit;
-  const items = toOrderEdit(stored, lines, dto.items ?? [], shippedAnswersOf(dto), units);
+  const items = toOrderEdit(
+    stored,
+    lines,
+    dto.items ?? [],
+    shippedAnswersOf(dto),
+    units,
+    header?.wording?.texts,
+  );
   if (items.length === 0 && !asIs) return null; // only a fee line was left out: today's answer
   const said: string[] = [];
   const edited = (await editOrderOfSale(deps, orderId, items, actor, stored, said, {
@@ -839,6 +888,7 @@ export async function previewSaleEdit(
 ): Promise<SalePreview | null> {
   const reads = await readSaleEdit(deps, inv, dto, actor, true);
   if (!reads) return null;
+  dto = reads.dto;
   const { header, lineEdit, mirror } = reads;
   const expectedUpdatedAt = new Date(inv.updatedAt).toISOString();
   if (!lineEdit) {
@@ -857,7 +907,14 @@ export async function previewSaleEdit(
   const { orderId, live, lines, stored, units, typed, asIs } = lineEdit;
   const shippedCuts = shippedCutsOf(stored, lines, dto.items ?? [], units);
   const run = async (answers: ReadonlyMap<string, ShippedLineAnswer>) => {
-    const items = toOrderEdit(stored, lines, dto.items ?? [], answers, units);
+    const items = toOrderEdit(
+      stored,
+      lines,
+      dto.items ?? [],
+      answers,
+      units,
+      header?.wording?.texts,
+    );
     if (items.length === 0 && !asIs) return null;
     const said: string[] = [];
     const answer = await dryRunOf(() =>

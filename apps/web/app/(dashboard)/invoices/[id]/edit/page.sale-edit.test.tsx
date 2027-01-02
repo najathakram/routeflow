@@ -154,7 +154,7 @@ describe("W-2583 sent sale edit", () => {
     renderWithProviders(<EditInvoicePage />);
     expect(screen.getByLabelText("Tax %")).toBeDisabled();
     expect(screen.queryByText(/is fixed once/i)).toBeNull();
-    expect(screen.getByText(/wording and tax stay/i)).toBeInTheDocument();
+    expect(screen.getByText("Tax stays as billed on a sent sale.")).toBeInTheDocument();
   });
 
   it("W-3150: the discount and the shipping are open, and go to the check as typed", async () => {
@@ -1190,11 +1190,45 @@ describe("W-2653 a charge on a sent sale", () => {
     expect(screen.queryByRole("button", { name: "Add a charge" })).not.toBeInTheDocument();
   });
 
-  it("a stored charge keeps its name", () => {
-    mockInvoice = invoice({ items: [caseLine, stored] });
+  it("a fee only the invoice holds keeps its name", () => {
+    mockInvoice = invoice({ items: [caseLine, { ...stored, orderItemId: null }] });
     renderWithProviders(<EditInvoicePage />);
     expect(screen.getByText("Delivery")).toBeInTheDocument();
     expect(screen.queryByDisplayValue("Delivery")).not.toBeInTheDocument();
+  });
+
+  it("W-3164: a stored charge's name is open, without the focus, and comes back when left empty", async () => {
+    mockInvoice = invoice({ items: [caseLine, stored] });
+    renderWithProviders(<EditInvoicePage />);
+    const name = screen.getByLabelText("Charge name");
+    expect(name).toHaveValue("Delivery");
+    expect(name).not.toHaveFocus();
+    const user = userEvent.setup();
+    await user.clear(name);
+    expect(name).toHaveValue("");
+    await user.tab();
+    expect(name).toHaveValue("Delivery");
+    await user.type(name, " to dock 4");
+    const dto = await review();
+    expect(dto.items[1]).toMatchObject({ id: "li-9", description: "Delivery to dock 4" });
+  });
+
+  it("W-3164: a product line's words wait behind a link, and go to the check with its product and count", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Change the wording, Orange juice" }));
+    const words = screen.getByLabelText("Wording, Orange juice");
+    expect(words).toHaveFocus();
+    await user.clear(words);
+    await user.type(words, "Orange juice, no pulp");
+    const dto = await review();
+    expect(dto.items[0]).toMatchObject({
+      id: "li-1",
+      productId: "p-oj",
+      description: "Orange juice, no pulp",
+      qty: 2,
+      unitLabel: "Case",
+    });
   });
 });
 
