@@ -16,6 +16,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { _resetLockPoolForTests } from "../common/db-locks";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { TILL_ADMIN } from "../testing/till-user";
 
 describeDb("W-1899 editing a payment whose receipt kept credit — real Postgres", () => {
@@ -96,6 +97,34 @@ describeDb("W-1899 editing a payment whose receipt kept credit — real Postgres
     await prisma.invoicePayment.update({ where: { id: s.rowA.id }, data: { status: "DRAFT" } });
     await edit(s, { status: "VOID" });
     expect((await s.pay(s.rowA.id)).status).toBe("VOID");
+  }, 60_000);
+
+  it("the way out the page names: 130.00 on 100.00 voided, then recorded again as 120.00: Paid, 20.00 credit, no 30.00 left", async () => {
+    const s = await seed("again", { receipt: 130 });
+    const refused = await s.refused(() => edit(s, { amount: 90 }));
+    expect(refused).toMatchObject({ response: { code: "KEPT_CREDIT_AMOUNT_LOCKED" } });
+    await s.voidRow(s.invA, s.rowA, "STAFF_VOID");
+    expect([(await s.inv(s.invA.id)).status, n((await s.ap()).balance)]).toEqual(["SENT", 0]);
+    // "Record again" above what is owed goes to the customer form, which keeps the rest as credit
+    await s.asTenant(() =>
+      invoices.recordStandalonePayment(
+        {
+          customerId: s.customer.id,
+          totalAmount: 120,
+          method: "CASH",
+          paidAt: "2026-11-20",
+          allocations: [{ invoiceId: s.invA.id, amount: 100 }],
+        } as any,
+        { by: TEST_RECORDER } as any,
+      ),
+    );
+    const a = await prisma.invoice.findUniqueOrThrow({
+      where: { id: s.invA.id },
+      include: { payments: { where: { status: "PAID" } } },
+    });
+    expect([a.status, a.payments.map((p) => n(p.amount))]).toEqual(["PAID", [100]]);
+    const credit = await prisma.advancePayment.findMany({ where: { tenantId: s.tenantId } });
+    expect(credit.map((c) => n(c.balance)).filter(Boolean)).toEqual([20]);
   }, 60_000);
 
   /** W-3635: the web page offers Edit and Void on every PAID invoice; this is what each one does to the money. */

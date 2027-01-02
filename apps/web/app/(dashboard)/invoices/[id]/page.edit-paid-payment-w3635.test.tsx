@@ -226,7 +226,7 @@ describe.each(ALL)("on a Paid invoice, %s", (kind) => {
     const { title, description } = mockToast.mock.calls[0][0];
     expect(title).toBe("Failed to update payment");
     expect(description).toBe(
-      "This payment left credit, so its amount can't be changed from this screen yet.",
+      "This payment left credit, so its amount can't be changed here yet. Void it, then use Record again with the right amount.",
     );
   });
 

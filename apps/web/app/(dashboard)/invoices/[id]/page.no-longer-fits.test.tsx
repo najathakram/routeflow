@@ -131,6 +131,7 @@ describe("invoices/[id]: an unconfirmed payment that no longer fits (W-769)", ()
     const row = within((await screen.findByText(FLAG)).closest("li")!);
     fireEvent.click(row.getByRole("button", { name: "Void payment" })); // one, not two
     const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("so the balance due doesn't change");
     fireEvent.click(within(dialog).getByRole("button", { name: "Void payment" }));
     await waitFor(() => expect(mockDelete).toHaveBeenCalledTimes(1));
     expect(mockDelete.mock.calls[0][0]).toBe("/invoices/inv-1/payments/pay-d");
