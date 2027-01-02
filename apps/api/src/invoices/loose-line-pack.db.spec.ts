@@ -857,6 +857,18 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
       [3.5, 84, 84],
     ],
     [
+      "one piece returned at the counter, the return undone, then all of them",
+      async () => {
+        const s = await billedAsPieces();
+        await deliver(s);
+        const one = await credit(s, 1);
+        const { id } = await db.return.findFirstOrThrow({ where: { tenantId: s.tenantId } });
+        await s.run(() => inline.cancel(id, s.principal()));
+        return [one, ...(await returned(s))];
+      },
+      [3.5, 3.5, 84, 84],
+    ],
+    [
       "sent, 4.00 off the line on the invoice page",
       async () => {
         const s = await billedAsPieces(true);
@@ -1079,33 +1091,6 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
       [[[24, 4, 84]], [0.88, 21, 21]],
     ],
     [
-      "A: a levy of 0.10 a piece, delivered, 6 at 14.00 on the invoice page is 24 pieces: 2.40",
-      async () => {
-        const s = await seed();
-        const levy = {
-          name: "Levy",
-          taxType: "EXCISE_PER_UNIT",
-          rate: 0.1,
-          priceIncludesTax: false,
-        };
-        const { id } = await db.trackedCategory.create({ data: { ...levy, tenantId: s.tenantId } });
-        const data = { trackedCategoryId: id };
-        await db.product.update({ where: { id: s.productId }, data });
-        await db.orderItem.update({ where: { id: s.item.id }, data });
-        await size(s, "piece");
-        await bill(s);
-        await db.order.update({ where: { id: s.order.id }, data: { status: "DELIVERED" } });
-        await byInvoice(s, 6, { unitPrice: 14 });
-        const once = await taxed(s);
-        await byInvoice(s, 6, { unitPrice: 14 });
-        return [once, await taxed(s)];
-      },
-      [
-        [2.4, 86.4],
-        [2.4, 86.4],
-      ],
-    ],
-    [
       "billed and sent before the size, nothing saved after it",
       async () => {
         const s = await seed();
@@ -1163,6 +1148,37 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
   ])(
     "row 28 guard, as live: %s",
     async (_what, run, live) => expect(await run()).toEqual(live),
+    90_000,
+  );
+
+  it.each([
+    // [what, once a size of 1, the order, the size the staff read names, count, price, tax and total as live]
+    ["6 at 14.00", false, "DELIVERED", 4, 6, 14, [2.4, 86.4]],
+    ["24 at 3.40", false, "DELIVERED", 4, 24, 3.4, [9.6, 91.2]],
+    ["24 at 3.40 on a draft", false, "CONFIRMED", 4, 24, 3.4, [9.6, 91.2]],
+    ["24 at 3.40, a product once of size 1", true, "DELIVERED", undefined, 24, 3.4, [2.4, 84]],
+  ] as const)(
+    "a levy of 0.10 a piece, billed as 24 pieces, then %s on the invoice page, twice",
+    async (_what, once1, status, named, qty, unitPrice, figures) => {
+      const s = await seed();
+      const levy = { name: "Levy", taxType: "EXCISE_PER_UNIT", rate: 0.1, priceIncludesTax: false };
+      const { id } = await db.trackedCategory.create({ data: { ...levy, tenantId: s.tenantId } });
+      const data = { trackedCategoryId: id };
+      await db.product.update({ where: { id: s.productId }, data });
+      await db.orderItem.update({ where: { id: s.item.id }, data });
+      if (once1) await plainSize(s, 1);
+      else await size(s, "piece");
+      await bill(s);
+      if (once1) await size(s, "piece");
+      await db.order.update({ where: { id: s.order.id }, data: { status } });
+      const inv = await db.invoice.findFirstOrThrow({ where: { orderId: s.order.id } });
+      const read = () => s.run(() => h.invoicesService.findOne(inv.id, s.principal()));
+      const mark = ((await read()) as any).items[0].packAtNewPrice;
+      await byInvoice(s, qty, { unitPrice });
+      const first = await taxed(s);
+      await byInvoice(s, qty, { unitPrice });
+      expect([first, await taxed(s), mark]).toEqual([figures, figures, named]);
+    },
     90_000,
   );
 });

@@ -112,7 +112,8 @@ const editFields = only("issuedEditOn creditedLineIds feeForPaymentId", {
   movedPrices: only("id was reason price back left unread"), // W-3621
 });
 const withReasons = (out: Row, row: Row): Row => {
-  const reasons = only("", { items: only("id overrideReason") })(row).items as Row[] | undefined;
+  const reasons = only("", { items: only("id overrideReason packAtNewPrice") })(row).items as
+    Row[] | undefined;
   const items = out.items as Row[] | undefined;
   return items ? { ...out, items: items.map((line, i) => ({ ...line, ...reasons![i] })) } : out;
 };

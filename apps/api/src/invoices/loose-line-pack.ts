@@ -45,6 +45,12 @@ export async function ownSingles(db: any, rows: any[]): Promise<Set<string>> {
   return new Set(ones.filter(of).map((r) => r.id));
 }
 
+/** Staff read: the size such a line takes once its price changes, so the edit page shows the tax the save will store. */
+export async function stampNewPricePack(db: any, rows: any[]): Promise<void> {
+  const ones = await ownSingles(db, rows);
+  for (const r of rows) if (ones.has(r.id)) r.packAtNewPrice = r.product?.unitsPerBox ?? null;
+}
+
 /**
  * W-3985: a count is in the unit its price was chosen for. A bare count priced while its product had no box size is billed in
  * single pieces (1), whatever size came later. Today's size, as before: a size that was there, a Boxes answer, no answer, a line

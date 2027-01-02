@@ -33,6 +33,7 @@ import {
 import { followInvoiceLines } from "../invoices/correction/follow-invoice-lines";
 import { InvoiceCustomerMove } from "../invoices/invoice-customer-move";
 import { InvoicesController } from "../invoices/invoices.controller";
+import { SIZES_MARKED_SINCE } from "../invoices/loose-line-pack";
 import { PolicyService } from "../policy/policy.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { recordBoxSize } from "../products/price-reading";
@@ -58,6 +59,7 @@ describeDb(
     const tenantIds: string[] = [];
 
     beforeAll(async () => {
+      SIZES_MARKED_SINCE.setTime(0); // never by the clock
       h = await buildInvoiceLedHarness();
       const restrictions = {
         getPolicy: async () => ({ enabled: false, addressPrecedence: "BILLING_FIRST" }),
@@ -1150,7 +1152,9 @@ describeDb(
           const { id } = await s.loose();
           await s.status(id, "DELIVERED");
           await s.answer(4);
+          SIZES_MARKED_SINCE.setTime(Date.now()); // W-3985: a line from before it, the only one whose bill stores the 4
           await s.patchInvoice((await s.bill(id)).id, { qty: 28 });
+          SIZES_MARKED_SINCE.setTime(0);
           expect(await s.storedBox(id)).toBe(4);
           await s.patchOrder(id, { qty: 28, unitPrice: 14.4 });
           expect(await s.storedBox(id)).toBeNull();
@@ -1245,7 +1249,9 @@ describeDb(
           const { id } = await s.loose();
           await s.status(id, "DELIVERED");
           await s.answer(4);
+          SIZES_MARKED_SINCE.setTime(Date.now()); // W-3985: a line from before it, the only one whose bill stores the 4
           await s.patchInvoice((await s.bill(id)).id, { qty: 28 });
+          SIZES_MARKED_SINCE.setTime(0);
           expect(await s.storedBox(id)).toBe(4);
           await s.patchOrder(id, { qty: 28, unitPrice: 3.6 });
           expect(await s.storedBox(id)).toBeNull();
