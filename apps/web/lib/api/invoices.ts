@@ -512,9 +512,12 @@ export function useInvoiceKpiSummary(today: string) {
   });
 }
 
+export const fetchInvoice = (id: string): Promise<Invoice> =>
+  apiClient.get(`/invoices/${id}`).then((r) => r.data);
+
 const invoiceQuery = (id: string) => ({
   queryKey: ["invoices", id],
-  queryFn: (): Promise<Invoice> => apiClient.get(`/invoices/${id}`).then((r) => r.data),
+  queryFn: () => fetchInvoice(id),
 });
 
 export function useInvoice(id: string) {
@@ -714,9 +717,11 @@ export function useChangeInvoiceCustomer() {
     meta: { localErrorToast: true },
     mutationFn: ({ id, ...dto }) =>
       apiClient.post(`/invoices/${id}/change-customer`, dto).then((r) => r.data),
-    // W-3910: someone changed the sale meanwhile: read it again, so the next press sends what is on the screen.
+    // W-3910: someone changed the sale meanwhile, or no answer came back (it may have moved): read it again, so the next
+    // press sends what is on the screen.
     onError: (e, { id }) => {
-      if (saleChangedMeanwhile(e)) invalidateInvoiceMoney(qc, id);
+      if (saleChangedMeanwhile(e) || !("response" in e && e.response))
+        invalidateInvoiceMoney(qc, id);
     },
     onSuccess: (_, { id }) => {
       invalidateInvoiceMoney(qc, id);

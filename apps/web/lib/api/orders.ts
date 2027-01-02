@@ -117,6 +117,9 @@ export interface Order {
   /** Staff-only per-order commission override. `0` = exempt (no commission); `null`/absent = agent/customer default. */
   commissionRatePct?: number | string | null;
   templateId?: string;
+  /** Who made the order (APP = the customer, online); only meant when `sourceRecorded`. */
+  source?: string;
+  sourceRecorded?: boolean;
   lineItems: OrderItem[];
   /** Invoices generated from this order (sibling split invoices share invoiceGroupId). */
   invoices?: Array<{

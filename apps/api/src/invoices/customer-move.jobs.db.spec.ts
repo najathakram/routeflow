@@ -25,9 +25,15 @@ import { AuthorizationGuardService } from "../authorizations/authorization-guard
 import { AuthorizationOverridesService } from "../authorizations/authorization-overrides.service";
 import { describeDb, waitForBlockedSession } from "../common/testing/db-spec";
 import { warmLockPool } from "../common/testing/warm-lock-pool";
+import { EstimatesService } from "../estimates/estimates.service";
 import { ChangeRequestsService } from "../orders/change-requests.service";
+import { OrderTemplatesService } from "../order-templates/order-templates.service";
 import { ProductLabelsService } from "../product-labels/product-labels.service";
+import { RecurringInvoicesService } from "../recurring-invoices/recurring-invoices.service";
+import { RegulatedVisibilityService } from "../buyer/regulated-visibility.service";
 import { RoutesService } from "../routes/routes.service";
+import { CommissionEngineService } from "../sales-agents/commission-engine.service";
+import { CommissionStatementsService } from "../sales-agents/commission-statements.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import {
   buildInvoiceLedHarness,
@@ -84,6 +90,8 @@ const pdfText = (pdf: Buffer): string =>
 describeDb("W-3620: the customer was wrong, and the person can still finish the sale", () => {
   let h: Awaited<ReturnType<typeof buildInvoiceLedHarness>>;
   let mover: InvoiceCustomerMove;
+  let engine: CommissionEngineService;
+  const paysAgents = new Set<string>();
   let routes: RoutesService;
   const tenants: string[] = [];
   const deposit = new Set<string>();
@@ -142,9 +150,14 @@ describeDb("W-3620: the customer was wrong, and the person can still finish the 
       pdfService: pdfs,
       storage,
     });
+    engine = new CommissionEngineService(
+      prisma,
+      { hasFlag: async (tenantId: string) => paysAgents.has(tenantId) } as never,
+      new AuditService(prisma),
+    );
     mover = new InvoiceCustomerMove(
       h.prisma,
-      { syncInvoiceCommissionSafe: async () => undefined } as never,
+      engine, // the real one; a business pays agents only once `agents` names it
       sellingRestrictions,
       { can: async () => false } as never,
       authGuard,
@@ -164,10 +177,30 @@ describeDb("W-3620: the customer was wrong, and the person can still finish the 
   afterAll(async () => {
     for (const tenantId of tenants) {
       const w = { where: { tenantId } };
+      for (const model of [
+        "commissionPayout",
+        "commissionStatementLine",
+        "commissionAdjustment",
+        "commissionStatement",
+        "agentAssignment",
+        "salesAgentRate",
+        "expense",
+        "expenseCategory",
+        "orderReviewFlag",
+        "estimate",
+      ])
+        // prettier-ignore
+        await (h.prisma as any)[model]?.deleteMany(w);
       await h.prisma.commissionAccrual.deleteMany(w);
       await h.prisma.salesAgent.deleteMany(w);
       await h.prisma.customerPrice.deleteMany(w);
-      await h.prisma.invoice.updateMany({ ...w, data: { deliveryBatchId: null } });
+      await h.prisma.invoice.updateMany({
+        ...w,
+        data: { deliveryBatchId: null, recurringInvoiceId: null },
+      });
+      await h.prisma.order.updateMany({ ...w, data: { templateId: null } });
+      await h.prisma.orderTemplate.deleteMany(w);
+      await h.prisma.recurringInvoice.deleteMany(w);
       await h.prisma.deliveryBatch.deleteMany(w);
       await h.prisma.authorizationOverride.deleteMany(w);
       await h.prisma.customerAuthorization.deleteMany(w);
@@ -1560,6 +1593,308 @@ describeDb("W-3620: the customer was wrong, and the person can still finish the 
         ["Order", s.orderId, { customerId: t.a }, { customerId: t.b }],
       ]); // prettier-ignore
     }, 60_000);
+  });
+
+  describe("W-3910: the sale came from somewhere else, and the customer can still change", () => {
+    const DAY = 86_400_000;
+    const ago = (days: number) => new Date(Date.now() - days * DAY);
+
+    /** An issued invoice moves to b and is issued to b. Every live invoice of an order ends with its order. */
+    const toB = async (t: Biz, s: Sale, more = {}) => {
+      const issue = async () => {
+        if ((await t.invoice(s)).status === "DRAFT")
+          await t.run(() => h.invoicesService.send(s.invoiceId));
+      };
+      await issue();
+      const answer = await t.move(s, t.b, more);
+      await together(t);
+      await issue();
+      return answer;
+    };
+    const together = async (t: Biz) => {
+      const live = await h.prisma.invoice.findMany({
+        where: { tenantId: t.tenantId, orderId: { not: null }, status: { not: "VOID" } },
+        include: { order: { select: { customerId: true } } },
+      });
+      expect(live.filter((i) => i.customerId !== i.order!.customerId)).toEqual([]);
+    };
+    const both = async (t: Biz) => ({ a: await t.owed(t.a), b: await t.owed(t.b) });
+    const buyer = async (t: Biz) =>
+      ({
+        ...t.user,
+        sub: (await h.prisma.customer.findUniqueOrThrow({ where: { id: t.a } })).userId,
+        role: "CUSTOMER",
+      }) as JwtPayload;
+    const invoiceOf = async (t: Biz, orderId: string): Promise<Sale> => {
+      await t.run(() => h.invoicesService.createInvoiceFromOrder(orderId));
+      const { id } = await h.prisma.invoice.findFirstOrThrow({ where: { orderId } });
+      return { orderId, invoiceId: id };
+    };
+
+    /** a's own order from the portal, delivered. */
+    async function portal(t: Biz): Promise<Sale> {
+      const dto = { customerId: t.a, items: [{ productId: t.product, qty: 5 }] };
+      const who = await buyer(t);
+      const order: any = await t.run(() => h.orders.create(dto, who));
+      const row = await h.prisma.order.findUniqueOrThrow({ where: { id: order.id } });
+      expect([row.source, row.sourceRecorded]).toEqual(["APP", true]);
+      const s = await invoiceOf(t, order.id);
+      await t.status(s, "CONFIRMED", "DELIVERED");
+      return s;
+    }
+
+    /** a's standing order of 5 for every day, made 30 days ago. */
+    async function standing(t: Biz) {
+      const { prisma } = h;
+      // The daily run is for active businesses only.
+      await prisma.tenant.update({ where: { id: t.tenantId }, data: { status: "ACTIVE" } });
+      const { id } = await prisma.orderTemplate.create({
+        data: {
+          tenantId: t.tenantId, customerId: t.a, name: "acme every day", daysOfWeek: [1, 2, 3, 4, 5, 6, 7],
+          createdAt: ago(30), createdByRole: "TENANT_ADMIN", itemsEditedByRole: "TENANT_ADMIN",
+          items: { create: [{ tenantId: t.tenantId, productId: t.product, qty: 5 }] },
+        },
+      }); // prettier-ignore
+      const templates = new OrderTemplatesService(
+        prisma,
+        h.tenantCtx,
+        h.orders,
+        { checkAuthorized: async () => ({ blocked: [] }) } as never,
+        { sendToCustomer: async () => undefined, sendToTenantOperators: async () => undefined } as never,
+        { get: async () => "0" } as never,
+        h.orders.sellingRestrictions,
+        { read: async () => "off" } as never,
+        new RegulatedVisibilityService(prisma),
+      ); // prettier-ignore
+      const orders = () =>
+        prisma.order.findMany({ where: { templateId: id }, orderBy: { createdAt: "asc" } });
+      /** The daily run: today's, or the one of another day (its last run, 12:00 UTC). */
+      const daily = async (day = 0) => {
+        const at = new Date(Date.now() + day * DAY);
+        at.setUTCHours(12, 0, 0, 0);
+        await templates.generateDailyOrders(day ? at : undefined);
+        return orders();
+      };
+      const [first] = await daily();
+      const s = await invoiceOf(t, first.id);
+      await t.status(s, "CONFIRMED", "DELIVERED");
+      return { s, daily, id };
+    }
+
+    /** a's recurring invoice of 100.00, made 30 days ago, and its first run. */
+    async function recurring(t: Biz) {
+      const { prisma } = h;
+      const { id } = await prisma.recurringInvoice.create({
+        data: {
+          tenantId: t.tenantId, customerId: t.a, frequency: "WEEKLY", dayOfWeek: 1, nextRunAt: ago(0), createdAt: ago(30),
+          items: { create: [{ tenantId: t.tenantId, productId: t.product, description: "Widget", qty: 5, unitPrice: 20 }] },
+        },
+      }); // prettier-ignore
+      const schedules = new RecurringInvoicesService(
+        prisma,
+        h.tenantCtx,
+        h.invoicesService,
+        h.orders.sellingRestrictions,
+        { sendToTenantOperators: async () => undefined } as never,
+        { hasFlag: async () => true } as never,
+      );
+      const run = async (): Promise<Sale> => {
+        const made: any = await t.run(() => schedules.runNow(id, t.user));
+        return { orderId: "", invoiceId: made.id };
+      };
+      return { s: await run(), run, id };
+    }
+
+    it("R1 a portal order: a owes 0.00, b 100.00; it is in b's list, gone from a's, and nobody is told", async () => {
+      const t = await business("orders-first");
+      const s = await portal(t);
+      await t.run(() => h.invoicesService.send(s.invoiceId));
+      t.told();
+      await t.move(s, t.b);
+      expect(t.told()).toEqual([]);
+      await together(t);
+      await t.run(() => h.invoicesService.send(s.invoiceId));
+      expect(await both(t)).toEqual({ a: 0, b: 100 });
+      const listed = async (customerId: string) =>
+        ((await t.run(() => h.orders.findAll({ customerId } as never, t.user))) as any).data.map(
+          (x: any) => x.id,
+        );
+      expect([await listed(t.a), await listed(t.b)]).toEqual([[], [s.orderId]]);
+    }, 60_000);
+
+    it("R2 today's standing order: b owes 100.00, today makes no second one, and the next day's is a's", async () => {
+      const t = await business("orders-first");
+      const { s, daily } = await standing(t);
+      await toB(t, s);
+      expect(await both(t)).toEqual({ a: 0, b: 100 });
+      expect((await daily()).map((o) => o.customerId)).toEqual([t.b]);
+      expect((await daily(1)).map((o) => o.customerId)).toEqual([t.b, t.a]);
+    }, 60_000);
+
+    it("R3 an invoice of a recurring schedule: b owes 100.00, the next one is a's", async () => {
+      const t = await business("orders-first");
+      const { s, run } = await recurring(t);
+      await toB(t, s);
+      expect(await both(t)).toEqual({ a: 0, b: 100 });
+      const next = await t.invoice(await run());
+      expect([next.customerId, Number(next.total)]).toEqual([t.a, 100]);
+    }, 60_000);
+
+    it("R4 an invoice made from an estimate: b owes 100.00, the estimate stays a's and keeps its invoice", async () => {
+      const t = await business("orders-first");
+      const { id } = await h.prisma.estimate.create({
+        data: {
+          tenantId: t.tenantId, estimateNumber: "EST-1", customerId: t.a, status: "ACCEPTED", subtotal: 100, total: 100,
+          items: { create: [{ tenantId: t.tenantId, productId: t.product, description: "Widget", qty: 5, unitPrice: 20, subtotal: 100 }] },
+        },
+      }); // prettier-ignore
+      await t.run(() => h.module.get(EstimatesService).convertToInvoice(id, t.user));
+      const estimate = () => h.prisma.estimate.findUniqueOrThrow({ where: { id } });
+      const invoiceId = (await estimate()).invoiceId!;
+      await toB(t, { orderId: "", invoiceId });
+      expect(await both(t)).toEqual({ a: 0, b: 100 });
+      expect(await estimate()).toMatchObject({ customerId: t.a, invoiceId, status: "CONVERTED" });
+    }, 60_000);
+
+    it("R5 an open review flag goes along and stays open", async () => {
+      const t = await business("orders-first");
+      const s = await t.sell(t.a);
+      await t.status(s, "CONFIRMED", "DELIVERED");
+      await t.run(() => h.invoicesService.send(s.invoiceId));
+      const flag = { tenantId: t.tenantId, orderId: s.orderId, kind: "PRICE_CHANGED_OFFLINE" as const };
+      await h.prisma.orderReviewFlag.create({ data: { ...flag, detail: {} } });
+      await t.move(s, t.b);
+      await together(t);
+      expect(await t.book(s)).toMatchObject({ customers: [t.b], live: 1, total: 100 });
+      expect(await h.prisma.orderReviewFlag.count({ where: { ...flag, resolvedAt: null } })).toBe(1);
+    }, 60_000); // prettier-ignore
+
+    it("R5b an open change request still stops it", async () => {
+      const t = await business("orders-first");
+      const s = await t.sell(t.a);
+      await t.status(s, "CONFIRMED", "DELIVERED");
+      await h.prisma.changeRequest.create({
+        data: {
+          tenantId: t.tenantId, orderId: s.orderId, type: "NOTE", status: "PENDING", payload: {},
+          requestedById: t.user.sub, requestedByRole: "TENANT_ADMIN",
+        } as never,
+      }); // prettier-ignore
+      await expect(toB(t, s)).rejects.toMatchObject({
+        response: { reason: "ORDER_LINKED", detail: "OPEN_REVIEW" },
+      });
+      expect(await both(t)).toEqual({ a: 100, b: 0 });
+    }, 60_000);
+
+    it.each(["an office sale", "a portal order"])("%s, moved and then saved twice as it is: still b's 100.00", async (what) => {
+      const t = await business("orders-first");
+      const s = what === "an office sale" ? await t.sell(t.a) : await portal(t);
+      await t.move(s, t.b);
+      const line = await h.prisma.orderItem.findFirstOrThrow({ where: { orderId: s.orderId } });
+      for (const _save of [1, 2])
+        await t.run(() => h.orders.updateOrderItems(s.orderId, { items: [{ id: line.id, qty: 5 }] }, t.user));
+      await together(t);
+      expect(await t.book(s)).toMatchObject({ customers: [t.b], live: 1, total: 100 });
+      expect(await t.onShelf()).toBe(95);
+    }, 60_000); // prettier-ignore
+
+    /** Agents at 5% from 60 days ago: `of` names each customer's. Returns what each agent has on the sale. */
+    async function agents(t: Biz, of: { a: string; b: string }, stoppedAt?: Date) {
+      const { prisma } = h;
+      const { tenantId } = t;
+      paysAgents.add(tenantId);
+      const ids = new Map<string, string>();
+      for (const name of new Set([of.a, of.b])) {
+        const stop = name === "two" && stoppedAt;
+        const { id: agentId } = await prisma.salesAgent.create({
+          data: { tenantId, name, ...(stop && { status: "STOPPED_FOR_NEW", stopNewBusinessAt: stop }) },
+        }); // prettier-ignore
+        ids.set(name, agentId);
+        await prisma.salesAgentRate.create({
+          data: { tenantId, agentId, ratePct: 5, effectiveFrom: ago(60) },
+        });
+      }
+      for (const who of ["a", "b"] as const)
+        await prisma.agentAssignment.create({
+          data: {
+            tenantId,
+            customerId: t[who],
+            agentId: ids.get(of[who])!,
+            effectiveFrom: ago(60),
+          },
+        });
+      const statements = new CommissionStatementsService(prisma);
+      return {
+        /** The commission of a paid sale is paid out to agent one: 5.00. */
+        payOut: async (s: Sale) => {
+          await t.run(async () => {
+            await engine.syncInvoiceCommission(s.invoiceId);
+            const made: any = await statements.generate({ agentId: ids.get("one")! });
+            await statements.approve(made.id);
+            await statements.recordPayout(made.id, { amount: 5, method: "CASH" as never });
+          });
+        },
+        /** `[payable, paid out, corrections]` of an agent on this sale, or null without a row. */
+        has: async (name: string, s: Sale) => {
+          const row = await prisma.commissionAccrual.findFirst({
+            where: { tenantId, invoiceId: s.invoiceId, agentId: ids.get(name)! },
+            include: { adjustments: true },
+          });
+          return (
+            row && [
+              Number(row.payableAmount),
+              Number(row.claimedAmount),
+              row.adjustments.map((x) => `${x.kind} ${Number(x.amount).toFixed(2)}`),
+            ]
+          );
+        },
+      };
+    }
+    const PAID = { paidBy: "NEW_CUSTOMER" };
+
+    async function paidOut(of: { a: string; b: string }) {
+      const t = await business("orders-first");
+      const own = await agents(t, of);
+      const s = await t.sell(t.a);
+      await t.status(s, "CONFIRMED", "DELIVERED");
+      await t.billAndPay(s);
+      await own.payOut(s);
+      expect(await own.has("one", s)).toEqual([5, 5, []]);
+      return { t, s, own };
+    }
+
+    it("R6, R7 a paid-out commission: taken back from one and owed to two; Undo puts it back", async () => {
+      const { t, s, own } = await paidOut({ a: "one", b: "two" });
+      const { customerMoveId } = await toB(t, s, PAID);
+      expect(await own.has("one", s)).toEqual([0, 5, ["REASSIGNMENT -5.00"]]);
+      expect(await own.has("two", s)).toEqual([5, 0, []]);
+      expect(await both(t)).toEqual({ a: 0, b: 0 });
+      await t.move(s, t.a, { undoOf: customerMoveId });
+      await together(t);
+      // one: 5.00 paid out, 5.00 taken back, 5.00 to pay again
+      expect(await own.has("one", s)).toEqual([5, 5, ["REASSIGNMENT -5.00"]]);
+      expect(await own.has("two", s)).toBeNull();
+    }, 60_000);
+
+    it("R6b the same agent for both: nothing changes", async () => {
+      const { t, s, own } = await paidOut({ a: "one", b: "one" });
+      await toB(t, s, PAID);
+      expect(await own.has("one", s)).toEqual([5, 5, []]);
+      expect(await h.prisma.commissionAccrual.count({ where: { tenantId: t.tenantId } })).toBe(1);
+    }, 60_000);
+
+    it.each([
+      ["R8 a's standing order", standing],
+      ["R8b a's recurring invoice", recurring],
+    ])("%s is older than two's stop on new business: two gets no row", async (_what, from) => {
+      const t = await business("orders-first");
+      const own = await agents(t, { a: "one", b: "two" }, ago(10));
+      const { s } = await from(t);
+      await t.billAndPay(s);
+      await own.payOut(s);
+      await toB(t, s, PAID);
+      expect(await own.has("one", s)).toEqual([0, 5, ["REASSIGNMENT -5.00"]]);
+      expect(await own.has("two", s)).toBeNull();
+    }, 60_000); // prettier-ignore
   });
 
   it("L2 every table the list says moves has no row left on a: an open order, then a delivered route order", async () => {

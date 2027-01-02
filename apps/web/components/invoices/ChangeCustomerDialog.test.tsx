@@ -27,9 +27,11 @@ jest.mock("@routeflow/ui/web", () => ({
 }));
 jest.mock("@/lib/api/invoices", () => ({
   useChangeInvoiceCustomer: () => ({ mutate, mutateAsync, isPending: false }),
+  fetchInvoice: (id: string) => mockFetchInvoice(id),
 }));
 /** The order read behind "These move together" (W-3910); null = it didn't load. */
 let mockOrder: { data?: unknown; isFetching: boolean };
+const mockFetchInvoice = jest.fn(); // the invoice as it reads after an Undo that failed
 const mockFetchOrder = jest.fn(); // the order as it reads just before an Undo
 jest.mock("@/lib/api/orders", () => ({
   ...jest.requireActual("@/lib/api/orders"),
@@ -118,6 +120,7 @@ beforeEach(() => {
   mockLed = false;
   mockOrder = { isFetching: false };
   mockFetchOrder.mockRejectedValue(new Error("offline"));
+  mockFetchInvoice.mockRejectedValue(new Error("offline"));
 });
 
 describe("ChangeCustomerDialog", () => {
@@ -623,7 +626,7 @@ describe("W-1909 PR-2: refusal sentences with a next step", () => {
     openOn(withOrder);
     await submitMove();
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "This invoice's order has another live invoice, so this one can't change customer. They move together: reload this page, then try again.",
+      "This invoice's order has another live invoice, so this one can't change customer. They move together. Try again.",
     );
     expect(screen.getByRole("link", { name: "Open the order" })).toHaveAttribute(
       "href",
@@ -658,15 +661,7 @@ describe("W-1909 PR-2: refusal sentences with a next step", () => {
     ],
     [
       "OPEN_REVIEW",
-      "This invoice's order has a change request or review flag still open, so its customer can't change yet. Resolve it, then try again.",
-    ],
-    [
-      "TEMPLATE",
-      "This invoice's order repeats from a template, so its customer can't change here. Void this invoice and bill the right customer.",
-    ],
-    [
-      "BUYER_PORTAL",
-      "The customer placed this invoice's order online, so its customer can't change here. Void this invoice and bill the right customer.",
+      "This invoice's order has a change request still open, so its customer can't change yet. Resolve it, then try again.",
     ],
     [
       "TAX_EXEMPTION",
@@ -708,10 +703,6 @@ describe("W-1909 PR-2: refusal sentences with a next step", () => {
     [
       "LINKED_DOCUMENT",
       "This invoice is linked to another document, so its customer can't change. Create a new invoice for the right customer.",
-    ],
-    [
-      "COMMISSION_CLAIMED",
-      "A sales commission on this invoice was already claimed, so its customer can't change. Create a new invoice for the right customer.",
     ],
     [
       "TOTALS_WOULD_CHANGE",
@@ -2148,5 +2139,67 @@ describe("W-3910: the whole sale moves", () => {
       row(4, "VOID", 7),
     ];
     expect(await undoOf([row(1, "DRAFT", 40), row(2, "DRAFT", 60)], none)).toBeUndefined();
+  });
+
+  const PORTAL = "This was ordered online. After the move, only Acme New sees it there.";
+  const STANDING =
+    "The standing order doesn't move. Its next order is still for the customer it was set up for.";
+  const RECURRING =
+    "The recurring invoice doesn't move. Its next invoice is still for the customer it was set up for.";
+  const one = { status: "DELIVERED", invoices: [row(1, "DRAFT", 40)] };
+  const notes = () => screen.getAllByRole("note").map((n) => n.textContent);
+  const TERMS = "Prices, terms and notes were set for Acme Old. Check them before you send.";
+
+  it.each([
+    ["an online order", { source: "APP", sourceRecorded: true }, {}, [PORTAL]],
+    ["an older order nobody knows the source of", { source: "APP", sourceRecorded: false }, {}, []],
+    ["an office sale", { source: "PHONE", sourceRecorded: true }, {}, []],
+    ["a standing order's order", { templateId: "t-1" }, {}, [STANDING]],
+    ["a recurring invoice", {}, { recurringInvoiceId: "r-1" }, [RECURRING]],
+  ])("says before the press what stays: %s", async (_what, ofOrder, ofInvoice, said) => {
+    mockOrder = order({ ...one, ...ofOrder });
+    await show({ ...sale, ...ofInvoice }, false);
+    expect(notes()).toEqual([TERMS, ...said]);
+  });
+
+  it("a recurring invoice with no order says so too", async () => {
+    await show({ ...(invoice as object), recurringInvoiceId: "r-1" }, false);
+    expect(notes()).toEqual([TERMS, RECURRING]);
+  });
+
+  it("moved once before: no note names the customer it leaves as the one it was set up for", async () => {
+    // The standing order, the recurring invoice and the online order are a third customer's; the sale is now Acme Old's.
+    mockOrder = order({ ...one, source: "APP", sourceRecorded: true, templateId: "t-1" });
+    await show({ ...sale, recurringInvoiceId: "r-1" }, false);
+    const [terms, ...said] = notes();
+    expect(terms).toBe(TERMS);
+    expect(said).toEqual([PORTAL, STANDING, RECURRING]);
+    expect(said.join(" ")).not.toContain("Acme Old");
+  });
+
+  it.each([
+    ["the sale is back: the answer got lost", "c-old", "Back to Acme Old."],
+    ["the sale is still with the new customer", "c-new", "Could not undo"],
+  ])("an Undo that fails reads the invoice again: %s", async (_what, customer, title) => {
+    mutate.mockImplementation((_dto: unknown, h: { onSuccess: (r: unknown) => void }) =>
+      h.onSuccess({ updatedAt: "x", customerMoveId: "m-1" }),
+    );
+    mutateAsync.mockRejectedValue(new Error("Network Error"));
+    mockFetchInvoice.mockResolvedValue({ id: "inv-1", customer: { id: customer } });
+    open();
+    await pickNew();
+    fireEvent.click(moveIt());
+    toast.mock.calls[0][0].action.onClick();
+    await waitFor(() => expect(toast).toHaveBeenCalledTimes(2));
+    expect(toast.mock.calls[1][0].title).toBe(title);
+  });
+
+  it("a sale someone else changed (STALE) asks who paid again", async () => {
+    mockOrder = order();
+    refuse({ code: "INVOICE_CUSTOMER_MOVE_REFUSED", reason: "STALE" });
+    await show();
+    fireEvent.click(screen.getByRole("radio", { name: "Acme New paid" }));
+    fireEvent.click(moveIt());
+    expect(screen.getByRole("radio", { name: "Acme New paid" })).not.toBeChecked();
   });
 });

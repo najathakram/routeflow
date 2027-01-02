@@ -1,6 +1,9 @@
 import {
   INVOICE_CUSTOMER_MOVE_PAYMENTS_STAY,
+  INVOICE_CUSTOMER_MOVE_RECURRING_NOTE,
+  INVOICE_CUSTOMER_MOVE_STANDING_ORDER_NOTE,
   invoiceCustomerMoveBackToDraft,
+  invoiceCustomerMovePortalNote,
   invoiceCustomerMoveRestGoes,
   invoiceCustomerMoveTogetherTitle,
   invoiceCustomerMoveVoidStays,
@@ -93,4 +96,26 @@ export function SaleMoveList({
       ))}
     </section>
   );
+}
+
+/** W-3910: where the sale came from, and what that means after the move. */
+export function SaleSourceNotes({
+  order,
+  recurring,
+  newName,
+}: {
+  order?: Order;
+  recurring: boolean;
+  newName: string;
+}) {
+  const notes = [
+    order?.source === "APP" && order.sourceRecorded && invoiceCustomerMovePortalNote(newName),
+    order?.templateId && INVOICE_CUSTOMER_MOVE_STANDING_ORDER_NOTE,
+    recurring && INVOICE_CUSTOMER_MOVE_RECURRING_NOTE,
+  ].filter(Boolean);
+  return notes.map((n) => (
+    <p key={String(n)} role="note" className="rounded-lg bg-surface-raised px-3 py-2 text-navy/80">
+      {n}
+    </p>
+  ));
 }
