@@ -124,6 +124,7 @@ async function line(d: HTMLElement, i: number, qty: number, pack: number, cost: 
   set(search, "Acme");
   await settled();
   fireEvent.mouseDown(await screen.findByRole("option", { name: /Acme Cola/ }));
+  fireEvent.mouseUp(document.body); // a message waits while the mouse is down
   set(box(d, "qty", i), String(qty));
   set(box(d, "pack", i), pack > 1 ? String(pack) : "");
   if (cost !== null) set(box(d, "cost", i), String(cost));
