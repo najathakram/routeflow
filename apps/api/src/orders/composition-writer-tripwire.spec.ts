@@ -133,6 +133,11 @@ const REGISTRY: Record<string, Entry> = {
     reason:
       "W-2783: writes notes only, under the order row lock (lockEditedOrder first), so it can't race a quantity",
   },
+  "orders/typed-prices.ts::stampTypedPrices": {
+    kind: "exempt",
+    reason:
+      "W-3965: writes pricedAt only (when the price was chosen), never a quantity or an amount",
+  },
   "orders/held-short-counts.ts::carryBilledCounts": {
     kind: "exempt",
     reason: "W-2846: invoicedQty only",

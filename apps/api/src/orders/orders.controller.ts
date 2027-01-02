@@ -76,6 +76,8 @@ import {
 import { logDiscountedSkip, mergeBlockedByDiscount } from "./merge-discount-guard";
 import { OWN_ORDER_INSTEAD, refusalCode, saveOrTwin } from "./merge-candidates";
 import type { CreateOrderOptions } from "./order-create-options";
+import { orderAsItIs, stampTypedPrices, takeOrderTypedPrices } from "./typed-prices";
+import { PrismaService } from "../prisma/prisma.service";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { calendarStampFromInput, tenantTodayDay } from "../common/calendar-date";
 import { tenantTimeZone } from "../common/tenant-time-zone";
@@ -112,6 +114,7 @@ export class OrdersController {
     @Optional() private readonly staffOrderEmail?: StaffOrderEmailService,
     // IF-6b: the per-document rule on POST /orders/packing-slips (a Global module; absent only in bare unit builds).
     @Optional() private readonly permissions?: OperatorPermissionsService,
+    @Optional() private readonly prisma?: PrismaService, // W-3965: absent only in bare unit builds
   ) {}
 
   private readonly logger = new Logger(OrdersController.name);
@@ -918,9 +921,11 @@ export class OrdersController {
     @CurrentUser() user: JwtPayload,
   ) {
     // B297 row 352: a CUSTOMER principal on this route names its lines exactly as on the buyer route.
+    const typed = takeOrderTypedPrices(dto, user); // W-3965
     const notes = notesOnly(dto); // W-2783: read before the save, which rewrites its entries
-    const run =
-      user.role === UserRole.CUSTOMER
+    const run = typed.alone
+      ? orderAsItIs(this.prisma!, id)
+      : user.role === UserRole.CUSTOMER
         ? this.ordersService.updateOrderItems(id, dto, user, { buyerLineIds: true })
         : this.ordersService.updateOrderItems(
             id,
@@ -942,6 +947,8 @@ export class OrdersController {
         refusal: e,
       });
     }
+    if (typed.ids.length)
+      await stampTypedPrices(this.prisma!, user, { orderId: id, id: { in: typed.ids } });
     if (user.role === UserRole.CUSTOMER) void this.staffOrderEmail?.notifyBuyerOrderEdited(id); // SA-1063
     return this.forCaller(user, edited);
   }
@@ -957,6 +964,7 @@ export class OrdersController {
     @Body() dto: UpdateOrderItemsDto,
     @CurrentUser() user: JwtPayload,
   ) {
+    takeOrderTypedPrices(dto, user);
     return askEditTotal(this.ordersService, id, dto, user, notesOnly(dto));
   }
 
