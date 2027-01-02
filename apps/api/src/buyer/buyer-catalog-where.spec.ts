@@ -46,6 +46,9 @@ describe("buyerWordsWhere: every word somewhere (W-4027)", () => {
     ["AC 50-M", ["mint"]],
     ["012345678905", ["mint"]],
     ["one-7", ["grape"]],
+    ["acme - mint", ["mint"]],
+    ["acme – mint / 5ct", ["mint"]],
+    ["- /", []],
     ["", ["mint", "grape", "classic", "other"]],
   ])("%j finds %j", (search, want) => {
     expect(found(search)).toEqual(want);

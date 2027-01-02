@@ -464,7 +464,12 @@ export class ProductsService {
 
   async findAll(
     query: ListProductsDto,
-    opts?: { excludeTrackedCategoryIds?: string[]; andWhere?: Record<string, unknown>[] },
+    opts?: {
+      excludeTrackedCategoryIds?: string[];
+      andWhere?: Record<string, unknown>[];
+      /** False: `thumbnailUrl` stays null, for a caller that signs pictures itself. */
+      thumbnails?: false;
+    },
   ) {
     const callerTenantId = this.requireTenant();
     const page = Number(query.page ?? 1);
@@ -534,7 +539,8 @@ export class ProductsService {
     const enriched = await Promise.all(
       data.map(async (p) => {
         // #2533: only a key under this product's own prefix is ever signed.
-        const thumbKey = firstSignableImageKey(p.id, p.imageKeys);
+        const thumbKey =
+          opts?.thumbnails === false ? undefined : firstSignableImageKey(p.id, p.imageKeys);
         const thumbnailUrl = thumbKey ? await this.storage.presignedUrl(thumbKey) : null;
         // #2717 M1 (SA-572b Q5): rows first, else synthesized from the legacy columns.
         const pBarcodeRows = (p as { barcodes?: unknown[] }).barcodes ?? [];

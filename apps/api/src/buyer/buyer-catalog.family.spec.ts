@@ -102,6 +102,9 @@ const CATALOG: Row[] = [
 const NEVER = ["chips", "chips-hidden", "chips-limited", "ghost-a", "ghost-b", "solo-off"];
 const familyOf = (id: string) => CATALOG.find((p) => p.id === id)!.parentProductId ?? id;
 
+/** Every picture key that was signed, in order. */
+const signed: string[] = [];
+
 async function build(catalog: Row[], limited: string[] = [], canBackorder = false) {
   const prisma = createMockPrisma();
   prisma.trackedCategory.findMany.mockResolvedValue([]);
@@ -140,7 +143,12 @@ async function build(catalog: Row[], limited: string[] = [], canBackorder = fals
       { provide: ProductsService, useValue: { findAll } },
       {
         provide: StorageService,
-        useValue: { presignedUrls: async (keys: string[]) => keys.map((k) => `https://s/${k}`) },
+        useValue: {
+          presignedUrls: async (keys: string[]) => {
+            signed.push(...keys);
+            return keys.map((k) => `https://s/${k}`);
+          },
+        },
       },
       {
         provide: OrdersService,
@@ -161,7 +169,52 @@ async function build(catalog: Row[], limited: string[] = [], canBackorder = fals
   return (query: Row) => service.getCatalog(query as any, "c1", "ba1") as Promise<any>;
 }
 
+describe("only the page's pictures are signed", () => {
+  const many = Array.from({ length: 30 }, (_, i) => row(`p${i}`, `Acme ${i}`));
+  const signs = async (query: Row, catalog = many) => {
+    const get = await build(catalog);
+    signed.length = 0;
+    return { res: await get(query), signed: [...signed] };
+  };
+
+  it.each(["best", "price_asc", "price_desc", "name_desc", "name_asc"])(
+    "%s: 5 of 30 products on page 2 sign their 15 pictures, the first one is the thumbnail",
+    async (sort) => {
+      const { res, signed } = await signs({ sort, page: 2, limit: 5 });
+      expect([res.data.length, res.meta.total]).toEqual([5, 30]);
+      const shown = res.data.flatMap((p: any) => p.imageKeys);
+      expect([...signed].sort()).toEqual([...shown].sort());
+      for (const p of res.data) {
+        expect(p.imageUrls).toEqual(p.imageKeys.map((k: string) => `https://s/${k}`));
+        expect(p.thumbnailUrl).toBe(p.imageUrls[0]);
+      }
+    },
+  );
+
+  it("a family's first member signs all its pictures, the others one each", async () => {
+    const fam = row("fam", "Acme Family", { kind: "FAMILY" });
+    const catalog = [fam, ...["a", "b", "c"].map((id) => under(fam, id, id)), ...many];
+    const { res, signed } = await signs({ group: "family", sort: "name_desc", limit: 31 }, catalog);
+    const counts = res.data.filter((p: any) => p.family).map((p: any) => p.imageUrls.length);
+    expect(counts).toEqual([3, 1, 1]);
+    expect(signed).toHaveLength(30 * 3 + 5);
+  });
+});
+
 describe("group=family: one row per main product (W-4027)", () => {
+  it.each(["mint chips", "Acme Chips - Mint"])(
+    "%j, a flavor stored by its short name, finds it as an ordinary tile (W-4055)",
+    async (search) => {
+      // no dash in any stored field: only the name the shop shows has one
+      const fam = row("fam", "Acme Chips", { kind: "FAMILY", sku: "C1" });
+      const mint = under(fam, "mint", "Mint", { sku: "M1" });
+      const catalog = [fam, mint, under(fam, "zest", "Zest", { sku: "Z1" })];
+      const res = await (await build(catalog))({ group: "family", search });
+      expect(res.data.map((p: any) => p.id)).toEqual(["mint"]);
+      expect(res.meta.total).toBe(1);
+    },
+  );
+
   const big = row("big", "Acme 50K", { kind: "FAMILY" });
   const flavors = Array.from({ length: 25 }, (_, i) => under(big, `f${i}`, `Flavor ${i}`));
   const twentySix = [big, ...flavors, row("one", "Zebra")];

@@ -16,11 +16,7 @@ export function pageByFamily(products: BuyerProduct[], page: number, limit: numb
   const start = (page - 1) * limit;
   const data = [...rows.values()]
     .slice(start, start + limit)
-    .flatMap((row) =>
-      row.length === 1
-        ? [{ ...row[0], family: undefined }]
-        : row.map((p, i) => (i === 0 ? p : { ...p, imageUrls: p.imageUrls.slice(0, 1) })),
-    );
+    .flatMap((row) => (row.length === 1 ? [{ ...row[0], family: undefined }] : row));
   return {
     data,
     meta: {

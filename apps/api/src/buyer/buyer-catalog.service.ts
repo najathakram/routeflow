@@ -234,7 +234,7 @@ export class BuyerCatalogService {
           page: fetchAll ? 1 : page,
           limit: fetchAll ? 0 : limit,
         },
-        { ...opts, andWhere: [...andWhere, ...found] },
+        { ...opts, andWhere: [...andWhere, ...found], thumbnails: false },
       );
     let result = await read(search ? [buyerSearchWhere(search)] : []);
     // judged by the total, not the page: every page of one search makes the same choice
@@ -263,41 +263,33 @@ export class BuyerCatalogService {
     const priceHist = await this.getRememberedPrices(customerId);
 
     // Map to buyer-safe objects with resolved pricing
-    let products: BuyerProduct[] = await Promise.all(
-      result.data.map(async (p: any) => {
-        const effectiveTier = cpMap.get(p.id) ?? defaultTier;
-        const buyerPrice = buyerShownPrice(pc.layer(p), p, effectiveTier, priceHist);
+    let products: BuyerProduct[] = result.data.map((p: any) => {
+      const effectiveTier = cpMap.get(p.id) ?? defaultTier;
+      const buyerPrice = buyerShownPrice(pc.layer(p), p, effectiveTier, priceHist);
 
-        // Dot pager: presign up to the first 4 images (HMAC-local, no network).
-        // First entry corresponds to thumbnailUrl (same key, first image).
-        // #2533: only keys under this product's own prefix are listed or signed.
-        const ownKeys = signableImageKeys(p.id, p.imageKeys);
-        const tileKeys = ownKeys.slice(0, MAX_TILE_IMAGES);
-        const imageUrls = tileKeys.length > 0 ? await this.storage.presignedUrls(tileKeys) : [];
-
-        return {
-          id: p.id,
-          name: productDisplayName(p, p.parent?.name),
-          description: p.description,
-          sku: p.sku,
-          barcode: p.barcode,
-          unit: p.unit,
-          category: displayCategory(p, p.parent),
-          buyerPrice,
-          unitsPerBox: p.unitsPerBox ?? null,
-          isFeatured: p.isFeatured ?? false,
-          isNew: p.isNew ?? false,
-          isDeal: p.isDeal ?? false,
-          thumbnailUrl: p.thumbnailUrl ?? null,
-          imageKeys: ownKeys,
-          imageUrls,
-          ...this.deriveStock(p, backorder),
-          ...(byFamily
-            ? { family: { id: p.parentProductId ?? p.id, name: p.parent?.name ?? p.name } }
-            : {}),
-        };
-      }),
-    );
+      return {
+        id: p.id,
+        name: productDisplayName(p, p.parent?.name),
+        description: p.description,
+        sku: p.sku,
+        barcode: p.barcode,
+        unit: p.unit,
+        category: displayCategory(p, p.parent),
+        buyerPrice,
+        unitsPerBox: p.unitsPerBox ?? null,
+        isFeatured: p.isFeatured ?? false,
+        isNew: p.isNew ?? false,
+        isDeal: p.isDeal ?? false,
+        // #2533: only keys under this product's own prefix are listed, and `signPictures` signs from this list.
+        imageKeys: signableImageKeys(p.id, p.imageKeys),
+        thumbnailUrl: null,
+        imageUrls: [],
+        ...this.deriveStock(p, backorder),
+        ...(byFamily
+          ? { family: { id: p.parentProductId ?? p.id, name: p.parent?.name ?? p.name } }
+          : {}),
+      };
+    });
 
     // Apply sorting
     if (query.sort === "price_asc") {
@@ -328,7 +320,10 @@ export class BuyerCatalogService {
     }
     // name_asc is the default from ProductsService — no additional sort needed
 
-    if (byFamily) return { ...pageByFamily(products, page, limit), hiddenCategories: locked };
+    if (byFamily) {
+      const { data, meta } = pageByFamily(products, page, limit);
+      return { data: await this.signPictures(data), meta, hiddenCategories: locked };
+    }
 
     // For price/best sorts, manually paginate the fully-sorted result
     if (fetchAll) {
@@ -336,7 +331,7 @@ export class BuyerCatalogService {
       const start = (page - 1) * limit;
       products = products.slice(start, start + limit);
       return {
-        data: products,
+        data: await this.signPictures(products),
         meta: {
           total,
           page,
@@ -347,7 +342,24 @@ export class BuyerCatalogService {
       };
     }
 
-    return { data: products, meta: result.meta, hiddenCategories: locked };
+    return {
+      data: await this.signPictures(products),
+      meta: result.meta,
+      hiddenCategories: locked,
+    };
+  }
+
+  /** Signs a page's pictures, after sorting and paging: signing every match took seconds on a large catalog. */
+  private signPictures(rows: BuyerProduct[]): Promise<BuyerProduct[]> {
+    return Promise.all(
+      rows.map(async (p, i) => {
+        // the dot pager shows up to 4; in a family's window only the main picture, the first member, has a pager
+        const inFamily = !!p.family && rows[i - 1]?.family?.id === p.family.id;
+        const keys = p.imageKeys.slice(0, inFamily ? 1 : MAX_TILE_IMAGES);
+        const imageUrls = keys.length > 0 ? await this.storage.presignedUrls(keys) : [];
+        return { ...p, thumbnailUrl: imageUrls[0] ?? null, imageUrls };
+      }),
+    );
   }
 
   /**
