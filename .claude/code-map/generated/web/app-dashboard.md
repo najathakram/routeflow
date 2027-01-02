@@ -248,11 +248,12 @@
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/line-levy.ts`: `lineLevy(it, priced, stored, category?)`, `useLineLevy(items, rows)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/mirror-edit.ts`: `mirrorLines(i)`, `savedDraftLines(i)`, `mirrorState(i)`, `headerOnlyBody(dto)`, `type MirrorStop`, `OWN_INVOICE_WORDS`, `mirrorStopOfAnswer(p)`, `mirrorStopOfError(err)`, `isBare400(err)`, `mirrorRefusalWords(err, mirror)`, `isEditStale(err)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/nothing-surprising.ts`: `movedCredit(a)`, `nothingSurprising(preview, shownTotal, exemptButTaxed)`, `interface SoldLine`, `interface Sold`, `soldAs(lines, match)`, `soldQty(pieces, {…})`, `stockCount(rows, lines)`, `stockWords(rows, lines)`
-- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/totals-line.ts`: `overDiscounted(it)`, `toTotalsLine(it)`, `lineTotal(it)`, `takenBack(lines, off, ofOrder, saved?)`
+- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/totals-line.ts`: `overDiscounted(it)`, `toTotalsLine(it)`, `lineTotal(it)`, `worthOf(it)`, `takenBack(lines, off, ofOrder, saved?)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/undo-save.ts`: `useCloseUndo()`, `undoOffer({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/useAnsweredPreview.ts`: `type ReviewBody`, `piecesBack(c)`, `useAnsweredPreview(body, preview, cuts)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/useMovedPrices.tsx`: `type MovedLine`, `useMovedPrices(o)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/useStartCarry.ts`: `useStartCarry(o)`
+- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/without-ended.ts`: `withoutEnded(lines, off, saved?)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/page.tsx`: `EditInvoicePage()`
 - `apps/web/app/(dashboard)/invoices/[id]/page.tsx`: `InvoiceDetailPage()`
 - `apps/web/app/(dashboard)/invoices/_components/InvoiceLineAids.tsx`: `useInvoiceLineSummary(customerId, items)`, `interface InvoiceHistoryLine`, `formatLastDay`, `interface InvoiceSummaryState`, `interface InvoiceStartedLine`, `InvoiceLineAids({…})`, `InvoiceLineCost({…})`, `StruckRegularPrice({…})`
@@ -658,4 +659,3 @@
 - `apps/web/app/(dashboard)/settings/_components/DueDigestToggle.tsx`: `DueDigestToggle()`
 - `apps/web/app/(dashboard)/settings/_components/FulfillmentSettingsTab.tsx`: `FulfillmentSettingsTab()`
 - `apps/web/app/(dashboard)/settings/_components/GoHighLevelSettingsTab.tsx`: `interface CrmActivityRow`, `interface CrmConfigView`, `interface CrmImportPreviewView`, `interface GoHighLevelSettingsTabProps`, `GoHighLevelSettingsTab(props)`, `GoHighLevelSettingsTabConnected()`
-- `apps/web/app/(dashboard)/settings/_components/InterfacePresetSheet.tsx`: `InterfacePresetSheet({…})`

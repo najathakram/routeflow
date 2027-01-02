@@ -53,6 +53,8 @@ const NOT_SHOWN: Record<string, string> = {
   "invoices/invoice-pdf-template.tsx": "renders the array the PDF service hands it",
   "invoices/invoices.service.ts":
     "writers and guards; findOne (now invoice-find-one.ts) is pinned below",
+  "invoices/correction/follow-invoice-lines.ts":
+    "W-4004: matches lines to the order's by id to name those whose discount ends; shows no list",
   "invoices/invoice-customer-move.ts":
     "W-1850: reads the invoice lines to re-total and to re-stamp MSRP for the new customer; shows no list",
   "invoices/moved-prices.ts":
