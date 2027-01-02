@@ -152,7 +152,7 @@ function CreateBillModal({
   fromPo?: PurchaseOrder | null;
 }) {
   const { toast } = useToast();
-  const billSaved = useBillSaved();
+  const billSaved = useBillSaved(isOpen);
   const createBill = useCreateVendorBill();
   const keys = React.useRef(newKeySet()); // W-3004: renewed for every new form
   const [saved, setSaved] = React.useState<SavedTry | null>(null);

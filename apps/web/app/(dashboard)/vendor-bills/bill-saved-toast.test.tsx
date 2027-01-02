@@ -1,5 +1,6 @@
 import * as React from "react";
 import { screen, within, fireEvent, waitFor, renderWithProviders } from "@/test-utils/render";
+import { useToast } from "@routeflow/ui/web";
 import { CostDisplayContext } from "@/components/cost/CostDisplay";
 import VendorBillsPage from "./page";
 
@@ -67,19 +68,21 @@ const answer = (bill: object) =>
 beforeEach(() => {
   jest.clearAllMocks();
   localStorage.clear();
+  mockQuery = "tab=inventory";
 });
 
 async function create(
   build: (d: HTMLElement) => Promise<void> | void,
   page: React.ReactElement = <VendorBillsPage />,
 ) {
-  renderWithProviders(page);
+  const view = renderWithProviders(page);
   fireEvent.click((await screen.findAllByRole("button", { name: "New bill" }))[0]);
   const d = await screen.findByRole("dialog", { name: /New supplier bill/ });
   fireEvent.change(within(d).getAllByRole("combobox")[0], { target: { value: "s2" } });
   await build(d);
   fireEvent.click(within(d).getByRole("button", { name: "Create bill" }));
   await screen.findByText(/^Bill saved/);
+  return view;
 }
 
 const productLine = async (d: HTMLElement) => {
@@ -142,16 +145,22 @@ describe("After Create bill (W-3048)", () => {
   });
 });
 
-describe("the same lines as a scanned bill of another date (W-3053)", () => {
+describe("the same numbers as the paper of a scanned bill (W-3053)", () => {
   const looksLike = {
     id: "b0",
     billNumber: "BILL-0012",
     billDate: "2026-12-03T00:00:00.000Z",
     totalOwed: 30,
   };
-  const saved = { id: "b1", billNumber: "BILL-0031", status: "DRAFT", looksLike };
+  const saved = {
+    id: "b1",
+    billNumber: "BILL-0031",
+    status: "DRAFT",
+    totalOwed: "30.00",
+    looksLike,
+  };
   const text = (amount: string) =>
-    `BILL-0031 has the same lines as BILL-0012 of ${DAY}${amount}. If it is the same paper, delete BILL-0031. If it is a new delivery, leave it.`;
+    `BILL-0031 has the same quantities, prices and total as the paper scanned for BILL-0012 (${DAY}${amount}). If it is the same paper, void BILL-0031. If it is a new delivery, leave it.`;
   // The year is left out only in the year of the bill.
   const DAY = new Date().getFullYear() === 2026 ? "Dec 3" : "Dec 3, 2026";
 
@@ -165,6 +174,44 @@ describe("the same lines as a scanned bill of another date (W-3053)", () => {
     fireEvent.click(screen.getByRole("button", { name: "View BILL-0012" }));
     expect(mockPush).toHaveBeenCalledWith("/vendor-bills/b0");
   });
+
+  it.each([
+    ["corrected after its scan", { totalOwed: 33 }, `(${DAY}, $33.00 now)`],
+    ["without a date", { billDate: null }, "($30.00)"],
+  ])("the earlier bill %s", async (_, other, facts) => {
+    answer({ ...saved, looksLike: { ...looksLike, ...other } });
+    await create(productLine);
+    expect(screen.getByText(text("").replace(`(${DAY})`, facts))).toBeInTheDocument();
+  });
+
+  it.each(["the button", "an order", "a link"])(
+    "New bill opened from %s closes this message, and no other",
+    async (road) => {
+      const Other = () => {
+        const { toast } = useToast();
+        return <button onClick={() => toast({ title: "Other", duration: Infinity })}>Say</button>;
+      };
+      const page = () => (
+        <>
+          <Other />
+          <VendorBillsPage />
+        </>
+      );
+      answer(saved);
+      const { rerender } = await create(productLine, page());
+      fireEvent.click(screen.getByText("Say"));
+      expect(screen.getByText(text(", $30.00"))).toBeInTheDocument();
+      if (road === "the button")
+        fireEvent.click((await screen.findAllByRole("button", { name: "New bill" }))[0]);
+      else {
+        mockQuery = road === "an order" ? "tab=inventory&fromPo=po1" : "fromPo=po1";
+        rerender(page());
+      }
+      await screen.findByRole("dialog", { name: /New supplier bill/ });
+      await waitFor(() => expect(screen.queryByText(text(", $30.00"))).not.toBeInTheDocument());
+      expect(screen.getByText("Other")).toBeInTheDocument();
+    },
+  );
 
   it("costs hidden: no amount", async () => {
     answer(saved);
@@ -182,6 +229,6 @@ describe("the same lines as a scanned bill of another date (W-3053)", () => {
   it("nothing like it: the message is as before", async () => {
     answer({ ...saved, looksLike: undefined });
     await create(productLine);
-    expect(screen.queryByText(/the same lines as/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/the paper scanned for/)).not.toBeInTheDocument();
   });
 });

@@ -1490,12 +1490,17 @@ export default function VendorBillDetailPage() {
 
       {bill.looksLike && (
         <p className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          This bill has the same lines as{" "}
+          This bill has the same quantities, prices and total as the paper scanned for{" "}
           <Link href={`/vendor-bills/${bill.looksLike.id}`} className="font-semibold underline">
             {bill.looksLike.billNumber}
           </Link>
-          {bill.looksLike.billDate && ` of ${fmtCalendarDay(bill.looksLike.billDate)}`},{" "}
-          <Cost>{fmt(bill.looksLike.totalOwed)}</Cost>. If it is the same paper, delete this one.
+          {" ("}
+          {bill.looksLike.billDate && `${fmtCalendarDay(bill.looksLike.billDate)}, `}
+          <Cost>
+            {fmt(bill.looksLike.totalOwed)}
+            {bill.looksLike.totalOwed !== Number(bill.totalOwed) && " now"}
+          </Cost>
+          ). If it is the same paper, void this one. If it is a new delivery, leave it.
         </p>
       )}
 

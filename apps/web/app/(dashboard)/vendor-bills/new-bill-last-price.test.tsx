@@ -210,7 +210,7 @@ const ending = (d: HTMLElement) => {
 };
 
 const totalOf = (d: HTMLElement) => /Total: \$([\d,]+\.\d\d)/.exec(d.textContent!)?.[1] ?? "";
-const noteOf = (d: HTMLElement) => /Last bill, \w+ \d+/.exec(d.textContent!)?.[0] ?? "";
+const noteOf = (d: HTMLElement) => /Last billed \w+ \d+/.exec(d.textContent!)?.[0] ?? "";
 
 /** Walks the steps, then presses Create bill until the form closes or says something. `trail`: what each step showed. */
 async function walk(steps: string[], prices?: number | ReturnType<typeof last>[]) {
@@ -396,7 +396,7 @@ describe.each([
  * The brief's table. Steps, last prices, the cost after the last step, the total, the note, bills made, how it ends.
  * `was`: the cost and the total on master, where no last price is read.
  */
-const NOTE = "Last bill, Dec 3";
+const NOTE = "Last billed Dec 3";
 const REFUSED = [...START, "refuse", "create"];
 type Case = {
   steps: string[];
@@ -580,6 +580,12 @@ it("one read per supplier choice, and Create never waits for it", async () => {
   expect(reads()).toBe(3);
 });
 
+it("no read while an order is linked", async () => {
+  const reads = () => mockGet.mock.calls.filter((c) => c[0] === "/vendor-bills/last-prices").length;
+  await walk([...START, "order", "cancel", "reopen"], 10);
+  expect(reads()).toBe(1); // the one before the order was linked
+});
+
 it("the filled line sends what it replaced; a typed line beside it does not", async () => {
   const { items } = await walk([...START, "scanBag", "bagCost11"], 10);
   expect(items).toMatchObject([{ unitCost: 10, fillCost: 9.9996 }, { unitCost: 11 }]);
@@ -595,7 +601,7 @@ it("the note, the subtotal and the total follow the price shown", async () => {
     await DO[step](d);
     await settled();
   }
-  expect(box(d, "cost")).toHaveAccessibleDescription("Last bill, Dec 3");
+  expect(box(d, "cost")).toHaveAccessibleDescription("Last billed Dec 3");
   expect(d).toHaveTextContent("Subtotal: $20.00");
   DO.cost11(d);
   expect(box(d, "cost")).not.toHaveAccessibleDescription();

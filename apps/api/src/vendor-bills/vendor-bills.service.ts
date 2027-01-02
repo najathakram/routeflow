@@ -889,17 +889,20 @@ export class VendorBillsService {
     return "twin" in bill ? replay.replay(bill.twin) : named(bill);
   }
 
-  /** W-3053: a draft entered by hand names the scanned bill with the same lines. A look that fails names none. */
+  /** W-3053: a draft entered by hand names the scanned bill whose paper has its numbers. A failed look names none. */
   private async withLookalike<T extends Record<string, any>>(bill: T): Promise<T> {
     try {
       const print = lineFingerprint(bill.items, Number(bill.totalOwed));
       if (bill.status !== "DRAFT" || !bill.supplierId || !print) return bill;
       const own = { where: { vendorBillId: bill.id } };
+      const ids: string[] = bill.items.map((i: any) => i.productId); // other products: other paper
+      const has = (productId: string | null) => ({ items: { some: { productId } } });
+      const only = { items: { every: { productId: { in: ids } } } };
       if (await this.prisma.forTenant().invoiceScan.count(own)) return bill;
       const scan = await this.duplicateMatch.findScanDuplicate({
         lineFingerprint: print,
         supplierId: bill.supplierId,
-        onBill: {},
+        onBill: ids.every(Boolean) ? { OR: [has(null), { AND: [only, ...ids.map(has)] }] } : {},
       });
       const like = scan && (await this.vendorBillMatchById(scan.vendorBillId!, 0));
       if (!like) return bill;

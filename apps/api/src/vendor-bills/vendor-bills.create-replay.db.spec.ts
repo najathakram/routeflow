@@ -312,6 +312,33 @@ describeDb("W-3004 a lost answer on a bill or expense create — real Postgres",
       expect([Number(bill.totalOwed), Number(bill.looksLike.totalOwed)]).toEqual([30, 33]);
     });
 
+    it.each([
+      ["Lemon by hand", "p", "other", false],
+      ["Cola by hand", "p", "p", true],
+      ["no product by hand", "p", null, true],
+      ["no product on the scanned bill", null, "p", true],
+    ])("Cola scanned, %s", async (label, theirs, ours, note) => {
+      const w = await world(`goods-${label.replace(/ /g, "-")}`.toLowerCase());
+      const lemon = await WIDGET(rig.prisma, "Acme Lemon", w.tenantId);
+      const of = (who: string | null) =>
+        who === "other" ? { productId: lemon.id } : who ? {} : { productId: undefined };
+      const line = { qty: 3, unitCost: 10 };
+      await scanned(w, { items: [rig.line(w, { ...line, ...of(theirs) })] });
+      const bill = await post(w, sent(w, { ...FILL, ...of(ours) }), "f");
+      expect(Number(bill.totalOwed)).toBe(30);
+      expect("looksLike" in bill).toBe(note);
+      expect("looksLike" in (await open(w, bill.id))).toBe(note);
+    });
+
+    it("the newest scanned bill has other products: the older one that fits is named", async () => {
+      const w = await world("goods-older");
+      const earlier = await scanned(w);
+      const lemon = await WIDGET(rig.prisma, "Acme Lemon", w.tenantId);
+      await scanned(w, { items: [rig.line(w, { qty: 3, unitCost: 10, productId: lemon.id })] });
+      const bill = await post(w, sent(w, FILL), "f");
+      expect(bill.looksLike).toEqual(named(earlier));
+    });
+
     it("the same invoice number from another supplier, and the same total on other lines: no note", async () => {
       const w = await world("other");
       const other = await rig.prisma.supplier.create({

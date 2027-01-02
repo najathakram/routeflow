@@ -8,7 +8,7 @@ const hintOn = (row: Row) => !!row.suspectCost && row.unitCost === "";
 
 const hintText = (row: Row) =>
   row.lastOn
-    ? `Last bill, ${fmtCalendarDay(row.lastOn)}`
+    ? `Last billed ${fmtCalendarDay(row.lastOn)}`
     : hintOn(row) && "Type the cost per case from the bill.";
 
 /** Spread on the case-cost input so a screen reader reads the hint, and any error, with the field. */

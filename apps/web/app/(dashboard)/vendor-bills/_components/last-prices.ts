@@ -27,7 +27,7 @@ export function useLastPrices(
       const res = await apiClient.get("/vendor-bills/last-prices", { params: { supplierId } });
       return Array.isArray(res.data) ? res.data : [];
     },
-    enabled: !!supplierId,
+    enabled: !!supplierId && !off,
     gcTime: 0,
     staleTime: Infinity,
     retry: false,
