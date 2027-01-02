@@ -25,8 +25,9 @@ export interface RebaseServer<L> extends State<L> {
   payments: ReadonlyArray<ConfirmablePaymentRow>;
 }
 
-/** The line fields compared; the server rebuilds tax rate and description. */
+/** The line fields compared; the server rebuilds the tax rate. */
 const figure = (l: Line) => ({
+  description: l.description?.trim() ?? "", // W-3164
   productId: l.productId,
   qty: l.qty,
   unitPrice: roundMoney(l.unitPrice),
@@ -36,17 +37,25 @@ const figure = (l: Line) => ({
 });
 const figures = (l: Line) => JSON.stringify(Object.values(figure(l)));
 const keyOf = (l?: Line) => l?.orderItemId ?? l?.id;
-/** Same content whatever the row ids: a save may rewrite the invoice's rows. */
-const content = <L extends Line>(s: State<L>) =>
+type Figure = keyof ReturnType<typeof figure>;
+const differs = (a: Line, b: Line, k: Figure) => figure(a)[k] !== figure(b)[k];
+/**
+ * Same content whatever the row ids: a save may rewrite the invoice's rows. Words count only on a line of `base` with its
+ * product and unit: any other is a new line on the order, which the server words itself.
+ */
+const content = <L extends Line>(s: State<L>, base: readonly L[]) =>
   JSON.stringify([
     Object.keys(s.header)
       .sort()
       .map((k) => s.header[k].trim()),
-    s.lines.map(figures).sort(),
+    s.lines
+      .map((l) => {
+        const b = base.find((x) => keyOf(x) === keyOf(l));
+        const held = b && !differs(b, l, "productId") && !differs(b, l, "unitLabel");
+        return figures(held ? l : { ...l, description: "" });
+      })
+      .sort(),
   ]);
-
-type Figure = keyof ReturnType<typeof figure>;
-const differs = (a: Line, b: Line, k: Figure) => figure(a)[k] !== figure(b)[k];
 
 const FIELD_NAMES: Record<string, string> = {
   issueDate: "the issue date",
@@ -88,10 +97,9 @@ export function rebaseInvoiceEdit<L extends Line>(
   const paid = Math.max(0, roundMoney(after.cash - before.cash));
   const credit = Math.max(0, roundMoney(after.credit - before.credit));
   if (fresh.updatedAt === base.updatedAt && !paid && !credit) return { kind: "unchanged" as const };
-  if (unanswered && content(mine) === content(fresh) && content(mine) !== content(base))
-    return { kind: "saved" as const };
-  if ((paid || credit) && content(base) === content(fresh))
-    return { kind: "payment" as const, paid, credit };
+  const [was, typing, now] = [base, mine, fresh].map((s) => content(s, base.lines));
+  if (unanswered && typing === now && typing !== was) return { kind: "saved" as const };
+  if ((paid || credit) && was === now) return { kind: "payment" as const, paid, credit };
 
   // Three-way merge, field by field: start from the stored value, lay on only what this person changed.
   const clash: string[] = []; // both changed it, to different values

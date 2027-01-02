@@ -173,6 +173,16 @@ describe("OpenOrdersCard", () => {
     expect(screen.getByText("Showing the newest 200")).toBeInTheDocument();
   });
 
+  it("W-2923: hideEmpty draws nothing when none is open, and the card when one is", () => {
+    query.data = data([]);
+    const { container, unmount } = render(<OpenOrdersCard productId="p1" hideEmpty />);
+    expect(container).toBeEmptyDOMElement();
+    unmount();
+    query.data = data([line()]);
+    render(<OpenOrdersCard productId="p1" hideEmpty />);
+    expect(screen.getByRole("link", { name: "ORD-1001" })).toBeInTheDocument();
+  });
+
   it("empty: 'No open orders'", () => {
     query.data = data([], { summary: { orders: 0, customers: 0, totalQty: 0 } });
     render(<OpenOrdersCard productId="p1" unitsPerBox={12} />);

@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable } from "@nestjs/common";
+import type { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 
 export interface InvoiceDuplicateMatch {
@@ -22,7 +23,7 @@ export interface VendorBillDuplicateMatch {
   supplierId: string | null;
   itemCount: number;
   /** `lines` is reported by callers that matched through an InvoiceScan fingerprint. */
-  matchedBy: "number" | "fuzzy" | "lines";
+  matchedBy: "number" | "fuzzy" | "lines" | "quantities";
   totalMatches: boolean;
 }
 
@@ -263,6 +264,8 @@ export class DuplicateMatchService {
     supplierId?: string | null;
     number?: string | null;
     excludeBillIds?: string[];
+    /** W-3053: only scans posted to a bill like this, not void. */
+    onBill?: Prisma.VendorBillWhereInput;
   }): Promise<ScanDuplicateMatch | null> {
     this.requireTenant();
     const notDiscarded = { status: { not: "DISCARDED" as const } };
@@ -283,6 +286,11 @@ export class DuplicateMatchService {
         ...(params.excludeBillIds?.length
           ? { vendorBillId: { notIn: params.excludeBillIds } }
           : {}),
+        ...(params.onBill && {
+          status: "POSTED",
+          // scan-ok: draft-payment-not-void — the supplier bill's own status, no payment.
+          vendorBill: { status: { not: "VOID" }, ...params.onBill },
+        }),
         ...this.supplierScope(params.supplierId ?? null, true),
       });
       if (hit) return this.toScanMatch(hit, "lines");

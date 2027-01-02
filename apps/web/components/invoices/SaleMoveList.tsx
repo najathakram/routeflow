@@ -1,6 +1,9 @@
 import {
   INVOICE_CUSTOMER_MOVE_PAYMENTS_STAY,
+  INVOICE_CUSTOMER_MOVE_RECURRING_NOTE,
+  INVOICE_CUSTOMER_MOVE_STANDING_ORDER_NOTE,
   invoiceCustomerMoveBackToDraft,
+  invoiceCustomerMovePortalNote,
   invoiceCustomerMoveRestGoes,
   invoiceCustomerMoveTogetherTitle,
   invoiceCustomerMoveVoidStays,
@@ -93,4 +96,29 @@ export function SaleMoveList({
       ))}
     </section>
   );
+}
+
+/** W-3910: where the sale came from, and what that means after the move. */
+export function SaleSourceNotes({
+  order,
+  recurring,
+  newName,
+}: {
+  order?: Order;
+  recurring: boolean;
+  newName: string;
+}) {
+  // A standing order's daily run is stored as APP too, and nobody ordered that one online.
+  const online = order?.source === "APP" && order.sourceRecorded;
+  const notes = [
+    order?.templateId
+      ? INVOICE_CUSTOMER_MOVE_STANDING_ORDER_NOTE
+      : online && invoiceCustomerMovePortalNote(newName),
+    recurring && INVOICE_CUSTOMER_MOVE_RECURRING_NOTE,
+  ].filter(Boolean);
+  return notes.map((n) => (
+    <p key={String(n)} role="note" className="rounded-lg bg-surface-raised px-3 py-2 text-navy/80">
+      {n}
+    </p>
+  ));
 }

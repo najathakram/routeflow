@@ -28,6 +28,7 @@ describe("SA-1063 OrdersController CUSTOMER routes", () => {
       mergeAllPendingForCustomer: jest.fn().mockResolvedValue(null),
       changeStatus: jest.fn().mockResolvedValue({ id: "ord-1", lineItems: [] }),
       updateOrderItems: jest.fn().mockResolvedValue({ id: "ord-1", lineItems: [] }),
+      prisma: { forTenant: () => ({ auditLog: { findMany: jest.fn().mockResolvedValue([]) } }) }, // W-3910: never moved
     };
     const staff = staffEmailMock();
     const controller = new OrdersController(

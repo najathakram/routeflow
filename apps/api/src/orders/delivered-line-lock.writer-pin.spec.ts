@@ -134,6 +134,11 @@ const REGISTRY: Record<string, Entry> = {
     reason:
       "W-3802: an order line takes the figures its own invoice line stores, never a sent one; first step of the guarded sale edit",
   },
+  "invoices/correction/sale-header-edit.ts::writeWording": {
+    kind: "not-a-lock-column",
+    reason:
+      "W-3164: writes a charge's name only, never a count, unit or price, under the order billing lock",
+  },
   "orders/delivered-stamp.ts::markSaleDelivered": {
     kind: "not-a-lock-column",
     reason:

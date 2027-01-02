@@ -18,6 +18,7 @@ const START_MODE_LINE: Record<InvoiceStartMode, string> = {
   sale: "On the web, New invoice opens on the sale for this business, so with this on, some invoice and return screens there use invoice words instead of order words.",
   chooser:
     "On the web, New invoice still asks what the invoice is for, so this business keeps its order words. Its admin changes that in Settings, under Invoicing, New invoices.",
+  invoices_only: "Invoices only: orders and dispatch are hidden.",
 };
 
 /**

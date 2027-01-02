@@ -28,6 +28,7 @@ import { stockLedgerFields } from "./stock-ledger-fields";
 import {
   CUSTOMER_MOVE_ACTION,
   customerNames,
+  ORDER_MOVE_ACTION,
   returnFlags,
   readMoveMeta,
   type MoveMeta,
@@ -535,7 +536,7 @@ export async function readAuditHistory(
     await audit({
       action: {
         in: auditReadableActions(scope.area).filter(
-          (a) => !PAYMENT_PARTS.includes(a) && !PRICE_PARTS.includes(a),
+          (a) => !PAYMENT_PARTS.includes(a) && !PRICE_PARTS.includes(a) && a !== ORDER_MOVE_ACTION,
         ),
       },
       createdAt: window!,
