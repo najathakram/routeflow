@@ -240,6 +240,8 @@ export function editBody({
       // W-2583: a unit line sends its stored unit name and the count; the server takes no split or free units with it.
       // On a sent sale the order engine works the free units out; a rescaled figure is refused.
       const freeUnits = orderLines || it.unitLabel ? 0 : lineFreeUnits(it);
+      const was = it.productId && !it.unitLabel && current?.items?.find((x) => x.id === it.id);
+      const typed = it.priceEdited && was && !was.unitLabel;
       return {
         ...(it.id ? { id: it.id } : {}),
         productId: it.productId,
@@ -252,6 +254,8 @@ export function editBody({
             ? { unitLabel: "" }
             : {}),
         unitPrice: Number(it.unitPrice),
+        // W-3965: the same price typed again. The server can't see it, so the page says it.
+        ...(typed && Number(was.unitPrice) === Number(it.unitPrice) ? { priceTyped: true } : {}),
         // #2656: a fee line goes as 0; on a sent sale it goes back at its stored rate (a fee row must be unchanged).
         taxRate: isNsfLine(it)
           ? orderLines

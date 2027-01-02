@@ -194,3 +194,29 @@ describe("W-3175: a lost answer after a corrected delivery", () => {
     );
   });
 });
+
+describe("W-3965: the same price typed again, and the answer of that save was lost", () => {
+  const two = base([L("a", 1, 12.6), L("b", 3)]);
+  const typed = { id: "a", action: "UPDATE", priceTyped: true };
+  const held = (sent: object[], a: object, b: object = {}) =>
+    serverHoldsWhatWasSent(
+      sent,
+      server([
+        { ...L("a", 1, 12.6), ...a },
+        { ...L("b", 3), ...b },
+      ]),
+      two,
+    );
+
+  it.each([
+    ["alone", [typed], {}, {}],
+    ["with a count", [{ ...typed, qty: 2 }], { qty: 2 }, {}],
+    ["with a note", [{ ...typed, notes: "x" }], { notes: "x" }, {}],
+    ["with a reason", [{ ...typed, overrideReason: "x" }], { overrideReason: "x" }, {}],
+    ["and a count on b", [typed, { id: "b", action: "UPDATE", qty: 4 }], {}, { qty: 4 }],
+  ])("%s: it is this person's own save", (_name, sent, a, b) => {
+    expect(held(sent, a, b)).toBe(true);
+    // a colleague's price on the same line stays a conflict
+    expect(held(sent, { ...a, unitPrice: 12.5 }, b)).toBe(false);
+  });
+});
