@@ -1140,7 +1140,7 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
         await run(move(F, 1));
         await run(`${H},${G}-1,,Yes,${G},V1\n`);
         await run(`Item Name,SKU,Rate,Family,Variant Name\n,${K}-1,,${K},V1\n`); // no Tobacco column
-        const got = [];
+        const got: unknown[] = [];
         for (const f of [F, G, K]) got.push(await mark({ sku: `${f}-1` }), await mark({ name: f }));
         expect(got).toEqual(got.map(() => [true, renamed.id]));
         await add((await main(K)).id, "Table");
