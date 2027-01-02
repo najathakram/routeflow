@@ -4,6 +4,7 @@ import * as React from "react";
 import {
   flexRender,
   getCoreRowModel,
+  getExpandedRowModel,
   getSortedRowModel,
   useReactTable,
   type ColumnDef,
@@ -36,6 +37,12 @@ export interface TableProps<TData> {
   manualSorting?: boolean;
   /** Extra classes for a body row, merged after the built-in row classes. */
   rowClassName?: (row: Row<TData>) => string | undefined;
+  /** Rows inside a row, drawn under it while its id is in `open`. A sort keeps them under it (`row.depth` 1). */
+  subRows?: {
+    id: (row: TData) => string;
+    of: (row: TData) => TData[] | undefined;
+    open: Record<string, boolean>;
+  };
 }
 
 const SKELETON_ROWS = 5;
@@ -53,6 +60,7 @@ export function Table<TData>({
   onSortingChange,
   manualSorting = false,
   rowClassName,
+  subRows,
 }: TableProps<TData>) {
   const [innerSorting, setInnerSorting] = React.useState<SortingState>([]);
   const sortingState = sorting ?? innerSorting;
@@ -64,6 +72,7 @@ export function Table<TData>({
 
   const state: Partial<TableState> = { sorting: sortingState };
   if (columnVisibility) state.columnVisibility = columnVisibility;
+  if (subRows) state.expanded = subRows.open;
 
   const table = useReactTable({
     data,
@@ -74,6 +83,14 @@ export function Table<TData>({
     manualSorting,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
+    ...(subRows
+      ? {
+          getRowId: subRows.id,
+          getSubRows: subRows.of,
+          getExpandedRowModel: getExpandedRowModel(),
+          autoResetExpanded: false,
+        }
+      : {}),
   });
 
   return (

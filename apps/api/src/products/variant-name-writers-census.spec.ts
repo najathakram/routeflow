@@ -89,6 +89,7 @@ const ALLOWED: Record<string, string> = {
   "orders/change-requests.service.ts":
     "W-2424: a product select for the requested line; the label is only read",
   "product-labels/product-labels.service.ts": "a select of variantName (read)",
+  "products/top-level-list.ts": "W-4027: sorts the staff list's variants by variantName (read)",
   "products/dto/bulk-assign-parent.dto.ts": "the request DTO (validated, then handed to update())",
   "products/product-family-links.service.ts":
     "W-3743: links through bulkAssignParent and undoes through ProductsService.update(), with the names update() stored; its own writes are the heading (createFamilyContainer), an audit row, and joinNew: the names variantNameSave decides",

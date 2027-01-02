@@ -70,3 +70,34 @@ describe("Table list-kit props (SA-1300)", () => {
     expect(screen.getByText("No data available").closest("td")).toHaveAttribute("colspan", "1");
   });
 });
+
+describe("Table sub rows (W-4027)", () => {
+  type Main = Row & { inside?: Main[] };
+  const mains: Main[] = [
+    {
+      name: "Bravo",
+      qty: 2,
+      inside: [
+        { name: "Zulu", qty: 9 },
+        { name: "Echo", qty: 8 },
+      ],
+    },
+    { name: "Alpha", qty: 3, inside: [{ name: "Hidden", qty: 1 }] },
+  ];
+  const table = (open: Record<string, boolean>) => (
+    <Table
+      data={mains}
+      columns={columns as ColumnDef<Main, unknown>[]}
+      subRows={{ id: (r) => r.name, of: (r) => r.inside, open }}
+    />
+  );
+
+  it("draws the rows inside an open row, and a sort keeps them under it", () => {
+    const { rerender } = render(table({}));
+    expect(bodyNames()).toEqual(["Bravo", "Alpha"]);
+    rerender(table({ Bravo: true }));
+    expect(bodyNames()).toEqual(["Bravo", "Zulu", "Echo", "Alpha"]);
+    fireEvent.click(screen.getByRole("columnheader", { name: /Name/ }));
+    expect(bodyNames()).toEqual(["Alpha", "Bravo", "Echo", "Zulu"]);
+  });
+});

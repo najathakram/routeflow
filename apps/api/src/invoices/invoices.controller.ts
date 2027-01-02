@@ -345,8 +345,9 @@ export class InvoicesController {
     @Param("id") id: string,
     @CurrentUser() user: JwtPayload,
     @Body("expectedUpdatedAt") expectedUpdatedAt?: string,
+    @Body("paying") paying?: boolean, // W-3626 1b: "Issue and pay"
   ) {
-    return this.invoicesService.send(id, { principal: user, expectedUpdatedAt }); // C-2: staff see the credit figures
+    return this.invoicesService.send(id, { principal: user, expectedUpdatedAt, paying }); // C-2: staff see the credit figures
   }
 
   /** Send the invoice as an actual email (marks as SENT). Optional `variant`

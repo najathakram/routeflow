@@ -440,7 +440,7 @@ function auditStatusMove(
   actor: AuditActor,
   before: Record<string, unknown>,
   after: Record<string, unknown> | null,
-  opts: { reason?: string | null; refs?: Array<{ type: string; id: string; label?: string }> } = {},
+  opts: Partial<Pick<Parameters<typeof writeAuditEvent>[1], "reason" | "refs" | "extra">> = {},
 ) {
   return writeAuditEvent(tx, {
     tenantId: inv.tenantId,
@@ -451,15 +451,17 @@ function auditStatusMove(
     after,
     reason: opts.reason ?? null,
     refs: [...(inv.orderId ? [{ type: "Order", id: inv.orderId }] : []), ...(opts.refs ?? [])],
+    extra: opts.extra,
   });
 }
 
-/** Unvoid: VOID back to DRAFT, the total unchanged; the reason is the staff member's optional words. */
+/** Unvoid: VOID back to DRAFT, the total unchanged; the reason is the staff member's optional words, `taken` what the void took (`takenByVoid`). */
 export function auditInvoiceUnvoided(
   tx: Parameters<typeof writeAuditEvent>[0],
   inv: MovedInvoice & { total: unknown },
   actor: AuditActor,
   reason: string | null | undefined,
+  taken?: Record<string, number>,
 ) {
   const total = roundMoney(Number(inv.total));
   return auditStatusMove(
@@ -469,7 +471,7 @@ export function auditInvoiceUnvoided(
     actor,
     { status: "VOID", total },
     { status: "DRAFT", total },
-    { reason },
+    { reason, extra: taken && { taken } },
   );
 }
 

@@ -9,9 +9,9 @@
  * never fires (asserted directly below) and no stock moves.
  *
  * Discovery: rather than paging through the products grid looking for a "N
- * var." badge, this reads the products list straight off the API
- * (`GET /products?includeVariants=true`, the same data the grid card badge
- * is built from) to find a non-variant product with at least one active
+ * variants" button, this reads the products list straight off the API
+ * (`GET /products?includeVariants=true`, the same variants that button
+ * counts) to find a non-variant product with at least one active
  * variant AND stock on hand — the product page passes that stock as the
  * modal's `pool`, and a zero pool would make the clamp assertion vacuous —
  * plus its `costingMethod`, which is what the STANDARD-cost assertion below
@@ -52,9 +52,9 @@ test.describe("Operator — Variant split UI (WP3-16)", () => {
   });
 
   /** Finds a non-variant product that has at least one active variant AND
-   *  stock to split, via a direct, read-only API call — the same list the
-   *  products grid's "N var." badge reads from, just without paging through
-   *  it. The stock requirement is what gives the modal a non-zero pool, and
+   *  stock to split, via a direct, read-only API call — the variants
+   *  the products list's "N variants" button counts, just without paging
+   *  through it. The stock requirement is what gives the modal a non-zero pool, and
    *  therefore a clamp worth asserting. Returns null when the operator token
    *  is missing or the tenant has nothing suitable. */
   async function findVariantParent(
