@@ -89,11 +89,13 @@ describe("cancelOrderInTx is the only cancel/restock path (SA-762r)", () => {
             .join("/"),
         );
     expect(where("ORDER_CANCELLED")).toEqual([
+      "invoices/correction/restore-sale.ts", // W-3626: a reader
       "orders/back-to-delivered.ts", // W-3761: a reader
       "orders/offline/reopen-target.ts",
       "orders/order-cancel-tx.ts",
     ]);
     expect(where("ORDER_REOPENED")).toEqual([
+      "invoices/correction/restore-sale.ts", // W-3626: a reader
       "orders/offline/reopen-target.ts",
       "orders/order-reopen-claim.ts",
     ]);
