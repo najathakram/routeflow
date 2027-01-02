@@ -206,7 +206,7 @@ export async function findActiveOrderImpl(
     include: {
       lineItems: {
         where: { status: { not: ItemStatus.CANCELLED } },
-        include: { product: { select: { id: true, name: true, unit: true } } },
+        include: { product: { select: { id: true, name: true, unit: true, unitsPerBox: true } } },
         orderBy: ORDER_LINE_ORDER_BY, // W-1187: a merge writes the lines back in the order it reads them
       },
       customer: { select: { id: true, businessName: true } },

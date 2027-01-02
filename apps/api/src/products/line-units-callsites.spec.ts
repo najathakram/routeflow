@@ -30,7 +30,8 @@ const BASELINE: Record<string, number> = {
   // through live-pack-map.ts (a listed non-writer); the at-door CHANGE_QTY took the same helper — two direct reads fewer.
   // SA-1162: the customer merge pair moved verbatim to order-merge-fold.ts and took two of these reads with it (13 -> 11).
   "orders/orders.service.ts": 11,
-  "orders/order-merge-fold.ts": 2,
+  // W-4052: both joins load through one helper (2 -> 1).
+  "orders/order-merge-fold.ts": 1,
   // Round-4 prefactor (SA-124h): buildReplaceAllLineData, moved verbatim out of
   // orders.service.ts's replaceAll rebuild (see that file's own comment above) — same 5 reads,
   // same behavior, only relocated.

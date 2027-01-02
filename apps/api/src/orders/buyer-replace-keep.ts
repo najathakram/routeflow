@@ -7,6 +7,7 @@ import {
   type CustomerLayerPrice,
 } from "@routeflow/pricing";
 import { assertSafeTextCell } from "../common/safe-text-cell";
+import { countsSingles, withOwnSingles } from "../invoices/loose-line-pack";
 import { rescaleBogoFreeUnits, resolveBuyerLinePrice } from "./buyer-merge-pricing";
 import { isDriverCaller, linesPriceAtCustomerTier } from "./driver-line-price";
 import type { PromotionRule } from "@routeflow/pricing";
@@ -76,6 +77,8 @@ export const isStoredOverride = (l: Pick<HeldPriceLine, "priceType" | "overrideR
 /** `packLineId` (internal, never a DTO field): quantity added beside that line, sold in its pack and at its list price. */
 type PairedItem = {
   productId?: string | null;
+  /** W-4052, internal: the cart fold's word for a line sold in pieces; "stay": nothing was added to it. */
+  loose?: string;
   sourceLineId?: string;
   packLineId?: string;
   unitLabel?: string | null;
@@ -134,6 +137,23 @@ export function heldByName<L extends HeldPriceLine>(
   return out;
 }
 
+/** The same for a customer's list; each line says whether it counts single pieces (W-4052). */
+export async function heldWithSingles(
+  db: any,
+  held: ReadonlyMap<string, any>,
+  order: { lineItems?: Parameters<typeof heldByName>[1] | null },
+  items: ReadonlyArray<PairedItem>,
+  products: ReadonlyMap<string, { unitsPerBox?: unknown }>,
+) {
+  const lines = [...held.values()].map((l) => ({ ...l, product: products.get(l.productId) }));
+  const own: any[] = await withOwnSingles(db, lines);
+  return heldByName(
+    new Map([...held.keys()].map((id, i) => [id, own[i]])),
+    order.lineItems ?? [],
+    items,
+  );
+}
+
 /** The live stored PACK line this entry re-lists, or adds to (same product, no unit label), if any. */
 export function ownLineOf<L extends HeldPriceLine>(item: PairedItem, held: ReadonlyMap<string, L>) {
   const own = held.get(item.sourceLineId ?? item.packLineId ?? "");
@@ -179,8 +199,8 @@ export function keptOverrideFor(
     // Fail closed: a legacy box-split row with no snapshot of the box size its price was set at prices fresh, and so does
     // a snapshot that is no pack (0 or 1) and not the product's.
     if (own.boxes != null && own.unitsPerBox == null) return null;
-    if (own.unitsPerBox != null && Number(own.unitsPerBox) !== Number(liveUnitsPerBox ?? 0))
-      return null;
+    const snapshot = countsSingles(own) ? null : own.unitsPerBox;
+    if (snapshot != null && Number(snapshot) !== Number(liveUnitsPerBox ?? 0)) return null;
   }
   return {
     price: {
@@ -196,7 +216,7 @@ export function keptOverrideFor(
 /**
  * The entries of a replace payload that price at the tier (not kept). A kept override never combines with a
  * promotion, so it must stay OUT of `planSplitPromos`: left in, it takes the oldest line's share of a product's
- * free units and returns without ever asking for it, and the units vanish.
+ * free units and returns without ever asking for it, and the units vanish. W-4052: a count of single pieces is no boxes.
  */
 export function dropKeptOverrides<T extends { productId?: string | null; sourceLineId?: string }>(
   items: ReadonlyArray<T>,
@@ -204,7 +224,9 @@ export function dropKeptOverrides<T extends { productId?: string | null; sourceL
   productMap: ReadonlyMap<string, { unitsPerBox?: unknown }>,
 ): T[] {
   return items.filter(
-    (i) => !keptOverrideFor(i, held, i.productId ? productMap.get(i.productId)?.unitsPerBox : null),
+    (i) =>
+      !countsSingles(ownLineOf(i, held) ?? {}) &&
+      !keptOverrideFor(i, held, i.productId ? productMap.get(i.productId)?.unitsPerBox : null),
   );
 }
 
@@ -275,7 +297,7 @@ export function assertSafeOverrideReasons(
 
 type ReplacedLineArgs = {
   product: { id: string; category: string | null; pricePerUnit: unknown; unitsPerBox?: unknown };
-  item: { productId: string; sourceLineId?: string; packLineId?: string };
+  item: PairedItem & { productId: string };
   held: ReadonlyMap<string, HeldPriceLine>;
   isBuyerEdit: boolean;
   /**
@@ -296,7 +318,12 @@ type ReplacedLineArgs = {
   stickyPrice: number | null;
   denomination: { boxes: number | null; pieces: number | null; unitsPerBox: number };
 };
-type ReplacedLine = { priced: KeptOverride["price"]; stamp?: KeptOverride["stamp"] };
+/** `asPieces`: written as a count of pieces, not in the boxes it was sent in (W-4052). */
+type ReplacedLine = {
+  priced: KeptOverride["price"];
+  stamp?: KeptOverride["stamp"];
+  asPieces?: true;
+};
 
 /** The free units a stored line keeps at its new quantity: today's rule if one runs, else what it earned. */
 function earnedFreeUnits(a: ReplacedLineArgs, kept: HeldPriceLine): number {
@@ -356,10 +383,12 @@ function withEarnedFree(
  */
 export function priceReplacedLine(a: ReplacedLineArgs): ReplacedLine {
   const livePack = a.product.unitsPerBox;
-  const now = priceAfresh(a, livePack);
   const own = ownLineOf(a.item, a.held);
+  if (own && a.item.loose) return pricePieces(a, own, livePack);
+  const now = priceAfresh(a, livePack);
   const { twoLines } = a.groups;
-  if (!own || !twoLines || twoLines.has(a.item.productId)) return now;
+  // W-4070: a count of single pieces beside a box line keeps its own price, as on its own
+  if (!own || !twoLines || (twoLines.has(a.item.productId) && !countsSingles(own))) return now;
   const qty = a.denomination.boxes != null ? a.qtyPieces : a.qtyUnits; // the quantity the line is written with
   const changed = qty !== Number(own.qty);
   const today = changed ? withEarnedFree(a, own, qty, now) : now;
@@ -376,6 +405,24 @@ export function priceReplacedLine(a: ReplacedLineArgs): ReplacedLine {
     stamp: { overrideReason: own.overrideReason ?? null, overriddenBy: own.overriddenBy ?? null },
   };
   return amountOf(a, qty, today.priced) < amountOf(a, qty, asStored.priced) ? today : asStored;
+}
+
+/**
+ * W-4052: a line sold in pieces before the size, joined by more: all at its own price per piece, or in today's boxes when those
+ * cost less, so the added box never costs more than the cart said. A price somebody agreed stays, as on a box line.
+ */
+function pricePieces(a: ReplacedLineArgs, own: HeldPriceLine, livePack: unknown): ReplacedLine {
+  const denomination = { boxes: null, pieces: null, unitsPerBox: 1 };
+  const pieces = { ...a, qtyUnits: a.qtyPieces, denomination };
+  const stays = a.item.loose === "stay"; // also its free units, so it never falls below credit given on it
+  const freeUnits = stays ? Number(own.promoFreeUnits ?? 0) : earnedFreeUnits(pieces, own);
+  const priced = { ...soldPriceOf(pieces, own, false), freeUnits };
+  const now = priceAfresh({ ...a, item: { productId: a.item.productId } }, livePack);
+  const boxed = a.denomination.boxes != null ? a.qtyPieces : a.qtyUnits; // with half a piece: a part of a box
+  const less = amountOf(a, boxed, now.priced) < amountOf(pieces, a.qtyPieces, priced);
+  if (less && !isAgreed(own) && !stays) return now;
+  const { overrideReason = null, overriddenBy = null } = own;
+  return { priced, stamp: { overrideReason, overriddenBy }, asPieces: true };
 }
 
 /** The price a line was sold at. One that a quantity break gave is read again at a lower count, off its own list price. */

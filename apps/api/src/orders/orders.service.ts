@@ -206,6 +206,7 @@ import { dueStamp } from "../invoices/invoice-due-dates";
 import { assertSaleLinesNotReturnedCheck } from "../invoices/nsf-line-tax-guard";
 import { editRevertRules, sentRevertNeedsAck } from "../invoices/order-edit-revert-set"; // B1372 N2, W-3671
 import { assertDoorReachesInvoices } from "../invoices/invoice-order-match"; // B1659
+import { withOwnSingles } from "../invoices/loose-line-pack";
 import {
   decrementStockForSale,
   floorPieces,
@@ -2359,7 +2360,7 @@ export class OrdersService implements OnApplicationBootstrap {
           // SA-422 (1): a buyer save never deletes the seller's CANCELLED rows (F07 reopen marks).
           // rows 352 / 373b: the ONE pairing helper (buyer names lines by orderItemId, staff / driver by id)
           pairEditLines(list, order, productMap, buyerCategoryMap, user, opts);
-          const held = keep.heldByName(heldById, order.lineItems ?? [], list.items); // W-3100: a line re-created meanwhile
+          const held = await keep.heldWithSingles(tx, heldById, order, list.items, productMap); // W-3100: a line re-created meanwhile
           // W-1187: a list edit never rearranges; slots are planned BEFORE the delete recreates the lines.
           const slotPlan = replaceSlotPlanner(order.lineItems ?? []);
           const carry = await captureCompositionCarry(tx, order.lineItems ?? [], list.items); // #2717 SA-591(b)
@@ -2424,9 +2425,8 @@ export class OrdersService implements OnApplicationBootstrap {
             const split = shouldSplit
               ? normalizeBoxesPieces({ qty: item.qty, unitsPerBox: upb })
               : null;
-            const boxes = split ? split.boxes : null;
-            const pieces = split ? split.pieces : null;
-            const qty = split ? split.qty : item.qty;
+            let [boxes, pieces] = split ? [split.boxes, split.pieces] : [null, null];
+            let qty = split ? split.qty : item.qty;
             // P5-04: buyers get their tier price + best active promotion. The
             // QTY_BREAK threshold is measured in PIECES: split.qty when re-split, else
             // box-count × unitsPerBox for boxed selling-unit lines, else the piece qty.
@@ -2436,7 +2436,7 @@ export class OrdersService implements OnApplicationBootstrap {
             // BUY_N_GET_M threshold: whole SELLING units (boxes for a boxed line,
             // pieces otherwise) — mirrors create()'s qtyUnits derivation.
             const qtyUnits = boxes != null ? boxes : qty;
-            const { priced, stamp } = keep.priceReplacedLine({
+            const { priced, stamp, asPieces } = keep.priceReplacedLine({
               product,
               item: item as typeof item & { productId: string },
               held,
@@ -2452,6 +2452,7 @@ export class OrdersService implements OnApplicationBootstrap {
               stickyPrice: stickyFor(buyerPriceHistory[item.productId], product),
               denomination: { boxes, pieces, unitsPerBox: upb },
             });
+            if (asPieces) [qty, boxes, pieces] = [qtyPieces, null, null]; // W-4052
             const made = await tx.orderItem.create({
               data: {
                 orderId,
@@ -3337,6 +3338,7 @@ export class OrdersService implements OnApplicationBootstrap {
             lineIdentity,
             markerCarry,
             correctedDelivered: corrected,
+            folded: dto.items?.some((i) => "loose" in i), // W-4052
           });
           creditGate = () =>
             judgeCreditAt(
@@ -4083,12 +4085,9 @@ export class OrdersService implements OnApplicationBootstrap {
           // lock, then read its authoritative qty/price through the tx — the pre-tx snapshot can
           // name a line a concurrent edit has since cancelled, delivered or re-quantified.
           // SA-841 / SA-124b: by product, then unit, then the resolved pack the add was filed at
-          const heldMatch = pickHeldMergeTarget(
-            heldItems as any[],
-            product.id,
-            payload as any,
-            upb,
-          );
+          const sized = heldItems.map((l: any) => ({ ...l, product }));
+          const own: any[] = await withOwnSingles(tx, sized); // W-4052
+          const heldMatch = pickHeldMergeTarget(own, product.id, payload as any, upb);
           const where = { id: heldMatch?.id };
           const include = ld.LINE_DISCOUNT_INCLUDE;
           const existing = heldMatch ? await tx.orderItem.findUnique({ where, include }) : null;
@@ -4100,7 +4099,7 @@ export class OrdersService implements OnApplicationBootstrap {
               qty: Number(existing.qty),
               boxes: existing.boxes,
               pieces: existing.pieces,
-              unitsPerBox: (existing as any).unitsPerBox ?? null,
+              unitsPerBox: heldMatch!.unitsPerBox ?? null,
             };
             // row 531: the add's own qty-vs-split check first (a buyer's is refused, staff/driver warn)
             checkQtySplitConsistency({
@@ -4117,7 +4116,7 @@ export class OrdersService implements OnApplicationBootstrap {
             const merged = mergeIntoStoredLine({
               line: lineShape,
               add: { qty: addQty, boxes: payload.boxes ?? null, pieces: payload.pieces ?? null },
-              bare: "sellingUnits",
+              bare: "boxes",
               output: "keep",
               livePack: upb,
             });
@@ -4162,7 +4161,7 @@ export class OrdersService implements OnApplicationBootstrap {
                 ...authorship.raisedBy(crAuthor, existing.qty, split.qty), // SA ruling #3418: a buyer's raise is BUYER
                 boxes: split.boxes,
                 pieces: split.pieces,
-                unitsPerBox: merged.unitsPerBox,
+                unitsPerBox: merged.boxes == null ? null : merged.unitsPerBox,
                 ...ld.keepLineDiscount(existing, {
                   unitPrice,
                   qty: split.qty,

@@ -1,6 +1,7 @@
 import { ConflictException } from "@nestjs/common";
 import { normalizeBoxesPieces } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { countsSingles } from "../invoices/loose-line-pack";
 import { foldTarget, type FoldTrio } from "./fold-target";
 import { joinedNotes } from "./merge-header";
 import { mergeIntoStoredLine, type StoredLineShape } from "./stored-line-merge";
@@ -477,7 +478,15 @@ export function foldMergeItems(
       let qty = acc.pieces;
       let boxes: number | null = null;
       let pieces: number | null = null;
-      if (acc.boxAware && acc.unitsPerBox > 1) {
+      // W-4052: a line sold in pieces before the size goes in today's boxes, for the save to choose: its own price per piece,
+      // or a box of today that costs less. Half a piece has no split: a part of a box. With nothing added it stays.
+      const single = livePack > 1 && acc.line != null && countsSingles(acc.line);
+      const choice = acc.viaHelper ? (opts.open ?? "cheaper") : "stay";
+      if (single && !Number.isInteger(acc.pieces)) {
+        qty = acc.pieces / livePack;
+      } else if (single) {
+        ({ qty, boxes, pieces } = normalizeBoxesPieces({ qty: acc.pieces, unitsPerBox: livePack }));
+      } else if (acc.boxAware && acc.unitsPerBox > 1) {
         const norm = normalizeBoxesPieces({
           boxes: acc.boxes,
           pieces: acc.pieces,
@@ -545,6 +554,7 @@ export function foldMergeItems(
         ...(acc.sourceLineId ? { sourceLineId: acc.sourceLineId } : {}),
         ...(acc.unitPrice != null && priceSurvives ? { unitPrice: acc.unitPrice } : {}),
         ...(agreed ? { agreed } : {}),
+        ...(single ? { loose: acc.typed ? "typed" : choice, singles: acc.pieces } : {}),
         ...(opts.open === "asBefore" ? { asBefore: true } : {}),
         // B465: the reason travels with the price it justifies — never survives
         // when the price itself doesn't (a re-derived line has nothing to
@@ -621,7 +631,7 @@ export function normalizeBoxUnawareSnapshots(
   liveUnitsPerBoxByProductId: Map<string, number>,
 ): MergeLineSnapshot[] {
   return lines.map((li) => {
-    if (!li.productId || li.boxes != null || li.pieces != null) return li;
+    if (!li.productId || li.boxes != null || li.pieces != null || countsSingles(li)) return li;
     // #3594: only products the caller put in the map are normalized (the buyer passes just those with a BOX-AWARE
     // incoming item). Any other box-unaware line is left exactly as stored: "stored box-UNAWARE + incoming BARE ->
     // leave both alone"; restamping it here would let updateOrderItems re-split it at the live pack (a double bill).

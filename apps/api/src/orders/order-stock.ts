@@ -288,6 +288,7 @@ export async function decrementStockForSale(
  * W-3985: 24 pieces that left come back as pieces, whatever size came later. Only where the order's own SALE rows say pieces
  * left; where they don't, and where a save gives the count another price (its unit is open, W-4009), today's size as before.
  * `recreated`: the lines are saved as new ones, so the other side of a line is found by product.
+ * `folded`: a cart or Merge (W-4052) counted the pieces itself; a count with another price is now a part of a box.
  */
 export async function singlesOnShelf<H, F>(
   db: any,
@@ -295,6 +296,7 @@ export async function singlesOnShelf<H, F>(
   held: H[],
   final: F[],
   recreated = false,
+  folded = false,
 ): Promise<[H[], F[]]> {
   const loose = [...held, ...final].filter(
     (l: any) => l.productId && l.createdAt >= SIZES_MARKED_SINCE && needsLivePack(l),
@@ -330,7 +332,7 @@ export async function singlesOnShelf<H, F>(
       // no line to compare with: goods that come back as they left, goods that leave as the bill counts them
       if (!other) return back || priced.has(l) ? { ...l, unitsPerBox: 1 } : l;
       const stays = needsLivePack(other)
-        ? sold.has(other) && Number(other.unitPrice) === Number(l.unitPrice)
+        ? sold.has(other) && ((folded && back) || Number(other.unitPrice) === Number(l.unitPrice))
         : priced.has(l) || !Number(l.deliveredQty ?? 0); // nothing delivered: the order books what it says
       return stays ? { ...l, unitsPerBox: 1 } : l;
     });
@@ -654,6 +656,7 @@ export async function settleStockForEdit(
     markerCarry?: ReadonlyMap<string, number>;
     /** SA-1506 PR-1a (B2): delivered quantities an admin correction restated, by line id; only the edit passes it. */
     correctedDelivered?: ReadonlyMap<string, number>;
+    folded?: boolean;
   },
 ): Promise<void> {
   // SA-1506 A6 M-1: the "recreated" branch never reads the corrected map, so the goods a correction says never left
@@ -667,6 +670,7 @@ export async function settleStockForEdit(
     heldItems ?? [],
     finalActiveItems,
     opts?.lineIdentity === "recreated",
+    opts?.folded,
   );
 
   // SA-696a: an order with the carrier has a fixed line set, unlisted lines included (they carry no

@@ -1,5 +1,9 @@
 import { computeLineSubtotal } from "@routeflow/pricing";
-import { mergeIntoStoredLine, type MergeIntoStoredLineArgs } from "./stored-line-merge";
+import {
+  mergeIntoStoredLine,
+  pickHeldMergeTarget,
+  type MergeIntoStoredLineArgs,
+} from "./stored-line-merge";
 
 /**
  * SA-841: the one stored-line add rule. Money is the caller's (computeLineSubtotal at the agreed unitPrice), so each
@@ -275,4 +279,31 @@ describe("mergeIntoStoredLine (SA-841)", () => {
       });
     },
   );
+
+  it.each([
+    ["a box", { qty: 4, boxes: 1, pieces: 0 }, 28],
+    ["a box and 3 pieces", { qty: 7, boxes: 1, pieces: 3 }, 31],
+    ["a bare 1", { qty: 1 }, 25],
+  ])("W-4052: 24 single pieces and %s stay single pieces", (_name, add, qty) => {
+    const r = run({ line: { ...boxUnaware(24), unitsPerBox: 1 }, add, livePack: 4 });
+    expect(r).toMatchObject({ ok: true, qty, boxes: null, pieces: null, unitsPerBox: 1 });
+  });
+
+  it("W-4052: a bare 1 at the stop is a box beside single pieces, and one box on a count of boxes", () => {
+    const at = { add: { qty: 1 }, livePack: 4, bare: "boxes", output: "keep" } as const;
+    const single = { ...boxUnaware(24), unitsPerBox: 1 };
+    expect(mergeIntoStoredLine({ ...at, line: single })).toMatchObject({ ok: true, qty: 28 });
+    expect(mergeIntoStoredLine({ ...at, line: boxUnaware(2) })).toMatchObject({ ok: true, qty: 3 });
+  });
+
+  it("W-4052: 2 loose pieces at the stop join the count of single pieces, never a count of boxes", () => {
+    const held = (id: string, unitsPerBox: number | null) => ({
+      ...{ id, productId: "p", status: "PENDING", deliveredQty: 0 },
+      ...{ qty: 24, boxes: null, pieces: null, unitsPerBox },
+    });
+    const split = { ...held("split", 4), boxes: 6, pieces: 0 };
+    const add = { qty: 2, boxes: 0, pieces: 2 };
+    expect(pickHeldMergeTarget([held("single", 1), split], "p", add, 4)?.id).toBe("single");
+    expect(pickHeldMergeTarget([held("boxes", null), split], "p", add, 4)?.id).toBe("split");
+  });
 });

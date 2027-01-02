@@ -9,6 +9,7 @@
  * boxes/pieces/pack (never qty x unitPrice on a boxed line), plus `rescaleBogoFreeUnits` on whole units.
  */
 import { normalizeBoxesPieces, packFromOwnSplit } from "@routeflow/pricing";
+import { countsSingles } from "../invoices/loose-line-pack";
 import { resolveLinePack } from "./merge-pack-resolve";
 
 export interface StoredLineShape {
@@ -27,8 +28,11 @@ export interface StoredLineAdd {
 export interface MergeIntoStoredLineArgs {
   line: StoredLineShape;
   add: StoredLineAdd;
-  /** How a BARE add qty (no split sent) is read: selling units (x the live pack) or loose pieces (staff scan, REG-B199). */
-  bare: "sellingUnits" | "pieces";
+  /**
+   * How a BARE add qty (no split sent) is read: selling units (x the live pack) or loose pieces (staff scan, REG-B199).
+   * `boxes`: selling units that are boxes beside a count of single pieces too (an add at the stop, W-4052).
+   */
+  bare: "sellingUnits" | "boxes" | "pieces";
   /** `keep`: an in-place update (a box-unaware line stays box-unaware, SA-104). `split`: a replaceAll rebuild (B47 shape). */
   output: "keep" | "split";
   /** The product's live pack. Read ONLY when the line has no pack of its own. */
@@ -64,6 +68,7 @@ export function mergeIntoStoredLine(args: MergeIntoStoredLineArgs): MergeIntoSto
   // 1. the line's own pack: its unitsPerBox snapshot, else its own split, else live (box-unaware lines only)
   const { pack, usedLivePack } = resolveLinePack(line, livePack);
   const lineIsSplit = line.boxes != null;
+  const single = countsSingles(line); // W-4052: sold in pieces before the size: a box added is that many pieces
 
   // 2. the incoming add, in pieces
   const sentSplit = add.boxes != null || add.pieces != null;
@@ -83,7 +88,7 @@ export function mergeIntoStoredLine(args: MergeIntoStoredLineArgs): MergeIntoSto
     // is the count (the driver app files every non-boxed add as {qty: N, boxes: 0, pieces: 0}; reading its split
     // would add 0 and bill nothing for N items handed over).
     addPieces = pack > 1 ? addBoxes * pack + addLoose : Number(add.qty);
-  } else if (bare === "sellingUnits") {
+  } else if (bare === "boxes" || (bare === "sellingUnits" && !single)) {
     // SA-104a(3): a bare selling unit is a box at the LIVE pack; a box-aware line priced at another pack refuses
     if (pack > 1 && !usedLivePack && livePack !== pack) {
       return {
@@ -105,14 +110,14 @@ export function mergeIntoStoredLine(args: MergeIntoStoredLineArgs): MergeIntoSto
   // would approve the change, record "Added 0" and bill nothing for the goods handed over.
   if (!(addPieces > 0)) return { ok: false, reason: "EMPTY_ADD", linePack: pack, addPack: null };
 
-  // 3. no pack: a plain sum
-  if (!(pack > 1)) {
+  // 3. no pack, or a count of pieces: a plain sum
+  if (!(pack > 1) || single) {
     return {
       ok: true,
       qty: Number(line.qty) + addPieces,
       boxes: null,
       pieces: null,
-      unitsPerBox: null,
+      unitsPerBox: single ? 1 : null,
       pack,
       addInLineUnit: addPieces,
       usedLivePack,
@@ -188,7 +193,8 @@ export function pickHeldMergeTarget<
   if (loose) {
     // a line that only counts boxes takes whole boxes only: other loose pieces go to a line that knows its boxes
     const target = pool.find((h) => packOfLine(h) === today) ?? pool[0];
-    const takes = (h: H) => h.boxes != null || int(add.pieces) % packOfLine(h) === 0;
+    const takes = (h: H) =>
+      h.boxes != null || countsSingles(h) || int(add.pieces) % packOfLine(h) === 0;
     if (target && today > 0 && takes(target)) return target;
     return pool.find((h) => h.boxes != null && packOfLine(h) > 0) ?? target;
   }

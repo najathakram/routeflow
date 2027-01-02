@@ -39,6 +39,7 @@ import { collectUnlistedLoserItems, createUnlistedLoserLine } from "./merge-unli
 import { clearLoserDraftForDelete } from "./merge-loser-draft";
 import { deleteOrderInvoice } from "./order-invoice-delete";
 import { ownNotes } from "../invoices/invoice-moved-from";
+import { withOwnSingles } from "../invoices/loose-line-pack";
 import { carryStaffNote } from "../invoices/invoice-staff-note";
 import { noteLineWrites, shortLinesOf } from "./invoice-owed";
 import type { LineBeforeEdit } from "./held-short-counts";
@@ -52,6 +53,29 @@ const linesToMerge = (tx: any, orders: readonly { id: string }[]) =>
     where: { orderId: { in: orders.map((o) => o.id) } },
     select: { ...STOCK_SETTLE_SELECT, orderId: true },
   });
+
+/**
+ * The orders to fold with their products' box sizes (a boxed line prorates by the box) and categories (a deal's scope).
+ * W-4052: each line says whether it counts single pieces. Copies: the re-check under lock compares the orders as read.
+ */
+async function foldInputs<O extends { lineItems: any[] }>(db: any, read: O[]) {
+  const lines = read.flatMap((o) => o.lineItems);
+  const ids = [...new Set(lines.map((li) => li.productId).filter((id): id is string => !!id))];
+  const select = { id: true, unitsPerBox: true, category: true };
+  const products: any[] = await db.product.findMany({ where: { id: { in: ids } }, select });
+  const upbByProduct = new Map<string, number>(
+    products.map((p) => [p.id, Number(p.unitsPerBox ?? 0)]),
+  );
+  const catByProduct = new Map<string, string | null>(products.map((p) => [p.id, p.category]));
+  const sized = lines.map((li) => ({
+    ...li,
+    product: { unitsPerBox: upbByProduct.get(li.productId) },
+  }));
+  const own = await withOwnSingles(db, sized);
+  const orders = read.map((o) => ({ ...o, lineItems: own.splice(0, o.lineItems.length) }));
+  await ownNotes(db, ...orders.slice(1)); // W-3910
+  return { orders: orders as O[], upbByProduct, catByProduct };
+}
 
 /**
  * Consolidate every unassigned PENDING order for a customer into a single
@@ -119,32 +143,11 @@ export async function mergeAllPendingForCustomerImpl(
         // units_v1: fold nothing and return NO order (a survivor would be someone else's order).
         if (pendingOrders.some((o) => o.lineItems.some(unitAware.isUnitAwareLine))) return null;
 
-        const [winner, ...candidates] = pendingOrders;
-        await ownNotes(self.prisma.forTenant(), ...candidates); // W-3910
-        // unitsPerBox for every product involved so boxed lines prorate by the box.
-        const involvedProductIds = [
-          ...new Set(
-            pendingOrders
-              .flatMap((o) => o.lineItems)
-              .map((li) => li.productId)
-              .filter((id): id is string => !!id),
-          ),
-        ];
-        const upbByProduct = new Map<string, number>();
-        // Category feeds scope=CATEGORY matching when a merged line's BUY_N_GET_M
-        // free units are re-derived below.
-        const catByProduct = new Map<string, string | null>();
-        if (involvedProductIds.length > 0) {
-          const prods = await self.prisma.forTenant().product.findMany({
-            where: { id: { in: involvedProductIds } },
-            select: { id: true, unitsPerBox: true, category: true },
-          });
-          for (const p of prods) {
-            upbByProduct.set(p.id, Number(p.unitsPerBox ?? 0));
-            catByProduct.set(p.id, p.category ?? null);
-          }
-        }
-
+        const { orders, upbByProduct, catByProduct } = await foldInputs(
+          self.prisma.forTenant(),
+          pendingOrders,
+        );
+        const [winner, ...candidates] = orders;
         // B1386 (REG-B1386 S1-S6): this runs AFTER the new order committed, so it cannot refuse. When the fold involves a
         // buyer, a loser whose fold would push a merged line past the buyer line cap (rise-only) is kept apart: it stays its
         // own pending order, is not folded at all, and is logged (ids only). Staff-only folds are unchanged.
@@ -385,7 +388,7 @@ export async function forceConsolidateCustomerImpl(
     const result = await withAdvisoryLock(
       { family: "order-merge", key: customerId, mode: "wait", waitMs: 20_000 },
       async () => {
-        const { group: orders, multiDraftSkipped } = await readMergeGroup(
+        const { group: read, multiDraftSkipped } = await readMergeGroup(
           self.prisma.forTenant(),
           customerId,
           "force",
@@ -396,14 +399,17 @@ export async function forceConsolidateCustomerImpl(
             await readKeptSeparate(self.prisma.forTenant(), customerId, multiDraftSkipped),
           );
         }
-        if (orders.length <= 1) return orders[0] ?? null;
+        if (read.length <= 1) return read[0] ?? null;
         unitAware.assertNoUnitAwareLines(
-          orders.flatMap((o) => o.lineItems),
+          read.flatMap((o) => o.lineItems),
           "consolidated",
         );
 
+        const { orders, upbByProduct, catByProduct } = await foldInputs(
+          self.prisma.forTenant(),
+          read,
+        );
         const [winner, ...losers] = orders;
-        await ownNotes(self.prisma.forTenant(), ...losers); // W-3910
 
         // If winner has no route assignment but losers do, promote the first loser's assignment.
         const routeAssignment =
@@ -413,29 +419,6 @@ export async function forceConsolidateCustomerImpl(
         // (never boxed, unaffected by B776).
         const loserRanks = loserLineRanks(losers); // W-1187: the append sequence, one rank per loser line
         const unlistedNewItems = collectUnlistedLoserItems(losers, loserRanks);
-
-        // unitsPerBox for every product involved so boxed lines prorate by the box.
-        const involvedProductIds = [
-          ...new Set(
-            [...winner.lineItems, ...losers.flatMap((l) => l.lineItems)]
-              .map((li) => li.productId)
-              .filter((id): id is string => !!id),
-          ),
-        ];
-        const upbByProduct = new Map<string, number>();
-        // Category feeds scope=CATEGORY matching when a merged line's BUY_N_GET_M
-        // free units are re-derived below.
-        const catByProduct = new Map<string, string | null>();
-        if (involvedProductIds.length > 0) {
-          const prods = await self.prisma.forTenant().product.findMany({
-            where: { id: { in: involvedProductIds } },
-            select: { id: true, unitsPerBox: true, category: true },
-          });
-          for (const p of prods) {
-            upbByProduct.set(p.id, Number(p.unitsPerBox ?? 0));
-            catByProduct.set(p.id, p.category ?? null);
-          }
-        }
 
         const taxRate = await self.getTaxRate();
         // BUY_N_GET_M: a merged line earns its own free units for the COMBINED
@@ -465,7 +448,7 @@ export async function forceConsolidateCustomerImpl(
         const counts = reportPackWarnings(self.logger, "consolidate", winner.id, packWarnings);
 
         await withAfterCommit(self.prisma, async (tx, after) => {
-          await lockAndRecheckMergeInputs(tx, { customerId, kind: "force", pre: orders });
+          await lockAndRecheckMergeInputs(tx, { customerId, kind: "force", pre: read });
           const sold = await linesToMerge(tx, [winner, ...losers]);
           const made = new Map<string, string[]>(); // W-3345: a line of the winner -> the lines it is folded from
           const before = await tx.orderItem.findMany(heldLinesOf(winner.id));

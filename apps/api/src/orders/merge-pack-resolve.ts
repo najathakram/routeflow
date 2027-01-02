@@ -20,6 +20,7 @@
  * `foldMergeItems` a refusal on a genuine pack disagreement, and SA-124a rebuilt its existing-line
  * keying to productId + resolved pack (see that file's own header).
  */
+import { countsSingles } from "../invoices/loose-line-pack";
 import { deriveUnitsPerBox } from "./merge-items";
 
 /** SA-101(1)(a): per-contribution pack precedence, own snapshot first, live pack last. */
@@ -108,7 +109,9 @@ export function groupContributionsByPack<T extends PackCandidate>(
   const byPack = new Map<number, T[]>();
   let usedLivePack = false;
   for (const c of all) {
-    const { pack, usedLivePack: live } = resolveLinePack(c, liveUnitsPerBox);
+    // W-4052: a count of single pieces is its own group, whatever size came later: it never joins the boxes
+    const single = liveUnitsPerBox > 1 && countsSingles(c);
+    const { pack, usedLivePack: live } = resolveLinePack(c, single ? 1 : liveUnitsPerBox);
     usedLivePack = usedLivePack || live;
     const list = byPack.get(pack) ?? [];
     list.push(c);

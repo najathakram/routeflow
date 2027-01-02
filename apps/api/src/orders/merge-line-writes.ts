@@ -160,9 +160,12 @@ const authorOfFold = (lines: readonly MergeLine[]): OrderItemAuthorChannel =>
   lines.every((li) => li.authorChannel === "STAFF") ? "STAFF" : "BUYER";
 
 /** `unitsPerBox` a NON-boxed line ends up written with — matches computeLineSubtotal's own
- * "boxed only when boxes != null" contract: a group whose resolved pack is <= 1 never boxes. */
-const packForWrite = (pack: number, boxes: number | null) =>
-  boxes != null && pack > 1 ? pack : null;
+ * "boxed only when boxes != null" contract: a group whose resolved pack is <= 1 never boxes.
+ * W-4052: a count of single pieces says 1 until the deals are shared out, so none counts it as boxes; it is stored empty. */
+const packForWrite = (pack: number, boxes: number | null, livePack: number) =>
+  (boxes != null && pack > 1) || (pack === 1 && livePack > 1) ? pack : null;
+const stored = <W extends MergeLineWrite>(w: W): W =>
+  w.data.unitsPerBox === 1 ? { ...w, data: { ...w.data, unitsPerBox: null } } : w;
 
 export function buildMergeLineWrites(
   winnerLines: readonly MergeLine[],
@@ -282,7 +285,7 @@ export function buildMergeLineWrites(
             qty: Number(c.qty),
             boxes: c.boxes,
             pieces: c.pieces,
-            unitsPerBox: packForWrite(group.pack, c.boxes),
+            unitsPerBox: packForWrite(group.pack, c.boxes, liveUpb),
             unitPrice: Number(c.unitPrice),
             pricedAt: pricedAtOf(c),
             subtotal: Number(c.subtotal),
@@ -334,7 +337,7 @@ export function buildMergeLineWrites(
       const all = [primary, ...others];
       const kept = all.every(keepsDiscount) ? all.reduce((n, c) => n + orderLineDiscount(c), 0) : 0; // W-3647: each brings its own
       const money = lessDiscount(merged.subtotal, kept);
-      const unitsPerBox = packForWrite(group.pack, merged.boxes);
+      const unitsPerBox = packForWrite(group.pack, merged.boxes, liveUpb);
 
       if (group.isWinnerGroup) {
         const stampFill = hasOverrideStamp(group.winnerInGroup)
@@ -404,7 +407,7 @@ export function buildMergeLineWrites(
   }
 
   // Row 355: a product left on several lines earns its free units on the COMBINED quantity.
-  return { writes: allocateSplitFreeUnits(writes, winnerLines, opts), warnings };
+  return { writes: allocateSplitFreeUnits(writes, winnerLines, opts).map(stored), warnings };
 }
 
 /** One line a merge appends to the winner: a catalog create or an unlisted (catalog-free) loser line. */
