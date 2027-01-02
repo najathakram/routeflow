@@ -578,7 +578,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
           ...(await dryRunMoneyOf(db, i.sale.invoiceId)),
           stock: stockLinesOf(saleBefore ?? new Map(), await saleRowsByProduct(db, i.order.id)),
           ...excess.moved.get(i.sale.invoiceId),
-          ...creditAcross(excess.moved), // W-3353: every invoice of the sale, not this one alone
+          ...creditAcross(excess.moved, i.sale.invoiceId),
           ...(excess.choices ? { choices: excess.choices } : {}),
           ...(await backToPending(db, i.order.id, lockedStatus)),
         });

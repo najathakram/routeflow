@@ -1,5 +1,10 @@
 import { ConflictException } from "@nestjs/common";
-import { BLOCKING_PAYMENT, CASH_METHOD_FILTER, roundMoney } from "@routeflow/pricing";
+import {
+  BLOCKING_PAYMENT,
+  CASH_METHOD_FILTER,
+  roundMoney,
+  sumSignedMoney,
+} from "@routeflow/pricing";
 import type { ExcessHold, InvoiceRestated, PaidCutChoices } from "@routeflow/types";
 import { createAdvanceInTx } from "../customers/advance-balance-write";
 import { API_ERROR_CODES } from "../common/api-error-codes";
@@ -55,10 +60,10 @@ export interface ExcessMoves {
   choices?: PaidCutChoices;
 }
 
-/** W-3353: what a save keeps as credit over all the invoices it restates, for a preview's answer. */
-export const creditAcross = (moved: ExcessMoves["moved"]) => {
-  const credit = [...moved.values()].reduce((n, m) => roundMoney(n + (m.creditCreated ?? 0)), 0);
-  return credit ? { creditCreated: credit } : {};
+/** W-3353: what a save keeps as credit over all the invoices it restates, when it isn't this invoice's alone. */
+export const creditAcross = (moved: ExcessMoves["moved"], invoiceId: string) => {
+  const credit = sumSignedMoney([...moved.values()].map((m) => m.creditCreated ?? 0));
+  return credit === (moved.get(invoiceId)?.creditCreated ?? 0) ? {} : { creditInAll: credit };
 };
 
 export const newExcessMoves = (user: RecorderUser): ExcessMoves => ({

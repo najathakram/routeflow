@@ -64,6 +64,8 @@ export interface SaleEditDryRunFigures {
   stock: Array<{ productId: string; pieces: number }>;
   /** W-1900: what a real save would keep as customer credit (the excess of an already-paid invoice); absent when none. */
   creditCreated?: number;
+  /** W-3353: the same with the order's other invoices; absent when those make none. */
+  creditInAll?: number;
   /** W-3353: what the person can choose for that excess; absent when none. */
   choices?: PaidCutChoices;
   /** W-2591: applied credit that goes back, own credit a raise uses, and what a picked memo pays of what is due; absent when none. */

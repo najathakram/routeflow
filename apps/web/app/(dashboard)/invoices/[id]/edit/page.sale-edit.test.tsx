@@ -1245,6 +1245,32 @@ describe("W-3353: what the save sends for money left over", () => {
     await review();
   };
 
+  it.each<[string, Record<string, unknown>, object, boolean[]]>([
+    ["saved only a note: the payment stays chosen", { notes: "gate code" }, {}, [false, true]],
+    [
+      "recorded a payment: nothing stays chosen",
+      { payments: [{ id: "pay-2", amount: 10, status: "PAID" }] },
+      { credit: 30 },
+      [false, false],
+    ],
+  ])("someone else %s", async (_n, fresh, moved, chosen) => {
+    await open(asking);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("radio", { name: /typed wrong/ }));
+    const next = { ...answer, choices: { ...choices, ...moved } };
+    const saleEdit = { shippedCuts: [], byAnswer: { KEPT: next, CAME_BACK: next } };
+    previewMutate.mockImplementation((_d, o) => o.onSuccess({ ...asking, saleEdit }));
+    updateMutate.mockImplementationOnce((_d, o) =>
+      o.onError({ response: { status: 409, data: { code: "INVOICE_STALE" } } }),
+    );
+    mockFresh = invoice({ updatedAt: "2026-12-02T00:00:00.000Z", ...fresh });
+    await save();
+    await waitFor(() => expect(previewMutate).toHaveBeenCalledTimes(2));
+    const group = await screen.findByRole("radiogroup", { name: /customer paid/ });
+    const on = within(group).getAllByRole<HTMLInputElement>("radio");
+    expect(on.map((r) => r.checked)).toEqual(chosen);
+  });
+
   it("the review's question goes with the save, beside the checked body", async () => {
     await open(asking);
     await save();
@@ -1333,7 +1359,7 @@ describe("W-3353: what the save sends for money left over", () => {
   );
 
   it("money over on a second invoice: the amount that becomes credit, and no question", async () => {
-    const over = { ...answer, creditCreated: 10, totalAfter: 120 };
+    const over = { ...answer, creditCreated: undefined, creditInAll: 10, totalAfter: 120 };
     const saleEdit = { shippedCuts: [], byAnswer: { KEPT: over, CAME_BACK: over } };
     expect(await saysThenSaves({ ...preview, paid: 100, totalAfter: 120, saleEdit })).toEqual([
       "$10.00 becomes credit for Acme",

@@ -1,5 +1,6 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import {
@@ -209,7 +210,11 @@ export function IssuedEditReview({
   }, []);
   // W-3353: a question the save came back with takes the focus; a shelf answer picked after it drops its figures.
   const [dropped, setDropped] = useState<PaidCutAsk>();
-  const [pick, setPick] = useState<{ of: object; answer: PaidCutChoice["answer"] }>();
+  // W-3353: the choice and the figures it was made for, kept beside the shelf answers, so a second review has it too.
+  type Pick = { of: string; answer: PaidCutChoice["answer"] };
+  const client = useQueryClient();
+  const memory = ["invoice-edit-picks", body.id, "paid"];
+  const [pick, setPick] = useState(() => client.getQueryData<Pick>(memory));
   useEffect(() => {
     if (refusedAsk) questionRef.current?.focus();
   }, [refusedAsk]);
@@ -294,9 +299,22 @@ export function IssuedEditReview({
       (offered
         ? { paid: preview.paid, total: preview.totalAfter as number, choices: offered }
         : undefined));
-  // Credit is today's result, so it starts chosen; after a refusal nothing does.
-  const answer = pick && pick.of === question?.choices ? pick.answer : again ? undefined : "CREDIT";
-  const credit = canSave && !question ? chosen?.creditCreated : undefined;
+  const figures = JSON.stringify(
+    question && [
+      ...[question.paid, question.total, question.choices.credit],
+      question.choices.correctPayment,
+    ],
+  );
+  // Credit is today's result, so it starts chosen; after a refusal, or a choice made for other figures, nothing is.
+  const kept = pick && pick.of === figures ? pick.answer : undefined;
+  const answer = pick || again ? kept : "CREDIT";
+  const choose = (picked: PaidCutChoice["answer"]) => {
+    const next = { of: figures, answer: picked };
+    setPick(next);
+    client.setQueryDefaults(memory, { gcTime: Infinity });
+    client.setQueryData(memory, next);
+  };
+  const credit = canSave && !question ? (chosen?.creditInAll ?? chosen?.creditCreated) : undefined;
   const saidBack = question?.choices.creditReturned; // the question says it itself
   const returned = canSave && !saidBack ? (sale ? chosen : preview)?.creditReturned : undefined; // W-2591, W-3415
   const out = chosen?.stock.filter((r) => r.pieces < 0) ?? [];
@@ -540,7 +558,7 @@ export function IssuedEditReview({
           ref={questionRef}
           {...question}
           value={answer}
-          onChange={(picked) => setPick({ of: question.choices, answer: picked })}
+          onChange={choose}
           disabled={saving}
           creditHint={
             creditMemo && (

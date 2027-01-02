@@ -955,16 +955,18 @@ describe("W-3353: the review's credit is the credit Save makes", () => {
     return { now, made };
   };
 
-  it.each<[string, number, number, number]>([
-    ["only this invoice is over", 50, 8, 20],
-    ["both invoices are over", 60, 8, 30],
-    ["only the second invoice is over", 60, 12, 10],
-  ])("%s", async (_name, paidB, price, credit) => {
+  it.each<[string, number, number, number, number | undefined, number | undefined]>([
+    ["only this invoice is over", 50, 8, 20, 20, undefined],
+    ["both invoices are over", 60, 8, 30, 20, 30],
+    ["only the second invoice is over", 60, 12, 10, undefined, 10],
+  ])("%s", async (_name, paidB, price, credit, own, inAll) => {
     const w = await world(PAID);
     await split(w, paidB);
     const { now, made } = await checkThenSave(w, price, w.as("TENANT_ADMIN"));
     const { KEPT, CAME_BACK } = now.saleEdit.byAnswer;
-    expect([KEPT.creditCreated, CAME_BACK.creditCreated, made]).toEqual([credit, credit, credit]);
+    for (const a of [KEPT, CAME_BACK])
+      expect([a.creditCreated, a.creditInAll]).toEqual([own, inAll]);
+    expect(made).toBe(credit);
     // the question's figures are one invoice's, so it is asked only when all the money is that invoice's
     expect(!!KEPT.choices).toBe(paidB === 50);
   });

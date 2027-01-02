@@ -1140,4 +1140,49 @@ describe("W-3353: the review asks credit, or fix the payment", () => {
     expect(radios().map(([, on]) => on)).toEqual([false, false]);
     expect(saveButton()).toBeDisabled();
   });
+
+  // each answer of the server is a new object with the same figures, as on the wire
+  const again = () => JSON.parse(JSON.stringify(one));
+  const picked = () => radios().map(([, on]) => on);
+  it("one cut line: the payment stays chosen when the shelf answer changes", async () => {
+    renderWithProviders(review(salePreview(saleEdit(again(), again()))));
+    await choose(/typed wrong/);
+    await userEvent.click(radio(0, NOT_BACK));
+    expect(picked()).toEqual([false, true]);
+    await save();
+    const shippedLines = [{ orderItemId: "oi-1", answer: "KEPT" }];
+    expect(onSave.mock.calls[0]).toStrictEqual([{ shippedLines, paidCut: PAYMENT }]);
+  });
+
+  it("two cut lines, different shelf answers: the payment stays chosen after the second check", async () => {
+    post.mockResolvedValue(checked(again()));
+    const two = { ...twoCuts(), byAnswer: saleEdit(again(), again()).byAnswer };
+    renderWithProviders(review(salePreview(two)));
+    await choose(/typed wrong/);
+    await userEvent.click(radio(1, NOT_BACK));
+    await screen.findByRole("radiogroup", { name: /customer paid/ });
+    expect(picked()).toEqual([false, true]);
+    await save();
+    expect(onSave.mock.calls[0][0].paidCut).toStrictEqual(PAYMENT);
+  });
+
+  it("a shelf answer that changes the figures: nothing stays chosen, never credit by itself", async () => {
+    const less = { ...one, totalAfter: 70, choices: { ...both, credit: 30 } };
+    renderWithProviders(review(salePreview(saleEdit(less, one))));
+    await choose(/typed wrong/);
+    await userEvent.click(radio(0, NOT_BACK));
+    expect(picked()).toEqual([false, false]);
+    expect(saveButton()).toBeDisabled();
+  });
+
+  it("credit from another invoice of the order too: the whole amount is named", () => {
+    const { unmount } = renderWithProviders(
+      review(salePreview(noCut({ ...one, choices: undefined, creditInAll: 30 }))),
+    );
+    expect(screen.getByTestId("credit-created")).toHaveTextContent("$30.00 becomes credit for");
+    unmount();
+    const other = { totalAfter: 120, creditInAll: 10 };
+    renderWithProviders(review(salePreview(noCut(other))));
+    expect(screen.getByTestId("credit-created")).toHaveTextContent("$10.00 becomes credit for");
+  });
 });

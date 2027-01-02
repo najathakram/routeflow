@@ -373,6 +373,8 @@ export interface SaleEditAnswerPreview {
   stock: Array<{ productId: string; pieces: number }>;
   /** W-1900: the excess of the payments the save would keep as customer credit; absent when none. */
   creditCreated?: number;
+  /** W-3353: the same with the order's other invoices; only when one of those makes credit too. To show, not a reason to ask. */
+  creditInAll?: number;
   /** W-2591: applied credit the save gives back, own credit a raise uses, and what a picked memo pays of what is due; absent when none. */
   creditReturned?: number;
   creditUsed?: number;

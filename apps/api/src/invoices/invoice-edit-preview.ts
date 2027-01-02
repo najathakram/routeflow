@@ -429,6 +429,7 @@ function saleEditPreview(
       balanceAfter: f ? f.balance : null,
       stock: f ? f.stock : [],
       ...(f?.creditCreated ? { creditCreated: f.creditCreated } : {}),
+      ...(f?.creditInAll ? { creditInAll: f.creditInAll } : {}),
       ...(f?.choices ? { choices: f.choices } : {}),
       ...(f?.creditReturned ? { creditReturned: f.creditReturned } : {}),
       ...(f?.creditUsed ? { creditUsed: f.creditUsed } : {}),
