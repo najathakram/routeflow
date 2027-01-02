@@ -167,7 +167,13 @@ export function EditPaymentModal({
         {payment?.paidOnline ? (
           <div className="text-sm text-navy">
             <p className="font-medium">{paymentSourceLabel(payment.method, true)}</p>
-            {payment.reference && <p className="break-all text-navy/60">{payment.reference}</p>}
+            {payment.reference && (
+              <p className="break-all text-navy/60">Reference {payment.reference}</p>
+            )}
+            <p className="mt-1 text-xs text-navy/60">
+              The method and reference can&apos;t be changed, so a later refund or dispute still
+              finds this payment.
+            </p>
           </div>
         ) : (
           <PaymentMethodPicker

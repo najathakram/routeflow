@@ -161,7 +161,12 @@ describe("which payment rows have Edit and Void", () => {
       fireEvent.click(screen.getByRole("button", { name: "Edit payment" }));
       const form = within(await screen.findByRole("dialog"));
       expect(form.getByText("Paid online by card")).toBeVisible();
-      expect(form.getByText("pi_1")).toBeVisible();
+      expect(form.getByText("Reference pi_1")).toBeVisible();
+      expect(
+        form.getByText(
+          "The method and reference can't be changed, so a later refund or dispute still finds this payment.",
+        ),
+      ).toBeVisible();
       expect(form.queryByRole("combobox")).toBeNull();
       expect(form.queryByDisplayValue("pi_1")).toBeNull();
       fireEvent.change(form.getByDisplayValue(from), { target: { value: to } });
