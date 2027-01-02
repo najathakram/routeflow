@@ -24,6 +24,8 @@ import type { TrackedCategory } from "@/lib/api/tracked-categories";
 import { LineStockNote } from "@/components/LineStockNote";
 import type { LineStockView } from "@/lib/line-stock";
 import type { PriceSummaryResponse } from "@routeflow/types";
+import { FlavorName } from "@/components/FlavorName";
+import type { TotalsProduct } from "@/lib/totals-product";
 import { useCartRowMove } from "@/components/CartRowMove";
 
 /**
@@ -37,6 +39,8 @@ export interface LineItemRowItem {
   /** Empty string for unlisted (ad-hoc) lines — `isUnlisted` is the real flag. */
   productId: string;
   productName: string;
+  /** The product's family facts: with them the name is drawn as family and flavor. Never submitted. */
+  product?: TotalsProduct;
   unit: string;
   /** U-3a: the tenant's own pack / loose-item words; null/absent = Box / Piece. */
   packLabel?: string | null;
@@ -77,6 +81,8 @@ export interface LineItemRowItem {
 
 export interface LineItemRowProps {
   item: LineItemRowItem;
+  /** The product of the line right above (see `FlavorName`); the scan screen passes none. */
+  above?: TotalsProduct;
   /** `lineCategory(item)` result — the caller resolves the tracked category, the
    *  row only renders the "· regulated" tag / amber left-border off it. */
   category?: TrackedCategory | null;
@@ -239,6 +245,7 @@ export { useLooseUnitsToggle } from "./CasesPiecesInput";
  */
 export function LineItemRow({
   item: li,
+  above,
   category,
   marginFloor,
   floorAcked,
@@ -434,7 +441,9 @@ export function LineItemRow({
         </div>
       ) : (
         <div className="col-start-1 row-start-1 min-w-0 flex-1">
-          <p className="truncate text-sm font-medium text-navy">{li.productName}</p>
+          <p className="break-words text-sm font-medium text-navy">
+            <FlavorName name={li.productName} product={li.product} above={above} />
+          </p>
           {/* Price display with special/discount indicators */}
           {/* Q09: the price, its pencil and the history icon share ONE row (history used to sit alone on the next row). The
               tap-to-edit target is only the price + pencil, so the history button (a sibling) never opens the editor. */}

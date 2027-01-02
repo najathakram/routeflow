@@ -64,6 +64,39 @@ function afterFamily(name: string, family: string): string | null {
   return words && start.test(text) ? text.replace(start, "") : null;
 }
 
+/** A word of a name. A bare number keeps its unit ("5 ct", "1 1/2 oz"), so "5 ct" is "(5-CT)", never "10/5ct". */
+const WORD =
+  /(?:[^\s\p{L}]*\p{N}(?:\S*\p{N})?\s+(?:([x×*]|fl\.?)\s+|(?=\p{L}|\d+\/|\p{No}|[%"])))*\S+/giu;
+const wordKey = ([word]: RegExpMatchArray) =>
+  (word.toLowerCase().match(/\p{N}[^\p{L}]*\p{N}|[^\s\-–—|:,()[\]]/gu) ?? []).join("");
+const wordsOf = (text: string) => [...text.matchAll(WORD)].filter(wordKey);
+
+/** W-4049: a flavor under its family: the printed name without the family's words at its two ends. Null = full name. */
+export function flavorLabel(
+  product: { name: string; variantName?: string | null; nameIsWhole?: boolean },
+  family: string | null | undefined,
+): string | null {
+  const stored = product.variantName?.trim() || (product.nameIsWhole ? "" : product.name);
+  const flavor = parentPattern(afterFamily(stored, family ?? "") ?? stored);
+  if (!family?.trim() || !flavor) return null;
+  const printed = product.nameIsWhole ? product.name : stored;
+  const all = [
+    ...printed.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])${flavor}(?![\\p{L}\\p{N}])`, "giu")),
+  ];
+  const size = /^\d+\s+(\p{No}|\d+\/)/u; // a number before a fraction is a size, not the flavor
+  const kept = all.filter((m) => !size.test(printed.slice(m.index))).at(-1) ?? all.at(-1);
+  const said = wordsOf(family).map(wordKey);
+  const head = wordsOf(printed.slice(0, kept?.index));
+  const first = head.findIndex((w, i) => wordKey(w) !== said[i]);
+  const unused = said.slice(first < 0 ? head.length : first).reverse();
+  const from = head[first]?.index ?? kept?.index ?? printed.length;
+  const tail = kept ? kept.index + kept[0].length : from;
+  const end = wordsOf(printed.slice(tail)).reverse();
+  const last = end.find((w, i) => wordKey(w) !== unused[i]);
+  const label = printed.slice(from, last ? tail + last.index + last[0].length : tail);
+  return label.replace(/^[\s\-–—|:,]+|[\s\-–—|:,]+$/g, "") || null;
+}
+
 /**
  * W-3743: a flavor's complete name after its family is renamed: only its beginning changes. Null when it begins with
  * something else. A name that fits the longer new name already ("Acme Bar" becomes "Acme Bar 20K") stays as it is.

@@ -46,6 +46,7 @@ import {
 } from "@/lib/api/counter-sale";
 import { usePermissionDeniedWatcher } from "@/lib/api/my-permissions";
 import { displayProductName } from "@/lib/product-display";
+import { withTwins } from "@/lib/totals-product";
 import {
   COUNTER_LOOKUP_FAILED_COPY,
   COUNTER_OFFLINE_COPY,
@@ -2104,10 +2105,11 @@ export function CounterSaleScreen() {
             {lines.length === 0 ? (
               <li className="p-3 text-sm text-navy/60">No items yet.</li>
             ) : null}
-            {lines.map((l) => (
+            {withTwins(lines).map((l, i, all) => (
               <CounterLineRow
                 key={l.tempId}
                 line={l}
+                above={all[i - 1]?.product}
                 stock={lineStock.get(l.tempId)}
                 needsLicense={needsLicense(l)}
                 locked={lineLocked}
