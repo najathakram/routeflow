@@ -53,6 +53,7 @@ export function useUrlPage(
       const value = typeof next === "function" ? next(prev) : next;
       if (value > 1) params.set(key, String(value));
       else params.delete(key);
+      params.delete("open"); // rows opened by hand (Products) belong to the page they are on
       const qs = params.toString();
       // Nothing to do if the page is already what was asked for. Without this,
       // a `setPage(1)` sitting in a per-keystroke handler fires a real history

@@ -7,7 +7,12 @@ import {
 import { filterAvailableAdvances } from "../customers/available-credit";
 import { hasOpenReviewBlock } from "../orders/offline/order-review-gate";
 import { MONEY_SELECT, restatusInTx } from "./excess-to-credit";
-import { createPaymentRowInTx, recorderOf, type RecorderUser } from "./payment-row-writer";
+import {
+  createPaymentRowInTx,
+  recorderOf,
+  type PaymentRecorder,
+  type RecorderUser,
+} from "./payment-row-writer";
 
 /**
  * W-2591: the credit an invoice's own cuts made and nobody spent yet, oldest money first. Two facts name it: it is sourced
@@ -68,30 +73,43 @@ export async function useOwnCreditInTx(
   const want = Math.min(raise, remainingCapacity(Number(inv.total), inv.payments));
   if (!(want >= 0.01)) return null;
   const own = await ownCreditOf(tx, ctx.tenantId, inv);
-  if (own.length === 0 || (await hasOpenReviewBlock(tx, inv.orderId))) return null; // a price to review: no money moves yet
+  if (own.length === 0) return null;
+  return drawCreditsInTx(tx, inv, own, want, recorderOf(ctx.user, "STAFF"), ctx.timeZone);
+}
+
+/** These credits pay the invoice in their order, each down to its `balance`, up to `want`. Null: nothing was used. */
+export async function drawCreditsInTx(
+  tx: any,
+  inv: Parameters<typeof restatusInTx>[1] & { orderId: string | null },
+  credits: ReadonlyArray<{ id: string; balance: unknown }>,
+  want: number,
+  by: PaymentRecorder,
+  timeZone: string | null,
+): Promise<{ used: number; status: string } | null> {
+  if (inv.orderId && (await hasOpenReviewBlock(tx, inv.orderId))) return null; // a price to review: no money moves yet
   let left = want;
-  for (const credit of own) {
+  for (const credit of credits) {
     const amount = roundMoney(Math.min(left, Number(credit.balance)));
     if (!(amount >= 0.01)) break;
     const row = await createPaymentRowInTx(
       tx,
       {
-        invoiceId,
+        invoiceId: inv.id,
         amount,
         method: "ADVANCE",
         advancePaymentId: credit.id,
         reference: `AP-${credit.id.slice(0, 8)}`,
       },
-      recorderOf(ctx.user, "STAFF"),
+      by,
     );
     await debitAdvanceBalanceInTx(tx, credit.id, amount, {
       refs: [
-        { type: "Invoice", id: invoiceId },
+        { type: "Invoice", id: inv.id },
         { type: "InvoicePayment", id: row.id },
       ],
       reason: `$${roundMoney(amount).toFixed(2)} of this invoice's credit was used`,
     });
     left = roundMoney(left - amount);
   }
-  return { used: roundMoney(want - left), status: await restatusInTx(tx, inv, ctx.timeZone) };
+  return { used: roundMoney(want - left), status: await restatusInTx(tx, inv, timeZone) };
 }

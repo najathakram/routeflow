@@ -69,6 +69,13 @@ export function stockFilterParams(filter: ProductStockFilter): {
   return { isActive: true };
 }
 
+/** The category filter's "No category" choice: none of its own and none from its main product. */
+export const NO_CATEGORY = "__none__";
+
+/** The list/export query params for the category filter. */
+export const categoryFilterParams = (value: string) =>
+  value === NO_CATEGORY ? { uncategorized: true } : { category: value || undefined };
+
 /**
  * The count line the product header and stock card show ("4 in stock"). owner ruling 2026-12-08: Switch to red,
  * overturns Row 330b: the LIST badge now reads "Out of stock" in red (ProductStatusBadge); this line keeps the real

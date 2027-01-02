@@ -67,6 +67,7 @@ import { isValidItemType, isValidUom, templateByKey } from "../regulated/templat
 import { normalizeScanCode } from "@routeflow/scanning";
 import { findScanMatches } from "./scan-match";
 import { buildProductListWhere, needsLowStockIds } from "./product-list-where";
+import { markTopLevelRows, topLevelVariants, topLevelWhere } from "./top-level-list";
 import { lowStockProductIds } from "./low-stock-ids";
 import type {
   FamilyMovePreviewDto as FamilyMovePreviewResponse,
@@ -481,11 +482,12 @@ export class ProductsService {
     const skip = byIds ? 0 : (page - 1) * limit;
 
     const lowStockIds = needsLowStockIds(query) ? await lowStockProductIds(this.prisma) : undefined;
-    const where: any = buildProductListWhere(query, {
+    const match: any = buildProductListWhere(query, {
       ...opts,
       lowStockIds,
       tenantId: callerTenantId,
     });
+    const where: any = query.topLevel ? topLevelWhere(match, callerTenantId) : match;
 
     // Always include `parent` so the web can compose "<Parent> - <Variant>"
     // display names for line items. The parent row is small (no nested
@@ -516,6 +518,7 @@ export class ProductsService {
             },
           }
         : {}),
+      ...(query.topLevel ? { variants: topLevelVariants(match, callerTenantId) } : {}),
     };
 
     const [data, total] = await Promise.all([
@@ -552,10 +555,17 @@ export class ProductsService {
       }),
     );
 
+    const db = this.prisma.forTenant();
     return {
-      data: enriched,
+      data: query.topLevel
+        ? await markTopLevelRows(db, enriched, match, callerTenantId, (key) =>
+            this.storage.presignedUrl(key),
+          )
+        : enriched,
       meta: {
         total,
+        // the rows are main products; this is every product the filters match, as the list counts without topLevel
+        ...(query.topLevel ? { products: await db.product.count({ where: match }) } : {}),
         page: fetchAll || byIds ? 1 : page,
         limit: fetchAll ? total : limit,
         totalPages: fetchAll ? 1 : Math.ceil(total / limit),

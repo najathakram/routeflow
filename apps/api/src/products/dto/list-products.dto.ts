@@ -56,6 +56,8 @@ export class ListProductsDto {
    *  when `search` is also present. */
   @IsOptional() @IsString() @MaxLength(64) scanCode?: string;
   @IsOptional() @IsString() category?: string;
+  /** No category of its own and none from its main product (effective-category-where.ts). */
+  @IsOptional() @Transform(({ value }) => value === "true") @IsBoolean() uncategorized?: boolean;
   @IsOptional() @Transform(({ value }) => value === "true") @IsBoolean() isActive?: boolean;
   @IsOptional() @Transform(({ value }) => value === "true") @IsBoolean() isTobacco?: boolean;
   @IsOptional() @IsEnum(StockStatusFilter) stockStatus?: StockStatusFilter;
@@ -65,6 +67,8 @@ export class ListProductsDto {
   // @Min(1)@Max(200) rejected all of those with 400, leaving pickers empty.
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(10000) limit?: number;
   @IsOptional() @Transform(({ value }) => value === "true") @IsBoolean() includeVariants?: boolean;
+  /** W-4027: one row per main product, its variants inside (`top-level-list.ts`). `GET /products` only. */
+  @IsOptional() @Transform(({ value }) => value === "true") @IsBoolean() topLevel?: boolean;
   /** Staff "Hidden from portal" filter: false = hidden only, true = visible only, absent = all. */
   @IsOptional()
   @Transform(({ value }) =>

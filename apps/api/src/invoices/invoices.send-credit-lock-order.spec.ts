@@ -80,6 +80,7 @@ describe("InvoicesService.send — markSent takes the customer-wide note lock be
           events.push(`lock:${table}${/"customerId"/.test(sql) ? ":customer-wide" : ""}`);
           return undefined;
         }
+        if (op === "auditLog.findFirst") return null; // W-3626 1b: never unvoided
         if (op === "invoice.findUnique" || op === "invoice.update") return invoice;
         return undefined;
       });

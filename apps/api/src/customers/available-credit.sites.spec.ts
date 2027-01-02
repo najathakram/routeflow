@@ -156,6 +156,8 @@ const ADVANCE_READERS: Record<string, string> = {
   "invoices/payment-list-query.ts": "OFFERS: the Payments tile, via filterAvailableAdvances",
   "invoices/payment-receipt-group.ts": "receipt kept-credit line, via loadAdvanceSpendability",
   "invoices/payment-ref-dedupe.ts": "duplicate-reference check, not a balance",
+  "invoices/unvoided-money.ts":
+    "W-3626 1b: what of the credit a voided sale had used can pay it again, via filterAvailableAdvances",
   "orders/order-delete-invoices.ts":
     "W-2588: does a payment here back open credit (order delete guard); reads no balance",
   "payment-requests/connect-charge-review.service.ts": "charge review, not an offer of credit",
@@ -175,6 +177,7 @@ const MUST_FILTER: Array<[string, number]> = [
   ["customers/advance-history.ts", 1],
   ["customers/customers.service.ts", 2],
   ["invoices/own-credit.ts", 1],
+  ["invoices/unvoided-money.ts", 1],
   ["invoices/payment-list-query.ts", 1],
   ["payment-review/payment-match.ts", 1],
   ["payment-review/payment-review-reader.ts", 1],

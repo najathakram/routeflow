@@ -21,6 +21,7 @@ export function useProducts(
      *  `search` is also set. */
     scanCode?: string;
     category?: string;
+    uncategorized?: boolean;
     isActive?: boolean;
     stockStatus?: "IN_STOCK" | "LOW" | "OUT_OF_STOCK";
     /** Regulated-section filter: "any" (any regulated), "none" (non-regulated), or a section id. */
@@ -30,6 +31,8 @@ export function useProducts(
     page?: number;
     limit?: number;
     includeVariants?: boolean;
+    /** W-4027: one row per main product, its variants inside; `matches` says what the filters matched. */
+    topLevel?: boolean;
   },
   options?: { refetchInterval?: number; enabled?: boolean },
 ) {
