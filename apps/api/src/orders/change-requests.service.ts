@@ -5,6 +5,7 @@ import {
   safeParentName,
 } from "../invoices/invoice-line-name";
 import { requestsOfCustomer } from "../invoices/invoice-moved-from";
+import { orderFor } from "../common/staff-only-fields";
 import {
   BadRequestException,
   ConflictException,
@@ -406,7 +407,8 @@ export class ChangeRequestsService {
       orderBy: { createdAt: "desc" },
     });
     if (user.role !== UserRole.CUSTOMER) return rows;
-    return requestsOfCustomer(this.prisma.forTenant(), order, rows); // W-3910
+    const changeRequests = await requestsOfCustomer(this.prisma.forTenant(), order, rows); // W-3910
+    return orderFor(user, { changeRequests }).changeRequests; // with the order's own fields of them
   }
 
   async resolve(orderId: string, crId: string, dto: ResolveChangeRequestDto, user: JwtPayload) {

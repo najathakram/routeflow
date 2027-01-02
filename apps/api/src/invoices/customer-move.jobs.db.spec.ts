@@ -1414,6 +1414,16 @@ describeDb("W-3620: the customer was wrong, and the person can still finish the 
       expect(await sees(t.a)).toEqual([...a].sort());
     }, 60_000);
 
+    it("the change request list carries the same fields as the order; staff get the row as it is", async () => {
+      const { t, s, login, ask, list } = await asking();
+      await ask(t.a, "a");
+      const who = await login(t.a);
+      const fields = (rows: any[]) => Object.keys(rows[0]).sort();
+      const order: any = await t.run(() => h.orders.findOne(s.orderId, who));
+      expect(fields(await list(who))).toEqual(fields(order.changeRequests));
+      expect(fields(await list(t.user))).toEqual(expect.arrayContaining(["requestedById", "resolvedById"]));
+    }, 60_000); // prettier-ignore
+
     it("moved to b, back by Undo, then to b and on to c; staff and the driver read them all", async () => {
       const { t, s, driver, ask, sees, listed, onOrder } = await asking();
       const a1 = await ask(t.a, "a1");
