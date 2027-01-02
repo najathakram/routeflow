@@ -63,7 +63,7 @@ describeDb("an admin edits an issued invoice in place - real Postgres (SA-1508 g
     await prisma.invoicePayment.create({
       data: {
         invoiceId: pendingPay.inv.id,
-        amount: 10,
+        amount: 100,
         method: "CASH",
         status: "PENDING" as any,
         tenantId: pendingPay.tenantId,
@@ -71,7 +71,7 @@ describeDb("an admin edits an issued invoice in place - real Postgres (SA-1508 g
     });
     await refusedUntouched(
       pendingPay,
-      { items: screen(pendingPay, { qty: 3 }) },
+      { items: screen(pendingPay, { qty: 1 }) },
       refused("PENDING_PAYMENT"),
     );
 

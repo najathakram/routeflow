@@ -1,5 +1,5 @@
 import { invoiceUpdateFromOrderHref } from "./invoice-update-link";
-import { orderEditSavedToast } from "./order-edit-saved-toast";
+import { orderEditSavedToast, withMovedNote } from "./order-edit-saved-toast";
 
 /**
  * B1659 (SA chair N3): an order edit that saved but could not bring its invoice along (the response carries
@@ -330,4 +330,12 @@ describe("orderEditSavedToast (W-3803 a price that wasn't taken)", () => {
     const t = orderEditSavedToast("Order updated", res, { push }, undefined, typed);
     expect(t).toEqual({ title: "Order updated", variant: "success" });
   });
+});
+
+it("W-3662: the moved sentence follows the toast's own words, which stay; without one the toast is untouched", () => {
+  const out = { invoiceOutOfStep: { invoiceId: "inv-9", reason: "UNLINKED_LINE" as const } };
+  const t = orderEditSavedToast("Order updated", out, { push: jest.fn() });
+  expect(withMovedNote(t, "Moved.")).toEqual({ ...t, description: "Moved.", duration: 15000 });
+  expect(withMovedNote({ ...t, description: "Kept." }, "Moved.").description).toBe("Kept. Moved.");
+  expect(withMovedNote(t, "")).toBe(t);
 });

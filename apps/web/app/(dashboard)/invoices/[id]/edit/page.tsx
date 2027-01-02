@@ -15,13 +15,13 @@ import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
 import { codedToastCopy, genericToastCopy } from "@/lib/generic-toast-copy";
 import { useInvoice, useUpdateInvoice, type Invoice } from "@/lib/api/invoices";
 import { rebaseInvoiceEdit, type RebaseServer, type SameChange } from "@/lib/invoice-edit-rebase";
-import { API_ERROR_CODES, type InvoiceEditPreview } from "@routeflow/types";
+import { API_ERROR_CODES } from "@routeflow/types";
 import { emailedOf } from "@routeflow/types/invoice-send-state";
 import { billsPaidOutCredit, PAID_OUT_GOODS_COPY } from "@routeflow/types/payment-void-reason-copy";
 import { paidOutGoodsDoneCopy } from "@routeflow/types/payment-void-reason-copy";
 import { useInvoiceEditPreview } from "@/lib/api/invoice-issued-edit";
 import { invoiceEditRefusalCopy } from "@/lib/invoice-edit-refusal-copy";
-import { IssuedEditReview } from "./_components/IssuedEditReview";
+import { IssuedEditReview, type OpenReview } from "./_components/IssuedEditReview";
 import {
   nothingSurprising,
   soldAs,
@@ -30,6 +30,7 @@ import {
   type SoldLine,
 } from "./_components/nothing-surprising";
 import { HANDLED_CODES } from "@/lib/mutation-error-toast";
+import { paidCutAskOf } from "@/lib/paid-cut";
 import type { MemoHold } from "./_components/CreditMemoForDifference";
 import { InvoiceNotEditable } from "./_components/InvoiceNotEditable";
 import { EmptyDraftNotice, LastLineNotice } from "./_components/LastLineNotice";
@@ -638,9 +639,7 @@ export default function EditInvoicePage() {
     (err) => isIssuedEditLocalRefusal(err) || bare400(err) || (saleEdit && noAnswer(err)),
   );
   const recheckPreview = useInvoiceEditPreview(() => true);
-  const [review, setReview] = React.useState<{ dto: any; preview: InvoiceEditPreview } | null>(
-    null,
-  );
+  const [review, setReview] = React.useState<OpenReview | null>(null);
   const [consent, setConsent] = React.useState<{
     storedTotal: number;
     newTotal: number;
@@ -1379,6 +1378,8 @@ export default function EditInvoicePage() {
             return void recoverSave(noAnswer).then((ok) => ok || failed(err, false));
           }
           if (stoppedMirror(err)) return;
+          const asked = paidCutAskOf(err);
+          if (review && asked) return setReview({ ...review, asked });
           // Delivered between the check and "Save both": the same reread as at the check.
           if (
             mirror &&
@@ -1439,6 +1440,7 @@ export default function EditInvoicePage() {
     header.discount = cents(header.discount);
     header.shippingFee = cents(header.shippingFee);
     const outcome = rebaseInvoiceEdit(opened.current, { header, lines }, now, unanswered.current);
+    const unsaved = noAnswer || unanswered.current ? "" : "Nothing was saved yet. ";
     // Once the invoice has moved, a request still on its way can no longer land.
     if (now.updatedAt !== opened.current.updatedAt) unanswered.current = false;
     if (outcome.kind === "unchanged") {
@@ -1471,14 +1473,14 @@ export default function EditInvoicePage() {
           // A unit line's form quantity counts its unit, not pieces.
           return sold ? soldQty(s.qty! * (line?.unitLabel ? sold.pack : 1), sold) : s.qty!;
         };
-        setNotice(changedNotice(outcome, new Set(cuts.map((c) => c.orderItemId)), count));
+        setNotice(unsaved + changedNotice(outcome, new Set(cuts.map((c) => c.orderItemId)), count));
       } else {
         const named = [
           outcome.paid && `A payment of ${fmt.format(outcome.paid)} came in.`,
           outcome.credit &&
             `Customer credit of ${fmt.format(outcome.credit)} was used on this invoice.`,
         ].filter(Boolean);
-        setNotice(`${named.join(" ")} Your changes are kept. Check them and save again.`);
+        setNotice(`${unsaved}${named.join(" ")} Your changes are kept. Check them and save again.`);
       }
     }
     return true;
@@ -1598,6 +1600,7 @@ export default function EditInvoicePage() {
     const reviewStep = (
       <IssuedEditReview
         preview={review.preview}
+        asked={review.asked}
         orderWay={<EditOnOrderLink invoice={invoice} />}
         emailed={emailedOf(invoice.sendState)}
         body={review.dto}
@@ -1660,13 +1663,9 @@ export default function EditInvoicePage() {
           // "Back to editing" may have closed the review meanwhile; a late answer must not reopen it.
           setReview((r) => (r?.dto === dto ? { dto, preview } : r));
         }}
-        onSave={(reason, shippedLines) => {
+        onSave={(answers) => {
           setNotice("");
-          saveDto({
-            ...review.dto,
-            ...(reason ? { revisionReason: reason } : {}),
-            ...(shippedLines ? { shippedLines } : {}),
-          });
+          saveDto({ ...review.dto, ...answers });
         }}
         onBack={() => {
           setNotice("");

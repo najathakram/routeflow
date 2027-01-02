@@ -126,6 +126,29 @@ describe("W-1757: a refused issued save keeps the review and says why", () => {
     expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
   });
 
+  it("W-3638: with a payment waiting the page opens and saves; a cut below it says why", async () => {
+    mockInvoice = { ...invoice(), payments: [{ id: "pay-1", amount: 24, status: "PENDING" }] };
+    await openReview();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: /back to editing/i }));
+    const refusal = { reason: "PENDING_PAYMENT" };
+    previewMutate.mockImplementation((_dto, o) =>
+      o.onSuccess({
+        ...{ ...preview(), paid: 50, totalAfter: 40, excess: 10 }, // part paid: the server names no memo route
+        ...{ wouldRefuse: refusal.reason, refusal },
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: /review changes/i }));
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "A payment is waiting to be confirmed. Confirm or remove it first, then edit.",
+    );
+    expect(screen.queryByRole("button", { name: /save changes|credit memo/i })).toBeNull();
+    expect(screen.queryByText(/credit memo/i)).toBeNull();
+  });
+
   it("Back to editing returns to the form with the input kept", async () => {
     refuseSave({ code: "INVOICE_EDIT_REFUSED", reason: "ISSUE_DATE" });
     await openReview();

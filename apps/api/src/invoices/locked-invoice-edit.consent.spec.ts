@@ -143,12 +143,12 @@ describe("assertEditableUnderLock: consent (A2-N1 rule 6)", () => {
     ).resolves.toBeUndefined();
   });
 
-  it("the policy's order holds: a payment waiting is PENDING_PAYMENT before the consent is asked", async () => {
-    const withPayment = { ...IMPORTED, payments: [{ amount: 10, status: "PENDING" }] };
+  it("the policy's order holds: a total below a payment waiting is PENDING_PAYMENT before the consent is asked", async () => {
+    const withPayment = { ...IMPORTED, payments: [{ amount: 108.25, status: "PENDING" }] };
     const body = await bodyOf(
       assertEditableUnderLock(fakeTx(), withPayment, ctx(), {
         money: true,
-        newTotal: 200,
+        newTotal: 100,
         newTax: 0,
       }),
     );

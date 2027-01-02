@@ -40,6 +40,12 @@ function priceKept(lines: ReadonlyArray<Price> = [], typed: ReadonlyArray<Typed>
   return names.length ? `Saved, but the price stays as it was for ${names.join(", ")}.` : "";
 }
 
+/** W-3662: adds the sentence that the order moved to another customer, and leaves time to read it. */
+export const withMovedNote = <T extends object>(t: T & { description?: string }, note: string) => {
+  const description = [t.description, note].filter(Boolean).join(" ");
+  return note ? { ...t, description, duration: 15000 } : t;
+};
+
 export function orderEditSavedToast(
   title: string,
   saved: (OrderEditInvoiceOutOfStep & { lineItems?: ReadonlyArray<Price> }) | undefined,
