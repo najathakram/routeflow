@@ -221,6 +221,31 @@ describe("New order: a flavor under its family's name (W-4049)", () => {
     expect(sent).not.toMatch(/Acme Bar|parentProductId|"product":/);
   });
 
+  it("two products that would read the same show their full names on their lines", async () => {
+    const wave = (id: string, name: string, variantName: string) => ({
+      ...whole(id, variantName),
+      name,
+      parent: { id: "f-bar", name: "Acme Wave 5ct" },
+    });
+    mockRows = [
+      wave("v-mint", "Acme Wave Mint", "Mint"),
+      wave("v-mint5", "Acme Wave Mint 5ct", "Mint"),
+      wave("v-mango", "Acme Wave Mango 5ct", "Mango"),
+    ];
+    renderWithProviders(<CreateOrderModal isOpen onClose={jest.fn()} />);
+    const shown = () => rows().map((li) => drawn(li)?.lastChild?.textContent ?? "full");
+    await add("mint", "Acme Wave Mint each");
+    await waitFor(() => expect(shown()).toEqual(["Mint"]));
+    await add("mint", "Acme Wave Mint 5ct");
+    await add("mango", "Acme Wave Mango");
+    await waitFor(() => expect(shown()).toEqual(["full", "full", "Mango"]));
+    expect(within(rows()[1]).getByText("Acme Wave Mint 5ct")).not.toHaveClass("sr-only");
+    // the line below a full name keeps its family
+    expect(within(rows()[2]).getByText("Acme Wave 5ct")).not.toHaveClass("sm:hidden");
+    fireEvent.click(screen.getAllByTitle("Remove")[1]);
+    await waitFor(() => expect(shown()).toEqual(["Mint", "Mango"]));
+  });
+
   it("a scanned flavor shows family and flavor on its line, on the scan screen too", async () => {
     mockRows = [BLUE];
     mockScanV2 = true;

@@ -59,7 +59,7 @@ import { dateIfNotToday } from "@/lib/counter-order-date";
 import { CounterDateChip } from "./CounterDateChip";
 import { LineCountChip } from "./LineCountChip";
 import { PlaceTotals } from "@/components/ProductTotals";
-import { totalsProduct, type TotalsProduct } from "@/lib/totals-product";
+import { totalsProduct, withTwins, type TotalsProduct } from "@/lib/totals-product";
 import { addedLineQty, posFinishToast, showOrderCreatedToast } from "./order-created-toast";
 import {
   mergePieceIntoLine,
@@ -3126,10 +3126,10 @@ export function CreateOrderModal({
                 onMove={lineMove.onMove}
                 enabled={lineMove.enabled}
               >
-                {lineItems.map((li, i) =>
+                {withTwins(lineItems).map((li, i, all) =>
                   renderLine(li, {
                     moveId: li.tempId,
-                    above: lineItems[i - 1]?.product,
+                    above: all[i - 1]?.product,
                     // #2696 (b)/(c): tap the price → the line's price/qty sheet, a SPECIAL-priced line
                     // too — moving off the special price takes a reason there (SA-558).
                     onTapPrice: () => setEditingLineId(li.tempId),
@@ -3543,7 +3543,7 @@ export function CreateOrderModal({
           // while the scan screen is up it is rendered here — and the screen pauses beneath it.
           paused={createProductOpen}
           onClose={() => setScanScreenOpen(false)}
-          lines={lineItems}
+          lines={withTwins(lineItems)}
           renderLine={renderLine}
           renderPriceEditor={renderPriceEditor}
           resolveCode={(code, opts) => {

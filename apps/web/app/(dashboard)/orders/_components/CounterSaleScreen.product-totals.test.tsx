@@ -153,6 +153,36 @@ describe("counter: Total by product (W-2719)", () => {
     ).not.toHaveClass("sm:hidden");
   });
 
+  it("W-4049: two products that would read the same show their full names on their lines", async () => {
+    const wave = (id: string, name: string, variantName: string) => ({
+      ...COLA,
+      id,
+      name,
+      variantName,
+      nameIsWhole: true,
+      parent: { name: "Acme Wave 5ct" },
+    });
+    barcodeFor["200000000001"] = () => wave("p-mint", "Acme Wave Mint", "Mint");
+    barcodeFor["200000000002"] = () => wave("p-mint5", "Acme Wave Mint 5ct", "Mint");
+    barcodeFor["200000000003"] = () => wave("p-mango", "Acme Wave Mango 5ct", "Mango");
+    renderTill(<CounterSaleScreen />);
+    const shown = () =>
+      screen
+        .getAllByRole("button", { name: /^Remove Acme/ })
+        .map(
+          (b) =>
+            b.closest("li")!.querySelector('span[title] > [aria-hidden="true"]')?.lastChild
+              ?.textContent ?? "full",
+        );
+    await scan("200000000001");
+    await waitFor(() => expect(shown()).toEqual(["Mint"]));
+    await scan("200000000002");
+    await scan("200000000003");
+    await waitFor(() => expect(shown()).toEqual(["full", "full", "Mango"]));
+    fireEvent.click(screen.getByRole("button", { name: "Remove Acme Wave Mint 5ct" }));
+    await waitFor(() => expect(shown()).toEqual(["Mint", "Mango"]));
+  });
+
   it("the counter unticked: no block", async () => {
     mockSettings = { productTotalsPlaces: ["orders"] };
     barcodeFor["200000000001"] = () => COLA;

@@ -7,6 +7,7 @@ import { formatMoney } from "@/lib/format";
 import { countNoun } from "@/lib/plural";
 import { attachParent, isGroupExpanded, pickerProductName } from "@/lib/product-search-groups";
 import { FlavorName } from "@/components/FlavorName";
+import { twinIds } from "@/lib/totals-product";
 
 /**
  * B1373: the ONE product type-ahead list. Lifted out of Create Order's inline dropdown so the counter
@@ -128,6 +129,7 @@ export function ProductSearchList({
         const hasVariants = p.variants?.length > 0;
         const isExpanded = isGroupExpanded(expandedParentId, autoExpandedIds, p.id);
         const alreadyAdded = isAdded(p.id);
+        const twins = twinIds(p.variants ?? [], p.name); // once per family
         return (
           <React.Fragment key={p.id}>
             <li role="presentation">
@@ -206,7 +208,11 @@ export function ProductSearchList({
                     >
                       <div className="flex min-w-0 flex-wrap items-center gap-x-1.5">
                         <span className="min-w-0 break-words font-medium">
-                          <FlavorName name={pickerProductName(v, p)} product={v} heading={p.name} />
+                          <FlavorName
+                            name={pickerProductName(v, p)}
+                            product={twins.has(v.id) ? null : v}
+                            heading={p.name}
+                          />
                         </span>
                         {v.sku && <span className="text-xs text-navy/70 shrink-0">{v.sku}</span>}
                         <span className="text-xs text-navy/70 shrink-0">{v.unit}</span>

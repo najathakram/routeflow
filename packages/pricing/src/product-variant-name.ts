@@ -80,9 +80,11 @@ export function flavorLabel(
   const flavor = parentPattern(afterFamily(stored, family ?? "") ?? stored);
   if (!family?.trim() || !flavor) return null;
   const printed = product.nameIsWhole ? product.name : stored;
-  const kept = [
+  const all = [
     ...printed.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])${flavor}(?![\\p{L}\\p{N}])`, "giu")),
-  ].at(-1);
+  ];
+  const size = /^\d+\s+(\p{No}|\d+\/)/u; // a number before a fraction is a size, not the flavor
+  const kept = all.filter((m) => !size.test(printed.slice(m.index))).at(-1) ?? all.at(-1);
   const said = wordsOf(family).map(wordKey);
   const head = wordsOf(printed.slice(0, kept?.index));
   const first = head.findIndex((w, i) => wordKey(w) !== said[i]);

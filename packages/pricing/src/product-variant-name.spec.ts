@@ -92,6 +92,12 @@ describe("a flavor under its family: the printed name without what the family sa
       "Mint",
     ],
     ["a number flavor inside a size", whole("Acme Dye 1 12oz", "1"), "Acme Dye 2oz", "1 12oz"],
+    [
+      "a number flavor before a number and a fraction",
+      whole("Acme Dye 1 1 ½ oz 10ct", "1"),
+      "Acme Dye ½ oz 10ct",
+      "1 1 ½ oz",
+    ],
     ["an old short product", { name: "Mint" }, "Acme Bar 5ct", "Mint"],
     [
       "an old short product with another flavor",
