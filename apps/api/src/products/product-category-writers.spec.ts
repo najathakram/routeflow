@@ -34,6 +34,11 @@ const HOOKED: Record<string, { writes: number; syncs: number; via: string }> = {
     syncs: 1,
     via: "createFamily: the family row's category (variants copy none); reactivateFamilyContainer writes isActive only (no category text moves, so no sync)",
   },
+  "products/product-category-press.service.ts": {
+    writes: 2,
+    syncs: 1,
+    via: "set: one category for many products; undo puts back what each had, takes off the labels the press added (takeBackIncludes) and adds none",
+  },
   "inventory/inventory.service.ts": {
     // SA-927: the stock/cost writes moved to inventory/stock-movements.ts (its own entry).
     writes: 3,
