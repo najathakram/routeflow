@@ -229,7 +229,8 @@ const onPage = (...reads: Order[]) => {
   const toast = jest.fn();
   get.mockImplementation(async () => ({ data: reads.length > 1 ? reads.shift() : reads[0] }));
   const mutationCache = new MutationCache({
-    onError: (e, _vars, _ctx, mutation) => handleMutationError(e, mutation as never, toast),
+    onError: (e, _vars, _ctx, mutation) =>
+      handleMutationError(e, mutation as never, toast, { push: jest.fn() }),
   });
   const queryClient = new QueryClient({
     mutationCache,
