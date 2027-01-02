@@ -245,7 +245,7 @@
 - `apps/web/lib/product-tier-patch.ts`: `type TierPriceKey`, `TIER_PRICE_KEYS`, `type PriceDraftKey`, `type TierPrices`, `editTierPatch(stored, draft)`, `editTierPatchMoves(stored, draft)`, `detailsPricePatch(stored, draft, seeded)`, `detailsPriceMoves(stored, draft, seeded)`, `cascadeTiers(stored, draft, seeded)`
 - `apps/web/lib/product-unit-label.ts`: `{priceUnitWord}`, `isPackUnit`, `priceRowLabel(unit, tierName, pack?)`, `priceFieldLabel(unitWord)`, `priceFieldUnitWord(line)`
 - `apps/web/lib/quick-edit-pack.ts`: `PACK_SIZE_INVALID_MESSAGE`, `quickPackEdit(row, raw)`
-- `apps/web/lib/raise-po.ts`: `raisePoBlocker(supplierId, items)`, `poIntentRefusal(intent, raisePo, blocker, createMode)`, `RAISED_PO_NOTE`
+- `apps/web/lib/raise-po.ts`: `raisePoBlocker(supplierId, items, products)`, `poIntentRefusal(intent, raisePo, blocker, createMode)`, `RAISED_PO_NOTE`
 - `apps/web/lib/read-only-copy.ts`: `{READ_ONLY_SENTENCE, readOnlyContactLine, readOnlyReasonLine} from @routeflow/types/read-only-copy`, `{ReadOnlyCopy, ReadOnlyCopyInput} from @routeflow/types/read-only-copy`, `readOnlyCopy(input)`, `readOnlyCopyText(input)`, `readOnlyCopyForView(view, isAdmin)`
 - `apps/web/lib/read-only-gate.tsx`: `isReadOnlyRefused()`, `readOnlyRefusedReason()`, `markReadOnlyRefused(reason?)`, `resetReadOnlyRefusedForTests()`, `ReadOnlyGateProvider({…})`, `useReadOnlyRefusal()`, `useReadOnlyGate()`, `WriteButton({…})`, `WriteLink({…})`, `ReadOnlyHint({…})`
 - `apps/web/lib/read-only-refusal.ts`: `isReadOnlyRefusal(err)`, `readOnlyRefusalCopy(view?, isAdmin)`, `showReadOnlyRefusal(err, toast)`, `markReadOnlyToasted(err)`, `readOnlyToastShown(err)`, `ownedErrorToast(toast, err, build)`, `ownedErrorLine(err, build)`
