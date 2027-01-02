@@ -261,7 +261,7 @@ describeDb("W-1899 editing a payment whose receipt kept credit — real Postgres
     it("only the amount sent, 100.00 to 80.00: method, reference and bank date stay as stored", async () => {
       const p = await paidBy("refund", [100]);
       const stored = {
-        method: "CREDIT_CARD",
+        method: "CREDIT_CARD" as const,
         reference: "pi_1",
         settledAt: new Date("2026-11-21"),
       };
