@@ -542,11 +542,21 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
     expect(Number(fewer[1].split("=")[1])).toBeLessThanOrEqual(live);
   });
 
-  it("a raised line of a product packed differently since keeps its own rule (W-3100)", async () => {
-    const x = await sell([boxes(3, { ...PROMO, unitPrice: 9, originalPrice: 12 })]);
-    await product(x, { unitsPerBox: 24, pricePerUnit: 30 });
-    await page(x, { qtys: [4] });
-    expect(await read(x)).toEqual(["4 @12 STANDARD =48"]);
+  it.each([
+    [4, "4 @9 PROMO =36"],
+    [7, "7 @9 PROMO =63"],
+  ])("a product packed differently since, 5 to %i, with its draft invoice", async (n, want) => {
+    const x = await sell([boxes(5, AT9)]);
+    await w.inTenant(() => invoices.createInvoiceFromOrder(x.id));
+    await product(x, { unitsPerBox: 24, pricePerUnit: 22 });
+    for (const change of [{ qtys: [n] }, { other: 2 }]) {
+      await page(x, change);
+      expect(await read(x)).toEqual([want]);
+      const inv = await w.prisma.invoice.findFirstOrThrow({
+        where: { orderId: x.id, status: { not: "VOID" } },
+      });
+      expect(Number(inv.total)).toBe(n * 9 + 5 * (change.other ?? 1));
+    }
   });
 
   it("a raise that a changed category tax splits in two is priced as before", async () => {

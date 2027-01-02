@@ -2,7 +2,7 @@ import { UserRole } from "@prisma/client";
 import type { PromotionRule } from "@routeflow/pricing";
 import type { PromotionsService } from "../promotions/promotions.service";
 
-/** The running promotions; `breaks` (W-2973) = the quantity breaks an order's lines may have been sold under. */
+/** The running promotions; `breaks` (W-2973) = every quantity break since an order with a promoted line was made. */
 export type SalePromos = PromotionRule[] & { breaks?: PromotionRule[] };
 export type SoldOrder = {
   createdAt: Date;

@@ -26,7 +26,7 @@ import { planSplitPromos, type SplitPromoGroup } from "./split-promo-group";
  * does one with a NEW count, the added units included; a quantity break the lower count loses comes off the list price of
  * then (`soldPriceOf`). A product on two or more lines, stored or sent, is priced by today's rules as before.
  * W-3100: a box line whose product was REPACKED since (`linePackOf`) keeps its pack and its price whatever the price type;
- * a new quantity of one without an agreed price is worked out from that price and today's promotions, in its own pack.
+ * today's price of one without an agreed price is worked out from that price and today's promotions, in its own pack.
  * The subtotal is NOT decided here: the caller feeds the kept price through `computeLineSubtotal`, so a boxed
  * line is prorated by box and a changed quantity is recomputed (never `qty * unitPrice`).
  */
@@ -360,11 +360,8 @@ export function priceReplacedLine(a: ReplacedLineArgs): ReplacedLine {
   const qty = a.denomination.boxes != null ? a.qtyPieces : a.qtyUnits; // the quantity the line is written with
   const changed = qty !== Number(own.qty);
   const today = changed ? withEarnedFree(a, own, qty, now) : now;
-  // W-2973: an agreed price, a repacked line (W-3100) and a line no longer counted as it was sold keep their own rule
-  const ownRule =
-    isStoredOverride(own) ||
-    linePackOf(a.item, a.held, livePack) !== Number(livePack ?? 0) ||
-    (own.boxes == null) !== (a.denomination.boxes == null);
+  // W-2973: an agreed price and a line no longer counted as it was sold keep their own rule
+  const ownRule = isStoredOverride(own) || (own.boxes == null) !== (a.denomination.boxes == null);
   if (changed && ownRule) return today;
   // a legacy split that cannot say its pack cannot be written back as it was: as before
   if (own.boxes != null && soldPackOf(own) == null) return today;
@@ -394,11 +391,13 @@ function soldPriceOf(a: ReplacedLineArgs, own: HeldPriceLine, lowered: boolean) 
       qtyPieces,
       qtyUnits: 1,
     });
-  const breaks = a.buyerPromos.breaks ?? [];
+  // the running ones too: a save that landed meanwhile may have given this line its first break
+  const isBreak = (p: PromotionRule) => p.type === "QTY_BREAK";
+  const breaks = [...a.buyerPromos.filter(isBreak), ...(a.buyerPromos.breaks ?? [])];
   const was = Number(own.qty) * (own.boxes == null ? Math.max(1, a.denomination.unitsPerBox) : 1);
-  const running = a.buyerPromos.filter((p) => p.type !== "QTY_BREAK");
+  const others = a.buyerPromos.filter((p) => !isBreak(p));
   const byBreak = breaks.some((p) => at(was, [p]).unitPrice === unitPrice);
-  if (!byBreak || at(a.qtyPieces, running).unitPrice === unitPrice) return sold;
+  if (!byBreak || at(a.qtyPieces, others).unitPrice === unitPrice) return sold;
   const { appliedPromoId, ...price } = at(a.qtyPieces, breaks);
   return { ...price, priceType: appliedPromoId ? PriceType.PROMO : PriceType.STANDARD };
 }
