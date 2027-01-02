@@ -77,7 +77,11 @@ describe("IF-2a: switch on, every other refusal keeps its reason and order", () 
     ["PART_OF_ORDER", { orderId: "o1", orderReach: "PART" }, undefined],
     ["ORDER_LINKED", { orderId: "o1", orderReach: "REACHES" }, undefined],
     ["FILED", { filedBlocked: true }, money()],
-    ["PENDING_PAYMENT", { payments: { live: 2, confirmed: 1 } }, money()],
+    [
+      "PENDING_PAYMENT",
+      { payments: { live: 2, confirmed: 1 } },
+      money(undefined, { belowLivePayments: true }),
+    ],
     ["UNIT_LINE", { hasUnitLine: true }, money()],
     ["TOTAL_NOT_FROM_LINES", { totalNotFromLines: true }, money()],
     ["ZERO_TOTAL", {}, money(undefined, { newTotal: 0 })],
@@ -163,7 +167,7 @@ describe("IF-2a: switch on, credit is judged per cited line, by quantity, money 
     expect(reasonOf(uncited, money({}, { lowersTotal: true }))).toBe("CREDIT");
   });
   it("CREDIT is judged after PENDING_PAYMENT and before UNIT_LINE", () => {
-    const cut = money({ l1: { qty: 1, subtotal: 10 } });
+    const cut = money({ l1: { qty: 1, subtotal: 10 } }, { belowLivePayments: true });
     expect(
       reasonOf(
         base({ creditByLine: { l1: { qty: 2, amount: 20 } }, payments: { live: 2, confirmed: 1 } }),

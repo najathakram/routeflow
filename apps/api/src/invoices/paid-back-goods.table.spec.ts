@@ -348,8 +348,19 @@ describe("each door on each mix of kind, status and money", () => {
   });
 
   it("the only other answers are the pay-out's own: a payment to clear stops no save, credit follows as cash does", () => {
-    const changed = cells.filter((c) => c.before !== c.now);
-    expect(changed.filter((c) => !isPaidOut(c))).toEqual([]);
+    const all = cells.filter((c) => c.before !== c.now);
+    // W-3638: on any other invoice a payment to clear stops only a total below the live payments
+    const ordinary = all.filter((c) => !isPaidOut(c));
+    expect(ordinary.filter((c) => !/aiting$/.test(c.at))).toEqual([]);
+    expect(
+      [...new Set(ordinary.map((c) => c.door + ": " + c.before + " to " + c.now))].sort(),
+    ).toEqual([
+      "What changes, goods added: P to s",
+      "a line raised: P to s",
+      "a shipping fee alone: P to s",
+      "goods added: P to s",
+    ]);
+    const changed = all.filter(isPaidOut);
     const said = (waiting: boolean) => {
       const of = changed.filter((c) => /aiting$/.test(c.at) === waiting);
       return [...new Set(of.map((c) => c.door + ": " + c.before + " to " + c.now))].sort();
