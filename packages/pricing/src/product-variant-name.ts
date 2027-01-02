@@ -64,20 +64,14 @@ function afterFamily(name: string, family: string): string | null {
   return words && start.test(text) ? text.replace(start, "") : null;
 }
 
-export const PACK_WORDS = "ct|cnt|count|pk|pack|pc|piece|case|box";
-const PACK = new RegExp(
-  String.raw`(?<![\p{L}\p{N}]|\p{N}[.,/])((?:\d+\s*[/x]\s*)*\d+(?:[.,]\d+)*)[\s/-]*(${PACK_WORDS}|(?:fl\.?\s*)?oz|ml|mg)(?:e?s)?(?![\p{L}\p{N}])`,
-  "giu",
-);
-/** The packs and sizes a name says, as written: "5ct", "5-CT" and "5 cts" are one; "10/5ct" is another. */
-const packsIn = (name: string) =>
-  new Map(
-    [...name.matchAll(PACK)].map((m) => [`${m[1]}${m[2]}`.replace(/\s/g, "").toLowerCase(), m[0]]),
-  );
+/** A word of a name. A bare number keeps what follows it ("5 ct", "1 1/2 oz"), so "5 ct" is "(5-CT)", never "10/5ct". */
+const WORD = /(?:[^\s\p{L}]*\p{N}(?:\S*\p{N})?\s+(?:(?:[x×*]|fl\.?)\s+)?)*\S+/giu;
+const wordKey = (word: string) =>
+  word.toLowerCase().replace(/(?<!\p{N})[\s\-–—|:,()[\]]+|[\s\-–—|:,()[\]]+(?!\p{N})/gu, "");
 
 /**
- * W-4049: what a flavor is called right under its family's name. A pack or size that only the whole name says is
- * added, so two of them never look the same. Null = show the full name.
+ * W-4049: a flavor right under its family: the name as printed, without the words the family says at its beginning and
+ * end. So a size stays, and nothing unprinted shows. The flavor itself is never cut. Null = show the full name.
  */
 export function flavorLabel(
   product: { name: string; variantName?: string | null; nameIsWhole?: boolean },
@@ -85,11 +79,17 @@ export function flavorLabel(
 ): string | null {
   const stored = product.variantName?.trim() || (product.nameIsWhole ? "" : product.name);
   if (!family?.trim()) return null;
-  const flavor = (afterFamily(stored, family) ?? stored).replace(/^[\s\-–—|:,]+/, "").trim();
+  const flavor = parentPattern(afterFamily(stored, family) ?? stored);
   if (!flavor) return null;
-  const said = packsIn(`${family} | ${stored}`);
-  const unsaid = [...packsIn(product.name)].filter(([pack]) => !said.has(pack));
-  return [flavor, ...unsaid.map(([, text]) => text)].join(" ");
+  const printed = product.nameIsWhole ? product.name : stored;
+  const kept = [...printed.matchAll(new RegExp(`(?<!\\p{L})${flavor}(?!\\p{L})`, "giu"))].at(-1);
+  const said = new Set(["", ...(family.match(WORD) ?? []).map(wordKey)]);
+  const newIn = (text: string) => [...text.matchAll(WORD)].filter(([w]) => !said.has(wordKey(w)));
+  const from = newIn(printed.slice(0, kept?.index))[0]?.index ?? kept?.index ?? printed.length;
+  const tail = kept ? kept.index + kept[0].length : from;
+  const last = newIn(printed.slice(tail)).at(-1);
+  const label = printed.slice(from, last ? tail + last.index + last[0].length : tail);
+  return label.replace(/^[\s\-–—|:,]+|[\s\-–—|:,]+$/g, "") || null;
 }
 
 /**

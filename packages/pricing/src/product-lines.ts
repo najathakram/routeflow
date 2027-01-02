@@ -1,6 +1,6 @@
 import { summarizeByFamily, type CountableLine, type FamilyRow } from "./line-counts";
 import { productFamily, wrapBetween, type FamilyProduct } from "./product-totals";
-import { PACK_WORDS, PRODUCT_NAME_SEPARATOR, stripParentPrefix } from "./product-variant-name";
+import { PRODUCT_NAME_SEPARATOR, stripParentPrefix } from "./product-variant-name";
 
 /** W-2719: a product line a person confirmed: its name, and the whole names of the products in it. */
 export interface ProductLine {
@@ -168,7 +168,7 @@ const MAYBE_SIZE = /^(?:king|light|regular)s?$/;
 const SHADE = /^(?:red|blue|gold|silver|green|black|white|menthol)$/;
 /** Words that turn the meaning of the next word, or of the last one: "Zero Nicotine", "Nicotine-Free". */
 const TURNS = /^(?:zero|non?|none|not|without|low|less|free|0(?:\.0+)?(?:%|mg)?)$/;
-const PACK_COUNT = new RegExp(`^\\d+(?:${PACK_WORDS})$`);
+const PACK_COUNT = /^\d+(?:ct|cnt|count|pk|pack|pc|piece|case|box)$/;
 const hasNumber = (word: string): boolean => /\p{N}/u.test(word);
 
 const joinUnits = (text: string): string =>
