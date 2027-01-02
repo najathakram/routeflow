@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { flushSync } from "react-dom";
 import Link from "next/link";
 import { QueryClientContext } from "@tanstack/react-query";
 import { unitWords } from "@routeflow/pricing";
@@ -72,15 +73,19 @@ export function AddVariantLine({ familyId, main }: { familyId: string; main?: Ma
   const send = async (sent: Words, row: GridRow) => {
     try {
       await mutateAsync(diffVariantUpdates([], [row]));
-      setAdded((all) => [...all, sent.name]);
+      const same = sent.sku && sent.sku === sent.barcode ? " (SKU and barcode are the same)" : "";
+      setAdded((all) => [...all, sent.name + same]);
       setRefused((all) => all.filter((r) => r.name !== sent.name));
     } catch (err) {
       const unknown = outcomeUnknown(err);
       if (unknown && qc) invalidateProductSet(qc);
       const said = refusalMessages(err);
       if (untouched(latest.current)) {
-        put(sent, said);
-        if (form.current?.contains(document.activeElement)) focus(Object.keys(said)[0]);
+        flushSync(() => put(sent, said));
+        if (!form.current?.contains(document.activeElement)) return;
+        focus(Object.keys(said)[0]);
+        // Selected, so that the next scan replaces the old text instead of joining it.
+        if (document.activeElement instanceof HTMLInputElement) document.activeElement.select();
         return;
       }
       const { name, sku, barcode, pricePerUnit: own } = sent;

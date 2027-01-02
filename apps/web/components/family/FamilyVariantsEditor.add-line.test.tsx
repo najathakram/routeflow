@@ -251,6 +251,15 @@ describe("the line says what it is doing", () => {
     expect(line().queryByRole("status")).toBeNull();
   });
 
+  it("SKU and barcode equal: added all the same, and the line says it", async () => {
+    const user = userEvent.setup();
+    await mount();
+    await user.type(box("Name"), "Mint{Tab}");
+    await user.keyboard("1042{Enter}1042{Enter}");
+    expect(sent()).toEqual([{ name: "Mint", sku: "1042", barcode: "1042", pricePerUnit: "3.00" }]);
+    expect(status()).toHaveTextContent(/^Mint \(SKU and barcode are the same\) added$/);
+  });
+
   it("offline: it stays at adding until the save could go out", async () => {
     const user = userEvent.setup();
     await mount();
@@ -373,6 +382,34 @@ describe("one save after another", () => {
     expect(line().queryByRole("alert")).toBeNull();
     await user.keyboard("{Enter}{Enter}");
     expect(sent()[1]).toMatchObject({ name: "Mint", sku: "10423" });
+  });
+
+  it.each([
+    ["sku", "SKU", "1042", "0400"],
+    ["barcode", "Barcode", "0400", "1042"],
+  ])("a refused %s: the next scan replaces it", async (field, label, code, other) => {
+    const calls = slow();
+    const user = userEvent.setup();
+    await mount();
+    const typed = field === "sku" ? `${code}{Enter}{Enter}` : `${other}{Enter}${code}{Enter}`;
+    await user.type(box("Name"), "Mint{Tab}");
+    await user.keyboard(typed);
+    await calls[0].fail(refuse(field, code, "CODE_TAKEN"));
+    expect(box(label)).toHaveFocus();
+    await user.keyboard("7777{Enter}");
+    if (field === "sku") await user.keyboard("{Enter}");
+    expect(sent()).toHaveLength(2);
+    expect(sent()[1]).toMatchObject({ name: "Mint", [field]: "7777" });
+  });
+
+  it("refused for another reason: the next name replaces the one that came back", async () => {
+    const calls = slow();
+    const user = userEvent.setup();
+    await mount();
+    await user.type(box("Name"), "Mint{Enter}");
+    await calls[0].fail({ response: { status: 500, data: {} } });
+    await user.keyboard("Lime{Enter}");
+    expect(sent()[1]).toMatchObject({ name: "Lime" });
   });
 
   it("a refused line whose own price was typed brings that price back, or names it", async () => {
