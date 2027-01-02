@@ -9,10 +9,14 @@ setWideViewport();
 // As Next 15 does: it marks every history entry with `__NA`, and a write that carries the mark is taken for its own,
 // so useSearchParams never hears of it.
 let mockQuery = "";
+// a page change on its way: Next holds the old page until the promise ends, and a heard write cancels it
+let mockHold: Promise<void> | null = null;
+let mockCancelled = false;
 const replaceState = window.history.replaceState;
 window.history.replaceState = function (state, unused, url) {
   replaceState.call(this, { ...state, __NA: true }, unused, url);
   if (state?.__NA) return;
+  mockCancelled = !!mockHold;
   mockQuery = window.location.search;
   window.dispatchEvent(new Event("address"));
 };
@@ -34,10 +38,18 @@ jest.mock("@/lib/hooks/useBusinessColumns", () => ({
   useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
 }));
 jest.mock("next/navigation", () => ({
-  useRouter: () => ({
-    push: mockPush,
-    replace: (url: string) => window.history.replaceState(null, "", url),
-  }),
+  useRouter: () => {
+    const { startTransition, use, useState } = jest.requireActual("react");
+    const [hold, setHold] = useState(null);
+    if (hold) use(hold);
+    return {
+      push: mockPush,
+      replace: (url: string) =>
+        mockHold
+          ? startTransition(() => setHold(mockHold))
+          : window.history.replaceState(null, "", url),
+    };
+  },
   usePathname: () => "/products",
   useSearchParams: () => {
     const { useMemo, useSyncExternalStore } = jest.requireActual("react");
@@ -140,6 +152,7 @@ const names = () =>
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockHold = null;
   window.history.replaceState(null, "", "/products");
   mockLimited = false;
   mockPrefs = {};
@@ -315,6 +328,34 @@ describe("main products with their variants (W-4027)", () => {
       expect(names()).toHaveLength(rows);
       await waitFor(() => expect(toggle()).toHaveFocus());
     }
+  });
+
+  it("focus stays on the button when the table is drawn again later, also after Show all", async () => {
+    mockRows = [FAMILY({ matches: false }, {}, { matches: false })];
+    const user = await start("table");
+    const toggle = () => screen.getByRole("button", { name: /^2 variants/ });
+    const redraw = (x: number) =>
+      act(() => window.history.replaceState(null, "", `${window.location.search || "?"}&x=${x}`));
+    await user.click(screen.getByRole("button", { name: /^Show all 2/ }));
+    await waitFor(() => expect(toggle()).toHaveFocus());
+    const old = toggle();
+    redraw(1);
+    expect(old).not.toBeInTheDocument(); // the table made a new button
+    expect(toggle()).toHaveFocus();
+    await user.click(document.body); // the person left it: a later draw takes nothing back
+    redraw(2);
+    expect(toggle()).not.toHaveFocus();
+  });
+
+  it("a row opened while the next page is on its way doesn't cancel it", async () => {
+    mockMeta = { total: 250, page: 1, limit: 50, totalPages: 5, products: 400 };
+    const user = userEvent.setup();
+    renderWithProviders(<ProductsPage />);
+    mockHold = new Promise(() => {});
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(screen.getByRole("button", { name: /^2 variants/ }));
+    expect(screen.getByText("Acme Wraps - Mint")).toBeInTheDocument();
+    expect(mockCancelled).toBe(false);
   });
 
   describe("Back from a product", () => {

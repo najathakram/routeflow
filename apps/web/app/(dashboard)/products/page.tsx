@@ -898,7 +898,12 @@ export default function ProductsPage() {
   // Names of the products in the last bulk delete, taken before the selection clears, for the skip report.
   const [skipNames, setSkipNames] = React.useState<ReadonlyMap<string, string>>(new Map());
   const [hiddenOnly, setHiddenOnly] = React.useState(false);
-  const [page, setPage] = useUrlPage("page", debouncedSearch);
+  const [page, setUrlPage] = useUrlPage("page", debouncedSearch);
+  const [turning, startTurning] = React.useTransition();
+  const setPage = React.useCallback<typeof setUrlPage>(
+    (next) => startTurning(() => setUrlPage(next)),
+    [setUrlPage],
+  );
   // IF-9b (lead ruling A): the person's rows per page (10-200), else the business default, else 50. "Show all" is
   // Products' own extra and never saved.
   const sizeChoice = useListPageSize("products");
@@ -1321,7 +1326,7 @@ export default function ProductsPage() {
 
   // Items are now fully server-filtered — no client-side filtering needed
   const filtered = productList;
-  const variantRows = useVariantRows(filtered, selected);
+  const variantRows = useVariantRows(filtered, selected, turning);
 
   // "Select all" ticks what the filters matched and the page shows, never a main product that only holds a match.
   const filteredIds = variantRows.shown.filter((p) => p.matches !== false).map((p) => p.id);
@@ -1408,6 +1413,7 @@ export default function ProductsPage() {
       open={!!variantRows.open[product.id]}
       selected={selected}
       onPress={(show) => variantRows.press(product.id, show)}
+      onFocus={variantRows.focus}
       onAdd={
         limited || selectMode
           ? undefined

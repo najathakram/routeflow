@@ -32,7 +32,11 @@ const readOpen = (kept: string | null): Record<string, boolean> =>
     (kept?.split(",") ?? []).map((id) => [id.replace(/^-/, ""), !id.startsWith("-")]),
   );
 
-export function useVariantRows<T extends ListRow<T>>(list: T[], selected: ReadonlySet<string>) {
+export function useVariantRows<T extends ListRow<T>>(
+  list: T[],
+  selected: ReadonlySet<string>,
+  turning: boolean,
+) {
   // Opened or closed (`-id`) by hand. Kept in `?open=`, as the page and search are, so Back finds the rows open.
   const kept = useSearchParams().get("open");
   const [pressed, setPressed] = React.useState(() => readOpen(kept));
@@ -40,6 +44,12 @@ export function useVariantRows<T extends ListRow<T>>(list: T[], selected: Readon
   React.useEffect(() => {
     setPressed(readOpen(new URLSearchParams(window.location.search).get("open")));
   }, [kept]);
+  // every draw of the table makes its cells new: give the keyboard back to the button it was on
+  const focused = React.useRef<string>(null);
+  React.useEffect(() => {
+    if (!focused.current || document.activeElement !== document.body) return;
+    document.getElementById(`variants-of-${focused.current}`)?.focus({ preventScroll: true });
+  });
   // a variant comes without its main product, which its name and "Hidden by parent" need
   const whole = React.useMemo(
     () => list.map((p) => ({ ...p, variants: p.variants?.map((v) => ({ ...v, parent: p })) }) as T),
@@ -69,15 +79,18 @@ export function useVariantRows<T extends ListRow<T>>(list: T[], selected: Readon
     press: (id: string, show: boolean) => {
       const next = { ...pressed, [id]: show };
       setPressed(next);
+      focused.current = id;
+      // this write would cancel a page change on its way, and the new page closes the rows anyway
+      if (turning) return;
       const ids = Object.keys(next).map((k) => (next[k] ? k : `-${k}`));
       const query = new URLSearchParams(window.location.search);
       query.set("open", ids.join());
       // no state: Next takes a write with its own state for its own, and the address would change behind its back
       window.history.replaceState(null, "", `?${query}`);
-      // the table draws its cells again, so the pressed button is a new one: give it the keyboard back
-      requestAnimationFrame(() => document.getElementById(`variants-of-${id}`)?.focus());
     },
     reset: () => setPressed({}),
+    /** Null when the person leaves the button; React says nothing when a draw takes it away. */
+    focus: (id: string | null) => void (focused.current = id),
   };
 }
 
@@ -90,12 +103,14 @@ export function VariantTools({
   open,
   selected,
   onPress,
+  onFocus,
   onAdd,
 }: {
   product: ListRow<ListRow<unknown>>;
   open: boolean;
   selected: ReadonlySet<string>;
   onPress: (show: boolean) => void;
+  onFocus: (id: string | null) => void;
   onAdd?: () => void;
 }) {
   const count = product.variants?.length ?? 0;
@@ -116,6 +131,8 @@ export function VariantTools({
           aria-disabled={held}
           aria-describedby={held ? `held-${product.id}` : undefined}
           onClick={() => !held && onPress(!open)}
+          onFocus={() => onFocus(product.id)}
+          onBlur={() => onFocus(null)}
           className={cn(TOOL, "font-medium text-brand-600")}
         >
           <Chevron className="h-3.5 w-3.5" />
