@@ -48,11 +48,9 @@ export class ProductCategoryPressService {
     assertSafeProductCategory(to);
     return this.write<BulkSetCategoryResult>(async (tx, tenantId) => {
       await lockLabelCategoriesForText(tx, tenantId, [to]); // the label before the products, as everywhere
-      await lockProductsForCategoryWrite(tx, tenantId, ids);
       const press = pressRow(tenantId, pressId, AUDIT_ACTIONS.PRODUCT_CATEGORY_SET);
-      const first = await this.saved(tx, press);
-      if (first) return { out: first.result };
-      const rows = await this.read(tx, tenantId, ids);
+      const { first, rows } = await this.begin(tx, press, ids);
+      if (first) return { out: first };
       const others = rows.filter((r) => r.category !== to);
       // its regulated type gives the category: a save of it alone keeps the type's too
       const regulated = others.filter((r) => r.trackedSubcategoryId).map((r) => r.shown);
@@ -87,12 +85,9 @@ export class ProductCategoryPressService {
       );
       if (!done) return { out: { changed: 0, kept: [] } };
       const from = new Map((done.changes as Change[]).map((c) => [c.id, c.from]));
-      const ids = [...from.keys()];
-      await lockProductsForCategoryWrite(tx, tenantId, ids);
       const press = pressRow(tenantId, pressId, AUDIT_ACTIONS.PRODUCT_CATEGORY_UNDONE);
-      const first = await this.saved(tx, press);
-      if (first) return { out: first.result };
-      const rows = await this.read(tx, tenantId, ids);
+      const { first, rows } = await this.begin(tx, press, [...from.keys()]);
+      if (first) return { out: first };
       const back = rows.filter((r) => r.category === done.to && !r.trackedSubcategoryId);
       const changes = back.map((r) => ({ id: r.id, from: done.to, to: from.get(r.id) ?? null }));
       for (const category of new Set(changes.map((c) => c.to))) {
@@ -121,19 +116,25 @@ export class ProductCategoryPressService {
     return out;
   }
 
-  /** What this press wrote in its row, once it is there: a repeat gets its `result`. */
+  /** What this press wrote in its row, once it is there. */
   private async saved(tx: CatalogTx, where: PressRow) {
     return (await tx.auditLog.findFirst({ where, select: { meta: true } }))?.meta;
   }
 
-  private async read(tx: CatalogTx, tenantId: string, ids: string[]) {
-    const where = { id: { in: ids }, tenantId };
+  /** Locks the products. A repeat gets the `first` answer, decided under the locks; else the products as they are. */
+  private async begin(tx: CatalogTx, press: PressRow, ids: string[]) {
+    await lockProductsForCategoryWrite(tx, press.tenantId, ids);
+    const first = (await this.saved(tx, press))?.result;
+    const where = { id: { in: first ? [] : ids }, tenantId: press.tenantId };
     const rows: Prisma.ProductGetPayload<{ select: typeof SELECT }>[] = await tx.product.findMany({
       where,
       select: SELECT,
       orderBy: { name: "asc" },
     });
-    return rows.map((r) => ({ ...r, shown: productDisplayName(r, r.parent?.name) }));
+    return {
+      first,
+      rows: rows.map((r) => ({ ...r, shown: productDisplayName(r, r.parent?.name) })),
+    };
   }
 
   /** The press's own row, and one on each product it changed. */
