@@ -86,9 +86,13 @@ describe("BuyerCatalogService — W7 visibility gate", () => {
     gated([{ id: "cat-alc", name: "Alcohol" }]);
     auths([]);
     await service.getCatalog({ search: " acme  mint " }, "c1");
-    const [, opts] = products.findAll.mock.calls[0];
-    expect(opts.excludeTrackedCategoryIds).toEqual(["cat-alc"]);
-    expect(opts.andWhere).toEqual([VIS, { AND: [expect.anything(), expect.anything()] }]);
+    const asked = products.findAll.mock.calls.map(([, opts]) => opts);
+    expect(asked).toEqual(
+      [{ OR: expect.any(Array) }, { AND: [expect.anything(), expect.anything()] }].map((by) => ({
+        excludeTrackedCategoryIds: ["cat-alc"],
+        andWhere: [VIS, by],
+      })),
+    );
     products.findAll.mockClear();
     await service.getCatalog({ search: "   " }, "c1");
     expect(products.findAll.mock.calls[0][1].andWhere).toEqual([VIS]);

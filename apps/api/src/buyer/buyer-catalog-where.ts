@@ -6,7 +6,7 @@
 const ci = (value: string) => ({ contains: value, mode: "insensitive" as const });
 
 /** Matches the product's own name/codes, its variant label, or its family's name/SKU. */
-function anyFieldWhere(search: string): Record<string, unknown> {
+export function buyerSearchWhere(search: string): Record<string, unknown> {
   return {
     OR: [
       { name: ci(search) },
@@ -20,9 +20,9 @@ function anyFieldWhere(search: string): Record<string, unknown> {
   };
 }
 
-/** Every word (the first 20) must match, each in any field: "acme mint" finds "Acme 50K - Mint". */
-export const buyerSearchWhere = (search: string): Record<string, unknown> => ({
-  AND: search.split(/\s+/, 20).map(anyFieldWhere),
+/** For a phrase that finds nothing: every word (the first 20), each in any field. "mint acme" finds "Acme 50K - Mint". */
+export const buyerWordsWhere = (search: string): Record<string, unknown> => ({
+  AND: search.split(/\s+/, 20).map((word) => buyerSearchWhere(word)),
 });
 
 /**
