@@ -45,7 +45,7 @@ describe("loadPoReconciliation (W-1477 PR2)", () => {
 
   it("maps the PO and its live bill and takes every figure from reconcilePoLines", async () => {
     prisma.purchaseOrder.findFirst.mockResolvedValue(PO);
-    prisma.vendorBill.findFirst.mockResolvedValue(BILL);
+    prisma.vendorBill.findMany.mockResolvedValue([BILL]);
     const out = await loadPoReconciliation(prisma, "po-1");
     const expected = reconcilePoLines(
       [
@@ -67,6 +67,7 @@ describe("loadPoReconciliation (W-1477 PR2)", () => {
       poId: "po-1",
       poNumber: "PO-1",
       bill: { id: "b-1", billNumber: "B-1", status: "RECEIVED", taxAmount: 1.25 },
+      bills: [{ id: "b-1", billNumber: "B-1", status: "RECEIVED", taxAmount: 1.25 }],
       ...expected,
     });
     expect(out.rows[0].received.value).toBe(15);
@@ -77,9 +78,9 @@ describe("loadPoReconciliation (W-1477 PR2)", () => {
 
   it("asks only for a non-VOID bill of this PO", async () => {
     prisma.purchaseOrder.findFirst.mockResolvedValue(PO);
-    prisma.vendorBill.findFirst.mockResolvedValue(null);
+    prisma.vendorBill.findMany.mockResolvedValue([]);
     await loadPoReconciliation(prisma, "po-1");
-    expect(prisma.vendorBill.findFirst.mock.calls[0][0].where).toEqual({
+    expect(prisma.vendorBill.findMany.mock.calls[0][0].where).toEqual({
       purchaseOrderId: "po-1",
       status: { not: "VOID" },
     });
@@ -87,7 +88,7 @@ describe("loadPoReconciliation (W-1477 PR2)", () => {
 
   it("with no live bill (none, or VOID) still reconciles the PO lines: received, nothing billed", async () => {
     prisma.purchaseOrder.findFirst.mockResolvedValue(PO);
-    prisma.vendorBill.findFirst.mockResolvedValue(null);
+    prisma.vendorBill.findMany.mockResolvedValue([]);
     const out = await loadPoReconciliation(prisma, "po-1");
     expect(out.bill).toBeNull();
     expect(out.rows).toHaveLength(1);
@@ -99,15 +100,15 @@ describe("loadPoReconciliation (W-1477 PR2)", () => {
 
   it("selects unitLabel on the bill items and types the status as VendorBillStatus", async () => {
     prisma.purchaseOrder.findFirst.mockResolvedValue(PO);
-    prisma.vendorBill.findFirst.mockResolvedValue(BILL);
+    prisma.vendorBill.findMany.mockResolvedValue([BILL]);
     await loadPoReconciliation(prisma, "po-1");
-    expect(prisma.vendorBill.findFirst.mock.calls[0][0].select.items.select.unitLabel).toBe(true);
+    expect(prisma.vendorBill.findMany.mock.calls[0][0].select.items.select.unitLabel).toBe(true);
   });
 
   it("404s when the PO is not in this tenant and never reads a bill", async () => {
     prisma.purchaseOrder.findFirst.mockResolvedValue(null);
     await expect(loadPoReconciliation(prisma, "other")).rejects.toBeInstanceOf(NotFoundException);
-    expect(prisma.vendorBill.findFirst).not.toHaveBeenCalled();
+    expect(prisma.vendorBill.findMany).not.toHaveBeenCalled();
   });
 });
 

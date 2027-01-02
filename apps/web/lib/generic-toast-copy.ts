@@ -543,7 +543,7 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.PAYMENT_REOPEN_ADVANCE_REVERSED]:
     "This payment can't be reopened, because the extra money it left was taken back when it was voided. Record the payment again.",
   [API_ERROR_CODES.KEPT_CREDIT_AMOUNT_LOCKED]:
-    "This payment left credit, so its amount can't be changed from this screen yet.",
+    "This payment left credit, so its amount can't be changed here yet. Void it, then use Record again with the right amount.",
   [API_ERROR_CODES.PAYMENT_VOID_EDIT_MIXED]:
     "This payment changed while you were working. Refresh the page and try again.",
   [API_ERROR_CODES.VOID_REASON_REQUIRED]:

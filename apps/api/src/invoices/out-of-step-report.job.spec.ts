@@ -124,6 +124,7 @@ describe("OutOfStepReportJob (B1659 P1)", () => {
       auditLog: {
         findFirst: jest.fn(async () => auditRows[auditRows.length - 1] ?? null),
         create: auditCreate,
+        findMany: jest.fn(async () => [{ meta: { same: 3, walkIn: 1 } }, { meta: { differs: 1 } }]),
       },
       forTenant: () => ({
         order: { findMany: orderFindMany },
@@ -209,6 +210,7 @@ describe("OutOfStepReportJob (B1659 P1)", () => {
     const mail = sendPlatform.mock.calls[0][0];
     expect(mail.subject).toBe("RouteFlow: 1 record(s) went out of step since yesterday");
     expect(mail.text).toContain("1 new, 1 known, 0 fixed since the last check.");
+    expect(mail.text).toContain("4 stock changes compared, 1 different. Not compared: walkIn 1.");
     expect(mail.text).toContain("By kind: 1 missing links, 1 billed count off."); // a number per kind
     expect(mail).toMatchObject({ tenantId: null, to: "alerts@example.invalid" });
     expect(mail.text).toContain("billed count off (COUNTER_DRIFT)");

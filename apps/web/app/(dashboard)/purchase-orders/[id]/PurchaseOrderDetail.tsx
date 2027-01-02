@@ -35,6 +35,7 @@ import { SendPurchaseOrderDialog } from "../../inventory/_components/SendPurchas
 import { poStatusBadge } from "../../inventory/_components/PurchaseOrdersTab";
 import {
   linePack,
+  liveBillOf,
   type PurchaseOrder,
   type Supplier,
 } from "../../inventory/_components/purchase-orders-shared";
@@ -192,12 +193,13 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
       toast({ title: PO_SEND_WORDS.pdfFailed(po.poNumber), variant: "error" });
     }
   };
-  const bill = po.vendorBill ?? null;
+  const liveBill = liveBillOf(po);
+  const bill = liveBill ?? po.vendorBill ?? null;
   const canOpenBill = !!bill && planFlagVisible(billsFlag);
   const billAction = createBillAction(po, planFlagVisible(billsFlag));
   const receipts = po.receipts ?? [];
   // W-1477 S2b: a PO with a live supplier bill is not offered Cancel (the server refuses it too).
-  const canCancel = actions.cancel && !(bill && bill.status !== "VOID");
+  const canCancel = actions.cancel && !liveBill;
   // W-1477 S2b: the lifecycle dates each transition stamps; POs from before show none.
   const lifecycle = [
     { label: "Sent", at: po.sentAt },

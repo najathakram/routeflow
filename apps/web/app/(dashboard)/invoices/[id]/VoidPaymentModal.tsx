@@ -32,7 +32,7 @@ export function VoidPaymentModal({
   isOpen: boolean;
   onClose: () => void;
   onConfirm: (reason: PaymentVoidClientReason | undefined) => void;
-  payment: Pick<InvoicePayment, "id" | "amount" | "method" | "checkStatus"> | null;
+  payment: Pick<InvoicePayment, "id" | "amount" | "method" | "checkStatus" | "status"> | null;
   invoiceId: string;
   isPending: boolean;
 }) {
@@ -70,8 +70,9 @@ export function VoidPaymentModal({
       }
     >
       <p className="text-sm text-navy/70">
-        The payment stays on the invoice, struck through, and the balance due goes back up. To take
-        the money again, use Record again on the voided row.
+        {payment?.status && payment.status !== "PAID"
+          ? "This payment hasn't counted yet, so the balance due doesn't change. It stays on the invoice, struck through."
+          : "The payment stays on the invoice, struck through, and the balance due goes back up. To take the money again, use Record again on the voided row."}
       </p>
       {failed && (
         <div className="mt-4 space-y-2 text-sm text-navy" role="alert">
