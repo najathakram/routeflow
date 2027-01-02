@@ -119,7 +119,7 @@ describeDb("B1608 buyer portal: a blank own category takes the family's: real Po
 
   it("the rail counts count the blank variant under its family's category, never under ''", async () => {
     const counts = await inTenant(() => service.getCatalogCounts("cust-none", "acct-none"));
-    expect(counts.total).toBe(3);
+    expect(counts.total).toBe(2); // two families; Chips stands under Snacks and under Candy
     expect(counts.categories).toEqual([
       { name: "Candy", count: 1 },
       { name: "Drinks", count: 1 },

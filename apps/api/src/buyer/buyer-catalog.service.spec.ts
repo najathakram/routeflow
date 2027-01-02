@@ -772,66 +772,68 @@ describe("BuyerCatalogService — W7 visibility gate", () => {
     });
 
     describe("getCatalogCounts", () => {
-      it("gate-filters every count/groupBy, name-sorts categories, and wires collection counts", async () => {
-        gated([{ id: "cat-x", name: "Tobacco" }]);
-        auths([]); // no authorization -> locked, status NONE
+      const visible = (id: string, over: object = {}) => ({
+        id,
+        parentProductId: null,
+        category: null,
+        isNew: false,
+        parent: null,
+        ...over,
+      });
+      const mint = (id: string, over: object = {}) =>
+        visible(id, { parentProductId: "chips", parent: { category: "Bravo" }, ...over });
 
-        const productGroupBy = prisma.product.groupBy as unknown as jest.Mock;
-        const productCount = prisma.product.count as unknown as jest.Mock;
-
-        productGroupBy.mockResolvedValue([
-          { category: "Bravo", _count: { _all: 3 } },
-          { category: "Alpha", _count: { _all: 5 } },
-          { category: null, _count: { _all: 2 } }, // uncategorized — excluded from categories
-        ]);
+      it("counts main products as the shop shows them: a family is one, whatever it holds (W-4027)", async () => {
+        gated([]);
+        const shown = [
+          mint("m1", { isNew: true }),
+          mint("m2", { isNew: true, category: "" }),
+          mint("m3", { category: "Alpha" }), // its own category: the family stands in both
+          visible("bread", { category: "Alpha" }),
+          visible("cola", { category: "Alpha", isNew: true }),
+          visible("plain"), // no category at all: counted in the total only
+        ];
+        prisma.product.findMany.mockImplementation(async ({ where }: any) =>
+          // the deals read is { AND: [baseWhere, dealsWhere] }: two clauses, baseWhere has three or more
+          where.AND.length === 2 ? [shown[0], shown[1], shown[3]] : shown,
+        );
         replenishment.estimates.mockResolvedValue([
-          { productId: "p1", orderCount: 3 }, // >= 2 -> counted as a usual
-          { productId: "p2", orderCount: 1 }, // below threshold — excluded
+          { productId: "m1", orderCount: 3 },
+          { productId: "m2", orderCount: 2 },
+          { productId: "bread", orderCount: 1 }, // below the threshold
+          { productId: "gone", orderCount: 9 }, // no longer visible
         ]);
-        prisma.buyerFavorite.findMany.mockResolvedValue([{ productId: "p9" }]);
-
-        productCount.mockImplementation(async ({ where }: any) => {
-          if (where.isNew === true) return 4; // newCount
-          if (where.id?.in) return where.id.in.includes("p1") ? 2 : 1; // usuals : favorites
-          // deals = { AND: [baseWhere, dealsWhere] }: its first clause is the 4-clause baseWhere (the sellable
-          // clause inside a plain baseWhere has an AND of its own, but only 2 clauses)
-          if (where.AND?.[0]?.AND?.length >= 4) return 3;
-          return 9; // total (baseWhere only)
-        });
+        prisma.buyerFavorite.findMany.mockResolvedValue(
+          ["m1", "m3", "cola", "gone"].map((productId) => ({ productId })),
+        );
 
         const res = await service.getCatalogCounts("c1", "ba1");
 
-        // Every count/groupBy where carries the regulated-gate exclusion — in
-        // its NULL-SAFE form. This assertion previously pinned the bare
-        // `{ notIn: [...] }` shape, which Prisma evaluates as excluding NULL
-        // rows too: with one license-gated category, every UNTRACKED product
-        // dropped out of all rail counts (and the catalog itself). The gate
-        // must always be (trackedCategoryId IS NULL OR notIn hidden).
-        const NULL_SAFE_GATE = [
-          { trackedCategoryId: null },
-          { trackedCategoryId: { notIn: ["cat-x"] } },
-        ];
-        for (const call of productCount.mock.calls as any[]) {
-          const where = call[0].where;
-          // baseWhere = AND[sellable{AND[isActive, kind]}, portalVisible, parentOR, gate] (4 clauses); the deals
-          // count nests it one level down as { AND: [baseWhere, dealsWhere] }. The sellable clause has an AND of
-          // its own (2 clauses), so telling the two apart by "has an inner AND" is no longer enough.
-          const base = where.AND?.[0]?.AND?.length >= 4 ? where.AND[0] : where;
-          const gate = base.AND?.[3]?.OR;
-          expect(gate).toEqual(NULL_SAFE_GATE);
+        expect(res.total).toBe(4); // chips, bread, cola, plain
+        expect(res.categories).toEqual([
+          { name: "Alpha", count: 3 },
+          { name: "Bravo", count: 1 },
+        ]);
+        expect(res.collections).toEqual({ usuals: 1, favorites: 2, new: 2, deals: 2 });
+      });
+
+      it("both reads carry the NULL-safe license gate, and the locked category is named", async () => {
+        gated([{ id: "cat-x", name: "Tobacco" }]);
+        auths([]); // no authorization -> locked, status NONE
+        prisma.product.findMany.mockResolvedValue([]);
+        const res = await service.getCatalogCounts("c1", "ba1");
+        const wheres = prisma.product.findMany.mock.calls.map(([arg]: any) => arg.where);
+        expect(wheres).toHaveLength(2);
+        for (const where of wheres) {
+          // a bare `notIn` would drop every untracked product: NULL never matches it
+          expect((where.AND.length === 2 ? where.AND[0] : where).AND[3].OR).toEqual([
+            { trackedCategoryId: null },
+            { trackedCategoryId: { notIn: ["cat-x"] } },
+          ]);
           expect(where.trackedCategoryId).toBeUndefined();
         }
-        const groupByWhere = (productGroupBy.mock.calls[0] as any[])[0].where;
-        expect(groupByWhere.AND[3].OR).toEqual(NULL_SAFE_GATE);
-        expect(groupByWhere.trackedCategoryId).toBeUndefined();
-
         expect(res.lockedCategories).toEqual([{ id: "cat-x", name: "Tobacco", status: "NONE" }]);
-        expect(res.categories).toEqual([
-          { name: "Alpha", count: 5 },
-          { name: "Bravo", count: 3 },
-        ]);
-        expect(res.collections).toEqual({ usuals: 2, favorites: 1, new: 4, deals: 3 });
-        expect(res.total).toBe(9);
+        expect(res.total).toBe(0);
       });
     });
   });

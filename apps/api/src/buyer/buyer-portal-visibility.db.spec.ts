@@ -639,9 +639,9 @@ describeDb("buyer portal visibility — the one rule, end to end, real Postgres"
     const f = await seedTenant("a-all");
     const v = await buyerView(f);
     for (const p of [f.P, f.V1, f.V2, f.V3, f.S]) expectSurfaces(f, v, p, true);
-    expect(v.counts.total).toBe(4); // V1, V2, V3, S (the FAMILY parent P is not sellable)
+    expect(v.counts.total).toBe(2); // the family of V1, V2, V3 is one main product, S the other
     expect(v.countCategoryNames.sort()).toEqual(["Acme Family", "Acme Solo"]);
-    expect(v.counts.categories.find((c: any) => c.name === "Acme Family")?.count).toBe(3);
+    expect(v.counts.categories.find((c: any) => c.name === "Acme Family")?.count).toBe(1);
     expect([...v.categories].sort()).toEqual(["Acme Family", "Acme Solo"]);
     // Point reads + the two writes (positive control that the harness can subscribe / favourite).
     await expectProbe(f, f.S, true, true);
@@ -658,7 +658,7 @@ describeDb("buyer portal visibility — the one rule, end to end, real Postgres"
     const v = await buyerView(f);
     expectSurfaces(f, v, f.S, false);
     for (const p of [f.P, f.V1, f.V2, f.V3]) expectSurfaces(f, v, p, true);
-    expect(v.counts.total).toBe(3);
+    expect(v.counts.total).toBe(1);
     expect(v.countCategoryNames).toEqual(["Acme Family"]); // S was the only "Acme Solo" product
     expect(v.categories).toEqual(["Acme Family"]);
 
@@ -697,7 +697,7 @@ describeDb("buyer portal visibility — the one rule, end to end, real Postgres"
     await setOne(f, f.P.id, true);
     const back = await buyerView(f);
     for (const p of [f.P, f.V1, f.V2, f.V3, f.S]) expectSurfaces(f, back, p, true);
-    expect(back.counts.total).toBe(4);
+    expect(back.counts.total).toBe(2);
     await expectProbe(f, f.V1, true);
     await expectProbe(f, f.V2, true);
   });
@@ -710,7 +710,7 @@ describeDb("buyer portal visibility — the one rule, end to end, real Postgres"
     const v = await buyerView(f);
     expectSurfaces(f, v, f.V1, false);
     for (const p of [f.P, f.V2, f.V3, f.S]) expectSurfaces(f, v, p, true);
-    expect(v.counts.total).toBe(3);
+    expect(v.counts.total).toBe(2); // the family still has V2 and V3
     await expectProbe(f, f.V1, false, true);
     await expectProbe(f, f.V2, true);
     await expectProbe(f, f.P, true);
@@ -884,7 +884,7 @@ describeDb("buyer portal visibility — the one rule, end to end, real Postgres"
     const aView = await buyerView(a);
     expect(aView.counts.total).toBe(0);
     const bAfter = await buyerView(b);
-    expect(bAfter.counts.total).toBe(4);
+    expect(bAfter.counts.total).toBe(2);
     expect(bAfter.list).toEqual(bBefore.list);
     expect(bAfter.categories).toEqual(bBefore.categories);
     for (const p of [b.P, b.V1, b.V2, b.S]) expectSurfaces(b, bAfter, p, true);
@@ -1024,7 +1024,7 @@ describeDb("buyer portal visibility — the one rule, end to end, real Postgres"
       const v = await buyerView(f);
       expectSurfaces(f, v, f.S, false, "restriction");
       for (const p of [f.P, f.V1, f.V2, f.V3]) expectSurfaces(f, v, p, true);
-      expect(v.counts.total).toBe(3);
+      expect(v.counts.total).toBe(1);
       expect(v.categories).toEqual(["Acme Family"]);
       await expectProbe(f, f.S, false, true);
       await expectProbe(f, f.V1, true);
@@ -1258,7 +1258,7 @@ describeDb("buyer portal visibility — the one rule, end to end, real Postgres"
         catalog.getCatalogCounts(f.customerId, f.buyerAccountId),
       );
       const snacks = counts.categories.find((x: any) => x.name === "Snacks");
-      expect(snacks?.count).toBeGreaterThanOrEqual(2);
+      expect(snacks?.count).toBe(1); // both stand in one main product
     });
 
     it("the product detail of a variant opened directly carries the display name and the family's category", async () => {

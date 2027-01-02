@@ -363,7 +363,7 @@ export class BuyerCatalogService {
   }
 
   /**
-   * Category-rail data: total + per-category product counts + smart-collection
+   * Category-rail data: total + per-category counts of main products + smart-collection
    * counts + the locked regulated categories. Every count applies the W7
    * visibility gate so a locked category's products are never countable.
    */
@@ -382,49 +382,53 @@ export class BuyerCatalogService {
       gateOr.length > 0 ? { OR: gateOr } : undefined,
     );
 
-    const [total, byCategory, inherited, newCount, favRows, estimates, promos] = await Promise.all([
-      this.prisma.forTenant().product.count({ where: baseWhere }),
-      this.prisma.forTenant().product.groupBy({
-        by: ["category"],
-        where: { ...baseWhere, category: { not: null } },
-        _count: { _all: true },
+    const db = this.prisma.forTenant();
+    const [shown, favRows, estimates, promos] = await Promise.all([
+      db.product.findMany({
+        where: baseWhere,
+        select: {
+          id: true,
+          parentProductId: true,
+          category: true,
+          isNew: true,
+          parent: { select: { category: true } },
+        },
       }),
-      // H6 / B1608: family variants with no category of their own (null or '') count under
-      // the family's category, matching the buyer category filter.
-      this.prisma.forTenant().product.findMany({
-        where: { AND: [baseWhere, BUYER_INHERITS_FAMILY_CATEGORY] },
-        select: { parent: { select: { category: true } } },
-      }),
-      this.prisma.forTenant().product.count({ where: { ...baseWhere, isNew: true } }),
-      this.prisma.forTenant().buyerFavorite.findMany({
+      db.buyerFavorite.findMany({
         where: { buyerAccountId, customerId },
         select: { productId: true },
       }),
       this.replenishment.estimates(customerId, undefined, countsVis),
       this.promotions.activeForCatalog(),
     ]);
+    const onDeal = await db.product.findMany({
+      where: { AND: [baseWhere, this.dealsWhere(promos)] },
+      select: { id: true, parentProductId: true },
+    });
 
-    const usualIds = estimates.filter((e) => e.orderCount >= 2).map((e) => e.productId);
-    const favIds = favRows.map((f) => f.productId);
-    const [usuals, favorites, deals] = await Promise.all([
-      usualIds.length > 0
-        ? this.prisma.forTenant().product.count({ where: { ...baseWhere, id: { in: usualIds } } })
-        : Promise.resolve(0),
-      favIds.length > 0
-        ? this.prisma.forTenant().product.count({ where: { ...baseWhere, id: { in: favIds } } })
-        : Promise.resolve(0),
-      this.prisma
-        .forTenant()
-        .product.count({ where: { AND: [baseWhere, this.dealsWhere(promos)] } }),
-    ]);
+    /** Rows as the shop shows them: a main product with its variants is one (`group=family`). */
+    const main = (p: { id: string; parentProductId: string | null }) => p.parentProductId ?? p.id;
+    const rows = (list: Parameters<typeof main>[0][]) => new Set(list.map(main)).size;
+    const byCategory = new Map<string, Set<string>>();
+    for (const p of shown) {
+      // H6 / B1608: a variant with no category of its own (null or '') stands under its family's, as in the filter
+      const name = p.category || p.parent?.category;
+      if (name) byCategory.set(name, (byCategory.get(name) ?? new Set()).add(main(p)));
+    }
+    const usuals = new Set(estimates.filter((e) => e.orderCount >= 2).map((e) => e.productId));
+    const favorites = new Set(favRows.map((f) => f.productId));
 
     return {
-      total,
-      categories: mergeCategoryCounts(
-        byCategory as Array<{ category: string | null; _count: { _all: number } }>,
-        inherited.map((r) => r.parent?.category ?? null),
-      ),
-      collections: { usuals, favorites, new: newCount, deals },
+      total: rows(shown),
+      categories: [...byCategory]
+        .map(([name, mains]) => ({ name, count: mains.size }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+      collections: {
+        usuals: rows(shown.filter((p) => usuals.has(p.id))),
+        favorites: rows(shown.filter((p) => favorites.has(p.id))),
+        new: rows(shown.filter((p) => p.isNew)),
+        deals: rows(onDeal),
+      },
       lockedCategories: locked,
     };
   }
@@ -668,21 +672,4 @@ export class BuyerCatalogService {
     if (deleted.count === 0) throw new NotFoundException("Favorite not found");
     return { productId, message: "Removed from favorites" };
   }
-}
-
-/** Own-category group counts plus variants counted under their family's category. */
-function mergeCategoryCounts(
-  own: Array<{ category: string | null; _count: { _all: number } }>,
-  inheritedCategories: Array<string | null>,
-): Array<{ name: string; count: number }> {
-  const counts = new Map<string, number>();
-  for (const c of own) {
-    if (c.category) counts.set(c.category, (counts.get(c.category) ?? 0) + c._count._all);
-  }
-  for (const cat of inheritedCategories) {
-    if (cat) counts.set(cat, (counts.get(cat) ?? 0) + 1);
-  }
-  return [...counts.entries()]
-    .map(([name, count]) => ({ name, count }))
-    .sort((a, b) => a.name.localeCompare(b.name));
 }
