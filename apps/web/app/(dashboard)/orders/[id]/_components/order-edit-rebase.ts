@@ -104,7 +104,7 @@ function mergeRow<E extends Edit>(edit: E, base: E, fresh: E): { row: E; conflic
   }
   for (const k of UI_ONLY_KEYS) if (k in edit) out[k] = field(edit, k); // the picker's own memory stays
   // their price stands: nobody here typed it
-  if (userChanged.includes("unitPrice") && differs(edit, out, "unitPrice")) out.priceEdited = false;
+  if (differs(edit, out, "unitPrice")) out.priceEdited = false;
   return { row: out as unknown as E, conflict };
 }
 

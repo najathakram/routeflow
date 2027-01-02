@@ -11,7 +11,7 @@ import { useOptionalToast, type ToastData } from "@routeflow/ui/web";
 import { apiClient } from "@/lib/api-client";
 import { rememberSavedCredit } from "@/lib/credit-back";
 import { creditMovedWords } from "@/lib/credit-moved-words";
-import { invalidateInvoiceMoney, type Invoice } from "@/lib/api/invoices";
+import { invalidateInvoiceMoney, type Invoice, type UpdateInvoiceItem } from "@/lib/api/invoices";
 import { LONG_TOAST_MS } from "@/lib/generic-toast-copy";
 import type { RebaseServer } from "@/lib/invoice-edit-rebase";
 import { editBody, type LineItemState } from "./edit-body";
@@ -104,8 +104,8 @@ export function undoOffer({
   orderStatus: string | undefined;
   saved:
     (Invoice & { invoicesRestated?: InvoiceRestated[] | null; creditMoved?: true }) | undefined;
-  /** The answers the save sent for shipped lines it cut. */
-  sent: { shippedLines?: Array<{ orderItemId: string; answer: string }> };
+  /** The save: its lines, and its answers for shipped lines it cut. */
+  sent: { items?: UpdateInvoiceItem[]; shippedLines?: Record<"orderItemId" | "answer", string>[] };
   /** The check the save was made from. */
   check: InvoiceEditPreview | undefined;
   queryClient: QueryClient;
@@ -134,6 +134,8 @@ export function undoOffer({
     saleEdit: true,
     orderLines: true,
   });
+  const typed = (n: number) => sent.items?.find((i) => i.id === opened.lines[n]?.id)?.priceTyped;
+  body.items.forEach((it, n) => typed(n) && (it.priceTyped = false)); // W-3965: its older time back
   const url = `/invoices/${id}`;
 
   const send = (shippedLines: Array<{ orderItemId: string; answer: "CAME_BACK" }>) => {
