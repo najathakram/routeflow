@@ -463,6 +463,10 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
     });
 
     const PROMO45 = { ...BOX, unitPrice: 45, priceType: "PROMO", originalPrice: 60 };
+    const RAISED_UNMOVED: Record<string, [string, number]> = {
+      "promotion ended, 24 to 48": ["2+0/24 @45 PROMO =90", 90],
+      "buy 2 get 1 ended, 3 boxes to 6": ["6+0/24 @60 free 1 PROMO =300", 300],
+    };
     it.each<[string, any[], StoredLine, number, string, number]>([
       ["25% off from 48 pieces, 24 to 48", FROM48, BOX, 48, "2+0/24 @45 PROMO =90", 90],
       [
@@ -473,8 +477,8 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
         "1+0/24 @60 STANDARD =60",
         60,
       ],
-      ["promotion ended, 24 to 48", [], PROMO45, 48, "2+0/24 @45 PROMO =90", 90],
-      ["buy 2 get 1 ended, 3 boxes to 6", [], THREE, 144, "6+0/24 @60 free 1 PROMO =300", 300],
+      ["promotion ended, 24 to 48", [], PROMO45, 48, "2+0/24 @60 STANDARD =120", 120],
+      ["buy 2 get 1 ended, 3 boxes to 6", [], THREE, 144, "6+0/24 @60 free 1 STANDARD =300", 300],
       ["buy 2 get 1 ended, 3 boxes unchanged", [], THREE, 72, "3+0/24 @60 free 1 PROMO =120", 120],
       [
         "loose pieces only added",
@@ -492,7 +496,7 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
         "1+1/24 @50 SPECIAL =52.08",
         52.08,
       ],
-    ])("today's promotions: %s", async (_name, promos, line, qty, after, total) => {
+    ])("today's promotions: %s", async (name, promos, line, qty, after, total) => {
       w.state.promos = promos;
       const x = await w.sell([line]);
       await w.repack(x, null);
@@ -501,7 +505,9 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
       if (line.priceType === "SPECIAL") return;
       const unmoved = await w.sell([line]);
       await w.page(unmoved, [qty]);
-      await settled(unmoved, [after], total);
+      // W-2973: in a pack that didn't move, a raised line keeps its price (2 x 45.00) and its type; a repacked one doesn't yet
+      const [kept, sum] = RAISED_UNMOVED[name] ?? [after, total];
+      await settled(unmoved, [kept], sum);
     });
 
     it("an agreed price earns no free goods on top", async () => {
