@@ -20,6 +20,11 @@ export function buyerSearchWhere(search: string): Record<string, unknown> {
   };
 }
 
+/** For a phrase that finds nothing: every word (the first 20), each in any field. "mint acme" finds "Acme 50K - Mint". */
+export const buyerWordsWhere = (search: string): Record<string, unknown> => ({
+  AND: search.split(/\s+/, 20).map((word) => buyerSearchWhere(word)),
+});
+
 /**
  * B1608: "no category of its own" is null OR blank (''). Categories are stored as typed, so a cleared field can
  * save ''. The one rule for every buyer read that falls back to the family's category: the filter, the category
