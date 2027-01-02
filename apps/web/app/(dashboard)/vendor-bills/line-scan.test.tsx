@@ -236,7 +236,7 @@ function backspace(el: HTMLInputElement) {
 }
 /** Types over what the box holds, as after a double click or Tab into it. */
 async function typeOver(el: HTMLInputElement, text: string, gap = 150) {
-  if (document.activeElement === el) fireEvent.mouseDown(el);
+  if (document.activeElement === el) (fireEvent.mouseDown(el), fireEvent.mouseUp(el));
   focus(el);
   marked = el;
   await type(el, text, gap);
@@ -280,12 +280,14 @@ async function scan(el: HTMLInputElement, code: string, end: End = "Enter") {
 }
 async function pick(n: number, name: string) {
   const el = boxes(n).name;
-  if (document.activeElement === el) (fireEvent.mouseDown(el), fireEvent.click(el));
+  if (document.activeElement === el)
+    (fireEvent.mouseDown(el), fireEvent.mouseUp(el), fireEvent.click(el));
   focus(el);
   if (!screen.queryByRole("listbox")) (act(() => el.blur()), focus(el)); // a scan shut the list
   if (el.value) set(el, "");
   await act(() => jest.advanceTimersByTimeAsync(400));
   fireEvent.mouseDown(screen.getAllByRole("option", { name: new RegExp(name) })[0]);
+  fireEvent.mouseUp(document.body); // a message waits while the mouse is down
   await wait(0);
 }
 
@@ -551,6 +553,7 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
         focus(boxes(1).name); // its list
         await wait(400);
         fireEvent.mouseDown(screen.getByRole("button", { name: /^create "/i }));
+        fireEvent.mouseUp(document.body);
       } else press("Create product from this line");
       press("create Acme Bag");
       await wait(0);
@@ -764,6 +767,7 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
       await scan(qty, B);
       await type(qty, "24", 150);
       fireEvent.mouseDown(qty);
+      fireEvent.mouseUp(qty);
       await wait(150);
       timed(createEvent.keyDown(qty, { key: "5" }), qty);
       const over = { target: { value: "25" }, data: "5", inputType: "insertText" };
