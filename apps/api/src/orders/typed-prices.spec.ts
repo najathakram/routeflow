@@ -5,6 +5,7 @@ import { UpdateInvoiceDto } from "../invoices/dto/update-invoice.dto";
 import { InvoicesController } from "../invoices/invoices.controller";
 import { ValidationPipe } from "@nestjs/common";
 import { UpdateOrderItemsDto } from "./dto/update-order-items.dto";
+import { notesOnly } from "./note-alone";
 import { stampTypedPrices, takeOrderTypedPrices } from "./typed-prices";
 
 const ID = "3f0e5b1c-6a53-4a3c-9a1e-0a8f6d2f4b11";
@@ -29,6 +30,12 @@ describe("priceTyped", () => {
     const admin: any = { role: "TENANT_ADMIN" };
     expect(takeOrderTypedPrices(dto, admin)).toEqual({ ids: [ID, "b"], alone: false });
     expect(dto.items).toEqual([{ id: "b", action: "UPDATE", notes: "Back door" }, plain]);
+  });
+
+  it("W-3627: an order discount beside a typed price or a note is never dropped", () => {
+    const admin: any = { role: "TENANT_ADMIN" };
+    expect(takeOrderTypedPrices({ ...flagged(), discountAmount: 0 }, admin).alone).toBe(false);
+    expect(notesOnly({ items: [], orderNotes: "Back door", discountAmount: 0 })).toBeNull();
   });
 
   it.each(["CUSTOMER", "DRIVER"])("a %s's save goes the whole way, without it", (role) => {

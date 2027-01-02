@@ -495,6 +495,8 @@ export const API_ERROR_CODES = {
   ORDER_EDIT_WOULD_OVERPAY: "ORDER_EDIT_WOULD_OVERPAY",
   /** B1595: an order edit cut an invoice line below what a live credit note or return already took. 409. */
   ORDER_EDIT_BELOW_CREDIT: "ORDER_EDIT_BELOW_CREDIT",
+  // W-3627: a discount typed on a saved order that it can't take (400, 409); `body.message` is plain words, nothing written.
+  ORDER_DISCOUNT_REFUSED: "ORDER_DISCOUNT_REFUSED",
   ORDER_EDIT_EMPTIES_INVOICE: "ORDER_EDIT_EMPTIES_INVOICE",
   ORDER_EDIT_EMPTIES_ONE_INVOICE: "ORDER_EDIT_EMPTIES_ONE_INVOICE",
   ORDER_DELIVERED_ALL_INVOICED: "ORDER_DELIVERED_ALL_INVOICED",

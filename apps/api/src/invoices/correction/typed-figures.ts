@@ -1,5 +1,8 @@
 import { roundMoney } from "@routeflow/pricing";
+import type { JwtPayload } from "../../auth/jwt-payload.interface";
+import type { UpdateOrderItemsDto } from "../../orders/dto/update-order-items.dto";
 import type { OverpayJudgeScope } from "../../orders/edit-overpay-judge";
+import { discountSent } from "../../orders/order-discount-edit";
 import type { UpdateInvoiceDto } from "../dto/update-invoice.dto";
 import { assertInvoiceCurrent } from "../invoice-current";
 import type { InvoicesService } from "../invoices.service";
@@ -59,13 +62,15 @@ export const asKept = <R extends { orderItemId?: string | null; discount?: unkno
     return now > before ? { ...r, discount: Math.max(0, money(r.discount) - (now - before)) } : r;
   });
 
-/** What an order edit changes of the order's own figures (`stored`, under its lock): a sale's typed ones, or the shipping staff send. */
-export function editedFigures(
-  dto: { shippingFee?: number | null },
-  user: { role?: string } | undefined,
+/** What an order edit changes of the order's own figures (`stored`, under its lock): a sale's typed ones, or those staff send. */
+export async function editedFigures(
+  tx: any,
+  orderId: string,
+  dto: Partial<UpdateOrderItemsDto>,
+  user: Partial<JwtPayload> | undefined,
   sale: SaleRevisionInput | undefined,
   stored: OrderFigures,
-): OrderFigures {
+): Promise<OrderFigures> {
   // W-3150: no figure from before the lock wins: the order's own moved since the sale was read, so the page is stale
   const own = (o: OrderFigures) => [money(o.discountAmount), money(o.shippingFee)].join();
   const ofOrder = Object.keys(sale?.typed?.order ?? {}).length > 0; // a line's discount alone changes none of them
@@ -73,7 +78,8 @@ export function editedFigures(
     assertInvoiceCurrent({}, sale.expectedUpdatedAt);
   const staff = user?.role === "OPERATOR" || user?.role === "TENANT_ADMIN";
   const sent = staff && dto.shippingFee != null ? money(Math.max(0, dto.shippingFee)) : undefined;
-  const { discountAmount, shippingFee = sent } = sale?.typed?.order ?? {};
+  const off = staff && !sale ? await discountSent(tx, orderId, dto, user, stored) : undefined;
+  const { discountAmount = off, shippingFee = sent } = sale?.typed?.order ?? {};
   return {
     ...(discountAmount !== undefined && { discountAmount }),
     ...(shippingFee !== undefined && { shippingFee }),

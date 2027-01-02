@@ -27,7 +27,8 @@ export function takeOrderTypedPrices(dto: UpdateOrderItemsDto, { role }: JwtPayl
     return { ids, alone: false };
   const says = ([k, v]: [string, unknown]) => v !== undefined && k !== "id" && v !== "UPDATE";
   dto.items = dto.items.filter((i) => !ids.includes(i.id!) || Object.entries(i).some(says));
-  const other = dto.shippingFee ?? dto.appliedCreditNotes ?? dto.invoiceUpdate ?? dto.inlineReturn;
+  const money = dto.shippingFee ?? dto.discountAmount ?? dto.appliedCreditNotes;
+  const other = money ?? dto.invoiceUpdate ?? dto.inlineReturn;
   return { ids, alone: !dto.items.length && other == null && dto.orderNotes === undefined };
 }
 

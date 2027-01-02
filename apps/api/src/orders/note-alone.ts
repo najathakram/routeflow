@@ -15,7 +15,7 @@ import { lockEditedOrder } from "./replace-after-delivery";
 /** The edit as sent when it asks for notes and nothing else, else null. Taken before the save, which rewrites its entries. */
 export const notesOnly = (dto: UpdateOrderItemsDto) => {
   const items = (dto.items ?? []).map((i) => ({ ...i }));
-  const money = dto.shippingFee ?? dto.appliedCreditNotes;
+  const money = dto.shippingFee ?? dto.discountAmount ?? dto.appliedCreditNotes;
   const other = money ?? dto.invoiceUpdate ?? dto.inlineReturn;
   const none = items.length === 0 && dto.orderNotes === undefined;
   return other == null && !dto.replaceAll && !none && items.every(isNote)

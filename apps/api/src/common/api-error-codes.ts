@@ -210,6 +210,7 @@ export const API_ERROR_CODES = {
   ORDER_EDIT_WOULD_OVERPAY: "ORDER_EDIT_WOULD_OVERPAY",
   /** B1595: an order edit cut an invoice line below what a live credit note or return already took. 409. */
   ORDER_EDIT_BELOW_CREDIT: "ORDER_EDIT_BELOW_CREDIT",
+  ORDER_DISCOUNT_REFUSED: "ORDER_DISCOUNT_REFUSED",
   /** SA-1506 AD-3: an edit that would leave an invoiced order with no live line. 409; the step is Void invoice. */
   ORDER_EDIT_EMPTIES_INVOICE: "ORDER_EDIT_EMPTIES_INVOICE",
   ORDER_EDIT_EMPTIES_ONE_INVOICE: "ORDER_EDIT_EMPTIES_ONE_INVOICE",

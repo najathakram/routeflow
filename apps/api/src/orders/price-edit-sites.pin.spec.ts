@@ -46,7 +46,7 @@ const DECIDE_TIER_OVERRIDE_CALLERS: Record<string, number> = {
 
 /** Exact: the `assertPriceEditAllowed(` calls each override-site file makes. */
 const ASSERT_COUNTS: Record<string, number> = {
-  "orders/orders.service.ts": 4, // create pack, substitute, diff-add, existing-line edit
+  "orders/orders.service.ts": 5, // create pack, substitute, diff-add, existing-line edit, the order's own discount (W-3627)
   "orders/unit-line-build.ts": 1, // a unit line's new override (create + unit-line-edit)
   "orders/replace-all-line-build.ts": 1, // replace-all repriced line + the create auto-merge's new line
   "invoices/invoice-line-override.ts": 1, // invoice line create / edit, pack and unit

@@ -5,6 +5,7 @@ import {
   dropForeignParents,
   lineDisplayName,
 } from "../invoices/invoice-line-name";
+import { isDiscountAlone } from "../invoices/order-edit-revert-set";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { UpdateOrderItemsDto } from "./dto/update-order-items.dto";
 import { liveLines } from "./buyer-denomination";
@@ -112,11 +113,13 @@ async function assertBuyerOwns(
  */
 export async function planCancelledLines(
   prisma: Pick<PrismaService, "forTenant">,
-  order: { customerId: string; lineItems: readonly LineLike[] },
+  order: { customerId: string; discountAmount?: unknown; lineItems: readonly LineLike[] },
   dto: UpdateOrderItemsDto,
   principal: Principal,
   isDiff: boolean,
 ): Promise<{ noop: boolean }> {
+  const same = isDiscountAlone(dto) && Number(order.discountAmount) === dto.discountAmount;
+  if (same && principal?.role !== "DRIVER") return { noop: true }; // W-3627
   const items = (dto.items ?? []) as ItemLike[];
   const hit = refusedItem(order.lineItems, items, principal, isDiff);
   if (hit) {

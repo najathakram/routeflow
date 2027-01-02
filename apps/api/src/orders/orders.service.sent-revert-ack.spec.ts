@@ -65,16 +65,31 @@ describe("updateOrderItems: the sent-revert confirm is enforced in the transacti
 
   it("PIN: a staff edit with no ack asks the in-tx revert to require it", async () => {
     await edit({ items: [{ id: "li-1", qty: 3 }] });
-    expect(inTxCall()?.[2]).toEqual({ lockRows: true, requireAck: true, paidDeposit: "any" });
+    expect(inTxCall()?.[2]).toEqual({
+      lockRows: true,
+      requireAck: true,
+      paidDeposit: "any",
+      discountAlone: false,
+    });
   });
 
   it("with ackSentRevert: the revert runs as today", async () => {
     await edit({ items: [{ id: "li-1", qty: 3 }], ackSentRevert: true });
-    expect(inTxCall()?.[2]).toEqual({ lockRows: true, requireAck: false, paidDeposit: "any" });
+    expect(inTxCall()?.[2]).toEqual({
+      lockRows: true,
+      requireAck: false,
+      paidDeposit: "any",
+      discountAlone: false,
+    });
   });
 
   it("the create path's own auto-merge is never asked", async () => {
     await edit({ items: [{ id: "li-1", qty: 3 }] }, operatorPayload, { isCreateMerge: true });
-    expect(inTxCall()?.[2]).toEqual({ lockRows: true, requireAck: false, paidDeposit: true });
+    expect(inTxCall()?.[2]).toEqual({
+      lockRows: true,
+      requireAck: false,
+      paidDeposit: true,
+      discountAlone: false,
+    });
   });
 });

@@ -89,6 +89,7 @@ import { orderLines } from "./_components/OrderLines";
 import { createInvoiceVariant } from "./_components/create-invoice-variant";
 import { creditSelectionsFromOrder, formatDateOnly } from "./order-detail-helpers";
 import { OrderDateHeader, OrderDateRows } from "./_components/OrderDateLine";
+import { OrderDiscountLine } from "./_components/OrderDiscountLine";
 import { ActionTier } from "./_components/ActionTier";
 import { useBelowBreakpoint } from "@/lib/hooks/useBelowBreakpoint";
 import { useScrollAfterSave } from "./_components/use-scroll-after-save";
@@ -1889,12 +1890,7 @@ export default function OrderDetailPage() {
                 <dt className="text-navy/70">Subtotal</dt>
                 <dd className="money text-navy">{formatMoney(order.subtotal)}</dd>
               </div>
-              {Number(order.discountAmount ?? 0) > 0 && (
-                <div className="flex items-center justify-between gap-3 text-success">
-                  <dt>Discount</dt>
-                  <dd className="money">-{formatMoney(order.discountAmount)}</dd>
-                </div>
-              )}
+              <OrderDiscountLine order={order} staff={isStaff && !isEditing} />
               <div className="flex items-center justify-between gap-3">
                 <dt className="text-navy/70">Tax</dt>
                 <dd className="money text-navy">{formatMoney(order.tax)}</dd>

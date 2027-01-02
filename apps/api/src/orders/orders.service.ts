@@ -1986,13 +1986,14 @@ export class OrdersService implements OnApplicationBootstrap {
     });
     if (!order) throw new NotFoundException("Order not found");
     const ackOf = opts?.keepSent && changesOnlyNotes(dto, order.lineItems) ? {} : dto; // W-3887
-    // SA-1034: the price-edit capability, read once here, before the edit transaction opens; each line decision below
-    // still happens inside the lock against the held lines.
+    // SA-1034: the price-edit capability, read once, before the transaction; each line is still judged inside the lock.
     const priceEditAllowed = await priceEditAllowedFor(
       this.prisma,
       user,
       "OrdersService.updateOrderItems",
     );
+    if (user?.role === UserRole.OPERATOR && dto.discountAmount != null)
+      assertPriceEditAllowed(priceEditAllowed); // W-3627
     // #2565: a buyer's ownership is settled FIRST, unconditionally — before any status or shape answer and before any side
     // effect (the linked-invoice revert below commits on its own connection). The later buyer checks were each conditional,
     // so a non-owner's diff could revert another customer's invoice and only then meet the 403. A non-owner gets the bare 403.
@@ -2121,7 +2122,7 @@ export class OrdersService implements OnApplicationBootstrap {
       // Row 586: read-only here (a paid mirror still refuses cleanly before any mutation); the revert itself runs in the
       // edit tx under the Order lock (carrierRevertUnderLock), so a binding 409 rolls it back instead of stranding DRAFT.
       await this.invoicesService.revertLinkedInvoicesForOrderEdit(orderId, undefined, {
-        paidDeposit: revertRules.paidDeposit,
+        ...revertRules,
         preflightOnly: true,
       });
     }
@@ -3275,7 +3276,7 @@ export class OrdersService implements OnApplicationBootstrap {
           await settleSplitFreeUnits(tx, orderId, [...heldById.values()], settlePromos, asBefore);
         await this.syncCompositions(tx, orderId);
         // Recalculate order totals from all non-cancelled items
-        const figures = editedFigures(dto, user, opts?.sale, stored);
+        const figures = await editedFigures(tx, orderId, dto, user, opts?.sale, stored);
         const priced = { ...order, ...stored, ...figures }; // W-3150: with the discount and shipping this edit leaves
         const activeItems = await ld.refit(tx, orderId, priced, heldItems, stored, opts?.sale);
         const subtotal = roundMoney(activeItems.reduce((s, li) => s + Number(li.subtotal), 0));
@@ -3372,13 +3373,12 @@ export class OrdersService implements OnApplicationBootstrap {
         await restrictionPlan?.stamp(tx, orderId); // row 510: stamps after every line write
         await stampDeliveredAfterEdit(tx, orderId, heldItems, lineIdentity, corrected); // SA-763r: DELIVERED only
         // Revert a CONFIRMED order back to PENDING when an edit changes its goods or prices (W-3877), so the
-        // office must re-confirm the updated pick list before dispatch. R1: scope this to a
-        // CONFIRMED order whose run has NOT dispatched — once the run is out (dispatched
-        // / OUT_FOR_DELIVERY / DELIVERED) the edit is an in-place correction and a
-        // revert to PENDING would rewind the delivery lifecycle. F10-002: a CUSTOMER
+        // office must re-confirm the updated pick list before dispatch. R1: scope this to a CONFIRMED order whose run
+        // has NOT dispatched — once the run is out (dispatched / OUT_FOR_DELIVERY / DELIVERED) the edit is an in-place
+        // correction and a revert to PENDING would rewind the delivery lifecycle. F10-002: a CUSTOMER
         // editing their own (pre-dispatch) CONFIRMED order still forces re-confirmation.
-        // DRIVER edits never revert (drivers don't own the pick list).
-        const goods = [heldItems, activeItems] as const;
+        // DRIVER edits never revert (drivers don't own the pick list), nor does the order's discount (W-3627).
+        const goods = [heldItems, revertRules.discountAlone ? heldItems : activeItems] as const;
         const shouldRevert = confirmedEditReverts(order, user, postDeliveryEdit, goods);
         const revertNote = shouldRevert ? revertedLine() : undefined;
 
