@@ -3,7 +3,7 @@
  *
  * The mock-level spec (`vendor-bills.po-link.spec.ts`) locks the state table and the gate; only
  * a real Postgres can prove what mocks structurally cannot see (B571 was exactly this): the raise-a-PO
- * transaction under the tenant proxy (nested line create, `nextPoNumber(tx)`), the unique
+ * transaction under the tenant proxy (nested line create, `nextPoNumber(tx)`), the
  * `VendorBill.purchaseOrderId` link, rollback atomicity between the two documents, tenant isolation
  * of a PO id, and — the point of guard (e) — that the PO is the ONLY stock mover for a linked bill.
  *
@@ -350,35 +350,69 @@ describeDb("vendor bill ↔ purchase order — real Postgres (LANE-U step 7)", (
     ).toBe(po.id);
   });
 
-  // ── 6. one bill per PO — service check AND the DB unique constraint ──────────────────────
-  it("case 6: a second bill for the same PO is refused (409 PO_ALREADY_BILLED) and the DB itself forbids two", async () => {
-    const w = await seedWorld("c6");
-    const po = await inTenant(w, () =>
+  // ── 6. several bills per PO in the database (W-3633), still one through the API ───────────
+  const poOf24 = (w: World) =>
+    inTenant(w, () =>
       inventory.createPurchaseOrder(
         { supplierId: w.supplierId, items: [{ productId: w.productId, qty: 24, unitCost: 1.25 }] },
         w.userId,
       ),
     );
-    await inTenant(w, () => bills.create(billDto(w, { purchaseOrderId: po.id })));
-    await expect(
-      inTenant(w, () =>
-        bills.create(billDto(w, { purchaseOrderId: po.id, supplierInvoiceNumber: "INV-2" })),
-      ),
-    ).rejects.toMatchObject({ response: { code: "PO_ALREADY_BILLED" } });
+  const linkBill = (w: World, purchaseOrderId: string, supplierInvoiceNumber: string) =>
+    inTenant(w, () => bills.create(billDto(w, { purchaseOrderId, supplierInvoiceNumber })));
 
-    // the constraint itself, bypassing the service check
-    await expect(
-      prisma.vendorBill.create({
-        data: {
-          billNumber: `RAW-${RUN_SUFFIX}`,
-          tenantId: w.tenantId,
-          supplierId: w.supplierId,
-          purchaseOrderId: po.id,
-          totalOwed: 1,
-          status: "DRAFT",
-        },
-      }),
-    ).rejects.toMatchObject({ code: "P2002" });
+  it("case 6: a second bill for the same PO is refused (409 PO_ALREADY_BILLED)", async () => {
+    const w = await seedWorld("c6");
+    const po = await poOf24(w);
+    await linkBill(w, po.id, "INV-1");
+    await expect(linkBill(w, po.id, "INV-2")).rejects.toMatchObject({
+      response: { code: "PO_ALREADY_BILLED" },
+    });
+    expect(await prisma.vendorBill.count({ where: { purchaseOrderId: po.id } })).toBe(1);
+  });
+
+  it("case 6b: two bills saved at the same moment: the row lock lets one in, the other is PO_ALREADY_BILLED", async () => {
+    const w = await seedWorld("c6b");
+    const po = await poOf24(w);
+    const res = await Promise.allSettled([
+      linkBill(w, po.id, "INV-1"),
+      linkBill(w, po.id, "INV-2"),
+    ]);
+    const lost = res.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+    expect(lost).toHaveLength(1);
+    expect(lost[0].reason).toMatchObject({ response: { code: "PO_ALREADY_BILLED" } });
+    expect(await prisma.vendorBill.count({ where: { purchaseOrderId: po.id } })).toBe(1);
+  });
+
+  it("case 6c: the database takes a second linked bill; the order lists both, vendorBill is the oldest live one", async () => {
+    const w = await seedWorld("c6c");
+    const po = await poOf24(w);
+    const first: any = await linkBill(w, po.id, "INV-1");
+    const detail = (): Promise<any> => inTenant(w, () => inventory.getPurchaseOrder(po.id));
+    const link = (b: any) => ({ id: b.id, billNumber: b.billNumber, status: b.status });
+
+    const second = await prisma.vendorBill.create({
+      data: {
+        billNumber: `RAW-${RUN_SUFFIX}`,
+        tenantId: w.tenantId,
+        supplierId: w.supplierId,
+        purchaseOrderId: po.id,
+        totalOwed: 1,
+        status: "DRAFT",
+      },
+    });
+    expect(await prisma.vendorBill.count({ where: { purchaseOrderId: po.id } })).toBe(2);
+    expect(await detail()).toMatchObject({
+      vendorBills: [link(first), link(second)],
+      vendorBill: link(first),
+    });
+
+    // a void bill that still holds its link (rows from before voiding dropped it) is not the live one
+    await prisma.vendorBill.update({ where: { id: first.id }, data: { status: "VOID" } });
+    expect((await detail()).vendorBill).toEqual(link(second));
+    await expect(linkBill(w, po.id, "INV-3")).rejects.toMatchObject({
+      response: { code: "PO_ALREADY_BILLED" },
+    });
   });
 
   // ── 7. atomicity: a failure after the PO is raised leaves NEITHER document ───────────────
