@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus, Pencil, Trash2, Search, Loader2 } from "lucide-react";
+import { Plus, Trash2, Search, Loader2 } from "lucide-react";
 import { Button, Card, useToast, cn } from "@routeflow/ui/web";
 import { OldBoxNote } from "@/components/OldBoxNote";
 import { creditMovedWords } from "@/lib/credit-moved-words";
@@ -83,6 +83,7 @@ import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { scanRowQty } from "../../invoice-scan-level";
 import { useUnknownCode } from "../../use-unknown-code";
 import { EDIT_LINE_GRID, EDIT_LINE_GRID_SHORT } from "../../new/row-grid";
+import { useFocusNewLine } from "../../new/use-focus-new-line";
 import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
 import { SoldUnitQty } from "./SoldUnitQty";
 import { LockedPackInput } from "./LockedPackInput";
@@ -93,6 +94,7 @@ import { withoutEnded } from "./_components/without-ended";
 import { EditedTotals } from "@/components/ProductTotals";
 import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
 
+import { AddLineRow } from "./_components/AddLineRow";
 import { EditSaveBar } from "./_components/EditSaveBar";
 import {
   editBody,
@@ -289,7 +291,8 @@ function ProductSearchInput({
           setOpen(true);
         }}
         {...leave.inputProps} // row 446 / W-686: Tab and blur close the popup (shared hook)
-        className="h-9 w-full rounded border border-surface-border bg-white px-2.5 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 disabled:cursor-not-allowed disabled:bg-surface-raised"
+        // its list opens below: room for it above the Save bar
+        className="!scroll-mb-60 h-9 w-full rounded border border-surface-border bg-white px-2.5 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 disabled:cursor-not-allowed disabled:bg-surface-raised"
       />
       {/* Hold every product-selection path until the tier data lands: picking or
           scanning earlier resolves `tierPriceFor` to the catalog LIST price, so a
@@ -338,7 +341,7 @@ function ProductSearchInput({
         (products.length > 0 || onCreateProduct) && (
           <div
             {...leave.listProps}
-            className="absolute z-10 mt-1 w-full rounded-lg border border-surface-border bg-white shadow-lg"
+            className="absolute z-20 mt-1 w-full rounded-lg border border-surface-border bg-white shadow-lg"
           >
             <ul className="max-h-36 overflow-y-auto">
               {products.length === 0 && (
@@ -761,6 +764,8 @@ export default function EditInvoicePage() {
   const [referenceNumber, setReferenceNumber] = React.useState("");
   const [subject, setSubject] = React.useState("");
   const [items, setItems] = React.useState<LineItemState[]>([createEmptyItem()]);
+  const rowRefs = React.useRef<Map<string, HTMLDivElement>>(new Map());
+  const focusNewLine = useFocusNewLine(rowRefs, items);
   const [errors, setErrors] = React.useState<Record<string, string>>({});
   // W-1870: the order-create aids (history, stock, cost) and the start rule; this invoice is never its own history.
   const aids = useEditLineAids({ invoiceId: id, customerId: invoice?.customerId, items });
@@ -919,7 +924,9 @@ export default function EditInvoicePage() {
   }
 
   function addItem(extra?: Partial<LineItemState>) {
-    setItems((prev) => [...prev, { ...createEmptyItem(), ...extra }]);
+    const item = { ...createEmptyItem(), ...extra };
+    focusNewLine(item.key);
+    setItems((prev) => [...prev, item]);
   }
 
   // ── Payment Terms → Due Date recompute (mirrors invoices/new/page.tsx) ───────
@@ -1835,12 +1842,18 @@ export default function EditInvoicePage() {
                 {items.map((item, at) => (
                   <div
                     key={item.key}
+                    ref={(el) => {
+                      if (el) rowRefs.current.set(item.key, el);
+                      else rowRefs.current.delete(item.key);
+                    }}
                     onBlur={fam.leave}
                     // B890: below sm a line wraps — description + delete, then Qty / Unit Price / Disc. $ /
                     // Tax % — so nothing is clipped inside the overflow-x-hidden main at 390px; the fixed
                     // six-column grid applies from sm up.
                     className={cn(
                       "grid grid-cols-4 items-start gap-2 border-b border-surface-border pb-3 md:items-start md:border-0 md:pb-0",
+                      // W-4026: a field reached by Tab stops above the add row
+                      "[&_:is(input,button,select,textarea)]:scroll-mb-14",
                       lineGrid,
                     )}
                   >
@@ -2223,25 +2236,7 @@ export default function EditInvoicePage() {
                   />
                 )}
 
-                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
-                  <button
-                    onClick={() => addItem()}
-                    className="flex items-center gap-1.5 text-sm font-medium text-brand-500 hover:text-brand-600 transition-colors max-md:min-h-11"
-                  >
-                    <Plus className="h-4 w-4" />
-                    Add line item
-                  </button>
-                  {saleEdit && priceEditAllowed && (
-                    <button
-                      type="button"
-                      onClick={() => addItem({ charge: true })}
-                      className="flex items-center gap-1.5 text-sm font-medium text-navy/70 hover:text-navy transition-colors max-md:min-h-11"
-                    >
-                      <Pencil className="h-4 w-4" />
-                      Add a charge
-                    </button>
-                  )}
-                </div>
+                <AddLineRow onAdd={addItem} withCharge={saleEdit && priceEditAllowed} />
                 <EditedTotals
                   place="invoices"
                   lines={editTotalsLines(items, invoice.items ?? [])}
