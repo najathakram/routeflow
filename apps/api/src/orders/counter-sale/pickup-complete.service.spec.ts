@@ -315,7 +315,7 @@ describe("PickupCompleteService.complete", () => {
           handOver: true, // W-2168
         });
         expect(decrementStockForSale).not.toHaveBeenCalled();
-        expect(send).toHaveBeenCalledWith("inv-1", { suppressNotify: true, keepCredit: true }); // I-120: quiet for everyone
+        expect(send).toHaveBeenCalledWith("inv-1", { suppressNotify: true, keepCredit: 37.25 }); // I-120: quiet for everyone
         expect(calls).toEqual(["claim", "changeStatus", "send", "recordPayment"]);
         expect(recordPayment).toHaveBeenCalledWith(
           "inv-1",
@@ -384,6 +384,7 @@ describe("PickupCompleteService.complete", () => {
       invoices = [inv("inv-1", 30, "DRAFT", [], 1), inv("inv-2", 10, "DRAFT", [], 2)];
       const res = await run();
       expect(send).toHaveBeenCalledTimes(2);
+      expect(send.mock.calls.map((c) => c[1].keepCredit)).toEqual([40, 10]); // W-3998: what is left of the tender
       expect(recordPayment.mock.calls.map((c) => [c[0], c[1].amount])).toEqual([
         ["inv-1", 30],
         ["inv-2", 10],
@@ -408,7 +409,7 @@ describe("PickupCompleteService.complete", () => {
     it("a walk-in's invoice is sent without the INVOICE_SENT message", async () => {
       order = orderRow("CONFIRMED", { customer: { isWalkIn: true } });
       await run();
-      expect(send).toHaveBeenCalledWith("inv-1", { suppressNotify: true, keepCredit: true });
+      expect(send).toHaveBeenCalledWith("inv-1", { suppressNotify: true, keepCredit: 37.25 });
     });
   });
 

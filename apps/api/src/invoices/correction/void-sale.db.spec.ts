@@ -54,6 +54,7 @@ import { createAdvanceInTx, debitAdvanceBalanceInTx } from "../../customers/adva
 import { unvoidedNote } from "@routeflow/types";
 import { InvoicesController } from "../invoices.controller";
 import { InvoiceIssueSaleController } from "../../orders/invoice-issue-sale.controller";
+import { PaymentAllocationService } from "../payment-allocation.service";
 import { PickupCompleteService } from "../../orders/counter-sale/pickup-complete.service";
 import {
   cancelBlockers,
@@ -3183,7 +3184,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
         await h.prisma.creditNote.update({ where: { id: cn.id }, data: { amountUsed: 70 } });
         const out = await restore(s);
         expect(unvoidedNote(out, (n) => `$${n.toFixed(2)}`)).toBe(
-          "The sale is back, delivered as before. $30.00 of the customer's credit goes back on the invoice when you send it. $70.00 was used or paid out since.",
+          "The sale is back, delivered as before. $30.00 of the customer's credit goes back on the invoice when you send it, unless you take a payment or lower it first. $70.00 was used or paid out since.",
         );
       }, 90_000);
 
@@ -3752,7 +3753,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
             const out = await restore(d.s);
             expect([round, await money(d)]).toEqual([round, ["DRAFT", 500, 500, 0]]);
             expect(words(out)).toContain(
-              "$500.00 of the customer's credit goes back on the invoice when you send it.",
+              "$500.00 of the customer's credit goes back on the invoice when you send it, unless you take a payment or lower it first.",
             );
             await saveMovesNothing(d.s);
             if (door === "Email") expect([round, await email(d)]).toEqual([round, 0]);
@@ -3877,7 +3878,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
           "120.00 used elsewhere",
           [120],
           ["PARTIAL", 120, 0, 2],
-          "$380.00 of the customer's credit goes back on the invoice when you send it. $120.00 was used or paid out since.",
+          "$380.00 of the customer's credit goes back on the invoice when you send it, unless you take a payment or lower it first. $120.00 was used or paid out since.",
         ],
         [
           "all used elsewhere",
@@ -3922,7 +3923,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
         await olderCredit(d, 100);
         await voidSale(d);
         expect(words(await restore(d.s))).toContain(
-          "$500.00 of the customer's credit goes back on the invoice when you send it.",
+          "$500.00 of the customer's credit goes back on the invoice when you send it, unless you take a payment or lower it first.",
         );
         await send(d);
         expect(await money(d)).toEqual(["PAID", 0, 0, 2]);
@@ -4533,6 +4534,14 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
         expect([out.credit, await memoNow(cn)]).toEqual([NONE, ["VOID", 100, 0]]);
       }, 120_000);
 
+      const pickUp = (d: Doc, payment: object, key = randomUUID()): Promise<any> => {
+        const pickup = new PickupCompleteService(h.orders, h.invoicesService, h.prisma, {
+          get: async () => ({ methods: ["ROUTE", "SHIP", "PICKUP"], counter: "off" }),
+        } as any);
+        const body = { payment, emailInvoice: false } as any;
+        return as(d.s, () => pickup.complete(d.s.order.id, body, d.s.principal, key));
+      };
+
       // "Picked up" on an order not delivered yet: the box asked for what the draft shows as due, so what is taken is recorded
       it.each<[string, Parameters<typeof seed>[0], object, unknown[], unknown[]]>([
         [
@@ -4564,6 +4573,27 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
           [["CASH", 500]],
         ],
         [
+          "cash 200.00 after 500.00 paid: 300.00 goes back, 200.00 stays credit",
+          CASH,
+          { method: "CASH", amount: 200 },
+          ["PAID", 0, 200, 2],
+          [
+            ["ADVANCE", 300],
+            ["CASH", 200],
+          ],
+        ],
+        [
+          "a check 40.01 after 500.00 paid: 459.99 goes back",
+          CASH,
+          { method: "CHECK", amount: 40.01, reference: "1043" },
+          ["PAID", 0, 40.01, 3],
+          [
+            ["ADVANCE", 300],
+            ["ADVANCE", 159.99],
+            ["CHECK", 40.01],
+          ],
+        ],
+        [
           "nothing taken: the money goes back",
           CASH,
           { method: "ON_ACCOUNT" },
@@ -4579,17 +4609,11 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
           const d = await sale({ ...paid, shipped: false });
           await run(d.s, await takeBack(d.s, null));
           await restore(d.s);
-          const pickup = new PickupCompleteService(h.orders, h.invoicesService, h.prisma, {
-            get: async () => ({ methods: ["ROUTE", "SHIP", "PICKUP"], counter: "off" }),
-          } as any);
           const key = randomUUID();
           const answers: any[] = [];
           for (const round of [1, 2]) {
             /* eslint-disable no-await-in-loop -- the second press repeats the first */
-            const body = { payment, emailInvoice: false } as any;
-            answers.push(
-              await as(d.s, () => pickup.complete(d.s.order.id, body, d.s.principal, key)),
-            );
+            answers.push(await pickUp(d, payment, key));
             const live = await h.prisma.invoicePayment.findMany({
               where: { invoiceId: d.id, status: "PAID", amount: { gt: 0 } },
               orderBy: { amount: "desc" },
@@ -4607,6 +4631,271 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
         },
         120_000,
       );
+
+      describe("exactly what the void freed, less what a person decided since", () => {
+        const choose = ({ s }: Doc, list: object[], qtyA = 10) =>
+          as(s, () =>
+            h.orders.updateOrderItems(
+              s.order.id,
+              {
+                items: [{ id: s.lineA.id, productId: s.pA.id, qty: qtyA, unitPrice: 50 }],
+                appliedCreditNotes: list,
+              } as any,
+              s.principal,
+            ),
+          );
+        const sync = (d: Doc, orderId: string, list: object[]) =>
+          as(d.s, () =>
+            h.prisma.tenantTransaction((tx: any) =>
+              (h.invoicesService as any).creditNotes.syncOrderCreditSelections(
+                tx,
+                orderId,
+                d.s.customerId,
+                list,
+              ),
+            ),
+          );
+        const GOES = (n: string) =>
+          `$${n} of the customer's credit goes back on the invoice when you send it, unless you take a payment or lower it first.`;
+
+        it.each([["on the draft"], ["while the invoice is void"]])(
+          "the memo unticked on the order %s: 500.00 due, the memo free; a second Send and a plain save change nothing",
+          async (when) => {
+            const d = await sale({ on: false });
+            const cn = await memoOf(d.s, {});
+            await choose(d, [{ creditNoteId: cn }]);
+            expect(await money(d)).toEqual(["PARTIAL", 400, 0, 1]);
+            await voidPlain(d);
+            if (when !== "on the draft") await sync(d, d.s.order.id, []);
+            const said = words(await unvoidPlain(d));
+            expect(said).toBe(when === "on the draft" ? GOES("100.00") : "");
+            if (when === "on the draft") await choose(d, []);
+            for (const again of [1, 2, 3]) {
+              /* eslint-disable no-await-in-loop -- one press after the other */
+              if (again === 3) await saveMovesNothing(d.s);
+              else await send(d);
+              expect([again, await money(d), await memoNow(cn)]).toEqual([
+                again,
+                ["SENT", 500, 0, 0],
+                ["ISSUED", 100, 0],
+              ]);
+              /* eslint-enable no-await-in-loop */
+            }
+          },
+          180_000,
+        );
+
+        it("unticked, then ticked again while the invoice is void: 400.00 due", async () => {
+          const d = await sale({ on: false });
+          const cn = await memoOf(d.s, {});
+          await choose(d, [{ creditNoteId: cn }]);
+          await voidPlain(d);
+          await sync(d, d.s.order.id, []);
+          await sync(d, d.s.order.id, [{ creditNoteId: cn }]);
+          expect(words(await unvoidPlain(d))).toBe(GOES("100.00"));
+          await send(d);
+          expect([await money(d), await memoNow(cn)]).toEqual([
+            ["PARTIAL", 400, 0, 1],
+            ["APPLIED", 100, 100],
+          ]);
+        }, 120_000);
+
+        type Step = "lowered" | "raised" | "lowered while void" | "saved" | "cut and raised" | null;
+        it.each<[string, number, number, Step, boolean, number, string]>([
+          ["40.00 chosen, 60.00 by hand", 40, 60, null, false, 400, "100.00"],
+          ["40.01 chosen, 59.99 by hand", 40.01, 59.99, null, false, 400, "100.00"],
+          ["the same, Void sale (it drops the choice)", 40, 60, null, true, 400, "100.00"],
+          ["the same, a plain save of the order between", 40, 60, "saved", false, 400, "100.00"],
+          [
+            "the same, cut to 20.00 and raised again between",
+            40,
+            60,
+            "cut and raised",
+            false,
+            400,
+            "100.00",
+          ],
+          ["the choice lowered to 20.00 on the draft", 40, 60, "lowered", false, 480, "100.00"],
+          [
+            "the choice lowered to 20.00 while void",
+            40,
+            60,
+            "lowered while void",
+            false,
+            480,
+            "20.00",
+          ],
+          ["the choice raised to 60.00 on the draft", 40, 60, "raised", false, 400, "100.00"],
+        ])(
+          "%s",
+          async (_n, chosen, hand, step, whole, due, said) => {
+            const d = await sale({ on: whole });
+            const cn = await memoOf(d.s, {});
+            await choose(d, [{ creditNoteId: cn, amount: chosen }]);
+            await applyMemo(d.s, cn, d.id, hand);
+            expect(await money(d)).toEqual(["PARTIAL", 400, 0, 2]);
+            if (whole) await run(d.s, answer(d.s, "CAME_BACK"));
+            else await voidPlain(d);
+            if (step === "lowered while void")
+              await sync(d, d.s.order.id, [{ creditNoteId: cn, amount: 20 }]);
+            const out = whole ? await restore(d.s) : await unvoidPlain(d);
+            expect(words(out)).toContain(GOES(said));
+            if (step === "lowered") await choose(d, [{ creditNoteId: cn, amount: 20 }]);
+            if (step === "raised") await choose(d, [{ creditNoteId: cn, amount: 60 }]);
+            if (step === "saved") await choose(d, [{ creditNoteId: cn, amount: chosen }]);
+            if (step === "cut and raised") {
+              await choose(d, [{ creditNoteId: cn, amount: chosen }]);
+              const cut = {
+                items: [{ id: d.s.lineA.id, productId: d.s.pA.id, qty: 10, unitPrice: 2 }],
+              };
+              await as(d.s, () =>
+                h.orders.updateOrderItems(d.s.order.id, cut as any, d.s.principal),
+              );
+              await choose(d, [{ creditNoteId: cn, amount: chosen }]);
+            }
+            for (const again of [1, 2]) {
+              /* eslint-disable no-await-in-loop -- one Send after the other */
+              await send(d);
+              expect([again, (await money(d)).slice(0, 3), await memoNow(cn)]).toEqual([
+                again,
+                ["PARTIAL", due, 0],
+                [due === 400 ? "APPLIED" : "ISSUED", 100, 500 - due],
+              ]);
+              /* eslint-enable no-await-in-loop */
+            }
+          },
+          180_000,
+        );
+
+        it("30.00 of the freed memo chosen on order B: 430.00 due, 30.00 left for B", async () => {
+          const d = await sale();
+          const cn = await memoOf(d.s, {}, { on: d.id, amount: 100 });
+          await run(d.s, answer(d.s, "CAME_BACK"));
+          await restore(d.s);
+          const { tenantId, customerId } = d.s;
+          const b = await h.prisma.order.create({
+            data: { tenantId, customerId, status: "CONFIRMED", subtotal: 500, total: 500 },
+          });
+          await sync(d, b.id, [{ creditNoteId: cn, amount: 30 }]);
+          for (const again of [1, 2]) {
+            /* eslint-disable no-await-in-loop -- one Send after the other */
+            await send(d);
+            expect([again, await money(d), await memoNow(cn)]).toEqual([
+              again,
+              ["PARTIAL", 430, 0, 1],
+              ["ISSUED", 100, 70],
+            ]);
+            /* eslint-enable no-await-in-loop */
+          }
+        }, 120_000);
+
+        it("Picked up, two drafts of 500.00 and 20.00 paid by older credit, cash 510.00: the cash counts down, oldest first", async () => {
+          const d = await sale({ on: false, siblings: true, shipped: false });
+          const b = await h.prisma.invoice.findFirstOrThrow({
+            where: { orderId: d.s.order.id, id: { not: d.id } },
+          });
+          const other = { s: d.s, id: b.id };
+          await olderCredit(d, 500);
+          await olderCredit(other, 20);
+          /* eslint-disable no-await-in-loop -- one invoice after the other */
+          for (const x of [d, other]) await voidPlain(x);
+          for (const x of [d, other]) await unvoidPlain(x);
+          /* eslint-enable no-await-in-loop */
+          await pickUp(d, { method: "CASH", amount: 510 });
+          expect([await money(d), await money(other)]).toEqual([
+            ["PAID", 0, 510, 1],
+            ["PAID", 0, 510, 2],
+          ]);
+        }, 120_000);
+
+        type Lines = { A?: number; B?: number; dropA?: true };
+        it.each<[string, Lines, number, string]>([
+          ["A 10 to 8, B raised, the same total", { A: 8, B: 30 }, 520, "VOID"],
+          ["A 10 to 12", { A: 12 }, 620, "ISSUED"],
+          ["only B raised", { B: 6 }, 524, "ISSUED"],
+          ["A struck off, B raised, the same total", { dropA: true, B: 130 }, 520, "VOID"],
+        ])(
+          "the order page saved between Unvoid and Send, %s: the memo for 2 of A",
+          async (_n, { A = 10, B = 5, dropA }, due, status) => {
+            const d = await sale({ on: false, withB: true });
+            const line = await h.prisma.invoiceItem.findFirstOrThrow({
+              where: { invoiceId: d.id, productId: d.s.pA.id },
+            });
+            const cn = await memoOf(d.s, { invoiceId: d.id });
+            await h.prisma.creditNoteItem.create({
+              data: {
+                tenantId: d.s.tenantId,
+                creditNoteId: cn,
+                invoiceItemId: line.id,
+                qty: 2,
+                amount: 100,
+              } as any,
+            });
+            await voidPlain(d);
+            await unvoidPlain(d);
+            const a = { id: d.s.lineA.id, productId: d.s.pA.id };
+            const items = [
+              dropA
+                ? { ...a, action: "CANCEL", deliveredTo: 0 }
+                : { ...a, qty: A, unitPrice: 50, correctDelivered: true },
+              { id: d.s.lineB!.id, productId: d.s.pB.id, qty: B, unitPrice: 4 },
+            ];
+            await as(d.s, () =>
+              h.orders.updateOrderItems(d.s.order.id, { items } as any, d.s.principal),
+            );
+            await send(d);
+            expect([await money(d), await memoNow(cn)]).toEqual([
+              ["SENT", due, 0, 0],
+              [status, 100, 0],
+            ]);
+          },
+          120_000,
+        );
+
+        it.each([
+          ["a check of 500.00", 500, 0, 500, 500],
+          ["200.00 typed: the credit pays what is above it", 200, 1, 200, 200],
+          ["no amount known to the page (an older page): all of it goes back", undefined, 2, 0, 0],
+        ])(
+          "Record payment, Issue and pay, %s: it lands on this invoice, nothing is left over",
+          async (_n, typed, rows, due, free) => {
+            const d = await sale({ ...CASH });
+            await voidSale(d);
+            await restore(d.s);
+            const plans = new PaymentAllocationService(h.prisma);
+            const door = new InvoicesController(
+              h.invoicesService,
+              ...([] as unknown as [any, any, any, any, any]),
+            );
+            const at = (await h.prisma.invoice.findUniqueOrThrow({ where: { id: d.id } }))
+              .updatedAt;
+            await as(d.s, () => door.send(d.id, d.s.principal, at.toISOString(), typed));
+            expect((await money(d)).slice(1)).toEqual([due, free, rows]);
+            if (!typed) return;
+            const plan: any = await as(d.s, () =>
+              plans.preview({
+                customerId: d.s.customerId,
+                totalAmount: typed,
+                firstInvoiceId: d.id,
+              } as any),
+            );
+            expect([plan.rows.map((r: any) => [r.invoiceId, r.amount]), plan.excess]).toEqual([
+              [[d.id, typed]],
+              0,
+            ]);
+          },
+          120_000,
+        );
+
+        it("the sale's own memo used on it: one 100.00, said once", async () => {
+          const d = await sale();
+          await memoOf(d.s, { invoiceId: d.id }, { on: d.id, amount: 60 });
+          await run(d.s, answer(d.s, "CAME_BACK"));
+          expect(words(await restore(d.s))).toBe(
+            `The sale is back, delivered as before. $40.00 credit is back. ${GOES("60.00")}`,
+          );
+        }, 120_000);
+      });
 
       it("no order: the memo back at Send, voided by hand, void again: the second Unvoid says nothing of it", async () => {
         const s = (await sale()).s;

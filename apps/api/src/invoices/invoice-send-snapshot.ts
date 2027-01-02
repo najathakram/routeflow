@@ -142,8 +142,10 @@ export async function runSendCredits(
     : [];
   // W-3998: an invoice that was void takes back the money the void took off it, before any other credit is looked at.
   const where = { entityType: "invoice", entityId: id, action: "invoice.unvoided" };
-  const unvoided = !opts?.keepCredit && (await tx.auditLog.findFirst({ where }));
-  const back = unvoided && (await creditNotes.putVoidedMoneyBackInTx(tx, id, SYSTEM_RECORDER));
+  const unvoided = await tx.auditLog.findFirst({ where });
+  const back =
+    unvoided &&
+    (await creditNotes.putVoidedMoneyBackInTx(tx, id, SYSTEM_RECORDER, opts?.keepCredit));
   const swept = await creditNotes.autoApplyOldestCreditsInTx(
     tx,
     id,

@@ -23,7 +23,7 @@ export interface SaleRestored {
 
 /** What an unvoid says of the invoice's money. Nothing is on the draft yet. */
 export interface UnvoidedCredit {
-  /** The invoice's own credit memos: free credit this unvoid added, what the next Send adds, and what stays away. */
+  /** The invoice's own credit memos: free credit this unvoid added (not `goesBack`), what the next Send adds, what stays away. */
   back: number;
   atSend: number;
   notBack: number;
@@ -77,7 +77,7 @@ function saleRestoredNotes(
       ? `${money(credit.atSend)} of credit memos comes back when you send the invoice, unless you lower it first.`
       : "",
     credit?.goesBack
-      ? `${money(credit.goesBack)} of the customer's credit goes back on the invoice when you send it.`
+      ? `${money(credit.goesBack)} of the customer's credit goes back on the invoice when you send it, unless you take a payment or lower it first.`
       : "",
     credit?.usedElsewhere ? `${money(credit.usedElsewhere)} was used or paid out since.` : "",
     credit?.withEarlierCustomer

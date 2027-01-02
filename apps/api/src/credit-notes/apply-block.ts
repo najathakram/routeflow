@@ -7,9 +7,9 @@ import type { CreditNoteApplyBlockReason } from "@prisma/client";
  * note to that invoice.
  *
  * Writers: unapplyFromInvoice (UNAPPLIED), syncOrderCreditSelections for a DROPPED intent (UNTICKED,
- * one row per non-VOID invoice of the order), void-with-reversal (VOID_REVERSAL, SA-436 PR-2).
+ * one row per invoice of the order), void-with-reversal (VOID_REVERSAL, SA-436 PR-2).
  * Clearers (explicit human intent wins): a manual applyToInvoice clears its pair; re-ticking or
- * re-amounting a note on an order clears that note across the order's non-VOID invoices.
+ * re-amounting a note on an order clears that note across the order's invoices.
  *
  * Ids are UUIDs, so the reads key on them alone; writes carry `tenantId` explicitly because the
  * settle path can run on an UNWRAPPED tx where the tenant proxy injects nothing.

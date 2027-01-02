@@ -232,7 +232,7 @@ describe("invoices/[id]: Unvoid asks why (W-1504 PR-8a)", () => {
     const u = user();
     const dialog = await openUnvoid(u);
     expect(dialog).toHaveTextContent(
-      "The order comes back too, with the stock it took. Any money or credit that paid it goes back on the invoice when you send it, unless it was used since or the customer changed.",
+      "The order comes back too, with the stock it took. Any money or credit that paid it goes back on the invoice when you send it, unless it was used since, the customer changed, or you take a payment or lower it first.",
     );
     await u.click(confirmIn(dialog, "Unvoid"));
     await waitFor(() => expect(mockPost.mock.calls).toEqual([["/invoices/inv-1/restore-sale"]]));
@@ -240,7 +240,7 @@ describe("invoices/[id]: Unvoid asks why (W-1504 PR-8a)", () => {
     expect(mockToast.mock.calls[0][0]).toMatchObject({
       variant: "success",
       description:
-        "The sale is back, delivered as before. $38.00 of the customer's credit goes back on the invoice when you send it. $12.00 was used or paid out since.",
+        "The sale is back, delivered as before. $38.00 of the customer's credit goes back on the invoice when you send it, unless you take a payment or lower it first. $12.00 was used or paid out since.",
     });
   });
 
@@ -249,7 +249,7 @@ describe("invoices/[id]: Unvoid asks why (W-1504 PR-8a)", () => {
     const dialog = await openUnvoid(user());
     expect(dialog).not.toHaveTextContent("comes back too");
     expect(dialog).toHaveTextContent(
-      "Any money or credit that paid it goes back on the invoice when you send it, unless it was used since or the customer changed.",
+      "Any money or credit that paid it goes back on the invoice when you send it, unless it was used since, the customer changed, or you take a payment or lower it first.",
     );
   });
 

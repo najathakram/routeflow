@@ -1279,12 +1279,12 @@ export class CreditNotesService {
    * W-3998: the Send of an invoice that was void. Its own memos open again, then what the void took off it pays it again
    * (`voidedMoneyOf`), in the caller's transaction, under `lockCreditsForSend`. Returns the invoice's status, null when nothing went back.
    */
-  async putVoidedMoneyBackInTx(tx: any, invoiceId: string, by: PaymentRecorder) {
+  async putVoidedMoneyBackInTx(tx: any, invoiceId: string, by: PaymentRecorder, keep?: number) {
     const tz = await tenantTimeZone(this.prisma);
     const fresh = () =>
       tx.invoice.findUnique({ where: { id: invoiceId }, include: { payments: true } });
     await reopenSourcedNotesInTx(tx, this.ledger, await fresh(), true);
-    const { memos, credits } = await voidedMoneyOf(tx, invoiceId);
+    const { memos, credits } = await voidedMoneyOf(tx, invoiceId, keep);
     for (const { id, balance } of memos) {
       const cn = await tx.creditNote.findUnique({ where: { id } });
       await this.applyCreditInTx(tx, tz, cn, await fresh(), by, balance, {
@@ -1292,7 +1292,7 @@ export class CreditNotesService {
       });
     }
     const now = await fresh();
-    const room = remainingCapacity(Number(now.total), now.payments);
+    const room = credits.reduce((s, c) => roundMoney(s + c.balance), 0);
     const drawn = credits.length ? await drawCreditsInTx(tx, now, credits, room, by, tz) : null;
     return (drawn?.status ?? (memos.length ? now.status : null)) as InvoiceStatus | null;
   }
@@ -2403,12 +2403,9 @@ export class CreditNotesService {
 
     const existing = await tx.orderCreditNote.findMany({ where: { orderId } });
     const selectionById = new Map(selections.map((s) => [s.creditNoteId, s]));
-    // SA-436a: the order's non-VOID invoices, the scope of an untick's block and a re-tick's clear.
+    // SA-436a: the scope of an untick's block and a re-tick's clear. VOID ones too: the Send after an Unvoid reads it (W-3998)
     const orderInvoiceIds: string[] = (
-      (await tx.invoice.findMany({
-        where: { orderId, status: { not: "VOID" } },
-        select: { id: true },
-      })) ?? []
+      (await tx.invoice.findMany({ where: { orderId }, select: { id: true } })) ?? []
     ).map((i: any) => i.id);
 
     for (const row of existing) {
@@ -2424,7 +2421,7 @@ export class CreditNotesService {
         // Dropped selection — pull back this pair's money then delete the row.
         await this.pullBackOrderCreditPair(tx, orderId, row.creditNoteId);
         await tx.orderCreditNote.delete({ where: { id: row.id } });
-        // SA-436a: an untick blocks the note on every non-VOID invoice of the order, so neither
+        // SA-436a: an untick blocks the note on every invoice of the order, so neither
         // the send-time sweep nor a later settle puts it back. No actor reaches this path.
         await writeApplyBlocks(tx, {
           tenantId: this.prisma.getTenantId(),

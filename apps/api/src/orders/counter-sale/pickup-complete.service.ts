@@ -367,22 +367,23 @@ export class PickupCompleteService {
       }
     }
     // I-120 (SA-861 rule 5): no INVOICE_SENT on this path for anyone; a named customer gets the ONE completion email.
-    const keepCredit = !!sent && sent.method !== "ON_ACCOUNT"; // W-3998
-    const sendOpts = [{ suppressNotify: true, keepCredit }];
-    let issued = false;
+    const mine = isHandOverTender(id, handedOverAt);
+    // W-3998: what is taken now pays the invoices oldest first, as the tender below; no amount given = all of it
+    let keepCredit =
+      sent && sent.method !== "ON_ACCOUNT" ? (sent.amount ?? this.owedBalance(invoices, mine)) : 0;
     for (const inv of invoices) {
-      if (inv.status !== "DRAFT") continue;
+      const sendOpts = [{ suppressNotify: true, keepCredit }];
       try {
-        await this.invoices.send(inv.id, ...sendOpts);
-        issued = true;
+        if (inv.status === "DRAFT") await this.invoices.send(inv.id, ...sendOpts);
       } catch (e) {
         // A concurrent call may have issued it first: only a still-DRAFT invoice is a real failure.
         const fresh = (await this.readInvoices(id)).find((i) => i.id === inv.id);
         if (!fresh || fresh.status === "DRAFT") throw e;
-        issued = true;
       }
+      if (inv.status === "DRAFT") invoices = await this.readInvoices(id);
+      const left = invoices.filter((i) => i.id === inv.id);
+      keepCredit = roundMoney(Math.max(0, keepCredit - this.owedBalance(left, mine)));
     }
-    if (issued) invoices = await this.readInvoices(id);
 
     // SA-1026: "the check is not in hand yet": every invoice of the order that can still be owed after the send step is marked
     // To collect (a settled sibling is not). No payment row. Replay-safe: the first intent stays, and the retry of a half-finished

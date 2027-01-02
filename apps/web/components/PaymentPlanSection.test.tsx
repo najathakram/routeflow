@@ -122,13 +122,23 @@ describe("PaymentPlanSection: unsent post-delivery drafts (W-2158)", () => {
     fireEvent.click(await markButton());
     await waitFor(() => expect(mockSend).toHaveBeenCalledTimes(1));
     expect(mockSend.mock.calls[0][0]).toBe("/invoices/d/send"); // the send door, not send-email
-    expect(mockSend.mock.calls[0][1]).toEqual({ expectedUpdatedAt: "2026-09-02T00:00:00.000Z" }); // W-3459
+    expect(mockSend.mock.calls[0][1]).toEqual({
+      expectedUpdatedAt: "2026-09-02T00:00:00.000Z", // W-3459
+      keepCredit: 120, // W-3998: what is being paid
+    });
     await waitFor(() => expect(screen.queryByText(/Not issued yet/)).not.toBeInTheDocument());
     expect(mockPreview).toHaveBeenLastCalledWith(
       "/invoices/payments/preview",
       expect.objectContaining({ totalAmount: 120 }),
     );
     expect(screen.getByRole("cell", { name: "INV-123" })).toBeInTheDocument();
+  });
+
+  it("W-3998: nothing typed yet, the tap keeps the customer's credit for all that is due", async () => {
+    renderModal();
+    fireEvent.click(await markButton());
+    await waitFor(() => expect(mockSend).toHaveBeenCalledTimes(1));
+    expect(mockSend.mock.calls[0][1]).toMatchObject({ keepCredit: 45 });
   });
 
   it("a refusal shows its reason on the row and records nothing", async () => {

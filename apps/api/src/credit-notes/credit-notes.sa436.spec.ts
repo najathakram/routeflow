@@ -219,16 +219,16 @@ describe("CreditNotesService — SA-436 credit auto-apply off, exclusion and app
       ]);
     };
 
-    it("reads only the order's non-VOID invoices for the block scope", async () => {
+    it("reads all the order's invoices for the block scope, VOID ones too (W-3998)", async () => {
       armOrder([]);
       await service.syncOrderCreditSelections(prisma as any, "order-1", "c1", []);
       expect(prisma.invoice.findMany).toHaveBeenCalledWith({
-        where: { orderId: "order-1", status: { not: "VOID" } },
+        where: { orderId: "order-1" },
         select: { id: true },
       });
     });
 
-    it("an untick blocks the note on every non-VOID invoice of the order (UNTICKED, no actor)", async () => {
+    it("an untick blocks the note on every invoice of the order (UNTICKED, no actor)", async () => {
       armOrder([{ id: "ocn-1", orderId: "order-1", creditNoteId: "cn-a", amount: 40 }]);
 
       await service.syncOrderCreditSelections(prisma as any, "order-1", "c1", []);

@@ -12,7 +12,7 @@ export type SendOpts = {
   /** W-2706: the order revision the Issue page showed; an edit since is 409 ORDER_REVISION_STALE. */
   expectedRevision?: number;
   expectedUpdatedAt?: string; // W-3358: the version the sender was shown; a change since is 409 INVOICE_STALE
-  keepCredit?: boolean; // W-3998: a payment for what the draft shows as due comes next, so what a void took off stays credit
+  keepCredit?: number; // W-3998: the payment being taken with this Send; what a void took off goes back only above it
   emailedFor?: { to: string; customerId?: string }; // W-3664: the email that already went (invoice-send-once.ts)
 };
 

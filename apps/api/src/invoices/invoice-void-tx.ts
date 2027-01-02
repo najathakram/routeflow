@@ -13,7 +13,7 @@ import { requestAuditActor, type AuditActor } from "../audit/request-actor";
 import { releasePaymentRowInTx } from "./payment-row-writer";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { returnBackingNotesWhere } from "../credit-notes/return-backed-note";
-import { invoiceAuditSnapshot } from "./invoice-audit";
+import { billedByLine, invoiceAuditSnapshot, lineKey } from "./invoice-audit";
 import { CONFIRMED_PAYMENT } from "./payment-predicates";
 import { assertNotWrittenOff, writtenOffLocked, type WrittenOffDoor } from "./written-off-rule";
 import { linesNow, noteVoided } from "../orders/invoice-owed";
@@ -118,7 +118,9 @@ export async function voidInvoiceAndAuditInTx(
   });
   assertNotWrittenOff(early?.status, why.door, early?.invoiceNumber);
   const before = await invoiceAuditSnapshot(tx, id);
-  const others: any[] = orderId ? await tx.invoice.findMany({ where: { orderId } }) : [];
+  const include = { order: { select: { orderCreditNotes: true } } };
+  const others: any[] = orderId ? await tx.invoice.findMany({ where: { orderId }, include }) : [];
+  const chosen: any[] = others[0]?.order?.orderCreditNotes ?? [];
   await releaseWalletApplicationsInTx(deps, tx, id);
   const sourcedNotes = await assertNoLiveReturnCreditCut(tx, id);
   const lines = orderId && why.door !== "order-cancel" ? await linesNow(tx, orderId) : [];
@@ -152,8 +154,11 @@ export async function voidInvoiceAndAuditInTx(
         ...before.creditNoteIds.map((c) => ({ type: "CreditNote", id: c })),
         ...sourced.map((n) => ({ type: "CreditNote", id: n.id, label: n.outcome })),
       ],
-      // W-3086: what each of the order's invoices has of its discount now, for an un-void
-      extra: { discounts: Object.fromEntries(others.map((i) => [i.id, Number(i.discount)])) },
+      // W-3086: what each of the order's invoices has of its discount now, for an un-void; W-3998: and the memos chosen
+      extra: {
+        discounts: Object.fromEntries(others.map((i) => [i.id, Number(i.discount)])),
+        choices: Object.fromEntries(chosen.map((c) => [c.creditNoteId, c.amount && +c.amount])),
+      },
     });
   return invoice;
 }
@@ -199,12 +204,16 @@ export async function reopenSourcedNotesInTx(
     const lines: Record<string, [number, number]> = JSON.parse(then?.extra?.lines ?? "null");
     if (!lines || Number(now.total) < then.after.total) return false;
     return cn.items.every(({ invoiceItemId }: any) => {
-      const [qty, subtotal] = lines[invoiceItemId] ?? [0, 0];
+      if (!invoiceItemId) return true; // names no line
       const line = now.items.find((i: any) => i.id === invoiceItemId);
-      return Number(line?.qty ?? 0) >= qty && Number(line?.subtotal ?? 0) >= subtotal;
+      const was = line && lines[lineKey(line)];
+      const is = line && billed[lineKey(line)];
+      return !!was && is[0] >= was[0] && is[1] >= was[1]; // gone counts as lowered
     });
   };
+  const billed = billedByLine(now.items);
   const credit = { back: 0, notBack: 0, atSend: 0 };
+  const opened = new Map<string, number>();
   for (const cn of notes) {
     const rows = ended.filter((r) => r.entityId === cn.id);
     const last = rows[0];
@@ -228,6 +237,7 @@ export async function reopenSourcedNotesInTx(
     const gives = asLeft ? free({ ...cn, ...data }) - free(cn) : taken;
     credit[!comes ? "notBack" : open ? "back" : "atSend"] += gives;
     if (!open || !comes || !(taken > 0)) continue;
+    opened.set(cn.id, gives);
     const before = await snapshotCreditNoteInTx(tx, cn.id);
     await tx.creditNote.update({ where: { id: cn.id }, data });
     if (isVoid) await ledger.reverseCreditNoteEntries({ creditNoteId: cn.id, db: tx });
@@ -235,11 +245,14 @@ export async function reopenSourcedNotesInTx(
     const action = "credit-note.reopened" as const;
     await writeCreditNoteEventInTx(tx, { action, noteId: cn.id, before, refs });
   }
+  const { money, memos } = await voidedMoneyOf(tx, inv.id);
+  // `goesBack` names it: one figure, once
+  for (const m of memos) credit.back -= Math.min(m.balance, opened.get(m.id) ?? 0);
   return {
     back: roundMoney(credit.back),
     notBack: roundMoney(credit.notBack),
     atSend: roundMoney(credit.atSend),
-    ...(await voidedMoneyOf(tx, inv.id)).money,
+    ...money,
   };
 }
 

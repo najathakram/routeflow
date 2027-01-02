@@ -843,11 +843,14 @@ async function sendAsShown<T>(
 
 export function useSendInvoice(options?: LocalErrorToastOption) {
   const qc = useQueryClient();
-  return useMutation<Invoice, Error, ShownInvoice>({
+  // W-3998 `keepCredit`: what is being paid with this send; the credit an Unvoid kept for the invoice pays only the rest
+  return useMutation<Invoice, Error, ShownInvoice & { keepCredit?: number }>({
     meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
-    mutationFn: (shown) =>
+    mutationFn: ({ keepCredit, ...shown }) =>
       sendAsShown(qc, shown, (expectedUpdatedAt) =>
-        apiClient.post(`/invoices/${shown.id}/send`, { expectedUpdatedAt }).then((r) => r.data),
+        apiClient
+          .post(`/invoices/${shown.id}/send`, { expectedUpdatedAt, keepCredit })
+          .then((r) => r.data),
       ),
     onSuccess: (_, { id }) => {
       invalidateInvoiceMoney(qc, id);
