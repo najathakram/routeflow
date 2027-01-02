@@ -663,6 +663,7 @@ export interface ItemUpdate {
   unitLabel?: string | null;
   unitPrice?: number; // one-time per-line price override (DRAFT only, operator)
   overrideReason?: string; // optional note explaining the override
+  priceTyped?: true; // W-3965: the stored price, typed again
 }
 
 export type OrderItemsSave = {
