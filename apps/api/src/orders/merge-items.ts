@@ -479,11 +479,12 @@ export function foldMergeItems(
       let boxes: number | null = null;
       let pieces: number | null = null;
       // W-4052: a line sold in pieces before the size goes in today's boxes, for the save to choose: its own price per piece,
-      // or a box of today that costs less (half a piece has no split and keeps its price). With nothing added it stays.
+      // or a box of today that costs less. Half a piece has no split: a part of a box. With nothing added it stays.
       const single = livePack > 1 && acc.line != null && countsSingles(acc.line);
       const choice = acc.viaHelper ? (opts.open ?? "cheaper") : "stay";
-      const loose = single && Number.isInteger(acc.pieces);
-      if (loose) {
+      if (single && !Number.isInteger(acc.pieces)) {
+        qty = acc.pieces / livePack;
+      } else if (single) {
         ({ qty, boxes, pieces } = normalizeBoxesPieces({ qty: acc.pieces, unitsPerBox: livePack }));
       } else if (acc.boxAware && acc.unitsPerBox > 1) {
         const norm = normalizeBoxesPieces({
@@ -538,7 +539,6 @@ export function foldMergeItems(
         acc.existingPriceType === "MANUAL" ||
         agreed ||
         opts.open === "stay" ||
-        (single && !loose) ||
         packDiffersFromLive;
       const priceSurvives = denominationOk && overrideOk;
       merged.push({
@@ -554,7 +554,7 @@ export function foldMergeItems(
         ...(acc.sourceLineId ? { sourceLineId: acc.sourceLineId } : {}),
         ...(acc.unitPrice != null && priceSurvives ? { unitPrice: acc.unitPrice } : {}),
         ...(agreed ? { agreed } : {}),
-        ...(loose ? { loose: acc.typed ? "typed" : choice } : {}),
+        ...(single ? { loose: acc.typed ? "typed" : choice, singles: acc.pieces } : {}),
         ...(opts.open === "asBefore" ? { asBefore: true } : {}),
         // B465: the reason travels with the price it justifies — never survives
         // when the price itself doesn't (a re-derived line has nothing to

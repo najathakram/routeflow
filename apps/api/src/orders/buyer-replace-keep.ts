@@ -7,6 +7,7 @@ import {
   type CustomerLayerPrice,
 } from "@routeflow/pricing";
 import { assertSafeTextCell } from "../common/safe-text-cell";
+import { countsSingles, withOwnSingles } from "../invoices/loose-line-pack";
 import { rescaleBogoFreeUnits, resolveBuyerLinePrice } from "./buyer-merge-pricing";
 import { isDriverCaller, linesPriceAtCustomerTier } from "./driver-line-price";
 import type { PromotionRule } from "@routeflow/pricing";
@@ -136,6 +137,23 @@ export function heldByName<L extends HeldPriceLine>(
   return out;
 }
 
+/** The same for a customer's list; each line says whether it counts single pieces (W-4052). */
+export async function heldWithSingles(
+  db: any,
+  held: ReadonlyMap<string, any>,
+  order: { lineItems?: Parameters<typeof heldByName>[1] | null },
+  items: ReadonlyArray<PairedItem>,
+  products: ReadonlyMap<string, { unitsPerBox?: unknown }>,
+) {
+  const lines = [...held.values()].map((l) => ({ ...l, product: products.get(l.productId) }));
+  const own: any[] = await withOwnSingles(db, lines);
+  return heldByName(
+    new Map([...held.keys()].map((id, i) => [id, own[i]])),
+    order.lineItems ?? [],
+    items,
+  );
+}
+
 /** The live stored PACK line this entry re-lists, or adds to (same product, no unit label), if any. */
 export function ownLineOf<L extends HeldPriceLine>(item: PairedItem, held: ReadonlyMap<string, L>) {
   const own = held.get(item.sourceLineId ?? item.packLineId ?? "");
@@ -181,8 +199,8 @@ export function keptOverrideFor(
     // Fail closed: a legacy box-split row with no snapshot of the box size its price was set at prices fresh, and so does
     // a snapshot that is no pack (0 or 1) and not the product's.
     if (own.boxes != null && own.unitsPerBox == null) return null;
-    if (own.unitsPerBox != null && Number(own.unitsPerBox) !== Number(liveUnitsPerBox ?? 0))
-      return null;
+    const snapshot = countsSingles(own) ? null : own.unitsPerBox;
+    if (snapshot != null && Number(snapshot) !== Number(liveUnitsPerBox ?? 0)) return null;
   }
   return {
     price: {
@@ -198,7 +216,7 @@ export function keptOverrideFor(
 /**
  * The entries of a replace payload that price at the tier (not kept). A kept override never combines with a
  * promotion, so it must stay OUT of `planSplitPromos`: left in, it takes the oldest line's share of a product's
- * free units and returns without ever asking for it, and the units vanish.
+ * free units and returns without ever asking for it, and the units vanish. W-4052: a count of single pieces is no boxes.
  */
 export function dropKeptOverrides<T extends { productId?: string | null; sourceLineId?: string }>(
   items: ReadonlyArray<T>,
@@ -206,7 +224,9 @@ export function dropKeptOverrides<T extends { productId?: string | null; sourceL
   productMap: ReadonlyMap<string, { unitsPerBox?: unknown }>,
 ): T[] {
   return items.filter(
-    (i) => !keptOverrideFor(i, held, i.productId ? productMap.get(i.productId)?.unitsPerBox : null),
+    (i) =>
+      !countsSingles(ownLineOf(i, held) ?? {}) &&
+      !keptOverrideFor(i, held, i.productId ? productMap.get(i.productId)?.unitsPerBox : null),
   );
 }
 
@@ -367,7 +387,8 @@ export function priceReplacedLine(a: ReplacedLineArgs): ReplacedLine {
   if (own && a.item.loose) return pricePieces(a, own, livePack);
   const now = priceAfresh(a, livePack);
   const { twoLines } = a.groups;
-  if (!own || !twoLines || twoLines.has(a.item.productId)) return now;
+  // W-4070: a count of single pieces beside a box line keeps its own price, as on its own
+  if (!own || !twoLines || (twoLines.has(a.item.productId) && !countsSingles(own))) return now;
   const qty = a.denomination.boxes != null ? a.qtyPieces : a.qtyUnits; // the quantity the line is written with
   const changed = qty !== Number(own.qty);
   const today = changed ? withEarnedFree(a, own, qty, now) : now;
@@ -395,7 +416,8 @@ function pricePieces(a: ReplacedLineArgs, own: HeldPriceLine, livePack: unknown)
   const pieces = { ...a, qtyUnits: a.qtyPieces, denomination };
   const priced = { ...soldPriceOf(pieces, own, false), freeUnits: earnedFreeUnits(pieces, own) };
   const now = priceAfresh({ ...a, item: { productId: a.item.productId } }, livePack);
-  const less = amountOf(a, a.qtyPieces, now.priced) < amountOf(pieces, a.qtyPieces, priced);
+  const boxed = a.denomination.boxes != null ? a.qtyPieces : a.qtyUnits; // with half a piece: a part of a box
+  const less = amountOf(a, boxed, now.priced) < amountOf(pieces, a.qtyPieces, priced);
   if (less && !isAgreed(own) && a.item.loose !== "stay") return now;
   const { overrideReason = null, overriddenBy = null } = own;
   return { priced, stamp: { overrideReason, overriddenBy }, asPieces: true };

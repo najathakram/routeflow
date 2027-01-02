@@ -279,6 +279,7 @@ describe("edit (updateOrderItems -> settleStockForEdit): resolveOversellAllowed 
         allowOversell: true,
         blockCredits: false,
         lineIdentity: "stable",
+        folded: false, // W-4052: no cart or Merge fold
       });
       expect(args).not.toContain(h.reader);
       expect(h.read).not.toHaveBeenCalled();
@@ -314,6 +315,7 @@ describe("edit (updateOrderItems -> settleStockForEdit): resolveOversellAllowed 
         allowOversell: want,
         blockCredits: false,
         lineIdentity: "recreated", // the CUSTOMER non-diff path deletes + re-creates its lines
+        folded: false,
       });
     },
   );

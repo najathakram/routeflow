@@ -907,6 +907,17 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
       [[[48, 1, 168]], [3.5, 168, 168]],
     ],
     [
+      "two orders of 24 merged after the size, then billed (W-4052)",
+      async () => {
+        const s = await seed();
+        await size(s, "piece");
+        await mergeTwo(s);
+        await bill(s);
+        return end(s, 48);
+      },
+      [[[48, 1, 168]], [3.5, 168, 168]],
+    ],
+    [
       "24 loose and 3 boxes at 14.00 on one order: the counter takes 1, 24 and all 36",
       async () => {
         const s = await seed();
@@ -1127,17 +1138,6 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
         return end(s, 24);
       },
       [[[24, 4, 84]], [0.88, 21, 21]],
-    ],
-    [
-      "two orders of 24 merged after the size, then billed: 48 boxes for the same 168.00 (right: 48 pieces)",
-      async () => {
-        const s = await seed();
-        await size(s, "piece");
-        await mergeTwo(s);
-        await bill(s);
-        return printed(s);
-      },
-      [[192, 48, 4, 3.5]],
     ],
     [
       "O: Pieces at 4, cleared, billed",
@@ -1479,8 +1479,8 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
     await s.run(() => h.orders.updateOrderItems(s.order.id, dto, as, { buyerLineIds: true }));
   };
   const list = (s: Seeded, data: object) => db.product.update({ where: { id: s.productId }, data });
-  const today = async (boxPrice: number, change: Change = {}) => {
-    const s = await waits("one piece", change);
+  const today = async (boxPrice: number, change: Change = {}, left = 24) => {
+    const s = await waits("one piece", change, left);
     await list(s, { pricePerUnit: boxPrice });
     return s;
   };
@@ -1588,6 +1588,27 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
     ["a box, 2 free", () => waits("one piece", free), BOX, ["28 @3.5 free 2", 91, 472]],
     ["a box, 0.10 tax a piece", levied, BOX, ["28 @3.5", 100.8, 472]],
     ["a box on 24.5", () => waits("one piece", half, 24.5), BOX, ["28.5 @3.5", 99.75, 471.5]],
+    ["a box on 24.5, 12.00 today", () => today(12, half, 24.5), BOX, ["7.125 @12", 85.5, 471.5]],
+    [
+      "another product beside 24.5",
+      () => waits("one piece", half, 24.5),
+      another,
+      ["24.5 @3.5, 1 @5", 90.75, 475.5],
+    ],
+    [
+      "a box typed at 13.50 on 24.5",
+      () => waits("one piece", half, 24.5),
+      { ...BOX, unitPrice: 13.5 },
+      ["7.125 @13.5", 96.19, 471.5],
+      { only: "merge" },
+    ],
+    [
+      "a box typed at 13.50 on 1.5",
+      () => waits("one piece", { line: { qty: 1.5, subtotal: 5.25 } }, 1.5),
+      { ...BOX, unitPrice: 13.5 },
+      ["1.375 @13.5", 18.56, 494.5],
+      { only: "merge" },
+    ],
     [
       "a box of 6 by now",
       () => sizedAgain(6, 21),
@@ -1636,19 +1657,162 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
     90_000,
   );
 
+  /** The order is on the driver's run: what the customer asks for at the stop, approved by the office. */
+  const atStop = async (s: Seeded, add: object) => {
+    const T = { tenantId: s.tenantId };
+    const route = await db.route.create({ data: { ...T, name: "r" } });
+    const on = { ...T, routeId: route.id, stopNumber: 1 };
+    const stop = await db.routeStop.create({ data: { ...on, customerId: s.customerId } });
+    const run = { ...T, routeId: route.id, scheduledDate: new Date(), status: "IN_PROGRESS" };
+    const { id: routeRunId } = await db.routeRun.create({ data: run });
+    const { id: routeRunStopId } = await db.routeRunStop.create({
+      data: { ...T, routeRunId, routeStopId: stop.id, stopNumber: 1, status: "PENDING" },
+    });
+    const { id: orderId } = s.order;
+    await db.order.update({ where: { id: orderId }, data: { routeRunId, routeRunStopId } });
+    const asked = { requestedById: s.principal("CUSTOMER").sub, requestedByRole: "CUSTOMER" };
+    const { productId } = s;
+    const { id } = await db.changeRequest.create({
+      data: {
+        ...{ ...T, ...asked, orderId, routeRunStopId, type: "ADD_ITEM", productId },
+        payload: { productId, ...add },
+      },
+    });
+    await s.run(() => h.orders.approveChangeRequestAtStop(id, s.principal(), null));
+  };
+  /** The order saved by the office as it stands. */
+  const officeSave = async (s: Seeded) => {
+    const lines = await db.orderItem.findMany({ where: { orderId: s.order.id } });
+    const items = lines.map((l: any) => ({ id: l.id, qty: Number(l.qty) }));
+    const dto: any = { replaceAll: false, items, ackSentRevert: true };
+    await s.run(() => h.orders.updateOrderItems(s.order.id, dto, s.principal()));
+  };
+  const carted = async () => {
+    const s = await waits();
+    await doors(s).cart(BOX);
+    return s;
+  };
+  const TWO = { qty: 2, boxes: 0, pieces: 2 };
+  it.each<[string, () => Promise<Seeded>, object, [string, number, number]]>([
+    ["a box by cart, 2 loose pieces", carted, TWO, ["30 @3.5", 105, 470]],
+    ["a box by cart, a box", carted, BOX, ["32 @3.5", 112, 468]],
+    ["a box by cart, a bare 1", carted, { qty: 1 }, ["32 @3.5", 112, 468]],
+    ["2 loose pieces", waits, TWO, ["26 @3.5", 91, 474]],
+    ["a box", waits, BOX, ["28 @3.5", 98, 472]],
+    ["a bare 1", waits, { qty: 1 }, ["28 @3.5", 98, 472]],
+    [
+      "as live: a box on a count of 2 boxes",
+      () => boxLine({ qty: 2, subtotal: 28 }, 8),
+      BOX,
+      ["3 @14", 42, 488],
+    ],
+  ])(
+    "W-4052: 24 pieces at 3.50 wait, then at the stop: %s",
+    async (_what, start, add, right) => {
+      const s = await start();
+      await atStop(s, add);
+      const saved = await waiting(s);
+      expect(saved).toEqual([...right, right[0], right[1]]);
+      const sizes = await db.orderItem.findMany({ where: { orderId: s.order.id } });
+      expect(sizes.map((l: any) => l.unitsPerBox)).toEqual([null]);
+      await officeSave(s);
+      expect(await waiting(s)).toEqual(saved);
+    },
+    90_000,
+  );
+
+  /** Another waiting order of this customer, then RouteFlow's own join or the office's; the order saved `last` stays. */
+  const joined = async (s: Seeded, line: any, pieces: number, last: string, door: string) => {
+    const { tenantId, customerId, productId } = s;
+    const { subtotal } = line;
+    const order = { tenantId, customerId, status: "PENDING", subtotal, total: subtotal };
+    const lineItems = { create: [{ tenantId, productId, status: "PENDING", ...line }] };
+    const { id } = await db.order.create({ data: { ...order, lineItems } });
+    await h.bookSale(tenantId, id, [{ productId, qty: pieces }]);
+    const stays = last === "this" ? s.order.id : id;
+    await db.order.update({ where: { id: stays }, data: { updatedAt: new Date() } });
+    await db.invoice.deleteMany({ where: { tenantId } });
+    await db.orderItem.updateMany({ where: { tenantId }, data: { invoicedQty: 0 } });
+    await s.run(() =>
+      door === "office"
+        ? h.orders.forceConsolidateCustomer(customerId)
+        : h.orders.mergeAllPendingForCustomer(customerId, { buyerInitiated: true }),
+    );
+    const left = await db.order.findMany({ where: { tenantId, status: "PENDING" } });
+    expect(left.map((o: any) => o.id)).toEqual([stays]);
+    s.order.id = stays;
+    await bill(s);
+  };
+  const ONE_BOX = { qty: 4, boxes: 1, pieces: 0, unitsPerBox: 4, unitPrice: 14, subtotal: 14 };
+  const COUNT = { qty: 1, unitPrice: 14, subtotal: 14 };
+  const PIECES = { qty: 24, unitPrice: 3.5, subtotal: 84, createdAt: MINUTE_AGO() };
+  const TENTH = [{ id: "pr", type: "BUY_N_GET_M", value: 1, minQty: 10, scope: "ALL" }];
+  type Join = [
+    what: string,
+    start: () => Promise<Seeded>,
+    line: object,
+    pieces: number,
+    right: [mine: string, other: string | null, total: number, stock: number],
+    promos?: any[],
+  ];
+  const joins: Join[] = [
+    ["a box by cart, 1 box", carted, ONE_BOX, 4, ["28 @3.5", "4 = 1+0/4 @14", 112, 468]],
+    ["a box by cart, a count of 1 box", carted, COUNT, 4, ["28 @3.5", "1 @14", 112, 468]],
+    [
+      "a box by cart, 1 box, a deal",
+      carted,
+      ONE_BOX,
+      4,
+      ["28 @3.5", "4 = 1+0/4 @14", 112, 468],
+      TENTH,
+    ],
+    ["1 box", waits, ONE_BOX, 4, ["24 @3.5", "4 = 1+0/4 @14", 98, 472]],
+    ["24 more pieces", waits, PIECES, 24, ["48 @3.5", null, 168, 452]],
+  ];
+  it.each(
+    joins.flatMap(([what, start, line, pieces, right, promos = []]) =>
+      ["this", "other"].flatMap((last) =>
+        ["RouteFlow", "office"].map((door) => ({
+          ...{ what, start, line, pieces, right, promos, last, door },
+        })),
+      ),
+    ),
+  )(
+    "W-4052: 24 pieces at 3.50 wait, joined by $door with another order, $last saved last: $what",
+    async ({ start, line, pieces, right, promos, last, door }) => {
+      const s = await start();
+      const service = h.orders.promotionsService;
+      h.orders.promotionsService = {
+        activeForCatalog: async () => promos,
+        everRan: async () => promos,
+      };
+      try {
+        await joined(s, line, pieces, last, door);
+        const [mine, other, total, stock] = right;
+        const rows = (last === "this" ? [mine, other] : [other, mine]).filter(Boolean).join(", ");
+        const saved = await waiting(s);
+        expect(saved).toEqual([rows, total, stock, rows, total]);
+        await resave(s);
+        expect(await waiting(s)).toEqual(saved);
+      } finally {
+        h.orders.promotionsService = service;
+      }
+    },
+    90_000,
+  );
+
   it.each(["cart", "merge"] as const)(
-    "W-4052: a box by %s beside a box line leaves the pieces alone; the order page still prices them as boxes",
+    "W-4052: a box by %s beside a box line leaves the pieces alone, and so does the customer's order page",
     async (door) => {
       const s = await withBoxLine();
       await doors(s)[door](BOX);
       const right = "8 = 2+0/4 @14, 24 @3.5";
       expect(await waiting(s)).toEqual([right, 112, 468, right, 112]);
-      // not this rule: a product on two lines, saved on the customer's own page, with or without the cart before it
-      const other = await withBoxLine();
-      await resave(other);
-      expect((await waiting(other)).slice(0, 2)).toEqual(["4 = 1+0/4 @14, 24 @14", 350]);
       await resave(s);
-      expect((await waiting(s)).slice(0, 2)).toEqual(["8 = 2+0/4 @14, 24 @14", 364]);
+      expect(await waiting(s)).toEqual([right, 112, 468, right, 112]);
+      const other = await withBoxLine(); // W-4070: without the cart before it
+      await resave(other);
+      expect((await waiting(other)).slice(0, 3)).toEqual(["4 = 1+0/4 @14, 24 @3.5", 98, 472]);
     },
     90_000,
   );

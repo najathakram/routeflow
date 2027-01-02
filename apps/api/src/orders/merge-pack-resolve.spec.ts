@@ -39,6 +39,13 @@ describe("groupContributionsByPack — SA-101(1)(b)", () => {
     ...over,
   });
 
+  it("W-4052: single pieces never share a group with boxes of the live size; with no size now all counts are one", () => {
+    const single = line({ qty: 28, unitsPerBox: 1 });
+    const count = line({ qty: 1 });
+    expect(groupContributionsByPack([single], [count], 4).packsSeen).toEqual([1, 4]);
+    expect(groupContributionsByPack([single], [count], 0).packsSeen).toEqual([0]);
+  });
+
   it("agreeing packs land in ONE group", () => {
     const winner = line({ qty: 24, boxes: 2, pieces: 0, unitsPerBox: 12 });
     const loser = line({ qty: 12, boxes: 1, pieces: 0, unitsPerBox: 12 });

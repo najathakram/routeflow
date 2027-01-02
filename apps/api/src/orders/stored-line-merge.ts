@@ -28,8 +28,11 @@ export interface StoredLineAdd {
 export interface MergeIntoStoredLineArgs {
   line: StoredLineShape;
   add: StoredLineAdd;
-  /** How a BARE add qty (no split sent) is read: selling units (x the live pack) or loose pieces (staff scan, REG-B199). */
-  bare: "sellingUnits" | "pieces";
+  /**
+   * How a BARE add qty (no split sent) is read: selling units (x the live pack) or loose pieces (staff scan, REG-B199).
+   * `boxes`: selling units that are boxes beside a count of single pieces too (an add at the stop, W-4052).
+   */
+  bare: "sellingUnits" | "boxes" | "pieces";
   /** `keep`: an in-place update (a box-unaware line stays box-unaware, SA-104). `split`: a replaceAll rebuild (B47 shape). */
   output: "keep" | "split";
   /** The product's live pack. Read ONLY when the line has no pack of its own. */
@@ -85,7 +88,7 @@ export function mergeIntoStoredLine(args: MergeIntoStoredLineArgs): MergeIntoSto
     // is the count (the driver app files every non-boxed add as {qty: N, boxes: 0, pieces: 0}; reading its split
     // would add 0 and bill nothing for N items handed over).
     addPieces = pack > 1 ? addBoxes * pack + addLoose : Number(add.qty);
-  } else if (bare === "sellingUnits" && !single) {
+  } else if (bare === "boxes" || (bare === "sellingUnits" && !single)) {
     // SA-104a(3): a bare selling unit is a box at the LIVE pack; a box-aware line priced at another pack refuses
     if (pack > 1 && !usedLivePack && livePack !== pack) {
       return {
@@ -190,7 +193,8 @@ export function pickHeldMergeTarget<
   if (loose) {
     // a line that only counts boxes takes whole boxes only: other loose pieces go to a line that knows its boxes
     const target = pool.find((h) => packOfLine(h) === today) ?? pool[0];
-    const takes = (h: H) => h.boxes != null || int(add.pieces) % packOfLine(h) === 0;
+    const takes = (h: H) =>
+      h.boxes != null || countsSingles(h) || int(add.pieces) % packOfLine(h) === 0;
     if (target && today > 0 && takes(target)) return target;
     return pool.find((h) => h.boxes != null && packOfLine(h) > 0) ?? target;
   }

@@ -1067,7 +1067,13 @@ describe("merge-items: W-3487, staff's Merge keeps what was agreed and takes wha
     ],
     ["the stay round", { qty: 4, boxes: 1, unitPrice: 13 }, { open: "stay" }, { loose: "stay" }],
     ["nothing added", null, {}, { qty: 24, boxes: 6, pieces: 0, loose: "stay" }],
-    ["half a piece", { qty: 0.5 }, {}, { qty: 24.5, unitPrice: 3.5 }],
+    ["half a piece", { qty: 0.5 }, {}, { qty: 6.125, loose: "cheaper" }],
+    [
+      "half a piece and a typed box price",
+      { qty: 4.5, unitPrice: 13 },
+      {},
+      { qty: 7.125, unitPrice: 13, loose: "typed" },
+    ],
   ] as const)("single pieces and %s", (_name, add, later, want) => {
     const own = { qty: 24, unitPrice: 3.5, priceType: "STANDARD", unitsPerBox: 1 };
     const { items } = foldMergeItems(open(own), add ? [{ productId: "p1", ...add }] : [], {

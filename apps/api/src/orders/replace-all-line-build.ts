@@ -423,10 +423,11 @@ export function mergedLineData(...args: Parameters<typeof buildReplaceAllLineDat
   if (!line || !open) return { line };
   const unitPrice = open.priceType === "MANUAL" || soldPack ? open.unitPrice : undefined;
   const quiet = { ...ctx, warnLine: undefined };
-  const { loose } = item as { loose?: string };
+  const { loose, singles: qty } = item as { loose?: string; singles?: number };
   if (loose) {
     // W-4052: a line sold in pieces: at its own price per piece, or in today's boxes when those cost less
-    const pieces = { ...item, boxes: undefined, pieces: undefined, unitPrice: open.unitPrice };
+    const own = { boxes: undefined, pieces: undefined, unitPrice: open.unitPrice };
+    const pieces = { ...item, qty, ...own };
     const sold = buildReplaceAllLineData(quiet, pieces, product)!;
     const boxes = { ...quiet, bogoCounterparts: new Map() };
     const now = buildReplaceAllLineData(boxes, { ...item, unitPrice: undefined }, product)!;
