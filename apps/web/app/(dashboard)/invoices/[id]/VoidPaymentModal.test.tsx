@@ -66,6 +66,23 @@ describe("VoidPaymentModal (W-1503 K2w)", () => {
     expect(onConfirm).toHaveBeenCalledWith(undefined);
   });
 
+  it("a payment that hasn't counted yet: the balance stays, and no Record again is promised (W-3635)", () => {
+    mockRead = { data: impact({ reasonRequired: false }) };
+    open({ ...cash, method: "CHECK", checkStatus: "RECORDED", status: "DRAFT" });
+    expect(
+      screen.getByText(
+        "This payment hasn't counted yet, so the balance due doesn't change. It stays on the invoice, struck through.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/goes back up|Record again/)).toBeNull();
+  });
+
+  it("a payment that counted: the balance goes back up, as before", () => {
+    mockRead = { data: impact({ reasonRequired: false }) };
+    open({ ...cash, status: "PAID" });
+    expect(screen.getByText(/the balance due goes back up/)).toBeInTheDocument();
+  });
+
   it("a payment that kept credit asks why, with the plain void pre-selected", () => {
     mockRead = { data: impact() };
     const onConfirm = open();

@@ -203,6 +203,9 @@ export async function planPartialPriceFollow(
           id,
           data: {
             unitPrice: f.unitPrice,
+            ...(Number(inv.items.find((i: any) => i.id === id)?.unitsPerBox) === 1 && {
+              unitsPerBox: f.unitsPerBox,
+            }),
             pricedAt: f.pricedAt,
             msrp: f.msrp,
             promoFreeUnits: f.promoFreeUnits,

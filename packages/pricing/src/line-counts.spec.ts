@@ -614,6 +614,10 @@ describe("a bare line of a boxed product (W-2776)", () => {
     const read = [split, packedNow].map(boxesIfUnclear);
     expect(formatLineCounts(summarizeLineCounts(read))).toBe("2 lines · 2 boxes");
   });
+  it("W-3985: a line with its own 1 counts pieces, also when its product has boxes now", () => {
+    const line = { qty: 20, unitsPerBox: 1, product: { unit: "each", unitsPerBox: 6 } };
+    expect(boxesIfUnclear(line)).toBe(line);
+  });
   it("a clear line is untouched: a pack of 1, a box unit word, a named unit, a split", () => {
     for (const li of [
       { qty: 3, unitsPerBox: 1, unit: "each" },

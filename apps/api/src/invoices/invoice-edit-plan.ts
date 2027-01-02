@@ -43,6 +43,7 @@ import { repriced } from "../orders/priced-at";
 import { assertCustomPricesAllowed, reasonOnHeldPrice } from "../orders/staff-override";
 import { assertSafeTextCell } from "../common/safe-text-cell";
 import { buildInvoiceUnitLine } from "./invoice-unit-line";
+import { countsSingles, isBareCount } from "./loose-line-pack";
 import { isNsfLine } from "./nsf-line";
 import { LINE_NAME_PRODUCT_SELECT, displayLineDescription } from "./invoice-line-name";
 import { editedLineLabel } from "./invoice-line-grouping";
@@ -250,6 +251,7 @@ export interface EditedLine {
 interface PlanCtx {
   /** W-3647: what each line gives way to the invoice's own discount. */
   give?: ReadonlyArray<number>;
+  ownSingles?: ReadonlySet<string>;
   items: EditPayloadLine[];
   /** The invoice's stored rows (the same ones `matches` were computed against). */
   stored: StoredEditRow[];
@@ -537,6 +539,10 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
     // W-3547: a new or swapped line with no split is sold at today's pack too: the levy and the next edit read it.
     if ((!row || productChanged) && unitsPerBox == null && Number(livePack) > 1)
       unitsPerBox = Number(livePack);
+    // W-3985: single pieces stay so at their price; at a new one our own 1 gives way to today's pack, which the levy reads too.
+    const singles = keepsRow && countsSingles(row) && isBareCount({ boxes, pieces });
+    const samePrice = Number(item.unitPrice) === Number(row?.unitPrice);
+    if (singles && !samePrice && ctx.ownSingles?.has(row.id)) unitsPerBox ??= livePack ?? undefined;
     // Reports a payload/live divergence only; the pack above was already chosen without the live one.
     const splitPack =
       item.boxes != null || item.pieces != null
@@ -586,8 +592,8 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
         pieces,
         // A unit row re-sent as a pack line clears its label (the key is absent on every other pack line).
         ...(row?.unitLabel ? { unitLabel: null } : {}),
-        // Never CLEAR a pack the line carried (B717); a stored line keeps its own, never a sibling's.
-        unitsPerBox: unitsPerBox ?? ownPack ?? null,
+        // Never CLEAR a pack the line carried (B717); a stored line keeps its own, never a sibling's. W-3985: nor its 1.
+        unitsPerBox: unitsPerBox ?? ownPack ?? (singles && samePrice ? 1 : null),
         promoFreeUnits: freeUnits > 0 ? freeUnits : null,
         trackedCategoryId: levy.lineCategoryId,
         // Row 338: a kept row keeps the subcategory it was sold under (as it keeps its category and trio); only a

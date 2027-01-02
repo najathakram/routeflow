@@ -3,6 +3,7 @@ import { taxRateFractionFrom } from "../common/tax-rate";
 import { LINE_INVOICE_ROWS } from "../orders/line-discounts";
 import { taxedGoods } from "../orders/order-totals";
 import { productDisplayName, type DisplayNameProduct } from "../products/product-display-name";
+import { withLoosePacks } from "./loose-line-pack";
 
 /**
  * A family variant stores only its own label ("Classic"), which means nothing on an invoice line. A line reads
@@ -78,7 +79,7 @@ export async function orderToBill(
 ): Promise<any> {
   const lineItems = { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE };
   const order = await db.order[how]({ where, include: { lineItems } });
-  return statedTaxRate(db, order);
+  return statedTaxRate(db, await withLoosePacks(db, order));
 }
 
 /** W-3647: a tax of 0.00 on goods worth less than a cent of tax states no rate: the tenant's then, as the order page takes. */
