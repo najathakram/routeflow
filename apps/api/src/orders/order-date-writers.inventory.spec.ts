@@ -41,8 +41,8 @@ describe("W-1188: two order-date writers, one gate", () => {
     // the list row, only when isCalendarDay) and counter-park.fixtures.ts (the fake list row). Both are READS of the parked
     // payload, never a write to Order.orderDate; the day was whitelisted by sanitizeParkedPayload at park and resume, and the
     // resumed sale still goes through the one writer and its gate (resolveOrderDate) at Complete.
-    // customer-price-history-query.ts (n3, reviewed 2026-12-06): the last-price read ranks orders by their sale day: the
-    // dated/undated split `where`, the `orderBy` and the `select` (3 keys). All reads; it never writes Order.orderDate.
+    // customer-price-history-query.ts (n2, reviewed 2027-01-01): the last-price read ranks orders by their sale day: the
+    // one `select` its two order reads share and the type of its row (2 keys). Reads; it never writes Order.orderDate.
     // invoice-first-sale.ts (IF-1S.7 7b, reviewed 2026-12-07): the finalize SELECTS the order's day to count a built
     // invoice's Net N from the same issue day createInvoiceFromOrder uses (orderInvoiceIssueDate). A read; it never writes.
     // backorder-report.ts (W-2476): the report filters orders by day (2 where keys), selects it, and maps it out as the row's
@@ -63,7 +63,7 @@ describe("W-1188: two order-date writers, one gate", () => {
       "documents/receipt.fixtures.ts": 1,
       "documents/receipt.service.ts": 1,
       "import/stock-file-time.ts": 1,
-      "orders/customer-price-history-query.ts": 3,
+      "orders/customer-price-history-query.ts": 2,
       "orders/invoice-first-sale.ts": 1,
       "orders/counter-sale/counter-park.fixtures.ts": 1,
       "orders/counter-sale/counter-park.service.ts": 1,

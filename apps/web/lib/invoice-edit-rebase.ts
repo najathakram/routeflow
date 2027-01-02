@@ -11,6 +11,7 @@ interface Line {
   description?: string;
   qty: number;
   unitPrice: number;
+  discount?: number;
   unitLabel?: string;
   notes?: string;
   taxRate?: number;
@@ -24,8 +25,16 @@ export interface RebaseServer<L> extends State<L> {
   payments: ReadonlyArray<ConfirmablePaymentRow>;
 }
 
-const figures = (l: Line) =>
-  JSON.stringify([l.productId, l.qty, roundMoney(l.unitPrice), l.notes ?? "", l.unitLabel ?? ""]);
+/** The line fields compared; the server rebuilds tax rate and description. */
+const figure = (l: Line) => ({
+  productId: l.productId,
+  qty: l.qty,
+  unitPrice: roundMoney(l.unitPrice),
+  discount: roundMoney(l.discount ?? 0), // W-3164
+  notes: l.notes ?? "",
+  unitLabel: l.unitLabel ?? "",
+});
+const figures = (l: Line) => JSON.stringify(Object.values(figure(l)));
 const keyOf = (l?: Line) => l?.orderItemId ?? l?.id;
 /** Same content whatever the row ids: a save may rewrite the invoice's rows. */
 const content = <L extends Line>(s: State<L>) =>
@@ -36,14 +45,6 @@ const content = <L extends Line>(s: State<L>) =>
     s.lines.map(figures).sort(),
   ]);
 
-/** The line fields compared; the server rebuilds tax rate, discount and description. */
-const figure = (l: Line) => ({
-  productId: l.productId,
-  qty: l.qty,
-  unitPrice: roundMoney(l.unitPrice),
-  notes: l.notes ?? "",
-  unitLabel: l.unitLabel ?? "",
-});
 type Figure = keyof ReturnType<typeof figure>;
 const differs = (a: Line, b: Line, k: Figure) => figure(a)[k] !== figure(b)[k];
 

@@ -46,6 +46,7 @@ import { assertBuyerCreateItemsWithinCap } from "../orders/buyer-line-cap";
 import { assertFoldedBuyerLinesWithinCap } from "../orders/buyer-edit-lines";
 import { loadLiveUnitsPerBoxByProduct } from "../orders/live-pack-map";
 import { ChangeRequestsService } from "../orders/change-requests.service";
+import { takeTypedPrices } from "../orders/typed-prices";
 import { CreateChangeRequestDto } from "../orders/dto/create-change-request.dto";
 import { InvoicesService } from "../invoices/invoices.service";
 import { neverIssuedVoidIds } from "./buyer-invoice-visibility";
@@ -1091,6 +1092,7 @@ export class BuyerController {
     @Body() dto: UpdateOrderItemsDto,
     @CurrentBuyerCustomer() ctx: any,
   ) {
+    takeTypedPrices(dto.items); // W-3965: staff's word, never a customer's
     // Row 531 F2 + S3: each entry that names a stored line is checked in THAT line's own pack.
     await assertBuyerQtySplit(
       this.prisma.forTenant(),
@@ -1120,6 +1122,7 @@ export class BuyerController {
     @Body() dto: UpdateOrderItemsDto,
     @CurrentBuyerCustomer() ctx: any,
   ) {
+    takeTypedPrices(dto.items);
     await assertBuyerQtySplit(
       this.prisma.forTenant(),
       dto.items,

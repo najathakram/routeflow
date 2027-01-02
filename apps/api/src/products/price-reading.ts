@@ -31,12 +31,14 @@ export async function priceReadingOf(
   return (await tx.recipe.findFirst({ where, select: { id: true } })) ? "box" : "piece";
 }
 
-/** W-3965: a line sold by the box stores this size already. One read, through each table's index on the product. */
-async function boxInUse(tx: any, productId: string, size: number): Promise<boolean> {
+/** W-3965: the newest price time on a sale or quote line by the box that stores this size already; null: none. One read, by product. */
+async function boxUsedAt(tx: any, productId: string, size: number) {
   const [found] = await tx.$queryRaw`
-    SELECT EXISTS (SELECT 1 FROM "OrderItem" WHERE "productId" = ${productId} AND "unitsPerBox" = ${size} AND "unitLabel" IS NULL)
-        OR EXISTS (SELECT 1 FROM "InvoiceItem" WHERE "productId" = ${productId} AND "unitsPerBox" = ${size} AND "unitLabel" IS NULL) AS "inUse"`;
-  return found?.inUse ?? true;
+    SELECT MAX(at) AS "usedAt" FROM (
+      SELECT COALESCE("pricedAt", "createdAt") AS at FROM "OrderItem" WHERE "productId" = ${productId} AND "unitsPerBox" = ${size} AND "unitLabel" IS NULL
+      UNION ALL SELECT COALESCE("pricedAt", "createdAt") FROM "InvoiceItem" WHERE "productId" = ${productId} AND "unitsPerBox" = ${size} AND "unitLabel" IS NULL
+      UNION ALL SELECT "createdAt" FROM "EstimateItem" WHERE "productId" = ${productId} AND "unitsPerBox" = ${size} AND "unitLabel" IS NULL) l`;
+  return found?.usedAt;
 }
 
 /**
@@ -62,7 +64,7 @@ export async function recordBoxSize(
       action: piece ? PRODUCT_PRICES_PER_PIECE : PRODUCT_BOX_SIZE_CHANGED,
       entityType: "Product",
       entityId: productId,
-      meta: { from, to, inUse: await boxInUse(tx, productId, to), ...piece },
+      meta: { from, to, usedAt: await boxUsedAt(tx, productId, to), ...piece },
     },
   });
 }
@@ -140,6 +142,7 @@ export async function applyPiecePrices(
   }
   await recordBoxSize(tx, { tenantId, productId, ...size }, actor, {
     readAt: readAt.toISOString(),
+    list: data.pricePerUnit,
     customerPrices: moves.length,
     standingLines: standing.count,
     recurringLines: recurring.length,

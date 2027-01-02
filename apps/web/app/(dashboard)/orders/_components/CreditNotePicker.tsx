@@ -163,7 +163,7 @@ export function CreditNotePicker({
       {
         onSuccess: (created) => {
           setJustCreated((prev) => [...prev, created]);
-          onChange([...value, { creditNoteId: created.id }]);
+          if (!selectedIds.has(created.id)) onChange([...value, { creditNoteId: created.id }]);
           setCreateOpen(false);
           setCreateAmount(null);
           setCreateReason("");

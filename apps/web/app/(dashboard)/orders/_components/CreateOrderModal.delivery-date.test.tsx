@@ -361,6 +361,18 @@ describe("A delivery-date refusal after the merge prompt (row 718)", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(/today is 2026-10-22/);
     await waitFor(() => expect(document.activeElement).toBe(dateField()));
   });
+
+  it("W-3487: the question names the typed note and nothing that stays as it is", async () => {
+    mockCreateMutate.mockImplementation(
+      (_payload: unknown, opts: { onError?: (e: unknown) => void }) =>
+        opts.onError?.(mergeRequired),
+    );
+    const user = await openWithCustomerAndLine();
+    await user.type(screen.getByPlaceholderText(/special instructions/i), "ring the bell");
+    await clickReady(user, createButton());
+    const says = await screen.findByTestId("merge-changes");
+    expect(says).toHaveTextContent(/^Your note is added\.$/);
+  });
 });
 
 // Row 735a: the local past-date check reads the BUSINESS's calendar day (GET /settings timezone), never the browser's.
