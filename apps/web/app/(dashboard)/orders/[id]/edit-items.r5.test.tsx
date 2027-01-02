@@ -99,8 +99,8 @@ describe("Edit Items product search (N09, W-4026)", () => {
     });
     const list = screen.getByRole("button", { name: /Sample Cola/ }).closest("ul")!.parentElement!;
     const t = tokens(list);
-    expect(t).toEqual(expect.arrayContaining(["absolute", "bottom-full", "mb-1"]));
-    expect(t.filter((c) => /top-/.test(c))).toEqual([]);
+    expect(t).toEqual(expect.arrayContaining(["absolute", "bottom-full", "my-1"]));
+    expect(t.filter((c) => /top-/.test(c))).toEqual(["group-data-[down]/add:top-full"]);
   });
 
   it("the add box stays on screen, just above the Save bar", () => {
@@ -112,10 +112,22 @@ describe("Edit Items product search (N09, W-4026)", () => {
 
   it("a line and its fields keep clear of the two bars", () => {
     const { container } = renderWithProviders(<Harness />);
-    const margin = "scroll-mb-[calc(var(--rf-bottom-bar-h,0px)+7rem)]";
+    const margin = "scroll-mb-[calc(var(--rf-bottom-bar-h,0px)+8rem)]";
     expect(tokens(container.querySelector("[data-line-id]"))).toEqual(
       expect.arrayContaining([margin, `[&_:is(input,button,select,textarea)]:${margin}`]),
     );
+  });
+
+  it("the Substitute list brings itself into view, and closes again", () => {
+    const scroll = jest.fn(() => Promise.resolve()); // what Chrome returns
+    Object.assign(HTMLElement.prototype, { scrollIntoView: scroll });
+    renderWithProviders(<Harness />);
+    const open = screen.getByRole("button", { name: "Substitute" });
+    fireEvent.click(open);
+    expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+    fireEvent.click(open);
+    expect(screen.queryByPlaceholderText("Search products…")).toBeNull();
+    Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
   });
 
   it("Tab into a line's note brings the note clear of the two bars", () => {

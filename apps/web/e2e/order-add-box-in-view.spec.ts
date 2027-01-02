@@ -18,10 +18,13 @@ async function edges(el: Locator) {
 
 for (const size of [
   { width: 1440, height: 900 },
+  { width: 1440, height: 600 },
+  { width: 1366, height: 768 },
   { width: 390, height: 844 },
+  { width: 390, height: 420 }, // a phone with its keyboard open
 ]) {
-  test.describe(`Edit order, 20 lines, ${size.width} px wide`, () => {
-    test.use({ viewport: size });
+  test.describe(`Edit order, 20 lines, ${size.width} x ${size.height}`, () => {
+    test.use({ viewport: { ...size, height: Math.max(size.height, 600) } });
 
     test("the add box is on screen from the start, and a new line is above it", async ({
       page,
@@ -39,12 +42,13 @@ for (const size of [
         expect(res.ok(), `POST ${path} returned ${res.status()}`).toBe(true);
         return res.json();
       };
-      const run = `${Date.now()}-${size.width}`;
+      const run = `${Date.now()}-${size.width}x${size.height}`;
       const products: { id: string; name: string }[] = [];
       for (let n = 1; n <= 21; n++) {
         products.push(
           await post("/products", {
             name: `E2E Add Box ${n} ${run}`,
+            sku: `AB${n}-${run}`, // the made-up one can be taken already
             unit: "unit",
             pricePerUnit: "5.00",
           }),
@@ -75,6 +79,10 @@ for (const size of [
       await expect.poll(boxGap).toBeLessThanOrEqual(1);
       expect(await page.locator("#main-content").evaluate((el) => el.scrollTop)).toBe(0);
 
+      // The keyboard opens when the box is tapped.
+      await page.setViewportSize(size);
+      await input.click();
+
       await input.fill(added.name);
       const option = box.getByRole("button", { name: added.name }).first();
       await expect(option).toBeInViewport({ ratio: 1 });
@@ -82,12 +90,69 @@ for (const size of [
 
       await expect(lines).toHaveCount(21);
       await expect(lines.last()).toContainText(added.name);
-      await expect
-        .poll(async () => (await edges(lines.last())).bottom - (await edges(box)).top)
-        .toBeLessThanOrEqual(1);
+      // With the keyboard open a whole line is taller than the room there is.
+      if (size.height >= 600)
+        await expect
+          .poll(async () => (await edges(lines.last())).bottom - (await edges(box)).top)
+          .toBeLessThanOrEqual(1);
       await expect(lines.last()).toBeInViewport();
       await expect(input).toBeFocused();
       expect(await boxGap()).toBeLessThanOrEqual(1);
+
+      // The whole of `el` is between the page's top bar and the Save bar.
+      const main = page.locator("#main-content");
+      const soft = expect.configure({ soft: true, timeout: 5_000 });
+      const cutOff = async (el: Locator, floor: Locator) => {
+        const at = await edges(el);
+        return Math.round(
+          Math.max(0, (await edges(main)).top - at.top, at.bottom - (await edges(floor)).top),
+        );
+      };
+      // What a click in the middle of `el` would really hit.
+      const reachable = (el: Locator) =>
+        el.evaluate((node) => {
+          const r = node.getBoundingClientRect();
+          return node.contains(
+            document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2),
+          );
+        });
+
+      // A line's Substitute list is readable beside the box, without scrolling.
+      const line = lines.nth(18);
+      await line.getByRole("button", { name: "Substitute" }).click();
+      const picker = line.getByPlaceholder("Search products…").locator("xpath=ancestor::div[2]");
+      await expect(picker.getByRole("button").nth(5)).toBeAttached(); // the products are there
+      await soft
+        .poll(() => cutOff(picker, box), "Substitute list, px cut off")
+        .toBeLessThanOrEqual(1);
+      await soft.poll(() => reachable(picker.getByRole("button").first())).toBe(true);
+      await picker.getByRole("button", { name: "Cancel" }).click();
+
+      // Scrolled to the end the box rests high: the results open where there is room.
+      await main.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+      await input.fill(`E2E Add Box`);
+      const results = box.locator("ul");
+      await expect(results.getByRole("button").nth(5)).toBeAttached();
+      await soft.poll(() => cutOff(results, saveBar), "results, px cut off").toBeLessThanOrEqual(1);
+      await soft.poll(() => reachable(results.getByRole("button").first())).toBe(true);
+
+      // A product made from the box: the message is off the box.
+      await input.fill(`E2E New ${run}`);
+      await results.getByRole("button", { name: /Create new product/ }).click();
+      await page.getByPlaceholder("e.g. case, kg, unit").fill("unit");
+      await page.getByPlaceholder("0.00", { exact: true }).last().fill("5");
+      await page.getByRole("button", { name: "Create product" }).click();
+      const message = page.getByRole("listitem").filter({ hasText: "Product created" });
+      await expect(message).toBeVisible();
+      await expect(lines).toHaveCount(22);
+      const overlap = async () => {
+        const [m, b] = [(await message.boundingBox())!, (await box.boundingBox())!];
+        const beside = m.x >= b.x + b.width;
+        return beside ? 0 : Math.min(m.y + m.height, b.y + b.height) - Math.max(m.y, b.y);
+      };
+      await soft
+        .poll(overlap, { message: "message over the box, px", timeout: 2_000 })
+        .toBeLessThanOrEqual(0);
     });
   });
 }

@@ -18,7 +18,7 @@ import { EditCasesPieces } from "./EditCasesPieces";
 import { isCasesPiecesLine } from "../edit-cases-pieces";
 import { useEditLineStock } from "../edit-line-stock";
 import { DiscountUsed } from "@/components/DiscountUsed";
-import { STICKY_ADD_BOTTOM } from "@/components/sticky-add";
+import { STICKY_ADD_BOTTOM, useAddBoxRoom } from "@/components/sticky-add";
 import { CostEye } from "@/components/cost/CostDisplay";
 import { LineStockNote } from "@/components/LineStockNote";
 import { EDIT_QTY_INPUT, EDIT_TAP_BELOW_LG } from "../edit-line-controls";
@@ -814,9 +814,17 @@ function SubstitutePicker({
     includeVariants: true,
   });
   const options = sellableFlat<SubstituteOption>(data?.data ?? []);
+  // W-4026: the whole list comes clear of the add box and the Save bar, again when its products arrive.
+  const ref = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    ref.current?.scrollIntoView?.({ block: "nearest" }); // never returned: Chrome answers with a promise
+  }, [options.length]);
 
   return (
-    <div className="mt-2 rounded-lg border border-surface-border bg-white shadow-md">
+    <div
+      ref={ref}
+      className="mt-2 scroll-mb-[calc(var(--rf-bottom-bar-h,0px)+7rem)] rounded-lg border border-surface-border bg-white shadow-md"
+    >
       <div className="flex items-center gap-2 border-b border-surface-border px-3 py-2">
         <Search className="h-4 w-4 shrink-0 text-navy/30" />
         <input
@@ -827,7 +835,7 @@ function SubstitutePicker({
           onChange={(e) => setSearch(e.target.value)}
         />
       </div>
-      <div className="max-h-48 overflow-y-auto">
+      <div className="max-h-[min(12rem,calc(100dvh-var(--rf-bottom-bar-h,0px)-16rem))] overflow-y-auto">
         {data?.data && options.length === 0 && (
           <p className="px-3 py-2 text-sm text-navy/70">No products found.</p>
         )}
@@ -976,6 +984,7 @@ export function EditableLineItems({
   const [customError, setCustomError] = React.useState("");
   const savedLine = (id: string) => savedLines?.find((l) => l.id === id);
   const addRef = React.useRef<HTMLDivElement>(null);
+  useAddBoxRoom(addRef);
   const addInputRef = React.useRef<HTMLInputElement>(null);
   const linesRef = React.useRef<HTMLDivElement>(null);
   const fam = useOrderFamilyPrice({
@@ -1259,7 +1268,7 @@ export function EditableLineItems({
           className={cn(
             "rounded-lg border px-3 py-2.5 transition-colors",
             // W-4026: a new line, or a field reached by Tab, stops above the add box and the Save bar.
-            "scroll-mb-[calc(var(--rf-bottom-bar-h,0px)+7rem)] [&_:is(input,button,select,textarea)]:scroll-mb-[calc(var(--rf-bottom-bar-h,0px)+7rem)]",
+            "scroll-mb-[calc(var(--rf-bottom-bar-h,0px)+8rem)] [&_:is(input,button,select,textarea)]:scroll-mb-[calc(var(--rf-bottom-bar-h,0px)+8rem)]",
             item.cancelled
               ? "border-surface-border bg-surface-raised opacity-60"
               : "border-surface-border bg-white",
@@ -1704,10 +1713,10 @@ export function EditableLineItems({
           }}
           onError={(message) => toast({ variant: "error", title: message })}
         />
-        {/* r5 N09: the results open ABOVE the field; below it the pinned Save bar hid all but one row. */}
+        {/* r5 N09: the results open ABOVE the field (the Save bar is below it), or under it where only that side has room. */}
         {addOpen && addSearch.trim() && addListReady && (
-          <div className="absolute bottom-full left-0 z-50 mb-1 w-full rounded-lg border border-surface-border bg-white shadow-lg">
-            <ul className="max-h-52 overflow-y-auto py-1">
+          <div className="absolute bottom-full left-0 z-50 my-1 w-full group-data-[down]/add:bottom-auto group-data-[down]/add:top-full rounded-lg border border-surface-border bg-white shadow-lg">
+            <ul className="max-h-[min(13rem,var(--rf-add-room,13rem))] overflow-y-auto py-1">
               {products.length === 0 && (
                 <li role="status" className="px-3 py-2 text-sm text-navy/70">
                   No products found.
