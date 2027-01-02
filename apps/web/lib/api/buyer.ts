@@ -180,7 +180,8 @@ export interface BuyerOrderTemplate {
 
 interface Paginated<T> {
   data: T[];
-  meta: { total: number; page: number; limit: number; totalPages: number };
+  /** `products`: with `group=family`, every product inside the `total` rows. */
+  meta: { total: number; products?: number; page: number; limit: number; totalPages: number };
 }
 
 export interface BuyerCatalogResult extends Paginated<BuyerProduct> {
@@ -198,6 +199,8 @@ export function useBuyerProducts(params?: {
   collection?: "usuals" | "favorites" | "new" | "deals";
   /** Resolve exactly these products (cart pricing) — returns all of them, unpaged. */
   ids?: string[];
+  /** One row per main product: its variants come side by side and `limit` counts rows. */
+  group?: "family";
 }) {
   const { ids, ...rest } = params ?? {};
   const query = ids?.length ? { ...rest, ids: ids.join(",") } : rest;
