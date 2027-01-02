@@ -147,15 +147,17 @@ const fillLine = (row: LineItemRow, product: ProductOption) =>
 function CreateBillModal({
   isOpen,
   onClose,
+  scanOpen,
   fromPo = null,
 }: {
   isOpen: boolean;
+  scanOpen: boolean;
   onClose: () => void;
   /** SA-1207 P2b: fill the bill from this purchase order (a "From PO" chip, quantities editable). */
   fromPo?: PurchaseOrder | null;
 }) {
   const { toast } = useToast();
-  const billSaved = useBillSaved(isOpen);
+  const billSaved = useBillSaved(isOpen || scanOpen);
   const createBill = useCreateVendorBill();
   const keys = React.useRef(newKeySet()); // W-3004: renewed for every new form
   const [saved, setSaved] = React.useState<SavedTry | null>(null);
@@ -1551,6 +1553,7 @@ function InventoryPurchasesTab() {
 
       <CreateBillModal
         isOpen={isCreateOpen}
+        scanOpen={scanOpen}
         fromPo={fromPo}
         onClose={() => {
           setIsCreateOpen(false);
