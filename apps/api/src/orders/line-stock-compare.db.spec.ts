@@ -7,6 +7,7 @@ import { isTestTenantSlug } from "../common/test-tenant-slug";
 import { describeDb } from "../common/testing/db-spec";
 import { afterCommit } from "../prisma/prisma.service";
 import { buildOrderStockWorld, type OrderStockWorld } from "../inventory/testing/order-stock-world";
+import { releaseLiveOrderStockInTx } from "../customers/customer-delete-stock";
 import { applyPackIntroduction } from "../products/pack-intro-apply";
 import { LineStockCompare, stockRuleDay } from "./line-stock-compare";
 import { goodsKept, markGoodsKept, stockSaves, type StockSave } from "./line-stock-record";
@@ -178,8 +179,50 @@ describeDb("W-3345: the new rule beside today's", () => {
     await deliver(sale.o, sale.id, 10);
     await first(sale);
     await settle(sale.o, { [sale.id]: 3 });
-    expect((await log()).map((l) => l.notCompared)).toEqual([why]);
+    expect((await log()).map((l) => l.notCompared)).toEqual([{ [why]: 1 }]);
     expect(counts()).toEqual({ [why]: 1 });
+  });
+
+  it("4 of 10 delivered, then the customer is deleted: today's 6 back are right, and not compared", async () => {
+    const { p, o, id } = await place(10);
+    const { id: userId } = await w.prisma.user.create({
+      data: { email: `${o}@example.invalid`, username: o, role: "CUSTOMER", tenantId: w.tenantId },
+    });
+    const own = { userId, businessName: "acme", contactName: "acme", tenantId: w.tenantId };
+    const { id: customerId } = await w.prisma.customer.create({ data: own });
+    await w.prisma.orderItem.update({ where: { id }, data: { deliveredQty: 4 } });
+    const part = { customerId, status: "PARTIALLY_DELIVERED" as const };
+    await w.prisma.order.update({ where: { id: o }, data: part });
+    await w.inTenant(() =>
+      w.prisma.tenantTransaction((tx: any) =>
+        releaseLiveOrderStockInTx(tx, w.tenantId, (compare as any).logger, [customerId]),
+      ),
+    );
+    expect(await log()).toMatchObject([{ event: "DELETE", notCompared: { partDelivery: 1 } }]);
+    expect(await w.stockOf(p)).toBe(996);
+  });
+
+  it("two products not compared in one save: one line, both counted; a test business's line says so", async () => {
+    const { p, o, id } = await place(10);
+    const other = await w.product(`p${++made}`, 1000);
+    await save(o, [
+      { id, productId: p, qty: 10 },
+      { productId: other, qty: 1 },
+    ]);
+    await log();
+    const draft = () =>
+      w.inTenant(() => w.orders.changeStatus(o, { status: "DRAFT", reason: "Test" }, w.jwt));
+    await draft();
+    const [line, ...more] = await log();
+    expect([line.notCompared, line.test, more]).toEqual([{ noStep: 2 }, undefined, []]);
+    expect(counts()).toMatchObject({ noStep: 2 });
+    await w.inTenant(() => w.orders.changeStatus(o, { status: "PENDING" }, w.jwt));
+    await log();
+    const before = { ...counts() };
+    jest.mocked(isTestTenantSlug).mockReturnValueOnce(true);
+    await draft();
+    expect(await log()).toMatchObject([{ test: true, notCompared: { noStep: 2 } }]);
+    expect(counts()).toEqual(before);
   });
 
   it("an old line whose stock rows prove what it took is compared like any other", async () => {
@@ -189,6 +232,9 @@ describeDb("W-3345: the new rule beside today's", () => {
     await settle(o, { [id]: 7 });
     expect(await log()).toMatchObject([{ today: 0, rule: -3, steps: [["cut", id, 3]] }]);
     expect(await w.stockOf(p)).toBe(990);
+    // The look works the line's figures out and stores none of them.
+    const line = await w.prisma.orderItem.findUniqueOrThrow({ where: { id } });
+    expect([line.outPieces, line.packAtSale]).toEqual([null, null]);
   });
 
   it.each([
@@ -217,7 +263,7 @@ describeDb("W-3345: the new rule beside today's", () => {
     await answerPack(p, "piece");
     const boxes = { productId: p, qty: 12, boxes: 1, pieces: 0, unitPrice: 5 };
     await save(o, [boxes], true);
-    expect((await log()).map((l) => l.notCompared)).toEqual(["sizeUnknown"]);
+    expect((await log()).map((l) => l.notCompared)).toEqual([{ sizeUnknown: 1 }]);
   });
 
   it("a return, then one save that moves pieces between two lines: marked as the rule's guess", async () => {
@@ -236,7 +282,7 @@ describeDb("W-3345: the new rule beside today's", () => {
     const { p, o, id } = await place(10);
     await save(o, [{ id, productId: p, qty: 12 }]);
     await w.prisma.orderItem.update({ where: { id }, data: { outPieces: 10 } });
-    expect((await log()).map((l) => l.notCompared)).toEqual(["changed"]);
+    expect((await log()).map((l) => l.notCompared)).toEqual([{ changed: 1 }]);
   });
 
   it("an error in the comparison is logged and counted, and the save has long gone through", async () => {
@@ -290,12 +336,14 @@ describeDb("W-3345: the new rule beside today's", () => {
 
   it("today's rule a box off at random, on paper: the log names every one, with both figures", async () => {
     const { p, o, id } = await place(400);
+    let seed = 3505;
+    const roll = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     let qty = 400;
     for (let i = 0; i < 20; i++) {
-      const next = 1 + Math.floor(Math.random() * 800);
+      const next = 1 + Math.floor(roll() * 800);
       if (next === qty) continue;
       await save(o, [{ id, productId: p, qty: next }]);
-      const off = Math.random() < 0.5 ? 12 : -12;
+      const off = roll() < 0.5 ? 12 : -12;
       const moved = saves[0].save.moved as Map<string, number>;
       moved.set(p, moved.get(p)! + off);
       await w.prisma.orderItem.update({ where: { id }, data: { outPieces: { increment: off } } });
@@ -321,7 +369,7 @@ describeDb("W-3345: the new rule beside today's", () => {
       await w.inTenant(() =>
         w.orders.changeStatus(o, { status: "CANCELLED", reason: "Test" }, w.jwt),
       );
-      expect((await log()).map((l) => l.notCompared)).toEqual(["figuresBehind"]);
+      expect((await log()).map((l) => l.notCompared)).toEqual([{ figuresBehind: 1 }]);
     },
   );
 
@@ -421,7 +469,7 @@ describeDb("W-3345: the new rule beside today's", () => {
       await settle(a.o, { [a.id]: 7 }).finally(() => delete w.orders.settleStockForEdit);
       return log();
     };
-    expect(await cut(a.id)).toMatchObject([{ notCompared: "goodsKept" }]);
+    expect(await cut(a.id)).toMatchObject([{ notCompared: { goodsKept: 1 } }]);
     await deliver(a.o, a.id, 10);
     await w.prisma.orderItem.update({ where: { id: a.id }, data: { qty: 10 } });
     expect(await cut("another line")).toMatchObject([{ today: 0, rule: -3 }]);
@@ -524,6 +572,7 @@ describeDb("W-3345: the new rule beside today's", () => {
       const [line] = await w.prisma.orderItem.findMany({ where: { orderId: o } });
       await deliver(o, line.id, 9);
       await settle(o, { [line.id]: 7 });
+      await (compare as any).last;
       const of = { where: { productId: p }, orderBy: { createdAt: "asc" as const } };
       const lines = await w.prisma.orderItem.findMany(of);
       const rows = await w.prisma.stockMovement.findMany(of);
@@ -538,7 +587,6 @@ describeDb("W-3345: the new rule beside today's", () => {
     compare.onModuleInit();
     const spy = jest.spyOn((compare as any).logger, "log").mockImplementation(() => undefined);
     const beside = await story();
-    await (compare as any).last;
     expect(beside).toEqual(without);
     expect(counts()).toEqual({ same: 2, differs: 1 });
     expect(spy).toHaveBeenCalledTimes(1);

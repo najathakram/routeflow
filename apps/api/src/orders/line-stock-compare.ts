@@ -40,9 +40,9 @@ export class LineStockCompare implements OnModuleInit, OnModuleDestroy {
     stockSaves.note = (save) => {
       const at = new Date();
       const saved = afterCommit.getStore();
-      if (!saved) return this.skip(save, null, "noTransaction", false);
+      if (!saved) return this.skip(save, "noTransaction");
       saved.push(() => {
-        if (this.waiting >= MAX_WAITING) return this.skip(save, null, "busy", false);
+        if (this.waiting >= MAX_WAITING) return this.skip(save, "busy");
         this.waiting++;
         const note = { ...save, kept: goodsKept.get(saved) };
         this.last = this.last.then(() => this.compare(note, at)).finally(() => this.waiting--);
@@ -56,24 +56,35 @@ export class LineStockCompare implements OnModuleInit, OnModuleDestroy {
   }
 
   async compare(save: StockSave, at: Date): Promise<void> {
+    const notCompared: Record<string, number> = {};
     try {
       const business = await this.prisma.tenant.findFirst({ where: { id: save.tenantId ?? "" } });
       this.testing = isTestTenantSlug(business?.slug);
       const ids = new Set([...save.held, ...save.final].map((l) => l.productId));
       // One after the other: one connection is all it takes from the saves of that moment.
-      for (const id of ids) if (id) await this.compareProduct(save, id, at);
+      for (const id of ids) {
+        const why = id && (await this.compareProduct(save, id, at));
+        if (!why) continue;
+        this.count(why);
+        notCompared[why] = (notCompared[why] ?? 0) + 1;
+      }
     } catch (e) {
       this.count("failed");
       this.write("warn", save, null, { failed: (e as Error)?.message?.slice(-300) });
     }
+    if (Object.keys(notCompared).length) this.write("log", save, null, { notCompared });
     this.testing = false;
     await this.keepCounts();
   }
 
-  private async compareProduct(save: StockSave, productId: string, at: Date) {
+  /** Answers why it isn't compared; nothing when it is. */
+  private async compareProduct(
+    save: StockSave,
+    productId: string,
+    at: Date,
+  ): Promise<string | void> {
     const db = this.prisma;
     const { tenantId, order } = save;
-    const skip = (why: string) => this.skip(save, productId, why);
     let held = save.held.filter((l) => l.productId === productId);
     const final = save.final.filter((l) => l.productId === productId);
     let live = held.filter((l) => l.status !== "CANCELLED");
@@ -87,7 +98,7 @@ export class LineStockCompare implements OnModuleInit, OnModuleDestroy {
     const added = final.filter((f) => !live.some((h) => h.id === f.id));
     const renamed = new Map<string, string>();
     if (save.recreated && gone.length && added.length) {
-      if (gone.length > 1 || added.length > 1) return skip("madeNew");
+      if (gone.length > 1 || added.length > 1) return "madeNew";
       renamed.set(gone[0].id!, added[0].id!);
     }
     const idOf = (l: { id?: string }) => renamed.get(l.id!) ?? l.id!;
@@ -114,9 +125,9 @@ export class LineStockCompare implements OnModuleInit, OnModuleDestroy {
     };
     const today = save.moved.get(productId) ?? 0;
     if (stepsOf().length === 0 && today === 0) return;
-    if (save.reopened || save.event === "DEMOTE") return skip("noStep");
-    if (save.answered) return skip("answered");
-    if (live.some((l) => save.kept?.has(l.id))) return skip("goodsKept");
+    if (save.reopened || save.event === "DEMOTE") return "noStep";
+    if (save.answered) return "answered";
+    if (live.some((l) => save.kept?.has(l.id))) return "goodsKept";
 
     const now = await db.order.findFirst({
       where: { id: order.id, tenantId },
@@ -127,7 +138,7 @@ export class LineStockCompare implements OnModuleInit, OnModuleDestroy {
         lineItems: { where: { productId } },
       },
     });
-    if (now?.customer.isWalkIn) return skip("walkIn");
+    if (now?.customer.isWalkIn) return "walkIn";
     const seen = new Set([...held, ...final].map((l) => l.id));
     const others = (now?.lineItems ?? []).filter((l) => !seen.has(l.id));
     const old = (l: { outPieces?: unknown; status?: string; deliveredQty?: unknown }) =>
@@ -142,21 +153,21 @@ export class LineStockCompare implements OnModuleInit, OnModuleDestroy {
       before.get(l.id) === String(l.outPieces) ? { ...l, ...figures.get(l.id!) } : l;
     held = held.map(fill);
     const lines = [...held, ...others.map(fill)];
-    if (lines.some(old)) return skip("oldLine");
+    if (lines.some(old)) return "oldLine";
     const outNow = (now?.lineItems ?? []).filter((l) => seen.has(l.id)).map(fill);
     // The save itself left a line empty: nothing says in which size its goods left.
-    if (outNow.some(old)) return skip("sizeUnknown");
+    if (outNow.some(old)) return "sizeUnknown";
     const expected = held.reduce((n, l) => n + Number(l.outPieces ?? 0), today);
     // A line that is gone took its figures along: there the SALE rows below are the check.
     const allThere = gone.every((l) => idOf(l) !== l.id || outNow.some((n) => n.id === l.id));
     const off = outNow.reduce((n, l) => n + Number(l.outPieces), -expected);
-    if (allThere && Math.abs(off) > 0.0005) return skip("changed");
+    if (allThere && Math.abs(off) > 0.0005) return "changed";
     // An older server sells without writing the figures: what the lines held, and this save's pieces, against the rows.
     if (!(await figuresAddUp(db, orderStockReference(order.id), [...lines, moved] as never)))
-      return skip("figuresBehind");
+      return "figuresBehind";
     live = held.filter((l) => l.status !== "CANCELLED");
     if (live.some((l) => needsLivePack(l) && l.packAtSale == null && Number(l.outPieces)))
-      return skip("sizeUnknown");
+      return "sizeUnknown";
     packNow = (await db.product.findFirst({ where: { id: productId, tenantId } }))?.unitsPerBox;
     const steps = stepsOf();
 
@@ -167,7 +178,8 @@ export class LineStockCompare implements OnModuleInit, OnModuleDestroy {
       const least = Math.min(Number(saved ?? 0), Number(l.deliveredQty ?? 0));
       return delivered ? least < Number(l.qty) : least > 0;
     });
-    if (cut && partly) return skip("partDelivery");
+    // Goods the customer got stay out, and the rule's step for a cancel or a delete takes all of them back.
+    if ((cut || steps[0]?.kind === "takeBack") && partly) return "partDelivery";
 
     const first = await db.stockMovement.findFirst({
       where: { tenantId, productId, type: "SALE", reference: orderStockReference(order.id) },
@@ -188,7 +200,7 @@ export class LineStockCompare implements OnModuleInit, OnModuleDestroy {
         (await db.auditLog.findFirst({
           where: { ...product, action: "stock.counted", createdAt: since },
         }));
-      if (counted) return skip("countedSinceItLeft");
+      if (counted) return "countedSinceItLeft";
     }
 
     // Returns of this sale. One on another sale of the customer can hold a cut back: named, not worked out here.
@@ -208,15 +220,15 @@ export class LineStockCompare implements OnModuleInit, OnModuleDestroy {
       const [item] = r.items;
       const saleId = item.sourceOrderId ?? r.orderId;
       if (saleId !== order.id && !(cut && delivered)) continue;
-      if (r.items.some((i) => !i.restock)) return skip("brokenGoods");
-      if (r.items.length > 1) return skip("returnOnTwoLines");
+      if (r.items.some((i) => !i.restock)) return "brokenGoods";
+      if (r.items.length > 1) return "returnOnTwoLines";
       const rows = await db.stockMovement.findMany({
         where: { tenantId, productId, type: "RETURN", reference: `RET-${r.id.slice(0, 8)}` },
         orderBy: { createdAt: "asc" },
       });
-      if (rows.length === 0) return skip("returnWithoutRow");
+      if (rows.length === 0) return "returnWithoutRow";
       if (rows[0].createdAt > at || (saleId !== order.id && rows[0].createdAt < firstOut)) continue;
-      if (saleId !== order.id) return skip("returnOnAnotherSale");
+      if (saleId !== order.id) return "returnOnAnotherSale";
       const lineId = item.sourceOrderItemId && idOf({ id: item.sourceOrderItemId });
       const back = rows.reduce((n, m) => n + Number(m.quantity), 0);
       const none = { restock: true, counted: false, alreadyBack: [], took: [], onTruck: 0 };
@@ -275,10 +287,10 @@ export class LineStockCompare implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  /** `testing` is of the save being looked at: a skip of another one says false. */
-  private skip(save: StockSave, productId: string | null, notCompared: string, testing?: boolean) {
-    this.count(notCompared, 1, testing);
-    this.write("log", save, productId, { notCompared });
+  /** A save nobody looks at. `testing` is of the one being looked at, so it doesn't count here. */
+  private skip(save: StockSave, why: string) {
+    this.count(why, 1, false);
+    this.write("log", save, null, { notCompared: { [why]: 1 } }, false);
   }
   private count(outcome: string, n = 1, testing = this.testing) {
     if (testing) return;
@@ -294,9 +306,15 @@ export class LineStockCompare implements OnModuleInit, OnModuleDestroy {
       .upsert({ where: { id }, create, update: { meta } })
       .catch((e: Error) => this.logger.warn(`counts not written: ${e.message.slice(-300)}`));
   }
-  private write(as: "log" | "warn", s: StockSave, productId: string | null, figures: object) {
+  private write(
+    as: "log" | "warn",
+    s: StockSave,
+    productId: string | null,
+    figures: object,
+    testing = this.testing,
+  ) {
     const where = { tenantId: s.tenantId, orderId: s.order.id, status: s.order.status, productId };
-    const line = { ...where, event: s.event, ...figures };
+    const line = { ...where, event: s.event, ...(testing ? { test: true } : {}), ...figures };
     this.logger[as](`stock rule beside today's: ${JSON.stringify(line)}`);
   }
 }
