@@ -35,10 +35,17 @@ const RELATIONS = new Set(["product"]);
  * It also could not be pinned as a plain `where` value: a NULL list column reads as `[]`, which `equals: []` never matches.
  */
 const ANNOTATIONS = /^restrictionOverride/;
+/**
+ * W-3985: `sizeKnown` is no OrderItem column: `withLoosePacks` works it out at the read from the product's size records, and
+ * like `li.product` a product's size isn't pinned. It is set on a bare count only (no unit, no boxes), where the pack moves no
+ * count, subtotal or levy: it only says which size the bill line stores. A size saved after the read changes nothing in that
+ * answer: the count stays in the unit its price was chosen for. The price itself IS pinned.
+ */
+const DERIVED = new Set(["sizeKnown"]);
 const readFields = (body: string) =>
   [...stripComments(body).matchAll(/\bli\??\.(\w+)/g)]
     .map((m) => m[1])
-    .filter((f) => !RELATIONS.has(f) && !ANNOTATIONS.test(f));
+    .filter((f) => !RELATIONS.has(f) && !DERIVED.has(f) && !ANNOTATIONS.test(f));
 
 describe("#2645 / SA-523d INVOICE_LINE_CAS_FIELDS covers the whole invoice-line basis", () => {
   const svc = readFileSync(join(__dirname, "invoices.service.ts"), "utf8");
@@ -77,6 +84,7 @@ describe("#2645 / SA-523d INVOICE_LINE_CAS_FIELDS covers the whole invoice-line 
         .filter(([name, type]) => name && type && /^\w+$/.test(name))
         .map(([name, type]) => [name, type.replace(/\?$/, "")]),
     );
+    expect([...DERIVED].filter((f) => columns.has(f))).toEqual([]); // once stored on the row, it must be pinned
     for (const f of INVOICE_LINE_CAS_FIELDS) {
       const type = columns.get(f);
       expect({ f, type }).toEqual({ f, type: expect.any(String) });
