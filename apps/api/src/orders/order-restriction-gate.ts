@@ -221,11 +221,11 @@ export async function recheck(
   ov: StaffWriteDecision | null | undefined,
   orderId: string,
   judged: ReadonlySet<string> | undefined,
-  opts: { lock?: boolean; allLive?: boolean } = {},
+  opts: { lock?: boolean; allLive?: boolean; only?: object } = {}, // `only`: the lines that come back (W-3626)
 ): Promise<StaffWriteDecision | undefined> {
   if (opts.lock) await tx.$executeRaw`SELECT id FROM "Order" WHERE id = ${orderId} FOR UPDATE`;
   const rows: HeldLine[] = await tx.orderItem.findMany({
-    where: { orderId },
+    where: { orderId, AND: opts.only },
     select: WHOLE_LINE_SELECT,
   });
   const held = opts.allLive ? rows.map((r) => ({ ...r, status: null })) : rows;

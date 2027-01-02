@@ -118,6 +118,10 @@ const REGISTRY: Record<string, Entry> = {
     kind: "exempt",
     reason: "SA-763r: writes only OrderItem.deliveredQty, on lines with no delivery evidence",
   },
+  "orders/delivered-stamp.ts::markSaleDelivered": {
+    kind: "exempt",
+    reason: "W-3626: writes only OrderItem.deliveredQty, back to the count the void recorded",
+  },
   "orders/delivered-stamp.ts::stampAddedCharges": {
     kind: "exempt",
     reason:

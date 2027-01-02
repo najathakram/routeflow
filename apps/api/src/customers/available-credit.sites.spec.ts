@@ -140,6 +140,8 @@ const ADVANCE_READERS: Record<string, string> = {
   "customers/customer-statement.ts": "OFFERS: the ledger rows and tiles, via the helper",
   "customers/customers.service.ts":
     "OFFERS: getAdvancePayments and the apply, via filterAvailableAdvances",
+  "invoices/correction/restore-sale.ts":
+    "W-3626: names the credit a void made from this invoice, so the person is told; offers and spends none",
   "invoices/credit-exposure.ts":
     "W-2174: the credit limit nets spendable advances, via filterAvailableAdvances",
   "invoices/kept-credit-undo.ts":
