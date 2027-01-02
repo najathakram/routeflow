@@ -23,6 +23,14 @@ import { DOOR_LINK, RefusalNotice } from "./RefusalNotice";
 import { piecesBack, useAnsweredPreview, type ReviewBody } from "./useAnsweredPreview";
 import { soldAs as soldAsOf, soldQty, stockCount, type SoldLine } from "./nothing-surprising";
 
+/** The page's open review: what Save sends, and the server's check of it. */
+export interface OpenReview {
+  dto: any;
+  preview: InvoiceEditPreview;
+  /** W-3353: the question the last Save came back with. */
+  asked?: PaidCutAsk;
+}
+
 /**
  * IF-2.13: the "What changes" step of an issued edit. Every figure is the server's `/edit-preview` answer, shown as
  * given; this file does no money arithmetic (issued-edit-no-client-money.test.ts pins that).

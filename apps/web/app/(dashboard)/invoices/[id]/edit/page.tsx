@@ -15,13 +15,13 @@ import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
 import { codedToastCopy, genericToastCopy } from "@/lib/generic-toast-copy";
 import { useInvoice, useUpdateInvoice, type Invoice } from "@/lib/api/invoices";
 import { rebaseInvoiceEdit, type RebaseServer, type SameChange } from "@/lib/invoice-edit-rebase";
-import { API_ERROR_CODES, type InvoiceEditPreview } from "@routeflow/types";
+import { API_ERROR_CODES } from "@routeflow/types";
 import { emailedOf } from "@routeflow/types/invoice-send-state";
 import { billsPaidOutCredit, PAID_OUT_GOODS_COPY } from "@routeflow/types/payment-void-reason-copy";
 import { paidOutGoodsDoneCopy } from "@routeflow/types/payment-void-reason-copy";
 import { useInvoiceEditPreview } from "@/lib/api/invoice-issued-edit";
 import { invoiceEditRefusalCopy } from "@/lib/invoice-edit-refusal-copy";
-import { IssuedEditReview } from "./_components/IssuedEditReview";
+import { IssuedEditReview, type OpenReview } from "./_components/IssuedEditReview";
 import {
   nothingSurprising,
   soldAs,
@@ -30,7 +30,7 @@ import {
   type SoldLine,
 } from "./_components/nothing-surprising";
 import { HANDLED_CODES } from "@/lib/mutation-error-toast";
-import { paidCutAskOf, type PaidCutAsk } from "@/lib/paid-cut";
+import { paidCutAskOf } from "@/lib/paid-cut";
 import type { MemoHold } from "./_components/CreditMemoForDifference";
 import { InvoiceNotEditable } from "./_components/InvoiceNotEditable";
 import { EmptyDraftNotice, LastLineNotice } from "./_components/LastLineNotice";
@@ -638,12 +638,7 @@ export default function EditInvoicePage() {
     (err) => isIssuedEditLocalRefusal(err) || bare400(err) || (saleEdit && noAnswer(err)),
   );
   const recheckPreview = useInvoiceEditPreview(() => true);
-  const [review, setReview] = React.useState<{
-    dto: any;
-    preview: InvoiceEditPreview;
-    /** W-3353: the question the last Save came back with. */
-    asked?: PaidCutAsk;
-  } | null>(null);
+  const [review, setReview] = React.useState<OpenReview | null>(null);
   const [consent, setConsent] = React.useState<{
     storedTotal: number;
     newTotal: number;
