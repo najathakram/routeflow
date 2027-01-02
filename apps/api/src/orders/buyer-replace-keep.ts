@@ -397,14 +397,15 @@ function soldPriceOf(a: ReplacedLineArgs, own: HeldPriceLine, lowered: boolean) 
   // none loaded (a save that landed meanwhile gave this line its first promotion): the running ones
   const ran: NonNullable<SalePromos["ran"]> = a.buyerPromos.ran ?? a.buyerPromos;
   const isBreak = (p: PromotionRule) => p.type === "QTY_BREAK";
-  const breaks = ran.filter(isBreak);
   const was = Number(own.qty) * (own.boxes == null ? Math.max(1, a.denomination.unitsPerBox) : 1);
-  // a flat deal that ran when this price was chosen gives it at any count; one of another day didn't give it
+  // any day's break counts here: the line of an old joined order has the day of the join for its price's
+  const byBreak = ran.some((p) => isBreak(p) && at(was, [p]).unitPrice === unitPrice);
+  // a flat deal that ran when this price was chosen gives it at any count; a deal of another day gives nothing
   const chosen = pricedAtOf(own as PricedLine)!;
-  const others = ran.filter((p) => !isBreak(p) && !(p.from! > chosen || p.to! < chosen));
-  const byBreak = breaks.some((p) => at(was, [p]).unitPrice === unitPrice);
-  if (!byBreak || at(a.qtyPieces, others).unitPrice === unitPrice) return sold;
-  const { appliedPromoId, ...price } = at(a.qtyPieces, breaks);
+  const then = ran.filter((p) => !(p.from! > chosen || p.to! < chosen));
+  const flat = then.filter((p) => !isBreak(p));
+  if (!byBreak || at(a.qtyPieces, flat).unitPrice === unitPrice) return sold;
+  const { appliedPromoId, ...price } = at(a.qtyPieces, then.filter(isBreak));
   return { ...price, priceType: appliedPromoId ? PriceType.PROMO : PriceType.STANDARD };
 }
 

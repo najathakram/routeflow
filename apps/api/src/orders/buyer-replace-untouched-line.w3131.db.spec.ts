@@ -97,10 +97,10 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
       promotionsService: {
         activeForCatalog: async () => state.promos,
         // and the real ones in the database
-        ranSince: async (since: Date) => [
+        everRan: async (ids: string[]) => [
           ...state.promos,
           ...state.ended,
-          ...(await new PromotionsService(w.prisma as any, {} as any).ranSince(since)),
+          ...(await new PromotionsService(w.prisma as any, {} as any).everRan(ids)),
         ],
       },
       oversellReader: { read: async () => ({ allowOversell: true }) },
@@ -613,23 +613,64 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
     },
   );
 
-  it("the promotions an order may have been sold under: every one that ran since it was made", async () => {
+  // R-6158, R-6159: the order made last takes the line over, and the break ended before that order was made.
+  it.each([
+    ["", 12],
+    ["", 15],
+    [", joined before prices had their own time", 12],
+    [", joined before prices had their own time", 15],
+  ])("a break lost after two orders were joined%s, list price now %i", async (old, price) => {
+    await w.prisma.order.updateMany({ where: T, data: { status: "CANCELLED" } });
+    const line = boxes(4, { ...AT9, pricedAt: ago(8), createdAt: ago(8) });
+    const a = await sell([line], { createdAt: ago(8) });
+    await sell([], { createdAt: ago(5) });
+    await promotion("break", ran(FROM4, 9, 7));
+    await promotion("long over", { ...ran(FROM4, 99, 90), value: 20, minQty: 36 });
+    await w.inTenant(() => w.orders.mergeAllPendingForCustomer(w.customerId));
+    const { orderId: id } = await w.prisma.orderItem.findFirstOrThrow({
+      where: { productId: a.p },
+    });
+    expect(id).not.toBe(a.id);
+    const x = { ...a, id };
+    expect(await read(x)).toEqual(["4 @9 PROMO =36"]);
+    if (old)
+      await w.prisma.orderItem.updateMany({
+        where: { productId: a.p },
+        data: { pricedAt: null, createdAt: ago(5) },
+      });
+    await product(x, { pricePerUnit: price });
+    for (const change of [{ qtys: [3] }, { other: 2 }]) {
+      await page(x, change);
+      expect(await read(x)).toEqual(["3 @12 STANDARD =36"]);
+    }
+  });
+
+  it("the promotions an order may have been sold under: every one of its products that ever ran", async () => {
     const service = new PromotionsService(w.prisma as any, {} as any);
     const add = (name: string, over: Line) => promotion(name, { ...ran(FROM4, 9, -9), ...over });
     await add("running", {});
     await add("flat", { type: "PERCENT", minQty: null });
-    await add("ended since", { endsAt: ago(1) });
-    await add("switched off since", { isActive: false });
-    await add("ended before", { endsAt: ago(6) });
-    await add("switched off before", { isActive: false, updatedAt: ago(6) });
+    await add("over", { endsAt: ago(6) });
+    await add("switched off", { isActive: false });
     await add("not started", { startsAt: ago(-1) });
-    const found = await w.inTenant(() => service.ranSince(ago(5)));
+    const [mine, theirs] = [await w.product(`m${++seq}`, 1), await w.product(`t${++seq}`, 1)];
+    for (const [name, ids] of [
+      ["for both", [mine, theirs]],
+      ["for another product", [theirs]],
+    ] as const)
+      await add(name, {
+        scope: "PRODUCTS",
+        products: { create: ids.map((productId) => ({ productId, ...T })) },
+      });
+    const found = await w.inTenant(() => service.everRan([mine]));
     expect(found.map((p: any) => p.name).sort()).toEqual([
-      "ended since",
       "flat",
+      "for both",
+      "over",
       "running",
-      "switched off since",
+      "switched off",
     ]);
+    expect(found.find((p: any) => p.name === "for both")!.productIds).toEqual([mine]);
   });
 
   it("a raise that a changed category tax splits in two is priced as before", async () => {

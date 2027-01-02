@@ -277,21 +277,27 @@ export class PromotionsService {
   }
 
   /**
-   * W-2973: every promotion that ran at some time since `since`, ended or switched off included: it tells what an
-   * order's line was sold at, never what a new sale costs (so promotions switched off since don't matter here).
+   * W-2973: every promotion of these products that started, over or switched off included: it tells what an order's
+   * line was sold at, never what a new sale costs. No oldest day: a line can be older than the order it was joined into.
    */
-  ranSince(since: Date) {
-    return this.withProductIds({
-      startsAt: { lte: new Date() },
-      endsAt: { gte: since },
-      OR: [{ isActive: true }, { updatedAt: { gte: since } }],
-    });
+  everRan(productIds: string[]) {
+    const products = { productId: { in: productIds } };
+    return this.withProductIds(
+      {
+        startsAt: { lte: new Date() },
+        OR: [{ scope: { not: PromotionScope.PRODUCTS } }, { products: { some: products } }],
+      },
+      products,
+    );
   }
 
-  private async withProductIds(where: Prisma.PromotionWhereInput) {
+  private async withProductIds(
+    where: Prisma.PromotionWhereInput,
+    products?: Prisma.PromotionProductWhereInput,
+  ) {
     const promos = await this.prisma.forTenant().promotion.findMany({
       where,
-      include: { products: { select: { productId: true } } },
+      include: { products: { where: products, select: { productId: true } } },
       orderBy: { endsAt: "asc" },
     });
     return promos.map((p: any) => ({
