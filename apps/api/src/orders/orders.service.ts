@@ -2123,7 +2123,7 @@ export class OrdersService implements OnApplicationBootstrap {
       // Row 586: read-only here (a paid mirror still refuses cleanly before any mutation); the revert itself runs in the
       // edit tx under the Order lock (carrierRevertUnderLock), so a binding 409 rolls it back instead of stranding DRAFT.
       await this.invoicesService.revertLinkedInvoicesForOrderEdit(orderId, undefined, {
-        paidDeposit: revertRules.paidDeposit,
+        ...revertRules,
         preflightOnly: true,
       });
     }
@@ -3277,7 +3277,7 @@ export class OrdersService implements OnApplicationBootstrap {
           await settleSplitFreeUnits(tx, orderId, [...heldById.values()], settlePromos, asBefore);
         await this.syncCompositions(tx, orderId);
         // Recalculate order totals from all non-cancelled items
-        const figures = editedFigures(dto, user, opts?.sale, stored);
+        const figures = await editedFigures(tx, orderId, dto, user, opts?.sale, stored);
         const priced = { ...order, ...stored, ...figures }; // W-3150: with the discount and shipping this edit leaves
         const activeItems = await ld.refit(tx, orderId, priced, heldItems, stored, opts?.sale);
         const subtotal = roundMoney(activeItems.reduce((s, li) => s + Number(li.subtotal), 0));

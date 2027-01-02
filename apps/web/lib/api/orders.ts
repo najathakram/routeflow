@@ -675,6 +675,7 @@ export type OrderItemsSave = {
   orderNotes?: string;
   replaceAll?: boolean;
   shippingFee?: number;
+  discountAmount?: number;
   /**
    * Full desired credit-note selection (server diffs against the stored
    * intents) — undefined = leave credits untouched, [] = remove all.

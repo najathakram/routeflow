@@ -252,6 +252,13 @@ export class UpdateOrderItemsDto extends RestrictionAckDto {
   @Max(1_000_000)
   shippingFee?: number;
 
+  /** W-3627: the order's own discount, sent alone; 0 takes it off. Staff-only. */
+  @IsOptionalNotNull()
+  @IsNumber()
+  @Min(0)
+  @Max(1_000_000)
+  discountAmount?: number;
+
   /** Credit notes to apply to this order's invoice(s). undefined = leave untouched;
    *  [] = remove all; otherwise the FULL desired set (server diffs). */
   @IsOptional()

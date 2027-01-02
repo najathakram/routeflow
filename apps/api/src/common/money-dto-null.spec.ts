@@ -287,6 +287,7 @@ const REFUSES_NULL: ReadonlyArray<[string, new () => object, string, number]> = 
   ["orders: applied credit amount", AppliedCreditNoteDto, "amount", 1],
   ["orders: create-sale shippingFee", CreateSaleDto, "shippingFee", 0],
   ["orders: edit-items shippingFee", UpdateOrderItemsDto, "shippingFee", 0],
+  ["orders: edit-items discountAmount", UpdateOrderItemsDto, "discountAmount", 0],
   ["counter-sale: line unitPrice", CounterSaleItemDto, "unitPrice", 0],
   ["counter-sale: payment amount", CounterSalePaymentDto, "amount", 0],
   ["invoices: line discount", CreateInvoiceItemDto, "discount", 0],

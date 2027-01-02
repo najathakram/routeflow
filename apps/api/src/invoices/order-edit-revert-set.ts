@@ -4,6 +4,7 @@ import { InvoiceStatus, UserRole } from "@prisma/client";
 import { keptDiscounts, remainingCapacity, roundMoney } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { lockRowsNoWait } from "../common/db-locks";
+import type { UpdateOrderItemsDto } from "../orders/dto/update-order-items.dto";
 import { carrierEditGuard, resyncsInPlace, type CarrierOrder } from "../orders/order-carrier-guard";
 import {
   entryTouchesLine,
@@ -291,8 +292,18 @@ function changesOrderMoney(
   return touched || dropped || newFee || !!typed;
 }
 
+/** W-3627: the order's discount and nothing else. */
+export const isDiscountAlone = (
+  dto: { items?: ArrayLike<unknown> } & { [K in keyof UpdateOrderItemsDto]?: unknown },
+): boolean =>
+  dto.discountAmount != null &&
+  !dto.items?.length &&
+  !dto.replaceAll &&
+  (dto.orderNotes ?? dto.shippingFee ?? dto.appliedCreditNotes) === undefined &&
+  (dto.inlineReturn ?? dto.invoiceUpdate) === undefined;
+
 /**
- * What an items edit may do to its order's invoices. `paidDeposit`: a save that changes the order's money takes along a deposit
+ * What an items edit may do to its order's invoices. `discountAlone`: it changes none of them. `paidDeposit`: a save that changes the order's money takes along a deposit
  * invoice paid by its discounts (W-3647), and the office's own save (or its total, asked) one paid with money too (W-3671). A
  * buyer, a driver, a merge, a correction and a save that carries a return or an invoice update are refused on that one.
  */
@@ -305,13 +316,14 @@ export function editRevertRules(
     | { isCreateMerge?: boolean; askOnly?: unknown; keepSent?: boolean; sale?: { typed?: unknown } }
     | undefined,
   order: Parameters<typeof changesOrderMoney>[1],
-): { requireAck: boolean; paidDeposit: PaidDeposit } {
+): { requireAck: boolean; paidDeposit: PaidDeposit; discountAlone: boolean } {
   const staff = user?.role === UserRole.OPERATOR || user?.role === UserRole.TENANT_ADMIN;
   // the order page's save; `keepSent` (W-3887) is its save with a note
   const own = !opts || !!opts.askOnly || !!opts.keepSent;
   const office = staff && own && !dto.inlineReturn && !dto.invoiceUpdate;
   return {
     requireAck: sentRevertNeedsAck(user, dto, opts),
+    discountAlone: staff && !opts?.sale && isDiscountAlone(dto),
     paidDeposit: changesOrderMoney(dto, order, opts?.sale?.typed) && (office ? "any" : true),
   };
 }
@@ -372,6 +384,7 @@ export async function revertLinkedInvoicesToDraft(
     preflightOnly?: boolean;
     requireAck?: boolean;
     paidDeposit?: PaidDeposit;
+    discountAlone?: boolean;
   },
 ): Promise<string[]> {
   // SA-1144 (Decision 1): under the caller's tx the order's invoices are locked FIRST (the lock `recordPayment` takes), and both
@@ -388,6 +401,7 @@ export async function revertLinkedInvoicesToDraft(
       "INVOICE_BUSY",
     );
   }
+  if (opts?.discountAlone) return []; // W-3627
   // #2178: the ONE selection (incl. the exempt deposit mirror, which stays SENT) — shared with the
   // inline-return preflight, which prices against the matching set as it will be after this revert.
   const linked = await selectEditRevertedInvoices(db, orderId);
