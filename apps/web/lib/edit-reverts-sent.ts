@@ -24,12 +24,14 @@ export function editRevertsSentCopy(numbers: readonly string[] | null | undefine
   );
 }
 
-/** W-3887: the save as `buildItemUpdates` makes it when only line notes changed: the server leaves a sent invoice sent. */
+/** W-3887: the save as `buildItemUpdates` makes it when only line notes changed, or a price was typed again (W-3965): the server leaves a sent invoice sent. */
 export const carriesOnlyNotes = (
   edit: Pick<OrderItemsSave, "items" | "shippingFee" | "appliedCreditNotes" | "inlineReturn">,
 ): boolean =>
   (edit.shippingFee ?? edit.appliedCreditNotes ?? edit.inlineReturn) == null &&
   edit.items.length > 0 &&
   edit.items.every(
-    (i) => "notes" in i && Object.keys(i).every((k) => ["id", "action", "notes"].includes(k)),
+    (i) =>
+      ("notes" in i || "priceTyped" in i) &&
+      Object.keys(i).every((k) => ["id", "action", "notes", "priceTyped"].includes(k)),
   );

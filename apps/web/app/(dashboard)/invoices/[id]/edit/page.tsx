@@ -6,6 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus, Pencil, Trash2, Search, Loader2 } from "lucide-react";
 import { Button, Card, useToast, cn } from "@routeflow/ui/web";
+import { OldBoxNote } from "@/components/OldBoxNote";
 import { creditMovedWords } from "@/lib/credit-moved-words";
 import { fmtCalendarDate } from "@/lib/formatting";
 import { useOrder } from "@/lib/api/orders";
@@ -1563,7 +1564,6 @@ export default function EditInvoicePage() {
           invoiceId={id}
           reason={invoice.issuedEditOn ? invoice.editBlocked?.reason : null}
           orderId={invoice.editBlocked?.orderId ?? invoice.orderId}
-          orderStatus={invoice.order?.status}
         />
       </>
     );
@@ -2104,6 +2104,9 @@ export default function EditInvoicePage() {
                               {unitWords().base.short.one}
                             </p>
                           )}
+                          <OldBoxNote
+                            line={invoice.items?.find((x) => x.id === item.id && !item.unitLabel)}
+                          />
                           <FreeLineNote item={item} waiting={!!item.startOnDefaultUnit} />
                           {/* Price history and cost are per piece or box, so they would mislead on a unit price. */}
                           {!item.unitLabel && (

@@ -81,7 +81,9 @@ function mergeRow<E extends Edit>(edit: E, base: E, fresh: E): { row: E; conflic
   const userChanged = keysOf(edit, base).filter(
     (k) => !IGNORED_KEYS.has(k) && differs(edit, base, k),
   );
-  if (userChanged.length === 0) return { row: fresh, conflict: false };
+  // W-3965: the same price typed again is the user's too, while it is still the line's price
+  const typed = !!field(edit, "priceEdited") && !differs(edit, fresh, "unitPrice");
+  if (userChanged.length === 0 && !typed) return { row: fresh, conflict: false };
   const freshChanged = keysOf(fresh, base).filter(
     (k) => !IGNORED_KEYS.has(k) && differs(fresh, base, k),
   );
@@ -101,6 +103,8 @@ function mergeRow<E extends Edit>(edit: E, base: E, fresh: E): { row: E; conflic
     else out[k] = field(edit, k); // the user's own change wins, field by field
   }
   for (const k of UI_ONLY_KEYS) if (k in edit) out[k] = field(edit, k); // the picker's own memory stays
+  // their price stands: nobody here typed it
+  if (differs(edit, out, "unitPrice")) out.priceEdited = false;
   return { row: out as unknown as E, conflict };
 }
 

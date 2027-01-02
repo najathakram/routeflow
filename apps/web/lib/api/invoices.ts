@@ -45,7 +45,14 @@ import {
   withAttemptKey,
 } from "@routeflow/types/sale-attempt";
 import { apiClient } from "../api-client";
-import { isSpentKey, postWithKey, targetKeys, useSayLost } from "../create-key";
+import {
+  isKeyOutcome,
+  isSpentKey,
+  postWithKey,
+  targetKeys,
+  useFormKeys,
+  useSayLost,
+} from "../create-key";
 import { outcomeUnknown } from "../credit-note-error-copy";
 import { isRecordPaymentLocalRefusal } from "@/lib/duplicate-payment-ref";
 import { isDayClosedRefusal } from "../day-closed-copy";
@@ -985,7 +992,11 @@ export function useApplyCreditNote() {
   const qc = useQueryClient();
   return useMutation<Invoice, Error, { creditNoteId: string; invoiceId: string; amount?: number }>({
     mutationFn: ({ creditNoteId, ...data }) =>
-      apiClient.post(`/credit-notes/${creditNoteId}/apply`, data).then((r) => r.data),
+      postWithKey(
+        `/credit-notes/${creditNoteId}/apply`,
+        data,
+        targetKeys(`memo-apply:${creditNoteId}`),
+      ),
     onSuccess: (updated) => {
       invalidateInvoiceMoney(qc, updated.id);
       qc.invalidateQueries({ queryKey: ["credit-notes"] });
@@ -1437,8 +1448,11 @@ export function useRecurringInvoice(id: string) {
 
 export function useCreateRecurringInvoice() {
   const qc = useQueryClient();
-  return useMutation<RecurringInvoice, Error, CreateRecurringInvoiceDto>({
-    mutationFn: (dto) => apiClient.post("/recurring-invoices", dto).then((r) => r.data),
+  const keys = useFormKeys("recurring");
+  return useMutation<RecurringInvoice & { replayed?: boolean }, Error, CreateRecurringInvoiceDto>({
+    meta: { localErrorToast: isKeyOutcome },
+    mutationFn: (dto) => postWithKey("/recurring-invoices", dto, keys(dto.customerId)),
+    onError: useSayLost("Failed to create template", "Create template", true),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["recurring-invoices"] }),
   });
 }
@@ -1518,24 +1532,22 @@ export function useRevertInvoiceToDraft(options?: { localErrorToast?: boolean })
   });
 }
 
+/** `withOrder` (W-3626): its order is cancelled, so the two come back together. */
+type UnvoidVars = Exclude<IdWithAck, string> & { reason?: string; withOrder?: boolean };
 export function useUnvoidInvoice() {
   const qc = useQueryClient();
-  return useMutation<any, Error, IdWithAck | (Exclude<IdWithAck, string> & { reason?: string })>({
+  return useMutation<any, Error, string | UnvoidVars>({
     // SA-814: the invoice page toasts every unvoid refusal itself (copy from the body's `reason`): no second, global one.
     meta: { localErrorToast: true },
     mutationFn: (v) => {
       // W-1504 PR-8a: `reason` is the staff member's words for the audit row; it is not part of the ack.
-      const { reason, ...target } = (typeof v === "string" ? { id: v } : v) as Exclude<
-        IdWithAck,
-        string
-      > & { reason?: string };
+      const { reason, withOrder, ...target } = (
+        typeof v === "string" ? { id: v } : v
+      ) as UnvoidVars;
       const { id, ack } = splitIdAck(target); // row 460: an unvoid re-sells the whole invoice, so it can carry an ack
       const body = ack || reason ? { ...ack, ...(reason ? { reason } : {}) } : undefined;
-      return (
-        body
-          ? apiClient.post(`/invoices/${id}/unvoid`, body)
-          : apiClient.post(`/invoices/${id}/unvoid`)
-      ).then((r) => r.data);
+      const url = `/invoices/${id}/${withOrder ? "restore-sale" : "unvoid"}`;
+      return (body ? apiClient.post(url, body) : apiClient.post(url)).then((r) => r.data);
     },
     onSuccess: (_, v) => {
       invalidateInvoiceMoney(qc, splitIdAck(v).id);

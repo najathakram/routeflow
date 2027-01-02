@@ -14,6 +14,8 @@ const mockToast = jest.fn();
 const mockGlobalToast = jest.fn();
 const mockPost = jest.fn();
 let mockInvoiceStatus = "PARTIALLY_PAID";
+let mockOrderStatus = "DELIVERED";
+let mockPayments: object[] = [];
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
   useToast: () => ({ toast: mockToast }),
@@ -66,8 +68,9 @@ jest.mock("@/lib/api/invoices", () => {
         issueDate: "2026-09-01T00:00:00.000Z",
         customer: { id: "c1", businessName: "Acme Foods" },
         items: [],
-        payments: [],
+        payments: mockPayments,
         orderId: "o1",
+        order: { id: "o1", orderNumber: "1042", status: mockOrderStatus },
       },
       isLoading: false,
       isError: false,
@@ -170,6 +173,8 @@ describe("invoices/[id]: Void invoice asks why (W-1504 PR-8a)", () => {
 describe("invoices/[id]: Unvoid asks why (W-1504 PR-8a)", () => {
   beforeEach(() => {
     mockInvoiceStatus = "VOID";
+    mockOrderStatus = "DELIVERED";
+    mockPayments = [];
   });
   const openUnvoid = async (u: ReturnType<typeof user>) => {
     await u.click(screen.getByRole("button", { name: "Unvoid" }));
@@ -192,14 +197,64 @@ describe("invoices/[id]: Unvoid asks why (W-1504 PR-8a)", () => {
     ]);
   });
 
-  it("left empty, Unvoid is off, says why, and nothing is sent (W-1504 Flip)", async () => {
+  it("left empty, Unvoid is sent without one: the reason is optional (W-3626)", async () => {
     render();
     const u = user();
     const dialog = await openUnvoid(u);
-    expect(confirmIn(dialog, "Unvoid")).toBeDisabled();
-    expect(within(dialog).getByText("Add a reason to continue.")).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("textbox", {
+        name: "Why are you unvoiding this invoice? (optional)",
+      }),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText(/comes back too/)).toBeNull(); // its order was not cancelled
     await u.click(confirmIn(dialog, "Unvoid"));
-    expect(mockPost).not.toHaveBeenCalled();
+    await waitFor(() => expect(mockPost.mock.calls).toEqual([["/invoices/inv-1/unvoid"]]));
+  });
+
+  it("W-3626: its order cancelled too: the box says what comes back, and one call brings both", async () => {
+    mockOrderStatus = "CANCELLED";
+    mockPayments = [
+      {
+        id: "p1",
+        amount: "0.00",
+        method: "CASH",
+        status: "PAID",
+        paidAt: "2026-09-02T00:00:00.000Z",
+      }, // the void made it credit
+    ];
+    mockPost.mockResolvedValue({
+      data: {
+        saleRestored: {
+          order: "as-was",
+          delivered: true,
+          creditMade: 50,
+          creditLeft: 38,
+          otherCredit: 0,
+        },
+      },
+    });
+    render();
+    const u = user();
+    const dialog = await openUnvoid(u);
+    expect(dialog).toHaveTextContent(
+      "The order comes back too, with the stock it took. Money the customer paid stays as customer credit.",
+    );
+    await u.click(confirmIn(dialog, "Unvoid"));
+    await waitFor(() => expect(mockPost.mock.calls).toEqual([["/invoices/inv-1/restore-sale"]]));
+    await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
+    expect(mockToast.mock.calls[0][0]).toMatchObject({
+      variant: "success",
+      description:
+        "The sale is back, delivered as before. $50.00 paid stays as customer credit, $38.00 of it unused.",
+    });
+  });
+
+  it("W-3626: nothing was paid: the box doesn't speak of money", async () => {
+    mockOrderStatus = "CANCELLED";
+    render();
+    const dialog = await openUnvoid(user());
+    expect(dialog).toHaveTextContent("The order comes back too, with the stock it took.");
+    expect(dialog).not.toHaveTextContent("Money the customer paid");
   });
 
   it("after a restriction warning, Sell anyway re-sends the SAME reason with the ack", async () => {

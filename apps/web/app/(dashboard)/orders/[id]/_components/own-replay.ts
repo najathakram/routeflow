@@ -66,7 +66,7 @@ function drift(
 // Keys a plain qty/price/note UPDATE or a CANCEL/DELETE carries, a delivered line's marks included (W-3175); any other key (productId, boxes, unitLabel,
 // substituteProductId, name ...) means a shape this check does not model.
 const PLAIN = new Set(
-  "id action qty unitPrice overrideReason notes correctDelivered deliveredTo".split(" "),
+  "id action qty unitPrice priceTyped overrideReason notes correctDelivered deliveredTo".split(" "),
 );
 // Derived by the server from a SENT price: skipped only when the edit sent unitPrice. boxes / pieces are always
 // compared: a plain qty edit never splits a loose line, so a box split there is another user's change.
@@ -83,6 +83,7 @@ export function serverHoldsWhatWasSent(
     action?: string;
     qty?: number;
     unitPrice?: number;
+    priceTyped?: true;
     overrideReason?: string;
     notes?: string;
     deliveredTo?: number;
@@ -121,7 +122,7 @@ export function serverHoldsWhatWasSent(
       if (live && text(live.status) !== "CANCELLED") return false;
     } else if (u.action === "UPDATE") {
       // W-2854, W-3175: a price, note or reason alone names no quantity; drift below holds the line to its opened count.
-      const named = u.qty ?? u.unitPrice ?? u.notes ?? u.overrideReason;
+      const named = u.qty ?? u.unitPrice ?? u.priceTyped ?? u.notes ?? u.overrideReason;
       if (!live || named == null || u.deliveredTo != null) return false;
       if (u.qty != null && qty4(live.qty) !== qty4(u.qty)) return false;
       if (u.overrideReason != null && text(live.overrideReason) !== text(u.overrideReason))
