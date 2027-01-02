@@ -60,7 +60,9 @@ import { poStatusBadge } from "../inventory/_components/PurchaseOrdersTab";
 import { billablePurchaseOrders, PO_STATUS_FILTERS } from "./po-status";
 import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
-import { BillOrderField, raiseBlocker } from "./_components/BillOrderField";
+import { PoRefusalNote } from "./_components/PoRefusalNote";
+import { RaisePoToggle } from "@/components/RaisePoToggle";
+import { raisePoBlocker } from "@/lib/raise-po";
 import { BillScanBox } from "./_components/BillScanBox";
 import { withScanned } from "./_components/bill-scan";
 import { useBillScans } from "./_components/use-bill-scans";
@@ -213,11 +215,13 @@ function CreateBillModal({
     return withScanned<LineItemRow>(blank ? [] : rows, product, (fresh) => fresh);
   };
   const [purchaseOrderId, setPurchaseOrderId] = React.useState("");
-  const [raisePo, setRaisePo] = React.useState(false); // W-2994
+  const [raisePo, setRaisePo] = React.useState(false);
+  // W-2994: a linked order, or one raised from these lines, never both.
+  React.useEffect(() => void (purchaseOrderId && setRaisePo(false)), [purchaseOrderId]);
   // W-3053: the lines as shown and sent, at this supplier's last prices; `lineItems` never holds one.
   const last = useLastPrices(isOpen ? supplierId : "", lineItems, lineProducts, !!purchaseOrderId);
   const { shown, isLast } = last;
-  const blocker = raiseBlocker(supplierId, shown, lineProducts);
+  const blocker = raisePoBlocker(supplierId, shown.map(billItemFromRow), lineProducts);
   const busy = createBill.isPending;
   const lines = useLineScans(scans, lineItems, setLineItems, add, fillLine, busy, isLast);
   const lineItemsRef = React.useRef(lineItems);
@@ -577,22 +581,7 @@ function CreateBillModal({
             invoiceNumber={supplierInvoiceNumber}
             onCreateAnyway={createAnyway}
           />
-          {poRefusal && (
-            <div
-              role="alert"
-              className="rounded-lg border border-danger/40 bg-danger/5 px-3 py-2.5 text-sm text-navy"
-            >
-              <p className="font-medium text-danger">
-                This bill is more than {poRefusal.poNumber} authorised
-              </p>
-              <ul className="mt-1 list-disc space-y-0.5 pl-5 text-navy/80">
-                {poRefusal.lines.map((l) => (
-                  <li key={l}>{l}</li>
-                ))}
-              </ul>
-              <p className="mt-1.5 text-navy/70">{poRefusal.advice}</p>
-            </div>
-          )}
+          {poRefusal && <PoRefusalNote refusal={poRefusal} />}
           <BillScanBox
             key={scans.formNo}
             scans={scans}
@@ -651,18 +640,27 @@ function CreateBillModal({
               <p className="mt-1 text-xs text-navy/60">The number printed on their invoice</p>
             </div>
           </div>
-          <BillOrderField
-            value={purchaseOrderId}
-            onPick={setPurchaseOrderId}
-            disabled={!supplierId || !!fromPo}
-            raise={fromPo ? undefined : { checked: raisePo, blocker, onChange: setRaisePo }}
-          >
-            {withOrders(purchaseOrders, [fromPo, kept.order]).map((po) => (
-              <option key={po.id} value={po.id}>
-                {po.poNumber}
-              </option>
-            ))}
-          </BillOrderField>
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-navy/80">
+              PO # <span className="text-navy/70 font-normal">(optional)</span>
+            </label>
+            <select
+              value={purchaseOrderId}
+              onChange={(e) => setPurchaseOrderId(e.target.value)}
+              disabled={!supplierId || !!fromPo}
+              className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500 disabled:opacity-50"
+            >
+              <option value="">No linked PO</option>
+              {withOrders(purchaseOrders, [fromPo, kept.order]).map((po) => (
+                <option key={po.id} value={po.id}>
+                  {po.poNumber}
+                </option>
+              ))}
+            </select>
+          </div>
+          {!purchaseOrderId && !fromPo && (
+            <RaisePoToggle checked={raisePo} blocker={blocker} onChange={setRaisePo} />
+          )}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1.5 block text-sm font-medium text-navy/80">Bill date</label>

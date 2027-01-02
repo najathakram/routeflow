@@ -7,6 +7,7 @@
 export function raisePoBlocker(
   supplierId: string,
   items: { productId?: string | null; unitCost?: number }[],
+  products: { name?: string; kind?: string | null }[] = [],
 ): string | null {
   if (!supplierId) return "Select a supplier first.";
   if (items.length === 0) return "Add at least one line first.";
@@ -17,7 +18,8 @@ export function raisePoBlocker(
   if (unmapped > 0) {
     return `Match ${unmapped === 1 ? "the 1 unmatched line" : `the ${unmapped} unmatched lines`} to a product first.`;
   }
-  return null;
+  const family = products.find((p) => p.kind === "FAMILY");
+  return family ? `${family.name} is a product family. Pick one of its variants first.` : null;
 }
 
 /**
