@@ -137,6 +137,9 @@ class UpdateOrderItemDto {
   @IsOptional() @IsInt() @Min(0) @Max(100_000) boxes?: number;
   @IsOptional() @IsInt() @Min(0) @Max(100_000) pieces?: number;
 
+  /** W-3965: somebody typed this price, be it the same again. Only its time is kept; it moves no figure and refuses nothing. */
+  @IsOptional() @IsBoolean() priceTyped?: boolean;
+
   @IsOptionalNotNull()
   @IsNumber()
   @Min(0)

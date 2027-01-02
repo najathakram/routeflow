@@ -42,6 +42,7 @@ const VALUE: Record<string, unknown> = {
   correctDelivered: true, // SA-1546 M2: the staff opt-in of a delivered-line correction; a buyer entry carrying it is refused
   customerHas: true, // W-2172: the staff answer on a stamped-then-cut line; a buyer entry carrying it is refused
   deliveredReason: "x", // W-2172: its required note; a buyer entry carrying it is refused
+  priceTyped: true, // W-3965: staff typed the same price again; the customer's routes take it off first (typed-prices.spec.ts)
   billOnly: true, // IF-1S PR 2: the staff "kept" answer on a shipped line; a buyer entry carrying it is refused
   action: "CANCEL",
   substituteProductId: "x",

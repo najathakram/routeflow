@@ -69,9 +69,9 @@ export const AUDIT_ACTIONS = {
   PRODUCT_PRICES_UNDONE: "product.prices-undone",
   /** SA-946 / W-867: a product's first pack; meta {from, to, reading, stockBefore, stockAfter, costBefore, costAfter}. */
   PRODUCT_PACK_INTRODUCED: "product.pack_introduced",
-  /** W-3898: a box size changed and the prices were for one piece; meta {from, to, readAt, inUse, customerPrices, standingLines, recurringLines}; readAt is the product's updatedAt it replaced; inUse as below. */
+  /** W-3898: a box size changed and the prices were for one piece; meta {from, to, readAt, usedAt, list, customerPrices, standingLines, recurringLines}; readAt is the product's updatedAt it replaced; usedAt as below; list is the new box's price. */
   PRODUCT_PRICES_PER_PIECE: "product.prices-per-piece",
-  /** W-3965: any other change of a box size (the prices were for a box, or nobody was asked); meta {from, to, inUse}; inUse: a sale line stored the new size already. */
+  /** W-3965: any other change of a box size (the prices were for a box, or nobody was asked); meta {from, to, usedAt}; usedAt: the newest price time on a sale or quote line that stored the new size already, null: none did. */
   PRODUCT_BOX_SIZE_CHANGED: "product.box-size-changed",
   /**
    * Row 510: a staff member sold a restricted product with a reason. ONE row per newly stamped line, written in the
