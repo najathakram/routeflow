@@ -304,14 +304,14 @@ describeDb("W-2968: buyer full-list edit of an order with a Case line, real Post
     }, 60_000);
   });
 
-  it("a Case sold at $90, today $100: unchanged stays, a new count prices the whole line today", async () => {
+  it("a Case sold at $90, today $100: unchanged stays, raised keeps its price for all of it (W-2973)", async () => {
     const s = await seed({ price: 90 });
     await save(s, [{ ...s.keep, qty: 36 }, s.other]);
     expect((await read(s)).cases).toMatchObject({ price: 90, subtotal: 270 });
     // the plain line was re-created by the first save: name its new row, as a reloaded page does
     const plain = { ...s.other, orderItemId: (await read(s)).lines[1].id };
     await save(s, [{ ...s.keep, qty: 48 }, plain]);
-    expect((await read(s)).cases).toMatchObject({ price: 100, subtotal: 400 });
+    expect((await read(s)).cases).toMatchObject({ price: 90, subtotal: 360 });
   }, 60_000);
 
   it("a price the office typed stays on a new count", async () => {
@@ -620,7 +620,7 @@ describeDb("W-2968: buyer full-list edit of an order with a Case line, real Post
         .filter((l: any) => l.unitLabel === "Case")
         .map((l: any) => l.changedUnitPrice);
     });
-    expect(shown).toEqual([undefined, 100]);
+    expect(shown).toEqual([undefined, 90]);
   }, 60_000);
 
   /** The buyer's own order detail, as `getOrder` answers it. */
@@ -632,7 +632,6 @@ describeDb("W-2968: buyer full-list edit of an order with a Case line, real Post
     });
 
   it.each([
-    ["a list price that moved", { price: 90 }, {}, 100],
     ["a tier price", {}, { priceTier3: "80.00" }, 80],
     ["a customer price (their own tier)", {}, { priceTier3: "85.00" }, 85],
     ["a price the office typed", { price: 90, type: "MANUAL" }, {}, 90],
@@ -657,6 +656,28 @@ describeDb("W-2968: buyer full-list edit of an order with a Case line, real Post
       expect(await read(s)).toEqual(before); // loading writes nothing
       await save(s, [{ ...s.keep, qty: 48 }, s.other]);
       expect((await read(s)).cases).toMatchObject({ price: shown, subtotal: shown * 4 });
+    },
+    60_000,
+  );
+
+  it.each([
+    ["the price rose, lowered", 90, 24, 90],
+    ["the price rose, raised", 90, 48, 90],
+    ["the price fell, lowered", 110, 24, 100],
+    ["the price fell, raised", 110, 48, 100],
+  ])(
+    "shown before Save = saved, %s (W-2973)",
+    async (_what, sold, qty, price) => {
+      const s = await seed({ price: sold });
+      expect((await detail(s)).changedUnitPrice).toBe(price);
+      await save(s, [{ ...s.keep, qty }, s.other]);
+      const { cases } = await read(s);
+      expect(cases).toMatchObject({ price, subtotal: (price * qty) / 12 });
+      await save(s, [
+        { ...s.keep, qty },
+        { ...s.other, orderItemId: (await read(s)).lines[1].id, qty: 5 },
+      ]);
+      expect((await read(s)).cases).toEqual(cases);
     },
     60_000,
   );
@@ -720,7 +741,7 @@ describeDb("W-2968: buyer full-list edit of an order with a Case line, real Post
       ),
     );
     const { changedUnitPrice, ...rest } = await detail(s);
-    expect(changedUnitPrice).toBe(100);
+    expect(changedUnitPrice).toBe(90);
     expect(rest).toEqual(plainDetail);
   }, 60_000);
 });
