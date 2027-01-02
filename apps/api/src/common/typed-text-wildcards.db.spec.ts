@@ -9,6 +9,7 @@ import { findScanMatches } from "../products/scan-match";
 import { nameHolder } from "../products/product-name-rules";
 import { buildProductListWhere } from "../products/product-list-where";
 import { effectiveCategoryWhere } from "../products/effective-category-where";
+import { takeBackIncludes } from "../product-categories/label-writer";
 import { buyerCategoryWhere } from "../buyer/buyer-catalog-where";
 import { entitlementAuthorityFromEntitlements } from "../testing/entitlement-authority-provider";
 import { PrismaService } from "../prisma/prisma.service";
@@ -58,6 +59,7 @@ describeDb("W-4072 typed text is not a pattern — real Postgres", () => {
 
   afterAll(async () => {
     await prisma.product.deleteMany({ where: { tenantId } });
+    await prisma.productCategory.deleteMany({ where: { tenantId } });
     await prisma.tenant.delete({ where: { id: tenantId } });
     await prisma.$disconnect();
   });
@@ -139,5 +141,31 @@ describeDb("W-4072 typed text is not a pattern — real Postgres", () => {
       const rows = await prisma.product.findMany({ where: { tenantId, AND: [where] } as any });
       expect(rows.map((r) => r.id)).toEqual([own]);
     }
+  });
+
+  it("undoing a category takes its label back unless a variant stands in that very category", async () => {
+    const category = { data: { tenantId, name: "Size_1" } };
+    const categoryId = (await prisma.productCategory.create(category)).id;
+    const family = async (name: string, variantCategory: string) => {
+      const id = await mk(name);
+      await mk(`${name} 1`, { parentProductId: id, category: variantCategory });
+      await prisma.productCategoryLabel.create({
+        data: { tenantId, productId: id, categoryId, mode: "INCLUDE" },
+      });
+      return id;
+    };
+    const other = await family("Undo other", "SizeX1");
+    const same = await family("Undo same", "size_1");
+    await prisma.$transaction((tx) =>
+      takeBackIncludes(tx, {
+        tenantId,
+        categoryId,
+        productIds: [other, same],
+        text: "Size_1",
+        at: new Date(Date.now() + 60_000),
+      }),
+    );
+    const left = await prisma.productCategoryLabel.findMany({ where: { tenantId, categoryId } });
+    expect(left.map((l) => l.productId)).toEqual([same]);
   });
 });
