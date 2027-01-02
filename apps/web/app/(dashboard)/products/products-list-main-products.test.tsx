@@ -6,10 +6,14 @@ import ProductsPage from "./page";
 
 setWideViewport();
 
-// Next hands every address write on to useSearchParams
+// As Next 15 does: it marks every history entry with `__NA`, and a write that carries the mark is taken for its own,
+// so useSearchParams never hears of it.
+let mockQuery = "";
 const replaceState = window.history.replaceState;
-window.history.replaceState = function (...args) {
-  replaceState.apply(this, args);
+window.history.replaceState = function (state, unused, url) {
+  replaceState.call(this, { ...state, __NA: true }, unused, url);
+  if (state?.__NA) return;
+  mockQuery = window.location.search;
   window.dispatchEvent(new Event("address"));
 };
 
@@ -42,7 +46,7 @@ jest.mock("next/navigation", () => ({
         window.addEventListener("address", draw);
         return () => window.removeEventListener("address", draw);
       },
-      () => window.location.search,
+      () => mockQuery,
     );
     return useMemo(() => new URLSearchParams(query), [query]);
   },

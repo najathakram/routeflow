@@ -72,7 +72,8 @@ export function useVariantRows<T extends ListRow<T>>(list: T[], selected: Readon
       const ids = Object.keys(next).map((k) => (next[k] ? k : `-${k}`));
       const query = new URLSearchParams(window.location.search);
       query.set("open", ids.join());
-      window.history.replaceState(window.history.state, "", `?${query}`);
+      // no state: Next takes a write with its own state for its own, and the address would change behind its back
+      window.history.replaceState(null, "", `?${query}`);
       // the table draws its cells again, so the pressed button is a new one: give it the keyboard back
       requestAnimationFrame(() => document.getElementById(`variants-of-${id}`)?.focus());
     },
