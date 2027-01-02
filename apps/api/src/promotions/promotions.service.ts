@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
-import { PromotionScope } from "@prisma/client";
+import { type Prisma, PromotionScope } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   ruleCanZeroPrice,
@@ -273,9 +273,31 @@ export class PromotionsService {
     const tenantId = this.prisma.getTenantId();
     if (!tenantId) return [];
     if (!promotionsOn(await this.featureConfig.getEffectiveMode(tenantId, "promotions"))) return [];
+    return this.withProductIds({ isActive: true, startsAt: { lte: now }, endsAt: { gte: now } });
+  }
+
+  /**
+   * W-2973: every promotion of these products that started, over or switched off included: it tells what an order's
+   * line was sold at, never what a new sale costs. No oldest day: a line can be older than the order it was joined into.
+   */
+  everRan(productIds: string[]) {
+    const products = { productId: { in: productIds } };
+    return this.withProductIds(
+      {
+        startsAt: { lte: new Date() },
+        OR: [{ scope: { not: PromotionScope.PRODUCTS } }, { products: { some: products } }],
+      },
+      products,
+    );
+  }
+
+  private async withProductIds(
+    where: Prisma.PromotionWhereInput,
+    products?: Prisma.PromotionProductWhereInput,
+  ) {
     const promos = await this.prisma.forTenant().promotion.findMany({
-      where: { isActive: true, startsAt: { lte: now }, endsAt: { gte: now } },
-      include: { products: { select: { productId: true } } },
+      where,
+      include: { products: { where: products, select: { productId: true } } },
       orderBy: { endsAt: "asc" },
     });
     return promos.map((p: any) => ({
@@ -288,7 +310,7 @@ export class PromotionsService {
       scope: p.scope,
       category: p.category,
       startsAt: p.startsAt,
-      endsAt: p.endsAt,
+      endsAt: p.isActive || p.endsAt < p.updatedAt ? p.endsAt : p.updatedAt, // switched off: its last change
       productIds: p.products.map((pp: any) => pp.productId),
     }));
   }
