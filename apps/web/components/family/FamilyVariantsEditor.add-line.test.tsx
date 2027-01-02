@@ -1,6 +1,6 @@
 /** W-4027: the one-line add under a family's variants, through the editor that holds it. */
 import * as React from "react";
-import { useQuery } from "@tanstack/react-query";
+import { onlineManager, useQuery } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Providers } from "@/app/providers";
@@ -87,6 +87,7 @@ const slow = () => {
   return calls;
 };
 
+afterEach(() => onlineManager.setOnline(true));
 beforeEach(() => {
   jest.clearAllMocks();
   patch.mockReset();
@@ -140,9 +141,7 @@ describe("one short line adds a variant", () => {
     const user = userEvent.setup();
     render(ui([CHERRY], price));
     await act(async () => undefined);
-    const none = price === undefined;
-    if (!none) expect(box("Price")).toHaveValue("");
-    await user.clear(box("Price"));
+    expect(box("Price")).toHaveValue("");
     await user.type(box("Name"), "Mint{Enter}");
     expect(line().getByText("Enter a price.")).toBeInTheDocument();
     expect(box("Price")).toHaveFocus();
@@ -153,7 +152,7 @@ describe("one short line adds a variant", () => {
   it("no name: the grid's message at Name, and nothing is sent", async () => {
     const user = userEvent.setup();
     await mount();
-    await user.type(box("SKU"), "1042{Enter}");
+    await user.type(box("SKU"), "1042{Enter}{Enter}");
     expect(line().getByText("Enter a name.")).toBeInTheDocument();
     expect(box("Name")).toHaveFocus();
     expect(patch).not.toHaveBeenCalled();
@@ -164,6 +163,104 @@ describe("one short line adds a variant", () => {
     await mount();
     expect(screen.getByText("Cherry")).toBeInTheDocument();
     expect(screen.queryByRole("form", { name: "Add a variant" })).toBeNull();
+  });
+});
+
+describe("a scanner sends Enter after each code", () => {
+  const codes = () => [box("SKU").value, box("Barcode").value];
+
+  it("a name, a scan, a scan: one variant with both codes", async () => {
+    const user = userEvent.setup();
+    await mount();
+    await user.type(box("Name"), "Mint{Tab}");
+    await user.keyboard("1042{Enter}");
+    expect(patch).not.toHaveBeenCalled();
+    expect(box("Barcode")).toHaveFocus();
+    await user.keyboard("0400{Enter}");
+    expect(sent()).toEqual([{ name: "Mint", sku: "1042", barcode: "0400", pricePerUnit: "3.00" }]);
+    expect(codes()).toEqual(["", ""]);
+  });
+
+  it("no barcode: Enter at SKU, Enter again, and it is added without one", async () => {
+    const user = userEvent.setup();
+    await mount();
+    await user.type(box("Name"), "Mint{Tab}");
+    await user.keyboard("1042{Enter}{Enter}");
+    expect(sent()).toEqual([{ name: "Mint", sku: "1042", pricePerUnit: "3.00" }]);
+    expect(box("Name")).toHaveFocus();
+  });
+
+  it("the barcode is there already: Enter at SKU adds", async () => {
+    const user = userEvent.setup();
+    await mount();
+    await user.type(box("Name"), "Mint");
+    await user.type(box("Barcode"), "0400");
+    await user.type(box("SKU"), "1042{Enter}");
+    expect(sent()).toEqual([{ name: "Mint", sku: "1042", barcode: "0400", pricePerUnit: "3.00" }]);
+  });
+
+  it("the Add button, pressed from the SKU box, adds at once", async () => {
+    const user = userEvent.setup();
+    await mount();
+    await user.type(box("Name"), "Mint");
+    await user.type(box("SKU"), "1042");
+    await user.click(line().getByRole("button", { name: "Add" }));
+    expect(sent()).toEqual([{ name: "Mint", sku: "1042", pricePerUnit: "3.00" }]);
+  });
+});
+
+describe("the line says what it is doing", () => {
+  const status = () => line().getByRole("status");
+
+  it("one: adding, then added", async () => {
+    const calls = slow();
+    const user = userEvent.setup();
+    await mount();
+    await user.type(box("Name"), "Mint{Enter}");
+    expect(status()).toHaveTextContent(/^Adding Mint…$/);
+    await calls[0].ok();
+    expect(status()).toHaveTextContent(/^Mint added$/);
+    await user.type(box("Name"), "Lime{Enter}");
+    expect(status()).toHaveTextContent(/^Adding Lime…$/);
+  });
+
+  it("several waiting: the rest are counted, and at the end each added one is named", async () => {
+    const calls = slow();
+    const user = userEvent.setup();
+    await mount();
+    await user.type(box("Name"), "Mint{Enter}Lime{Enter}Peach{Enter}");
+    expect(status()).toHaveTextContent(/^Adding Mint and 2 more…$/);
+    await calls[0].ok();
+    expect(status()).toHaveTextContent(/^Adding Lime and 1 more…$/);
+    await calls[1].fail(refuse("name", "Lime", "NAME_TAKEN"));
+    expect(status()).toHaveTextContent(/^Adding Peach…$/);
+    await calls[2].ok();
+    expect(status()).toHaveTextContent(/^Mint, Peach added$/);
+  });
+
+  it("refused, or without an answer: never says added", async () => {
+    const calls = slow();
+    const user = userEvent.setup();
+    await mount();
+    await user.type(box("Name"), "Mint{Enter}");
+    expect(status()).toHaveTextContent(/^Adding Mint…$/);
+    await calls[0].fail(refuse("name", "Mint", "NAME_TAKEN"));
+    expect(line().queryByRole("status")).toBeNull();
+    await user.type(box("Name"), " 2{Enter}");
+    await calls[1].fail({ request: {} });
+    expect(line().queryByRole("status")).toBeNull();
+  });
+
+  it("offline: it stays at adding until the save could go out", async () => {
+    const user = userEvent.setup();
+    await mount();
+    act(() => onlineManager.setOnline(false));
+    await user.type(box("Name"), "Mint{Enter}");
+    expect(patch).not.toHaveBeenCalled();
+    expect(status()).toHaveTextContent(/^Adding Mint…$/);
+    act(() => onlineManager.setOnline(true));
+    await waitFor(() => expect(status()).toHaveTextContent(/^Mint added$/));
+    expect(patch).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -229,7 +326,7 @@ describe("one save after another", () => {
     const user = userEvent.setup();
     await mount();
     await user.click(box("Name"));
-    await user.keyboard("Mint{Enter}Lime{Tab}1042{Enter}Peach{Enter}Plum");
+    await user.keyboard("Mint{Enter}Lime{Tab}1042{Enter}{Enter}Peach{Enter}Plum");
     expect(sent().map((v) => v.name)).toEqual(["Mint"]);
     await calls[0].ok();
     expect(sent().map((v) => v.name)).toEqual(["Mint", "Lime"]);
@@ -253,7 +350,7 @@ describe("one save after another", () => {
     await user.type(box("Name"), "Mint{Enter}Lime{Enter}Mint 2");
     await calls[0].fail(refuse("name", "Mint", "NAME_TAKEN"));
     await calls[1].fail(refuse("name", "Lime", "NAME_TAKEN"));
-    await user.click(line().getAllByRole("button", { name: "Dismiss" })[0]);
+    await user.click(line().getByRole("button", { name: "Dismiss Mint" }));
     expect(line().getByRole("alert")).toHaveTextContent(/^Lime wasn't added/);
     expect(box("Name")).toHaveValue("Mint 2");
     expect(box("Name")).toHaveFocus();
@@ -265,15 +362,16 @@ describe("one save after another", () => {
     const user = userEvent.setup();
     await mount();
     await user.type(box("Name"), "Mint");
-    await user.type(box("SKU"), "1042{Enter}");
+    await user.type(box("SKU"), "1042{Enter}{Enter}");
     expect(box("Name")).toHaveValue("");
     await calls[0].fail(refuse("sku", "1042", "CODE_TAKEN"));
     expect([box("Name").value, box("SKU").value]).toEqual(["Mint", "1042"]);
     expect(box("SKU")).toHaveFocus();
     expect(box("SKU")).toHaveAttribute("aria-invalid", "true");
+    expect(box("SKU")).toHaveAccessibleDescription(/^The SKU "1042" is already used/);
     await user.type(box("SKU"), "3");
     expect(line().queryByRole("alert")).toBeNull();
-    await user.keyboard("{Enter}");
+    await user.keyboard("{Enter}{Enter}");
     expect(sent()[1]).toMatchObject({ name: "Mint", sku: "10423" });
   });
 

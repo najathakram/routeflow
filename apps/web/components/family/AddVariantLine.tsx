@@ -50,6 +50,10 @@ export function AddVariantLine({ familyId, main }: { familyId: string; main?: Ma
   const latest = React.useRef(words);
   const [messages, setMessages] = React.useState<Messages>({});
   const [refused, setRefused] = React.useState<Array<{ name: string; text: string }>>([]);
+  const [waiting, setWaiting] = React.useState<string[]>([]);
+  /** The names saved since the line was last idle. */
+  const [added, setAdded] = React.useState<string[]>([]);
+  const id = React.useId();
   const filled = Number(main?.pricePerUnit) > 0 ? String(main?.pricePerUnit) : "";
   const pack = Number(main?.unitsPerBox) > 1 ? String(main?.unitsPerBox) : "";
   const perPack = pack && `, ${pack} per ${unitWords().pack.lower}`;
@@ -68,6 +72,7 @@ export function AddVariantLine({ familyId, main }: { familyId: string; main?: Ma
   const send = async (sent: Words, row: GridRow) => {
     try {
       await mutateAsync(diffVariantUpdates([], [row]));
+      setAdded((all) => [...all, sent.name]);
       setRefused((all) => all.filter((r) => r.name !== sent.name));
     } catch (err) {
       const unknown = outcomeUnknown(err);
@@ -84,6 +89,8 @@ export function AddVariantLine({ familyId, main }: { familyId: string; main?: Ma
       const why = Object.values(said).map((m) => m?.message).join(" "); // prettier-ignore
       const not = `${who}${who === name ? "" : ","} wasn't added: ${why.charAt(0).toLowerCase()}${why.slice(1)}`;
       setRefused((all) => [...all, { name, text: unknown ? `${who}: ${why}` : not }]);
+    } finally {
+      setWaiting((all) => all.slice(1));
     }
   };
 
@@ -101,9 +108,23 @@ export function AddVariantLine({ familyId, main }: { familyId: string; main?: Ma
     }
     put(EMPTY, {});
     focus("name");
+    if (!waiting.length) setAdded([]);
+    setWaiting((all) => [...all, sent.name]);
     chain.current = chain.current.then(() => send(sent, row));
   };
 
+  // A scanner ends each code with Enter: after the SKU comes the barcode. The button never passes here.
+  const afterSku = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+    if (e.currentTarget.name !== "sku" || latest.current.barcode.trim()) return;
+    e.preventDefault();
+    focus("barcode");
+  };
+
+  const more = waiting.length > 1 ? ` and ${waiting.length - 1} more` : "";
+  const doing = waiting.length
+    ? `Adding ${waiting[0]}${more}…`
+    : added[0] && `${added.join(", ")} added`;
   const labelText = "flex flex-col gap-1 text-xs font-medium text-navy/70";
   return (
     <form ref={form} onSubmit={submit} aria-label="Add a variant" className="space-y-2 pt-1">
@@ -115,6 +136,7 @@ export function AddVariantLine({ familyId, main }: { familyId: string; main?: Ma
             size="sm"
             variant="ghost"
             className="min-h-11"
+            aria-label={`Dismiss ${r.name}`}
             onClick={() => {
               setRefused((all) => all.filter((other) => other !== r));
               focus("name");
@@ -144,6 +166,8 @@ export function AddVariantLine({ familyId, main }: { familyId: string; main?: Ma
                   value={words[box] ?? filled}
                   aria-label={`New variant ${label}${box === "pricePerUnit" ? perPack : ""}`}
                   aria-invalid={messages[box] ? "true" : undefined}
+                  aria-describedby={messages[box] && id + box}
+                  onKeyDown={afterSku}
                   onChange={(e) =>
                     put(
                       { ...latest.current, [box]: e.target.value },
@@ -157,7 +181,7 @@ export function AddVariantLine({ familyId, main }: { familyId: string; main?: Ma
                   )}
                 />
               </label>
-              <Said message={messages[box]} />
+              <Said id={id + box} message={messages[box]} />
             </div>
           ),
         )}
@@ -166,14 +190,15 @@ export function AddVariantLine({ familyId, main }: { familyId: string; main?: Ma
         </Button>
       </div>
       <Said message={messages.line} />
+      {doing && <output className="block break-words text-sm text-navy/70">{doing}</output>}
     </form>
   );
 }
 
-function Said({ message: said }: { message?: CellMessage }) {
+function Said({ id, message: said }: { id?: string; message?: CellMessage }) {
   if (!said) return null;
   return (
-    <p role="alert" className="mt-1 text-xs text-danger">
+    <p id={id} role="alert" className="mt-1 text-xs text-danger">
       {said.message}{" "}
       {said.productId && (
         <Link href={`/products/${said.productId}`} className="underline underline-offset-2">
