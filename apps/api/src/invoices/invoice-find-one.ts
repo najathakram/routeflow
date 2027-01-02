@@ -173,7 +173,7 @@ export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?
       : {
           ...(await invoiceStaffDetailFields(deps.prisma, deps.featureConfig, user, inv)), // + SA-1508 editAction / editBlocked
           creditedLineIds: await creditedLineIdsOf(db, inv),
-          discountEnds: await discountEndsOf(db, inv.items), // W-4004
+          discountEnds: await discountEndsOf(db, inv), // W-4004
           // a buyer's read comes without a user
           movedPrices:
             user && user.role !== UserRole.DRIVER

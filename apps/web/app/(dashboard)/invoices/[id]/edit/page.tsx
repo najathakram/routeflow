@@ -868,7 +868,8 @@ export default function EditInvoicePage() {
     return { ...sum, subtotal: less(sum.subtotal), discount: less(sum.discount) };
   };
   const { subtotal, tax: taxTotal, total, discount: counted } = footerOf(items);
-  const amounts = withoutEnded(items, invDiscount, invoice).map(lineTotal);
+  const due = withoutEnded(items, invDiscount, invoice);
+  const amounts = due.map(lineTotal);
 
   // W-1502 item 37: typed edits are never lost to a link, Back or a tab close without a question.
   const formValue = {
@@ -2150,7 +2151,7 @@ export default function EditInvoicePage() {
                               className="h-9 rounded border border-surface-border bg-white px-2 md:px-1.5 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
                             />
                             <DiscountUsed
-                              discount={item.discount === item.fullDiscount ? item.discount : 0}
+                              discount={item.discount === item.fullDiscount ? due[at]!.discount : 0}
                               worth={lineTotal({ ...item, discount: 0 })}
                               over={overDiscounted(item)}
                             />

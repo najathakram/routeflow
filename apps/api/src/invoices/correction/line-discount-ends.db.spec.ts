@@ -39,6 +39,12 @@ interface Row {
   state?: State;
   tax?: string;
   header?: { discount?: number };
+  /** The first line's count, 2 of them free. */
+  free?: number;
+  /** Each given line's discount: 50.00 unless said. */
+  less?: number;
+  /** The invoice's discount, typed on the delivered draft: the order doesn't have it. */
+  onDraft?: number;
 }
 
 describeDb("W-4004: which lines of a sale's invoice can lose their discount, real Postgres", () => {
@@ -55,10 +61,41 @@ describeDb("W-4004: which lines of a sale's invoice can lose their discount, rea
     const gone = { ...head, invoiceNumber: `${head.invoiceNumber}-V`, status: "VOID" };
     await w.p.invoice.create({ data: { ...gone, items: { create: rows } } });
   };
-  const start = async ({ kind, behind, given, of, off, state = "SENT", tax }: Row) => {
+  const start = async ({
+    kind,
+    behind,
+    given,
+    of,
+    off,
+    state = "SENT",
+    tax,
+    free,
+    less = 50,
+    onDraft,
+  }: Row) => {
     const line = kind === "Case" ? CASES : PLAIN;
-    const w = await all.world(state, { lines: Array(of).fill(line), off, taxRate: tax });
+    const units = line === CASES ? 12 : 1;
+    const withFree = {
+      ...line,
+      qty: free! * units,
+      line: line.line && { ...line.line, boxes: free },
+    };
+    const lines = Array(of).fill(line);
+    if (free) lines[0] = withFree;
+    const w = await all.world(state, { lines, off, taxRate: tax });
     const own = { tenantId: w.tenantId };
+    if (free) {
+      const data = { promoFreeUnits: 2, subtotal: (free - 2) * 5 };
+      const { id: productId } = w.products[0];
+      await w.p.orderItem.updateMany({ where: { ...own, productId }, data });
+      await w.p.invoiceItem.updateMany({ where: { invoice: own, productId }, data });
+      const figures = {
+        where: own,
+        data: { subtotal: of * 50 - 60 + free * 5, total: of * 50 - 60 + free * 5 - off },
+      };
+      await w.p.order.updateMany(figures);
+      await w.p.invoice.updateMany(figures);
+    }
     if (kind === "Case") {
       const unitLabel = "Case";
       for (const { id: productId } of w.products)
@@ -69,7 +106,14 @@ describeDb("W-4004: which lines of a sale's invoice can lose their discount, rea
       await w.p.invoiceItem.updateMany({ where: { invoice: own }, data: { unitLabel } });
     }
     if (behind === "a void bill") await voidBehind(w);
-    for (const name of ["A", "B", "C"].slice(0, given)) await w.save({ [name]: { discount: 50 } });
+    const names = ["A", "B", "C"].slice(0, given);
+    if (onDraft) {
+      const typed = Object.fromEntries(names.map((name) => [name, { discount: less }]));
+      const { id } = await w.inv();
+      await w.p.invoice.update({ where: { id }, data: { status: "DRAFT" } });
+      await w.save(typed, { discount: onDraft, expectedOrderRevisionNumber: undefined });
+      await w.p.invoice.update({ where: { id }, data: { status: "SENT" } });
+    } else for (const name of names) await w.save({ [name]: { discount: less } });
     if (behind === "only on the invoice")
       await w.p.orderItem.updateMany({ where: own, data: { subtotal: 50, lineDiscount: null } });
     return w;
@@ -99,6 +143,16 @@ describeDb("W-4004: which lines of a sale's invoice can lose their discount, rea
   const second = { B: { unitPrice: 6 } };
   rows.push({ kind: "plain", ...three, behind: "only on the invoice", change: second, total: 10 });
 
+  // the save ends the free units, so it counts 12 x 8.50: 52.00 is left and the line keeps its discount
+  const none = { ...three, behind: "no void bill", free: 12 } as const;
+  rows.push({ kind: "plain", ...none, change: { A: { unitPrice: 8.5 } }, total: 2 });
+  // the same on one line: 10 x 4.25 less 35.00
+  const one = { behind: "no void bill", given: 1, of: 1, off: 0, free: 10, less: 35 } as const;
+  rows.push({ kind: "plain", ...one, change: { A: { unitPrice: 4.25 } }, total: 7.5 });
+  // the save asks whether the order's own discount leaves 0.00, and the order has none
+  const draft = { ...three, given: 2, of: 2, off: 0, less: 20, onDraft: 50 } as const;
+  rows.push({ kind: "plain", ...draft, change: { A: { unitPrice: 2.5 } }, total: 0 });
+
   it.each(rows)(
     "$kind lines, $behind, $given of $of given away, $off off, $state $tax $change: $total",
     async (row) => {
@@ -111,7 +165,7 @@ describeDb("W-4004: which lines of a sale's invoice can lose their discount, rea
       expect(await total(w)).toBe(saved);
       const ends = answer.items.filter((r: any) => answer.discountEnds?.includes(r.id));
       const due = { "a void bill": row.given, "no void bill": 0, "only on the invoice": 2 };
-      expect(ends).toHaveLength(due[row.behind]);
+      expect(ends).toHaveLength(row.free || row.onDraft ? 0 : due[row.behind]);
     },
     T,
   );

@@ -562,6 +562,26 @@ describe("W-3164: the discount typed on a sent sale", () => {
         expect(summary().at(-1)).toBe("Total$47.20");
       });
 
+      it("guard: a line with free units, which the server doesn't name: 0.00 (the save: 2.00)", async () => {
+        const free = { qty: 12, promoFreeUnits: 2 };
+        beside(50, [[50, 0, free], [50, 50], [50, 0]], { discountEnds: [] }); // prettier-ignore
+        await type(PRICE, "8.5");
+        expect(summary().at(-1)).toBe("Total$0.00");
+      });
+
+      it("guard: a discount only the delivered draft got, so none is named: 0.00 (the save: 0.00)", async () => {
+        const less = { lineDiscount: 20, discount: 20, subtotal: 30 };
+        beside(50, [[20, 30, less], [20, 30, less]], { discountEnds: [] }); // prettier-ignore
+        await type(PRICE, "2.5");
+        expect(summary().at(-1)).toBe("Total$0.00");
+      });
+
+      it("the note under the box: a discount that ends isn't used", async () => {
+        start(50, withThird, "plain");
+        await type(PRICE, "4");
+        expect(screen.queryByText(/\$40\.00 used/)).toBeNull();
+      });
+
       it("guard: a line that keeps its discount: 0.00", async () => {
         start(50, saved, "plain", false);
         await type(PRICE, "6");

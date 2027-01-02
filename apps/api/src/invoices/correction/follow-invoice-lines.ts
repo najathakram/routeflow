@@ -34,15 +34,24 @@ const onlyBilled = (row: any, line: any): boolean =>
   row.discount > 0 &&
   Number(row.subtotal) < Number(line.subtotal);
 
-/** W-4004: the invoice's lines whose discount ends where a new price or count would leave it at 0.00 (`gone` in `refit`). */
-export async function discountEndsOf(db: any, items: readonly any[]): Promise<string[]> {
-  const rows = items.filter((r) => r.orderItemId && Number(r.lineDiscount ?? r.discount) > 0);
-  if (!rows.length) return [];
-  const where = { id: { in: rows.map((r) => r.orderItemId) } };
-  const lines: any[] = await db.orderItem.findMany({ where, include: LINE_DISCOUNT_INCLUDE });
-  const ends = (r: any) => (l: any) =>
-    l.id === r.orderItemId && (onlyBilled(r, l) || !keepsDiscount(l));
-  return rows.filter((r) => lines.some(ends(r))).map((r) => r.id);
+/**
+ * W-4004: the invoice's lines whose discount ends where a new price or count would leave it at 0.00 (`gone` in `refit`).
+ * None unless the page's sum is then the save's: the order has the same lines, counts and discount, and no free units.
+ */
+export async function discountEndsOf(db: any, inv: any): Promise<string[]> {
+  const rows: any[] = inv.items.filter((r: any) => r.orderItemId);
+  const given = rows.filter((r) => Number(r.lineDiscount ?? r.discount) > 0);
+  if (!given.length) return [];
+  const live = { where: { status: { not: "CANCELLED" } }, include: LINE_DISCOUNT_INCLUDE };
+  const select = { discountAmount: true, lineItems: live };
+  const order: any = await db.order.findFirst({ where: { id: inv.orderId }, select });
+  const lineOf = (r: any) => order?.lineItems.find((l: any) => l.id === r.orderItemId);
+  const agrees = (r: any) =>
+    !r.promoFreeUnits && alike(r, { ...lineOf(r) }, ["qty", "promoFreeUnits"]);
+  const whole = order?.lineItems.length === rows.length && rows.every(agrees);
+  if (!whole || !same(order.discountAmount, inv.discount)) return [];
+  const ends = (r: any, line: any) => onlyBilled(r, line) || !keepsDiscount(line);
+  return given.filter((r) => ends(r, lineOf(r))).map((r) => r.id);
 }
 
 /**
