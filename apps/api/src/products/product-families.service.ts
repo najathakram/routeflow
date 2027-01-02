@@ -10,7 +10,7 @@ import { Prisma } from "@prisma/client";
 import type { FamilyRowConflict } from "@routeflow/types";
 import { mostUsed, roundMoney, roundUnitCost, type FamilyLadderRow } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { retryOnTxConflict } from "../common/tx-retry";
+import { retryOnTxConflict, TX_CONFLICT_MAX_ATTEMPTS, txConflictState } from "../common/tx-retry";
 import { assertSafeProductNames } from "../common/text-cell-guards";
 import { AuditService } from "../audit/audit.service";
 import { EntitlementsService } from "../billing/entitlements.service";
@@ -596,8 +596,10 @@ export class ProductFamiliesService {
     // S4: one cached flag read, before the transaction opens.
     const unitsV2 = await this.unitsPricesV2.isOn(this.entitlements, tenantId);
     const txOptions = { timeout: 60_000 }; // up to 200 rows, each with writes of its own, as a flavor rename has
+    let tries = 0;
     const run = () =>
       this.prisma.tenantTransaction(async (tx: CatalogTx) => {
+        tries += 1;
         // House order (product-catalog-sync.ts): every code written or held in ONE sorted call, then the family row (an add
         // must not race propagateFamilyPrice), then the name locks (sorted), then the touched rows in id order.
         const held = await variantCodes(tx, tenantId, touchedIds);
@@ -699,9 +701,12 @@ export class ProductFamiliesService {
           // eslint-disable-next-line no-await-in-loop -- id order: two PATCHes on one family cannot deadlock
           await lockProductRow(tx, tenantId, id);
         }
-        // `held` was read before the locks. A code that came since isn't locked, and locking it now would be too late.
-        const now = await variantCodes(tx, tenantId, touchedIds);
-        if (now.some((c) => c.trim() && !lockedCodes.has(c))) throw codesChanged();
+        // `held` was read before the locks. A code that came since isn't locked, and locking it now would be too late:
+        // start again. The last try goes on, as an edit needs no lock on it; a switch-off still checks its own below.
+        if (tries < TX_CONFLICT_MAX_ATTEMPTS) {
+          const now = await variantCodes(tx, tenantId, touchedIds);
+          if (now.some((c) => c.trim() && !lockedCodes.has(c))) throw codesChanged();
+        }
 
         const conflicts: FamilyRowConflict[] = [
           ...familyGridConflicts(
@@ -900,9 +905,9 @@ export class ProductFamiliesService {
 
     let result;
     try {
-      // A code that changed meanwhile runs the whole transaction again, every read included.
+      // A code that changed meanwhile, or a deadlock, runs the whole transaction again, every read included.
       result = await retryOnTxConflict("updateVariants", run, (e) =>
-        e?.response?.code === API_ERROR_CODES.CODES_CHANGED ? e.response.code : null,
+        e?.response?.code === API_ERROR_CODES.CODES_CHANGED ? e.response.code : txConflictState(e),
       );
     } catch (e) {
       // The P2002 backstop (Opus #2881 B3): a unique-index hit that slipped past the locks answers the same 409.

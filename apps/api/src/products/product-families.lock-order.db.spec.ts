@@ -19,6 +19,7 @@ import { StorageService } from "../storage/storage.service";
 import { SystemConfigService } from "../system-config/system-config.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { entitlementAuthorityFromEntitlements } from "../testing/entitlement-authority-provider";
+import * as familyPrice from "./family-price";
 import * as catalogSync from "./product-catalog-sync";
 import { ProductFamiliesService } from "./product-families.service";
 import { ProductsService } from "./products.service";
@@ -205,6 +206,31 @@ describeDb("W-3994: the variants table and a product save, at the same moment", 
     expect(await read(mint.id)).toMatchObject({ sku: "MINT-1" });
   });
 
+  it("the product page adds the same variant and waits for the family: the table runs again and names the row", async () => {
+    const real = familyPrice.lockFamilyRow;
+    let holds!: () => void;
+    const held = new Promise<void>((resolve) => (holds = resolve));
+    // the new product has the name's lock; it asks for the family only once the table, which has that, waits for the name
+    jest.spyOn(familyPrice, "lockFamilyRow").mockImplementationOnce(async (...args) => {
+      holds();
+      await someoneWaits();
+      await real(...args);
+    });
+    const dto = { name: "Lime", sku: "LIME-9", unit: "each", pricePerUnit: 1 };
+    const create = tenantCtx.run(t, () =>
+      products.create({ ...dto, parentProductId: main.id } as never, { reparentVia: "editor" }),
+    );
+    await Promise.race([held, create]);
+    const [created, refused] = await Promise.allSettled([create, table({ add: [LIME] })]);
+    expect(created).toMatchObject({ status: "fulfilled", value: { sku: "LIME-9" } });
+    expect(refused).toMatchObject({
+      reason: {
+        response: { code: "FAMILY_ROWS_CONFLICT", rows: [expect.objectContaining({ row: 0 })] },
+      },
+    });
+    expect(emit.mock.calls).toHaveLength(1); // the new product's own
+  });
+
   describe("a code changes after the table read it and before it is locked", () => {
     /** Changes the variant's sku as each of the first `times` runs is about to lock; gives what every run locked. */
     const changing = (times: number, before?: (nth: number) => Promise<unknown>) => {
@@ -247,11 +273,23 @@ describeDb("W-3994: the variants table and a product save, at the same moment", 
       expect(await assigned()).toBe(1);
     });
 
-    it("three times in a row: the message that exists, nothing saved and nobody told", async () => {
+    it("three times in a row: an edit is saved all the same, once", async () => {
       const runs = changing(3);
-      await expect(both()).rejects.toMatchObject({ response: { code: "CODES_CHANGED" } });
+      await both();
       expect(runs).toHaveLength(3);
-      expect(await read(mint.id)).toMatchObject({ sku: "MINT-4", barcode: null });
+      expect(await read(mint.id)).toMatchObject({ sku: "MINT-4", barcode: "0500" });
+      expect(await addedLime()).toHaveLength(1);
+      expect([emit.mock.calls.length, history.mock.calls.length]).toEqual([1, 1]);
+      expect(await assigned()).toBe(1);
+    });
+
+    it("three times in a row, for a switch-off: the message that exists, nothing saved and nobody told", async () => {
+      const runs = changing(3);
+      await expect(table({ add: [LIME], deactivate: [mint.id] })).rejects.toMatchObject({
+        response: { code: "CODES_CHANGED" },
+      });
+      expect(runs).toHaveLength(3);
+      expect(await read(mint.id)).toMatchObject({ sku: "MINT-4", isActive: true });
       expect(await addedLime()).toEqual([]);
       expect([emit.mock.calls.length, history.mock.calls.length]).toEqual([0, 0]);
       expect(await assigned()).toBe(0);
