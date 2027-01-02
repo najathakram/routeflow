@@ -18,6 +18,7 @@ export interface OrderOverpayInfo {
   /** W-3353: why this money can't be moved; and what the person can choose when it can. */
   heldBy?: ExcessHold;
   choices?: PaidCutChoices;
+  changed?: boolean;
 }
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -35,7 +36,7 @@ export function parseOrderEditWouldOverpay(err: unknown): OrderOverpayInfo | nul
   const heldBy = String(d.heldBy);
   return {
     ...(Object.hasOwn(EXCESS_HOLD_SENTENCES, heldBy) ? { heldBy: heldBy as ExcessHold } : {}),
-    ...(ask ? { choices: ask.choices } : {}),
+    ...(ask ? { choices: ask.choices, changed: ask.changed } : {}),
     invoiceId: typeof d.invoiceId === "string" ? d.invoiceId : null,
     paid: num(d.paid),
     projectedTotal: num(d.projectedTotal),

@@ -123,6 +123,7 @@ export async function settleLeftOverInTx(
   const { pending, answer } = c.excess;
   if (!isOffice(c.user) || pending.length > 0) return; // a move left over from the judge refuses the save
   if (answer?.answer === "PAYMENT") return; // W-3353: never credit for a payment they say was typed wrong
+  if (answer) delete answer.credit; // this credit was never asked about, so there is no amount to compare
   const rebuilt = live.filter((i) => i.status !== InvoiceStatus.DRAFT);
   for (const { id: invoiceId, total } of rebuilt) {
     const rows = await outsideRows(tx, invoiceId);

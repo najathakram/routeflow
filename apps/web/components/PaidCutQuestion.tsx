@@ -1,7 +1,7 @@
 "use client";
 
 import { forwardRef, useId, type ReactNode } from "react";
-import type { PaidCutChoice } from "@routeflow/types";
+import { PAYMENTS_CHANGED, type PaidCutChoice } from "@routeflow/types";
 import { formatMoney } from "@/lib/format";
 import type { PaidCutAsk } from "@/lib/paid-cut";
 
@@ -16,7 +16,10 @@ export const PaidCutQuestion = forwardRef<
     disabled?: boolean;
     creditHint?: ReactNode;
   }
->(function PaidCutQuestion({ paid, total, choices, value, onChange, disabled, creditHint }, ref) {
+>(function PaidCutQuestion(
+  { paid, total, choices, changed, value, onChange, disabled, creditHint },
+  ref,
+) {
   const id = useId();
   const fix = choices.correctPayment;
   const options: Array<[Answer, string]> = [
@@ -30,9 +33,14 @@ export const PaidCutQuestion = forwardRef<
       role="radiogroup"
       tabIndex={-1}
       aria-labelledby={`${id}q`}
-      aria-describedby={choices.whyNot || choices.creditReturned ? `${id}back ${id}why` : undefined}
+      aria-describedby={
+        changed || choices.whyNot || choices.creditReturned
+          ? `${id}changed ${id}back ${id}why`
+          : undefined
+      }
       className="flex min-w-0 flex-col rounded-md text-sm text-navy focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
     >
+      {changed && <p id={`${id}changed`}>{PAYMENTS_CHANGED}</p>}
       <p id={`${id}q`} className="font-medium">
         The customer paid {formatMoney(paid)}. The new total is {formatMoney(total)}.
       </p>

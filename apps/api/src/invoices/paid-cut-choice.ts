@@ -1,7 +1,7 @@
 import { ConflictException } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
 import { BLOCKING_PAYMENT, roundMoney, sumSignedMoney } from "@routeflow/pricing";
-import type { PaidCutChoice, PaidCutChoices } from "@routeflow/types";
+import { PAYMENTS_CHANGED, type PaidCutChoice, type PaidCutChoices } from "@routeflow/types";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
 import { onlinePaymentGroups } from "../payment-requests/online-payment-kind";
@@ -20,6 +20,10 @@ export const WHY_PAYMENT_STAYS = {
   AT_BANK: "This check is at the bank, so its amount stays.",
   SPREAD: "This payment covers more than one invoice, so change it on the payment.",
   MORE: "There is more than one payment, so change the wrong one on the payment.",
+  SPREAD_NO_RIGHT:
+    "This payment covers more than one invoice. If it is wrong, ask someone who can change payments.",
+  MORE_NO_RIGHT:
+    "There is more than one payment. If one is wrong, ask someone who can change payments.",
   LEFT_CREDIT: "This payment already left credit, so its amount stays.",
   TO_ZERO: "A payment can't be changed to 0.00, so its amount stays.",
   NO_RIGHT: "You can leave credit. Changing a payment needs the Finance permission.",
@@ -36,8 +40,10 @@ export async function paidCutAnswerOf(
 ): Promise<PaidCutAnswer | undefined> {
   if (!choice || (user?.role !== UserRole.TENANT_ADMIN && user?.role !== UserRole.OPERATOR)) return;
   const permissions = new OperatorPermissionsService(prisma as PrismaService);
+  // credit with no amount is never asked again, so its right isn't read
   const mayCorrect =
-    choice.answer !== "CREDIT" && (await permissions.hasAny(user as JwtPayload, ["FINANCE"]));
+    (choice.answer !== "CREDIT" || choice.credit != null) &&
+    (await permissions.hasAny(user as JwtPayload, ["FINANCE"]));
   return { ...choice, mayCorrect };
 }
 
@@ -54,9 +60,9 @@ export async function paidCutChoices(
   });
   const [{ invoiceId }] = moves;
   const [payment, ...others] = await outsideRows(db, invoiceId);
-  if (moves.length > 1 || others.length > 0) return only("MORE");
+  if (moves.length > 1 || others.length > 0) return only(mayCorrect ? "MORE" : "MORE_NO_RIGHT");
   const live = await receiptPaymentIds(db, payment, BLOCKING_PAYMENT); // a voided part no longer counts
-  if (live.length > 1) return only("SPREAD");
+  if (live.length > 1) return only(mayCorrect ? "SPREAD" : "SPREAD_NO_RIGHT");
   if ((await onlinePaymentGroups(db, [payment.paymentGroupId])).size > 0) return only("ONLINE");
   if ((payment.checkStatus ?? "RECORDED") !== "RECORDED") return only("AT_BANK");
   if (await receiptStillHoldsCredit(db, payment)) return only("LEFT_CREDIT");
@@ -69,7 +75,8 @@ export async function paidCutChoices(
 
 /**
  * Under the lock, just before the money moves: is the payment lowered with no credit made? Only when the answer names
- * the very payment and figures that still hold. Else nothing is saved and the person is asked again, never given credit.
+ * the very payment and figures that still hold; credit that names its amount must still be that amount. Else nothing is
+ * saved and the person is asked again, never given other credit.
  * A save that `asks` and has no answer is asked here for the first time. With nothing over, no payment moves and nothing
  * is refused.
  */
@@ -83,12 +90,16 @@ export async function correctsPayment(
   }: Pick<ExcessMoves, "answer" | "pending" | "asks"> & Partial<Pick<ExcessMoves, "moved">>,
 ): Promise<boolean> {
   const first = asks && !answer?.answer;
-  if (pending.length === 0 || (answer?.answer !== "PAYMENT" && !first)) return false;
+  const credit = answer?.answer === "CREDIT";
+  if (pending.length === 0 || (credit && answer.credit == null) || (!answer?.answer && !first))
+    return false;
   const choices = await paidCutChoices(tx, pending, !!answer?.mayCorrect);
+  if (credit && answer.credit === choices.credit) return false;
   const now = choices.correctPayment;
   const same = (key: "paymentId" | "from" | "to") => now?.[key] === answer?.[key];
-  if (!first && same("paymentId") && same("from") && same("to")) return true;
+  if (!first && !credit && same("paymentId") && same("from") && same("to")) return true;
   const back = sumSignedMoney([...(moved?.values() ?? [])].map((m) => m.creditReturned ?? 0));
   if (back) choices.creditReturned = back;
-  throw new ConflictException({ ...pending[0].body, choices });
+  const message = (!credit && choices.whyNot) || PAYMENTS_CHANGED;
+  throw new ConflictException({ ...pending[0].body, ...(first ? {} : { message }), choices });
 }

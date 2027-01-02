@@ -137,6 +137,7 @@ export function useOrderOverpayGuard(
             paid={ask.paid as number}
             total={ask.projectedTotal as number}
             choices={ask.choices}
+            changed={ask.changed}
             value={pick}
             onChange={setPick}
           />
