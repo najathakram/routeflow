@@ -18,6 +18,7 @@ import { EditCasesPieces } from "./EditCasesPieces";
 import { isCasesPiecesLine } from "../edit-cases-pieces";
 import { useEditLineStock } from "../edit-line-stock";
 import { DiscountUsed } from "@/components/DiscountUsed";
+import { STICKY_ADD_BOTTOM } from "@/components/sticky-add";
 import { CostEye } from "@/components/cost/CostDisplay";
 import { LineStockNote } from "@/components/LineStockNote";
 import { EDIT_QTY_INPUT, EDIT_TAP_BELOW_LG } from "../edit-line-controls";
@@ -1256,6 +1257,8 @@ export function EditableLineItems({
           // bordered card — the price row and the note used to be bare ml-11 siblings under it.
           className={cn(
             "rounded-lg border px-3 py-2.5 transition-colors",
+            // W-4026: a new line, or a field reached by Tab, stops above the add box and the Save bar.
+            "scroll-mb-[calc(var(--rf-bottom-bar-h,0px)+5rem)] [&_:is(input,button,select,textarea)]:scroll-mb-[calc(var(--rf-bottom-bar-h,0px)+5rem)]",
             item.cancelled
               ? "border-surface-border bg-surface-raised opacity-60"
               : "border-surface-border bg-white",
@@ -1674,7 +1677,7 @@ export function EditableLineItems({
       ))}
 
       {/* ── Add Item / Scan row ── */}
-      <div ref={addRef} className="relative">
+      <div ref={addRef} className={STICKY_ADD_BOTTOM}>
         <EditScanBar
           inputRef={addInputRef}
           value={addSearch}
@@ -1696,9 +1699,9 @@ export function EditableLineItems({
           }}
           onError={(message) => toast({ variant: "error", title: message })}
         />
-        {/* r5 N09: below sm the results open ABOVE the field; below it the pinned Save bar hid all but one row. */}
+        {/* r5 N09: the results open ABOVE the field; below it the pinned Save bar hid all but one row. */}
         {addOpen && addSearch.trim() && addListReady && (
-          <div className="absolute left-0 top-full z-50 mt-1 w-full rounded-lg border border-surface-border bg-white shadow-lg max-sm:bottom-full max-sm:top-auto max-sm:mb-1 max-sm:mt-0">
+          <div className="absolute bottom-full left-0 z-50 mb-1 w-full rounded-lg border border-surface-border bg-white shadow-lg">
             <ul className="max-h-52 overflow-y-auto py-1">
               {products.length === 0 && (
                 <li role="status" className="px-3 py-2 text-sm text-navy/70">

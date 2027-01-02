@@ -213,11 +213,11 @@ test.describe("Order-edit pricing readiness (F06)", () => {
 
     // ── Add the Tier product through the (now-enabled) scan/search input.
     await addInput.fill(tierProduct.name);
-    // Scoped to the add-row's own dropdown wrapper (the `relative`-positioned
+    // Scoped to the add-row's own dropdown wrapper (the `sticky`-positioned
     // ancestor `page.tsx` gives `addRef`) rather than the whole page, so this
     // can never collide with the identically-named line the click is about
     // to create just below it.
-    const addRow = addInput.locator("xpath=ancestor::div[contains(@class,'relative')][1]");
+    const addRow = addInput.locator("xpath=ancestor::div[contains(@class,'sticky')][1]");
     const dropdownOption = addRow.getByRole("button").filter({ hasText: tierProduct.name });
     await expect(dropdownOption).toBeVisible({ timeout: 10_000 });
     await dropdownOption.click();

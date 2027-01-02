@@ -1,7 +1,7 @@
 /**
  * apple-ux r5 (Edit Items at 390): jsdom has no layout, so the claims are pinned on the class tokens the CSS keys
  * off; the measured geometry is the host-run capture's job (see the PR's UI-proof checklist).
- *  - N09: the product search results are not under the pinned Save bar (the list opens ABOVE the field below sm)
+ *  - N09: the product search results are not under the pinned Save bar (the list opens ABOVE the field)
  *  - F11: the Remove control shows the word "Remove" on a phone (icon-only from sm up, still named)
  */
 import * as React from "react";
@@ -88,19 +88,34 @@ function PriceHarness({ boxed = false }: { boxed?: boolean }) {
 const tokens = (el: Element | null) =>
   (el?.getAttribute("class") ?? "").split(/\s+/).filter(Boolean);
 
-describe("Edit Items product search at phone width (N09)", () => {
-  it("the results list flips above the field below sm, clear of the pinned Save bar", () => {
+const addBox = () =>
+  screen.getByPlaceholderText(/scan barcode or type name/i).parentElement!.parentElement!;
+
+describe("Edit Items product search (N09, W-4026)", () => {
+  it("the results list opens above the field at every width, clear of the pinned Save bar", () => {
     renderWithProviders(<Harness />);
     fireEvent.change(screen.getByPlaceholderText(/scan barcode or type name/i), {
       target: { value: "cola" },
     });
     const list = screen.getByRole("button", { name: /Sample Cola/ }).closest("ul")!.parentElement!;
     const t = tokens(list);
-    expect(t).toEqual(
-      expect.arrayContaining(["max-sm:bottom-full", "max-sm:top-auto", "max-sm:mb-1"]),
+    expect(t).toEqual(expect.arrayContaining(["absolute", "bottom-full", "mb-1"]));
+    expect(t.filter((c) => /top-/.test(c))).toEqual([]);
+  });
+
+  it("the add box stays on screen, just above the Save bar", () => {
+    renderWithProviders(<Harness />);
+    expect(tokens(addBox())).toEqual(
+      expect.arrayContaining(["sticky", "bottom-[calc(var(--rf-bottom-bar-h,0px)-6rem)]", "z-10"]),
     );
-    // from sm up it still drops below the field
-    expect(t).toContain("top-full");
+  });
+
+  it("a line and its fields keep clear of the two bars", () => {
+    const { container } = renderWithProviders(<Harness />);
+    const margin = "scroll-mb-[calc(var(--rf-bottom-bar-h,0px)+5rem)]";
+    expect(tokens(container.querySelector("[data-line-id]"))).toEqual(
+      expect.arrayContaining([margin, `[&_:is(input,button,select,textarea)]:${margin}`]),
+    );
   });
 });
 
