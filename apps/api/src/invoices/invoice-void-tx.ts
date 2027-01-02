@@ -203,6 +203,7 @@ export async function reopenSourcedNotesInTx(
     const then = (unvoids.find((u) => u.createdAt > endedAt) ?? unvoids.at(-1))?.meta;
     const lines: Record<string, [number, number]> = JSON.parse(then?.extra?.lines ?? "null");
     if (!lines || Number(now.total) < then.after.total) return false;
+    const billed = billedByLine(now.items);
     return cn.items.every(({ invoiceItemId }: any) => {
       if (!invoiceItemId) return true; // names no line
       const line = now.items.find((i: any) => i.id === invoiceItemId);
@@ -211,7 +212,6 @@ export async function reopenSourcedNotesInTx(
       return !!was && is[0] >= was[0] && is[1] >= was[1]; // gone counts as lowered
     });
   };
-  const billed = billedByLine(now.items);
   const credit = { back: 0, notBack: 0, atSend: 0 };
   const opened = new Map<string, number>();
   for (const cn of notes) {
