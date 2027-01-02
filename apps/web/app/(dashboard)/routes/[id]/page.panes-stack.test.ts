@@ -64,6 +64,6 @@ describe("run detail top bar wraps below md (A54)", () => {
 
   it("the title block takes its own line below md, and the actions wrap", () => {
     expect(run).toMatch(/className="flex w-full flex-wrap items-center gap-3 md:w-auto md:flex-1"/);
-    expect(run).toMatch(/className="flex flex-wrap items-center gap-2"/);
+    expect(run).toMatch(/className="flex flex-wrap items-center gap-2">\s*\{\/\* Edit/);
   });
 });
