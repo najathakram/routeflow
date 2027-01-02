@@ -150,7 +150,7 @@ export interface VendorBillDuplicatePayload {
   receivedDate: Date | null;
   supplierName: string | null;
   itemCount: number;
-  matchedBy: "number" | "fuzzy" | "lines";
+  matchedBy: "number" | "fuzzy" | "lines" | "quantities";
   totalMatches: boolean;
 }
 
@@ -607,8 +607,14 @@ export class VendorBillsService {
       },
       purchaseOrder: { select: { id: true, poNumber: true, status: true } },
     };
-    const named = (bill: any) =>
-      dto.allowDuplicate || notDuplicateOf || !dto.items?.length ? bill : this.withLookalike(bill);
+    // W-3053: the lines at the costs the last prices replaced, when one of them differs.
+    const filled = dto.items?.some((i: any) => (i.fillCost ?? i.unitCost) !== i.unitCost);
+    const was = filled && dto.items.map((i: any) => ({ ...i, unitCost: i.fillCost ?? i.unitCost }));
+    const named = async (bill: any) => {
+      if (dto.allowDuplicate || notDuplicateOf || !dto.items?.length) return bill;
+      const own = await this.withLookalike(bill);
+      return own.looksLike || !was ? own : this.withLookalike(bill, was);
+    };
     // W-3004: a replay answers first, before any check the first try's own bill would trip.
     const replay = createReplay({
       prisma: this.prisma,
@@ -775,16 +781,15 @@ export class VendorBillsService {
     if (!dto.allowDuplicate) {
       // A batch row is compared without its tax, as before W-3478: a repeat order asks nothing new.
       const compared = notDuplicateOf ? preTaxOwed : totalOwed;
-      const filled = dto.items?.some((i: any) => i.fillCost != null);
-      if (filled) {
-        // W-3053: first as ever, at the cost the last price replaced; then as sent, on the bill's own day.
-        const items = dto.items.map((i: any) => ({ ...i, unitCost: i.fillCost ?? i.unitCost }));
-        const total = roundMoney(billLinesTotal(items) + billTaxAmount);
-        await this.assertNoPostedLineMatch({ ...dto, items }, total, supplierId);
-      }
-      const day = filled && calendarDateFromIso(billDate);
+      // W-3053: a filled bill stops only for one of its own day: as sent, then at the costs the last prices replaced.
+      const day = was && calendarDateFromIso(billDate);
       const onBill = day ? { billDate: calendarDayRange(day, day) } : undefined;
       await this.assertNoPostedLineMatch(dto, compared, supplierId, notDuplicateOf, onBill);
+      if (was) {
+        const total = roundMoney(billLinesTotal(was) + billTaxAmount);
+        const old = { ...dto, items: was };
+        await this.assertNoPostedLineMatch(old, total, supplierId, undefined, onBill, true);
+      }
     }
 
     // Wrapped in a transaction (not the plain forTenant() write this used to
@@ -889,22 +894,29 @@ export class VendorBillsService {
     return "twin" in bill ? replay.replay(bill.twin) : named(bill);
   }
 
-  /** W-3053: a draft entered by hand names the scanned bill with the same lines. A look that fails names none. */
-  private async withLookalike<T extends Record<string, any>>(bill: T): Promise<T> {
+  /** W-3053: a draft entered by hand names the scanned bill whose paper has its (or `was`) numbers. A failed look: none. */
+  private async withLookalike<T extends Record<string, any>>(bill: T, was?: any[]): Promise<T> {
     try {
-      const print = lineFingerprint(bill.items, Number(bill.totalOwed));
+      const total = was ? billLinesTotal(was) + Number(bill.taxAmount ?? 0) : bill.totalOwed;
+      const print = lineFingerprint(was ?? bill.items, Number(total));
       if (bill.status !== "DRAFT" || !bill.supplierId || !print) return bill;
       const own = { where: { vendorBillId: bill.id } };
+      const ids: string[] = bill.items.map((i: any) => i.productId); // other products: other paper
+      const has = (productId: string | null) => ({ items: { some: { productId } } });
+      const only = { items: { every: { productId: { in: ids } } } };
       if (await this.prisma.forTenant().invoiceScan.count(own)) return bill;
       const scan = await this.duplicateMatch.findScanDuplicate({
         lineFingerprint: print,
         supplierId: bill.supplierId,
-        onBill: {},
+        onBill: ids.every(Boolean) ? { OR: [has(null), { AND: [only, ...ids.map(has)] }] } : {},
       });
       const like = scan && (await this.vendorBillMatchById(scan.vendorBillId!, 0));
       if (!like) return bill;
       const { id, billNumber, billDate, totalOwed } = like;
-      return { ...bill, looksLike: { id, billNumber, billDate, totalOwed } };
+      return {
+        ...bill,
+        looksLike: { id, billNumber, billDate, totalOwed, costsDiffer: was && true },
+      };
     } catch {
       return bill;
     }
@@ -1097,6 +1109,7 @@ export class VendorBillsService {
     supplierId: string | null,
     notDuplicateOf?: string[],
     onBill?: Prisma.VendorBillWhereInput,
+    costsDiffer?: boolean,
   ): Promise<void> {
     const fingerprint = await this.resolveLineFingerprint(dto, totalOwed);
     if (!fingerprint) return;
@@ -1119,6 +1132,7 @@ export class VendorBillsService {
 
     const match = await this.vendorBillMatchById(priorScan.vendorBillId, totalOwed);
     if (!match) return;
+    if (costsDiffer) match.matchedBy = "quantities";
     throw new ConflictException({
       code: API_ERROR_CODES.DUPLICATE_VENDOR_BILL,
       message: this.duplicateMessage(priorScan.supplierInvoiceNumber, match),
@@ -1398,11 +1412,14 @@ export class VendorBillsService {
    * `response.data.message` verbatim, so the sentence has to stand alone.
    */
   private duplicateMessage(number: string | null, match: VendorBillDuplicateMatch): string {
-    const document = number
-      ? `Supplier invoice ${number}`
-      : match.matchedBy === "lines"
-        ? "An invoice with identical quantities and unit costs"
-        : "This supplier invoice";
+    const document =
+      match.matchedBy === "quantities"
+        ? "An invoice with the same quantities"
+        : number
+          ? `Supplier invoice ${number}`
+          : match.matchedBy === "lines"
+            ? "An invoice with identical quantities and unit costs"
+            : "This supplier invoice";
     return match.status === "DRAFT"
       ? `${document} is already saved as draft bill ${match.billNumber} — open it to finish receiving instead of creating a second bill.`
       : `${document} was already recorded as bill ${match.billNumber} — creating it again would double stock and amounts owed.`;

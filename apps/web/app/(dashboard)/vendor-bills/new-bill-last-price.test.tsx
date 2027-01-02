@@ -1,5 +1,5 @@
 import * as React from "react";
-import { act, screen, within, fireEvent } from "@testing-library/react";
+import { act, cleanup, screen, within, fireEvent } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderWithProviders } from "@/test-utils/render";
 import VendorBillsPage from "./page";
@@ -102,7 +102,13 @@ function server() {
         ? Promise.resolve({ data: { id: `b${was}`, status: "DRAFT", replayed: true } })
         : refuse({ code: "VENDOR_BILL_KEY_CONFLICT", savedBillId: `b${was}` });
     if (st.refuse-- > 0) return refuse({ message: "no" }, 400);
-    const lines = body.items.map((l: any) => `${l.qty}@${Number(l.fillCost ?? l.unitCost)}`).join();
+    // As the server: a bill with a last price stops only for a bill of its own day.
+    const sameDay = body.billDate === "2026-11-27";
+    const at = (cost: "unitCost" | "fillCost") =>
+      body.items.map((l: any) => `${l.qty}@${Number(l[cost] ?? l.unitCost)}`).join();
+    const filled = at("fillCost") !== at("unitCost");
+    const lines =
+      filled && !sameDay ? "" : [at("unitCost"), at("fillCost")].find((l) => l === "1@10");
     if (!body.allowDuplicate && lines === "1@10")
       return refuse({
         code: "DUPLICATE_VENDOR_BILL",
@@ -210,7 +216,7 @@ const ending = (d: HTMLElement) => {
 };
 
 const totalOf = (d: HTMLElement) => /Total: \$([\d,]+\.\d\d)/.exec(d.textContent!)?.[1] ?? "";
-const noteOf = (d: HTMLElement) => /Last bill, \w+ \d+/.exec(d.textContent!)?.[0] ?? "";
+const noteOf = (d: HTMLElement) => /Last billed \w+ \d+/.exec(d.textContent!)?.[0] ?? "";
 
 /** Walks the steps, then presses Create bill until the form closes or says something. `trail`: what each step showed. */
 async function walk(steps: string[], prices?: number | ReturnType<typeof last>[]) {
@@ -396,7 +402,7 @@ describe.each([
  * The brief's table. Steps, last prices, the cost after the last step, the total, the note, bills made, how it ends.
  * `was`: the cost and the total on master, where no last price is read.
  */
-const NOTE = "Last bill, Dec 3";
+const NOTE = "Last billed Dec 3";
 const REFUSED = [...START, "refuse", "create"];
 type Case = {
   steps: string[];
@@ -475,6 +481,76 @@ const TABLE: Record<string, Case> = {
     total: "10.00",
     note: "",
   },
+  // A last price once typed in the wrong unit is not used: the line is as without one.
+  "U1 a box price typed on a piece line": {
+    steps: [...START, "pieces", "qty13"],
+    prices: [last(10, 1)],
+    cost: "0.8333",
+    total: "10.83",
+    note: "",
+  },
+  "U3 a piece price typed on a case line": {
+    steps: [...START, "qty13"],
+    prices: [last(0.83)],
+    cost: F,
+    total: "129.99",
+    note: "",
+  },
+  "U4 a box of 2, its piece line at the box price": {
+    steps: [...START, "pieces", "qty13"],
+    p12: { averageCost: "5", unitsPerBox: 2 },
+    prices: [last(10, 1)],
+    cost: "5.0000",
+    total: "65.00",
+    note: "",
+  },
+  "U5 a good piece price": {
+    steps: [...START, "pieces", "qty13"],
+    prices: [last(0.85, 1)],
+    cost: "0.85",
+    total: "11.05",
+  },
+  "U6 a piece price typed on a case of 24, the box holds 12": {
+    steps: [...START, "pack24"],
+    prices: [last(0.83, 24)],
+    cost: F,
+    total: "10.00",
+    note: "",
+  },
+  "U7 a case of 24 above its share of the box price": {
+    steps: [...START, "pack24"],
+    prices: [last(30.01, 24)],
+    cost: F,
+    total: "10.00",
+    note: "",
+  },
+  "U8 a case of 24 at its share of the box price": {
+    steps: [...START, "pack24"],
+    prices: [last(30, 24)],
+    cost: "30.00",
+    total: "30.00",
+  },
+  "U9 a good case price, the product's cost is a box cost": {
+    steps: START,
+    p12: { averageCost: "10" },
+    prices: [last(9.5)],
+    cost: "9.50",
+    total: "9.50",
+  },
+  "U11 no product cost: a good case price": {
+    steps: START,
+    p12: { averageCost: null },
+    prices: [last(9.5)],
+    cost: "9.50",
+    total: "9.50",
+  },
+  "U10 no selling price: a good piece price": {
+    steps: [...START, "pieces"],
+    p12: { pricePerUnit: null },
+    prices: [last(0.85, 1)],
+    cost: "0.85",
+    total: "0.85",
+  },
   "S13 read still out at Create, answer lost": {
     steps: ["slow", ...LOST, "arrive"],
     cost: F,
@@ -537,6 +613,29 @@ it("a product without a cost takes the last price too; the same-lines check then
   expect(await walk(START, 10)).toMatchObject({ shown: L, bills: 0, ends: "asks" });
 });
 
+it("U2 the product's cost is a box cost: a piece line stays blank by a tap, and asks by a piece code", async () => {
+  cola = product = { ...COLA, averageCost: "10" };
+  const tapped = await walk([...START, "pieces"], [last(10, 1)]);
+  expect(tapped).toMatchObject({ shown: "", note: "", bills: 0 });
+  cleanup();
+  localStorage.clear();
+  // A piece price once typed on its case line: blank too, as without a last price.
+  expect(await walk(START, [last(0.83)])).toMatchObject({ shown: "", note: "", bills: 0 });
+  cleanup();
+  localStorage.clear();
+  product = { ...cola, scanMatch: { levels: ["UNIT"] } };
+  server();
+  s1 = giving(last(10, 1));
+  renderWithProviders(<VendorBillsPage />);
+  const d = await opened();
+  for (const step of START) {
+    await DO[step](d);
+    await settled();
+  }
+  expect(box(d, "cost").value).toBe("10.0000");
+  expect(d).toHaveTextContent(/for 1 piece or for a box of 12\?/);
+});
+
 it("a bill closed while the price was still being read takes it when opened again", async () => {
   const out = await walk(["slow", ...START, "cancel", "reopen", "arrive"], 10);
   expect(out).toMatchObject({ shown: L, bills: 1, ends: "closed" });
@@ -595,7 +694,7 @@ it("the note, the subtotal and the total follow the price shown", async () => {
     await DO[step](d);
     await settled();
   }
-  expect(box(d, "cost")).toHaveAccessibleDescription("Last bill, Dec 3");
+  expect(box(d, "cost")).toHaveAccessibleDescription("Last billed Dec 3");
   expect(d).toHaveTextContent("Subtotal: $20.00");
   DO.cost11(d);
   expect(box(d, "cost")).not.toHaveAccessibleDescription();

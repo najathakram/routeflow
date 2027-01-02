@@ -1,3 +1,4 @@
+import * as React from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@routeflow/ui/web";
 import { PREF } from "@routeflow/types";
@@ -36,16 +37,21 @@ const billSavedToast = (
 });
 
 /** After a create: the supplier is remembered for the next bill, and the save is said. */
-export function useBillSaved() {
-  const { toast } = useToast();
+export function useBillSaved(windowOpen: boolean) {
+  const { toast, dismiss } = useToast();
   const router = useRouter();
   const savePrefs = useSavePreferences();
   const { shown } = useCostDisplay();
+  // On a phone the note would lie over the next bill's Create, where nothing can close it.
+  React.useEffect(() => void (windowOpen && dismiss("bill-like")), [windowOpen, dismiss]);
   return (supplierId: string, poId: string, items: Items, bill: Saved, blocker: string | null) => {
     savePrefs.mutate({ [PREF.billLastSupplierId]: supplierId });
     // W-3053: stays until closed, because only a person can tell the same paper from a new delivery.
     const like = bill?.looksLike;
-    const day = like?.billDate ? ` of ${fmtCalendarDay(like.billDate)}` : "";
+    const same = like?.costsDiffer ? "quantities" : "quantities, prices and total";
+    const now = like?.costsDiffer || Number(bill?.totalOwed) === like?.totalOwed ? "" : " now";
+    const day = like?.billDate && fmtCalendarDay(like.billDate);
+    const facts = [day, like && shown && fmt(like.totalOwed) + now].filter(Boolean).join(", ");
     const raised = !poId && bill?.purchaseOrderId;
     const order = raised ? ` and cancel its purchase order ${bill.purchaseOrder?.poNumber}` : "";
     const saved = billSavedToast(poId, items, bill, router.push);
@@ -53,7 +59,8 @@ export function useBillSaved() {
       ...saved,
       title: saved.title + (blocker && !raised ? ` No purchase order raised (${blocker})` : ""),
       ...(like && {
-        description: `${bill.billNumber} has the same lines as ${like.billNumber}${day}${shown ? `, ${fmt(like.totalOwed)}` : ""}. If it is the same paper, ${raised ? "void" : "delete"} ${bill.billNumber}${order}. If it is a new delivery, leave it.`,
+        description: `${bill.billNumber} has the same ${same} as the paper scanned for ${like.billNumber}${facts && ` (${facts})`}. If it is the same paper, void ${bill.billNumber}${order}. If it is a new delivery, leave it.`,
+        id: "bill-like",
         variant: "warning",
         duration: Infinity,
         secondaryAction: {

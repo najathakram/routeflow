@@ -265,11 +265,18 @@ export function withLastPrice<
   if (!product || row.costTyped || row.orderCost || row.unitLabel || row.locked) return row;
   const pack = Math.max(Math.trunc(Number(row.packSize) || 0), 1);
   // A bill line that didn't state its pack counts as a piece only on a product not sold in cases.
-  const unsaid = Number(product.unitsPerBox ?? 0) > 1 ? null : 1;
+  const box = Math.max(Math.trunc(Number(product.unitsPerBox) || 0), 1);
+  const unsaid = box > 1 ? null : 1;
   const last = prices
     .filter((l) => l.productId === row.productId && (l.packSize ?? unsaid) === pack)
     .sort((a, b) => b.billedOn.localeCompare(a.billedOn))[0];
-  if (!last || isCaseCostSuspect(last.unitCost, Number(product.pricePerUnit ?? 0))) return row;
+  if (!last) return row;
+  // Once typed in the wrong unit? Another size than the box: above its share of the box price. A case: near a piece's cost.
+  const sell = Number(product.pricePerUnit ?? 0);
+  const gap = costPerSellingUnit(last.unitCost, box) - costPerSellingUnit(sell, pack);
+  const high = pack === box ? isCaseCostSuspect(last.unitCost, sell) : sell && +gap.toFixed(4) > 0;
+  const low = pack > 2 && last.unitCost < Number(row.unitCost || sell) / Math.sqrt(pack);
+  if (high || low) return row;
   const unitCost = last.unitCost.toFixed(4).replace(/0{1,2}$/, ""); // "10.00", "10.125", "0.8333"
   return { ...row, unitCost, fillCost: row.unitCost, lastOn: last.billedOn };
 }

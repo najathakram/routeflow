@@ -441,21 +441,23 @@ describe("New supplier bill raises the purchase order (W-2994)", () => {
   });
 
   it.each([
-    ["with a raised order: void the bill and cancel the order", true],
-    ["without one: no order is named", false],
-  ])("the same lines as an earlier bill, %s", async (_, raise) => {
-    extra = { looksLike };
+    ["the same numbers, with a raised order", true, false],
+    ["the same quantities only, with a raised order", true, true],
+    ["the same numbers, without an order", false, false],
+  ])("an earlier bill has %s", async (_, raise, costsDiffer) => {
+    extra = { totalOwed: "31.20", looksLike: { ...looksLike, costsDiffer } };
     const d = await started();
     await two(d);
     if (raise) flip(d);
     await press(d, "Create bill");
+    const same = costsDiffer ? "quantities" : "quantities, prices and total";
     // Voiding alone leaves the draft order, and receiving that would count the goods twice.
-    const both = screen.queryByText(
-      /If it is the same paper, void BILL-0031 and cancel its purchase order PO-9\. If it is a new delivery, leave it\.$/,
-    );
-    expect(!!both).toBe(raise);
-    expect(screen.queryAllByText(/cancel its purchase order/)).toHaveLength(raise ? 1 : 0);
-    expect(screen.getByText(/If it is the same paper, \w+ BILL-0031/)).toBeInTheDocument();
+    const order = raise ? " and cancel its purchase order PO-9" : "";
+    expect(
+      screen.getByText(
+        `BILL-0031 has the same ${same} as the paper scanned for BILL-0012 ($31.20). If it is the same paper, void BILL-0031${order}. If it is a new delivery, leave it.`,
+      ),
+    ).toBeInTheDocument();
   });
 
   it.each([

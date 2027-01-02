@@ -2,7 +2,7 @@ import { renderWithProviders, screen } from "@/test-utils/render";
 import { CostDisplayContext } from "@/components/cost/CostDisplay";
 import VendorBillDetailPage from "./page";
 
-/** W-3053: a draft names the scanned bill that has the same lines: number as a link, date, amount. */
+/** W-3053: a draft names the scanned bill whose paper has the same numbers: number as a link, date, amount. */
 jest.mock("next/navigation", () => ({
   useParams: () => ({ id: "bill-1" }),
   useRouter: () => ({ push: jest.fn(), back: jest.fn(), replace: jest.fn() }),
@@ -24,6 +24,7 @@ const bill = {
 };
 // 32.00, not this bill's 30.00: the earlier bill was corrected after its scan.
 const looksLike = { id: "b0", billNumber: "BILL-0012", billDate: "2026-12-03", totalOwed: 32 };
+const DAY = new Date().getFullYear() === 2026 ? "Dec 3" : "Dec 3, 2026";
 let mockBill: object;
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
@@ -41,14 +42,18 @@ const note = async (shown: boolean) => {
     </CostDisplayContext.Provider>,
   );
   await screen.findAllByText(/BILL-0031/);
-  return screen.queryByText(/This bill has the same lines as/);
+  return screen.queryByText(/This bill has the same quantities, prices and total as/);
 };
 
-it("names the earlier bill with its own date and amount, and links to it", async () => {
-  mockBill = { ...bill, looksLike };
+it.each([
+  ["corrected since", looksLike, "$32.00 now"],
+  ["as scanned", { ...looksLike, totalOwed: 30 }, "$30.00"],
+])("names the earlier bill, %s, with a link", async (_, earlier, amount) => {
+  mockBill = { ...bill, looksLike: earlier };
   expect(await note(true)).toHaveTextContent(
-    /^This bill has the same lines as BILL-0012 of Dec 3(, 2026)?, \$32\.00\. If it is the same paper, delete this one\.$/,
+    `This bill has the same quantities, prices and total as the paper scanned for BILL-0012 (${DAY}, ${amount}). If it is the same paper, void this one. If it is a new delivery, leave it.`,
   );
+  expect(screen.getByRole("button", { name: "Void" })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "BILL-0012" })).toHaveAttribute(
     "href",
     "/vendor-bills/b0",
