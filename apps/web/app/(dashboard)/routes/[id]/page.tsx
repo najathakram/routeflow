@@ -45,6 +45,7 @@ import { Badge, Button, Card, Modal, cn, useToast } from "@routeflow/ui/web";
 import { useQueryClient } from "@tanstack/react-query";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useAuth } from "@/lib/auth-context";
+import { isStaffRole } from "@/lib/default-unit-line";
 import {
   useRouteRun,
   useOptimizeRoute,
@@ -483,7 +484,7 @@ export default function RouteRunDetailPage() {
     localErrorToast: true,
   });
 
-  const isOperator = user?.role === "OPERATOR";
+  const isOperator = isStaffRole(user?.role);
   const queryClient = useQueryClient();
   const [showEditModal, setShowEditModal] = React.useState(false);
   const [confirmDelete, setConfirmDelete] = React.useState(false);
