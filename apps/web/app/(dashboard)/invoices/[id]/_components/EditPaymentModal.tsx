@@ -11,6 +11,7 @@ import {
   type InvoicePayment,
 } from "@/lib/api/invoices";
 import { fmt } from "@/lib/formatting";
+import { paymentSourceLabel } from "@/lib/payment-methods";
 import { PaymentMethodPicker } from "@/components/PaymentMethodPicker";
 import {
   tenantDateOf,
@@ -162,11 +163,19 @@ export function EditPaymentModal({
     >
       <form id="edit-payment-form" onSubmit={handleSubmit} noValidate className="space-y-4">
         {notice}
-        <PaymentMethodPicker
-          method={form.method}
-          onMethodChange={(method) => setForm((f) => ({ ...f, method }))}
-          storedMethod={payment?.method}
-        />
+        {/* W-3635: a later refund or dispute finds the payment by these two, so they are never typed or sent */}
+        {payment?.paidOnline ? (
+          <div className="text-sm text-navy">
+            <p className="font-medium">{paymentSourceLabel(payment.method, true)}</p>
+            {payment.reference && <p className="break-all text-navy/60">{payment.reference}</p>}
+          </div>
+        ) : (
+          <PaymentMethodPicker
+            method={form.method}
+            onMethodChange={(method) => setForm((f) => ({ ...f, method }))}
+            storedMethod={payment?.method}
+          />
+        )}
         <div>
           <label className="mb-1.5 block text-sm font-medium text-navy/80">Amount ($)</label>
           <input
@@ -201,17 +210,19 @@ export function EditPaymentModal({
           />
           <p className="mt-1 text-xs text-navy/50">{BANK_DATE_HELP}</p>
         </div>
-        <div>
-          <label className="mb-1.5 block text-sm font-medium text-navy/80">
-            Reference # (optional)
-          </label>
-          <input
-            type="text"
-            value={form.reference}
-            onChange={(e) => setForm((f) => ({ ...f, reference: e.target.value }))}
-            className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-          />
-        </div>
+        {!payment?.paidOnline && (
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-navy/80">
+              Reference # (optional)
+            </label>
+            <input
+              type="text"
+              value={form.reference}
+              onChange={(e) => setForm((f) => ({ ...f, reference: e.target.value }))}
+              className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
+            />
+          </div>
+        )}
         <div>
           <label className="mb-1.5 block text-sm font-medium text-navy/80">Notes (optional)</label>
           <textarea

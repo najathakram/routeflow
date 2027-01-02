@@ -258,6 +258,19 @@ describeDb("W-1899 editing a payment whose receipt kept credit — real Postgres
       expect((await p.s.pay(p.ids[0])).notes).toBe("counted");
     }, 60_000);
 
+    it("only the amount sent, 100.00 to 80.00: method, reference and bank date stay as stored", async () => {
+      const p = await paidBy("refund", [100]);
+      const stored = {
+        method: "CREDIT_CARD",
+        reference: "pi_1",
+        settledAt: new Date("2026-11-21"),
+      };
+      await prisma.invoicePayment.update({ where: { id: p.ids[0] }, data: stored });
+      await p.save({ ...note, amount: 80, reference: undefined, notes: undefined });
+      expect(await p.money()).toEqual({ status: "PARTIAL", paid: 80, due: 20, stamped: false });
+      expect(await p.s.pay(p.ids[0])).toMatchObject(stored);
+    }, 60_000);
+
     it("A's new method stays when B saves a note", async () => {
       const p = await paidBy("method", [100]);
       await p.save({ method: "ZELLE" });

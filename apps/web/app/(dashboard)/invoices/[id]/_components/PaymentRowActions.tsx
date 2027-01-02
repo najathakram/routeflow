@@ -19,19 +19,21 @@ export function isPaymentEditable(pmt: InvoicePayment, status: InvoiceStatus): b
 export function PaymentRowActions({
   payment,
   invoiceStatus,
+  saleInvoice = false,
   isStaff,
   onEdit,
   onVoid,
 }: {
   payment: InvoicePayment;
   invoiceStatus: InvoiceStatus;
+  saleInvoice?: boolean;
   isStaff: boolean;
   onEdit: (payment: InvoicePayment) => void;
   onVoid: (payment: InvoicePayment) => void;
 }) {
   if (!(isStaff && isPaymentEditable(payment, invoiceStatus))) return null;
-  // W-3635: the provider's own record of a card payment must keep matching (refunds, disputes)
-  const fixed = invoiceStatus === "PAID" && payment.paidOnline;
+  // W-3635: no Edit for a payment made online on a Paid invoice, except a sale, where staff enter a provider's refund
+  const fixed = invoiceStatus === "PAID" && payment.paidOnline && !saleInvoice;
   return (
     <>
       {!fixed && (

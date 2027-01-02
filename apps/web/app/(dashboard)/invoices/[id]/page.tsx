@@ -2171,6 +2171,7 @@ export default function InvoiceDetailPage() {
                             <PaymentRowActions
                               payment={pmt}
                               invoiceStatus={status}
+                              saleInvoice={hideReopen}
                               isStaff={isStaff}
                               onEdit={setEditingPayment}
                               onVoid={setDeletingPayment}

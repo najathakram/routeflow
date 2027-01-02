@@ -138,12 +138,47 @@ const check = (checkStatus: string, over = {}) => pay({ method: "CHECK", checkSt
 const waiting = (noLongerFits: boolean) => check("RECORDED", { status: "DRAFT", noLongerFits });
 
 describe("which payment rows have Edit and Void", () => {
-  it.each([
-    ["PAID", { edit: 0, void: 1 }],
-    ["PARTIAL", BOTH],
-  ])("a card payment from the provider on a %s invoice", (status, want) => {
-    show("no order", [pay({ method: "CREDIT_CARD", paidOnline: true })], status);
+  const online = { method: "CREDIT_CARD", paidOnline: true, reference: "pi_1" };
+  it.each(
+    ALL.flatMap((kind) => [
+      [kind, "PAID", kind === "a sale" ? BOTH : { edit: 0, void: 1 }] as const,
+      [kind, "PARTIAL", BOTH] as const,
+    ]),
+  )("%s: a card payment from the provider on a %s invoice", (kind, status, want) => {
+    show(kind, [pay(online)], status);
     expect(buttons()).toEqual(want);
+  });
+
+  it.each([
+    ["the amount, after a refund at the provider", "100.00", "80.00", { amount: 80 }],
+    ["only the note", "first note", "counted", { notes: "counted" }],
+    ["only the bank date", "2026-12-05", "2026-12-06", { settledAt: "2026-12-06" }],
+  ])(
+    "a Paid sale paid online, %s: method and reference are fixed and never sent",
+    async (_name, from, to, body) => {
+      const settledAt = "2026-12-05T18:00:00.000Z";
+      show("a sale", [pay({ ...online, notes: "first note", settledAt })]);
+      fireEvent.click(screen.getByRole("button", { name: "Edit payment" }));
+      const form = within(await screen.findByRole("dialog"));
+      expect(form.getByText("Paid online by card")).toBeVisible();
+      expect(form.getByText("pi_1")).toBeVisible();
+      expect(form.queryByRole("combobox")).toBeNull();
+      expect(form.queryByDisplayValue("pi_1")).toBeNull();
+      fireEvent.change(form.getByDisplayValue(from), { target: { value: to } });
+      fireEvent.click(form.getByRole("button", { name: "Save Changes" }));
+      await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
+      expect(JSON.parse(JSON.stringify(mockPatch.mock.calls[0][1]))).toEqual(body);
+    },
+  );
+
+  it("emptied notes are sent as null, and nothing else", async () => {
+    show("no order", [pay({ notes: "first note" })]);
+    fireEvent.click(screen.getByRole("button", { name: "Edit payment" }));
+    const form = within(await screen.findByRole("dialog"));
+    fireEvent.change(form.getByDisplayValue("first note"), { target: { value: " " } });
+    fireEvent.click(form.getByRole("button", { name: "Save Changes" }));
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(JSON.stringify(mockPatch.mock.calls[0][1]))).toEqual({ notes: null });
   });
 
   it("a save sends only what was typed, so a colleague's newer amount stays (R-6099)", async () => {
