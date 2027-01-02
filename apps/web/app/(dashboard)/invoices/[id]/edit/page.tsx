@@ -341,7 +341,7 @@ function ProductSearchInput({
         (products.length > 0 || onCreateProduct) && (
           <div
             {...leave.listProps}
-            className="absolute z-20 mt-1 w-full rounded-lg border border-surface-border bg-white shadow-lg"
+            className="absolute top-full z-20 mt-1 w-full rounded-lg border border-surface-border bg-white shadow-lg"
           >
             <ul className="max-h-36 overflow-y-auto">
               {products.length === 0 && (

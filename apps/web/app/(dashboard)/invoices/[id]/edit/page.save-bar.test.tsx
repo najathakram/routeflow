@@ -1,5 +1,5 @@
 import * as React from "react";
-import { renderWithProviders, screen } from "@/test-utils/render";
+import { fireEvent, renderWithProviders, screen } from "@/test-utils/render";
 import userEvent from "@testing-library/user-event";
 import EditInvoicePage from "./page";
 
@@ -186,6 +186,16 @@ describe("W-4026: the add row stays on screen on Edit invoice", () => {
     const rows = screen.getAllByPlaceholderText("Description / product…");
     expect(rows).toHaveLength(2);
     expect(rows[1]).toHaveFocus();
+  });
+
+  it("the second press of a double click that lands elsewhere leaves the cursor in the new row", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<EditInvoicePage />);
+    await user.click(screen.getByRole("button", { name: "Add line item" }));
+    expect(fireEvent.mouseDown(document.body, { detail: 2 })).toBe(false); // stopped
+    await user.click(screen.getByRole("button", { name: "Add line item" }));
+    expect(fireEvent.mouseDown(document.body, { detail: 1 })).toBe(true); // an ordinary press is not
+    expect(fireEvent.mouseDown(document.body, { detail: 2 })).toBe(true);
   });
 
   it("on a sent sale, Add a charge puts the cursor in the charge's name", async () => {
