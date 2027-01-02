@@ -13,12 +13,7 @@ const row = (over: Record<string, unknown> = {}) =>
     ...over,
   }) as unknown as InvoicePayment;
 
-function renderActions(
-  pmt: InvoicePayment,
-  status: InvoiceStatus = "PARTIAL",
-  isStaff = true,
-  saleInvoice = false,
-) {
+function renderActions(pmt: InvoicePayment, status: InvoiceStatus = "PARTIAL", isStaff = true) {
   const onEdit = jest.fn();
   const onVoid = jest.fn();
   render(
@@ -26,7 +21,6 @@ function renderActions(
       payment={pmt}
       invoiceStatus={status}
       isStaff={isStaff}
-      saleInvoice={saleInvoice}
       onEdit={onEdit}
       onVoid={onVoid}
     />,
@@ -50,7 +44,6 @@ describe("PaymentRowActions", () => {
     ["a voided row", row({ status: "VOID" }), "PARTIAL", true],
     ["a credit-note row", row({ method: "CREDIT_NOTE" }), "PARTIAL", true],
     ["an advance row", row({ method: "ADVANCE" }), "PARTIAL", true],
-    ["a PAID invoice", row(), "PAID", true],
     ["a VOID invoice", row(), "VOID", true],
     ["a written-off invoice", row(), "WRITTEN_OFF", true],
     ["a non-staff viewer", row(), "PARTIAL", false],
@@ -60,18 +53,18 @@ describe("PaymentRowActions", () => {
     expect(screen.queryByTitle("Void payment")).toBeNull();
   });
 
-  it("W-2616: a PAID sale invoice shows Edit and Void; a voided or credit row still shows neither", () => {
-    renderActions(row(), "PAID", true, true);
+  it("W-3635: a PAID invoice shows Edit and Void; a voided or credit row still shows neither", () => {
+    renderActions(row(), "PAID");
     expect(screen.getByTitle("Edit payment")).toBeInTheDocument();
     expect(screen.getByTitle("Void payment")).toBeInTheDocument();
-    expect(isPaymentEditable(row({ status: "VOID" }), "PAID", true)).toBe(false);
-    expect(isPaymentEditable(row({ method: "CREDIT_NOTE" }), "PAID", true)).toBe(false);
-    expect(isPaymentEditable(row(), "WRITTEN_OFF", true)).toBe(false);
+    expect(isPaymentEditable(row({ status: "VOID" }), "PAID")).toBe(false);
+    expect(isPaymentEditable(row({ method: "CREDIT_NOTE" }), "PAID")).toBe(false);
+    expect(isPaymentEditable(row(), "WRITTEN_OFF")).toBe(false);
   });
 
-  it("isPaymentEditable is true only for an open invoice's live, non-credit row", () => {
+  it("isPaymentEditable is true for a live, non-credit row, on an open and on a PAID invoice (W-3635)", () => {
     expect(isPaymentEditable(row(), "SENT")).toBe(true);
-    expect(isPaymentEditable(row(), "PAID")).toBe(false);
+    expect(isPaymentEditable(row(), "PAID")).toBe(true);
   });
 });
 

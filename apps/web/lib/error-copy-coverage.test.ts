@@ -87,7 +87,7 @@ const NEVER_SHOWN: Record<string, string> = {
 
 /** The ledgers only shrink: each sweep PR lowers these caps with its rows, and no row can be added. */
 const KNOWN_OPEN_MAX = 194;
-const KNOWN_OPEN_WORDING_MAX = 41;
+const KNOWN_OPEN_WORDING_MAX = 40;
 
 /** Codes with no home yet: the sweep PRs (W-2410) remove rows from here. Sorted, exact. */
 const KNOWN_OPEN: string[] = [
@@ -304,7 +304,6 @@ const KNOWN_OPEN_WORDING: string[] = [
   "INVOICE_HAS_LIVE_RETURN_CREDIT",
   "INVOICE_HAS_UNSPENT_CREDIT",
   "INVOICE_HAS_WRITE_OFF_HISTORY",
-  "KEPT_CREDIT_AMOUNT_LOCKED",
   "LINE_ALREADY_DELIVERED",
   "LIVE_PAYMENTS_OFF",
   "ORDER_DELIVERED_ON_ROUTE_STOP",

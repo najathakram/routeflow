@@ -105,9 +105,11 @@ import {
 import type { UpdateOrderItemsDto } from "./dto/update-order-items.dto";
 import { notesAlone } from "./note-alone";
 import { editReplacesLines } from "./order-edit-payload";
+import { markGoodsKept } from "./line-stock-record";
 import {
   bookedPieces,
   needsLivePack,
+  singlesOnShelf,
   STOCK_LINE_UNIT_SELECT,
   type StockLineUnits,
 } from "./order-stock";
@@ -919,6 +921,9 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       recreatedCounts = recreated ? placed?.billed : undefined;
       if (i.sale || i.correction) saleBefore = await saleRowsByProduct(tx, i.order.id); // before the settle, under the Order lock
       if (i.sale && !i.sale.mirror) await stampAddedCharges(tx, i.order.id, held);
+      markGoodsKept(
+        (i.dto.items ?? []).filter((e) => e.billOnly).map((e) => e.id ?? e.orderItemId),
+      );
       const corrected = await applyLineCorrections(tx, i, modes, held);
       // W-3353: switch off, so never the invoice page's save: that one restates its sale and keeps the credit
       asks =
@@ -1269,6 +1274,7 @@ async function applyLineCorrections(
     where: { id: { in: ids }, orderId: i.order.id },
   });
   const afterById = new Map(afterRows.map((a) => [a.id, a]));
+  const [was, is] = await singlesOnShelf(tx, i.order.id, [...held], afterRows); // W-3985: sized as the stock settle does
   // The evidence read ONCE under the Order lock (A5 j): the decisions' own rows, folded here; the line writes leave evidence alone.
   const loaded = evidenceOfModes(modes) ?? { rows: [] };
   const basis = basisFromRows(loaded.rows);
@@ -1351,8 +1357,8 @@ async function applyLineCorrections(
     // SA-1533 (w): the booking rule has ONE home (`bookedTerms`, through `bookedPieces`), with the same map the stock settle
     // reads, so the audit row's delta can never drift from what the counter moved.
     const booked = bookedPieces(
-      [{ ...h, qty: h.qty }],
-      struck ? [] : [{ ...a, qty: a.qty }],
+      was.filter((l) => l.id === h.id).map((l) => ({ ...l, qty: l.qty })),
+      struck ? [] : is.filter((l) => l.id === h.id).map((l) => ({ ...l, qty: l.qty })),
       pack,
       "stable",
       corrected,

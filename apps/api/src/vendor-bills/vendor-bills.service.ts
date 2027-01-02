@@ -387,9 +387,8 @@ export class VendorBillsService {
   }
 
   /**
-   * Two requests racing for the same PO (the bill link is unique) or the same next
-   * PO number lose on a unique constraint — surface that as a retryable 409 instead
-   * of a 500. Anything else passes through untouched.
+   * Two requests racing for the same next bill or PO number lose on a unique constraint:
+   * surface that as a retryable 409 instead of a 500. Anything else passes through untouched.
    */
   private translateLinkRace(e: unknown, linking: boolean): unknown {
     if (linking && e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
@@ -2853,10 +2852,7 @@ export class VendorBillsService {
   }
 
   /**
-   * A voided bill lets go of its purchase order. The link is unique (one bill per PO),
-   * so a VOID bill that kept it would leave the PO permanently unbillable — and the
-   * operator's only way to bill the delivery again would be an UNLINKED bill, which
-   * posts stock of its own on top of what the PO already received (a double count).
+   * A voided bill lets go of its purchase order, so the order never lists it as billed.
    * The old link is kept in the bill's notes so the audit trail isn't lost.
    */
   private async unlinkPurchaseOrderOnVoid(

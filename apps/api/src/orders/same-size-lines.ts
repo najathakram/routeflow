@@ -1,5 +1,6 @@
 import { computeLineSubtotal } from "@routeflow/pricing";
 import { hasLineDiscount } from "../invoices/correction/sale-invoice-links";
+import { withOwnSingles } from "../invoices/loose-line-pack";
 import { bookedOutByProduct } from "../returns/returns-pieces.util";
 import { loadLiveUnitsPerBoxByProduct } from "./live-pack-map";
 import { QTY_EPSILON } from "./merge-idempotency";
@@ -24,11 +25,18 @@ export async function sameSizeLineIds(
       live.map((l) => l.productId),
     ),
   ]);
+  // W-3985: pieces sold before the size left as pieces
+  const own = await withOwnSingles(
+    db,
+    live.map((l) => ({ ...l, product: { unitsPerBox: packs.get(l.productId) } })),
+  );
   const agrees = (productId: string | null) => {
     if (!productId) return true; // a line without a product moves no stock
-    const lines = live.filter((l) => l.productId === productId);
-    const now = bookedPieces(lines, [], packs.get(productId)).before;
-    return Math.abs((out.get(productId) ?? 0) - now) <= QTY_EPSILON;
+    return [live, own].some((all) => {
+      const lines = all.filter((l) => l.productId === productId);
+      const now = bookedPieces(lines, [], packs.get(productId)).before;
+      return Math.abs((out.get(productId) ?? 0) - now) <= QTY_EPSILON;
+    });
   };
   const fullPrice = (l: any) =>
     Number(l.subtotal) >

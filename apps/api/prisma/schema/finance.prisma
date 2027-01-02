@@ -1129,7 +1129,7 @@ model VendorBill {
   // is money-only (receive/revertToDraft/voidBill skip the inventory block).
   // @unique because one bill links to at most one PO in v1 (no line matching).
   // SetNull so deleting a PO (rare, DRAFT-only path) never blocks on this FK.
-  purchaseOrderId String? @unique
+  purchaseOrderId String?
 
   supplier      Supplier?        @relation(fields: [supplierId], references: [id])
   tenant        Tenant?          @relation(fields: [tenantId], references: [id])
@@ -1141,6 +1141,7 @@ model VendorBill {
 
   @@unique([tenantId, billNumber])
   @@index([supplierId])
+  @@index([purchaseOrderId])
   @@index([status])
   @@index([dueDate])
   @@index([tenantId])
