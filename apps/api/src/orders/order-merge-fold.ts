@@ -61,12 +61,8 @@ const linesToMerge = (tx: any, orders: readonly { id: string }[]) =>
 async function foldInputs<O extends { lineItems: any[] }>(db: any, read: O[]) {
   const lines = read.flatMap((o) => o.lineItems);
   const ids = [...new Set(lines.map((li) => li.productId).filter((id): id is string => !!id))];
-  const products: any[] = ids.length
-    ? await db.product.findMany({
-        where: { id: { in: ids } },
-        select: { id: true, unitsPerBox: true, category: true },
-      })
-    : [];
+  const select = { id: true, unitsPerBox: true, category: true };
+  const products: any[] = await db.product.findMany({ where: { id: { in: ids } }, select });
   const upbByProduct = new Map<string, number>(
     products.map((p) => [p.id, Number(p.unitsPerBox ?? 0)]),
   );
@@ -77,6 +73,7 @@ async function foldInputs<O extends { lineItems: any[] }>(db: any, read: O[]) {
   }));
   const own = await withOwnSingles(db, sized);
   const orders = read.map((o) => ({ ...o, lineItems: own.splice(0, o.lineItems.length) }));
+  await ownNotes(db, ...orders.slice(1)); // W-3910
   return { orders: orders as O[], upbByProduct, catByProduct };
 }
 
@@ -151,7 +148,6 @@ export async function mergeAllPendingForCustomerImpl(
           pendingOrders,
         );
         const [winner, ...candidates] = orders;
-        await ownNotes(self.prisma.forTenant(), ...candidates); // W-3910
         // B1386 (REG-B1386 S1-S6): this runs AFTER the new order committed, so it cannot refuse. When the fold involves a
         // buyer, a loser whose fold would push a merged line past the buyer line cap (rise-only) is kept apart: it stays its
         // own pending order, is not folded at all, and is logged (ids only). Staff-only folds are unchanged.
@@ -414,7 +410,6 @@ export async function forceConsolidateCustomerImpl(
           read,
         );
         const [winner, ...losers] = orders;
-        await ownNotes(self.prisma.forTenant(), ...losers); // W-3910
 
         // If winner has no route assignment but losers do, promote the first loser's assignment.
         const routeAssignment =
