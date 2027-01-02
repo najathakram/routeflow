@@ -41,6 +41,7 @@ const HISTORY_WITHOUT_REASON = [
   "invoices/draft-order-restrictions.ts",
   "invoices/nightly-checks.ts",
   "invoices/price-adjustment-ledger.ts",
+  "orders/line-stock-proof.ts", // only whether a merge is in it (W-3505)
   "orders/order-sale-judgement.ts",
   "orders/order-ship-state.ts",
 ];

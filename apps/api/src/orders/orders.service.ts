@@ -211,6 +211,7 @@ import { editRevertRules, sentRevertNeedsAck } from "../invoices/order-edit-reve
 import { assertDoorReachesInvoices } from "../invoices/invoice-order-match"; // B1659
 import {
   decrementStockForSale,
+  NOTHING_BOOKED,
   restoreStockForReopen,
   settleStockForEdit,
   STOCK_SALE_LINE_SELECT,
@@ -219,6 +220,7 @@ import {
   type StockLine,
   type StockLineUnits,
 } from "./order-stock";
+import { keepDraftFigures } from "./line-stock-proof";
 import { recomputeLineCategoryTaxes } from "./recompute-line-category-taxes";
 import { loadLiveTrioByProduct } from "./fold-target";
 import { carriedLineFor } from "./carry-line-category";
@@ -1262,19 +1264,17 @@ export class OrdersService implements OnApplicationBootstrap {
             );
             // B562 PR-2: the id is minted here so the SALE rows can reference the order.
             const orderId = randomUUID();
+            for (const li of stockLines) Object.assign(li, NOTHING_BOOKED);
             if (!isDraft && stockLines.length > 0) {
-              // B283: extracted to `decrementStockForSale` — changeStatus()'s
-              // DRAFT→PENDING promotion is the SAME "becomes a real sale" moment
-              // as a non-draft create(), so it calls the identical helper (no
-              // second implementation of the lock/oversell-check/decrement).
-              const markers = await this.decrementStockForSale(tx, stockLines, allowOversell, {
+              // B283: changeStatus()'s DRAFT→PENDING promotion is the SAME "becomes a real sale" moment as a non-draft
+              // create(), so it calls the identical helper (no second lock/oversell-check/decrement).
+              const booked = await this.decrementStockForSale(tx, stockLines, allowOversell, {
                 orderId,
                 notes: "CREATE",
                 performedById: user.sub,
                 customerFacing: user.role === UserRole.CUSTOMER,
               });
-              for (const li of stockLines)
-                Object.assign(li, { backorderedPieces: markers?.get(li) ?? 0 });
+              for (const li of stockLines) Object.assign(li, booked?.get(li));
             }
 
             const lineAuthor = authorship.authorOf(options, user); // SA ruling #3418: the requester on a CR rollover
@@ -3320,9 +3320,7 @@ export class OrdersService implements OnApplicationBootstrap {
         // P5-08b + WP1 inline guards (completes P5-08 "credit / regulated /
         // stock-violating edit blocked inline"). DRAFT edits are exempt,
         // matching the regulated guard above and create()'s !isDraft stock
-        // gate — a draft edit isn't a sale yet (settleStockForEdit also
-        // no-ops on DRAFT internally — belt and suspenders for the other call
-        // site, which can't reach DRAFT). Order: stock first (more actionable
+        // gate — a draft edit isn't a sale yet. Order: stock first (more actionable
         // message), then credit. A throw here rolls back the whole
         // transaction, so no stock delta from this settle survives a
         // subsequent credit-limit rejection. Applies on DELIVERED/
@@ -3331,7 +3329,9 @@ export class OrdersService implements OnApplicationBootstrap {
         // create()'s decrement at order time.
         const corrected = await dl.applyCorrections(tx, modes, heldItems, lineIdentity, opts); // SA-1506: after the line writes, before the settle
         let creditGate: (() => Promise<unknown>) | null = null; // re-run after an inline return (SA-221)
-        if (order.status !== "DRAFT" && (!opts?.askOnly || dl.letsIn())) {
+        if (order.status === "DRAFT")
+          await keepDraftFigures(tx, orderId, heldItems, activeItems, lineIdentity === "recreated");
+        else if (!opts?.askOnly || dl.letsIn()) {
           const settleHeld = heldFloored; // SA-763r: input only; the same read as the per-line floor (SA-1149 F1)
           await this.settleStockForEdit(tx, order, settleHeld, activeItems, user, undefined, {
             allowOversell,

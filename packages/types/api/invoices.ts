@@ -1,6 +1,6 @@
 import type { API_ERROR_CODES } from "./error-codes";
 import type { InvoiceAddressSnapshot } from "./invoice-address";
-import type { ExcessHold } from "./order-edit-invoice-out-of-step";
+import type { ExcessHold, PaidCutChoices } from "./order-edit-invoice-out-of-step";
 import type { MovedPrice } from "./moved-prices";
 
 /**
@@ -255,6 +255,8 @@ export interface InvoiceEditPreview {
   excess: number;
   /** W-2600: what the save would keep as customer credit on a paid invoice with no order; absent when none. */
   creditCreated?: number;
+  /** W-3353: what the person can choose for the money left over on an invoice with no order; absent when none. */
+  choices?: PaidCutChoices;
   /** W-3415: what of the credit and memos on a pay-out invoice the save would give back; absent when none. */
   creditReturned?: number;
   /** W-1884: the sum of the live (non-void) credit memos already made from this invoice; `excess` is net of it. */
@@ -371,6 +373,8 @@ export interface SaleEditAnswerPreview {
   stock: Array<{ productId: string; pieces: number }>;
   /** W-1900: the excess of the payments the save would keep as customer credit; absent when none. */
   creditCreated?: number;
+  /** W-3353: the same with the order's other invoices; only when one of those makes credit too. To show, not a reason to ask. */
+  creditInAll?: number;
   /** W-2591: applied credit the save gives back, own credit a raise uses, and what a picked memo pays of what is due; absent when none. */
   creditReturned?: number;
   creditUsed?: number;
@@ -379,6 +383,8 @@ export interface SaleEditAnswerPreview {
   creditMoved?: true;
   /** W-2592: the save puts the confirmed order back to Pending, to be confirmed again; absent when it doesn't. */
   orderBackToPending?: boolean;
+  /** W-3353: what the person can choose for `creditCreated`; absent when none. */
+  choices?: PaidCutChoices;
 }
 
 export interface InvoiceSaleEditPreview {

@@ -240,6 +240,8 @@ describeDb("generate order now is idempotent (B1054)", () => {
     const all = await orders();
     expect(all.map((o) => qtyOf(o))).toEqual([TEMPLATE_QTY]);
     expect(await stock()).toBe(START_STOCK - TEMPLATE_QTY);
+    const [line] = all[0].lineItems; // W-3345: the standing order's line knows its own stock
+    expect([Number(line.outPieces), line.packAtSale]).toEqual([TEMPLATE_QTY, 1]);
     expect(second.id).toBe(first.id); // the replay answers with the order the first call placed
   });
 

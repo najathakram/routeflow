@@ -128,7 +128,7 @@ import { resolveRefusalToast, resolvedToastTitle } from "./_components/change-re
 import { Figure, OrderEditTotalBox } from "./_components/OrderEditTotalBox";
 import { figuresLine, useOrderEditTotal } from "@/lib/api/order-edit-total";
 import { deleteUpdates, deliveredLockedLineIds, savedTitle } from "@/lib/order-line-lock";
-import { orderEditSavedToast } from "@/lib/order-edit-saved-toast";
+import { orderEditSavedToast, withMovedNote } from "@/lib/order-edit-saved-toast";
 import { findLockedUnitLineEdit, lockedUnitLineRefusal } from "./_components/unit-line-lock";
 import { parseRegulatedAuthError, type BlockedCategory } from "@/lib/api/authorizations";
 import { parseSellingRestricted } from "@/lib/api/selling-restricted";
@@ -352,6 +352,7 @@ export default function OrderDetailPage() {
     const edit = { editItems, editShippingFee, editCredits, creditsTouched };
     const set = { setEditItems, setPendingDeletes, setEditShippingFee, setEditCredits };
     const deps = { seed: buildEditItemFromLine };
+    overpay.reset(); // W-3353: its question was about the order as it was
     const title = rebaseOnReload({ ...edit, ...set, setCreditsTouched, deps }, fresh, base);
     for (const id of undoToastIds.current.splice(0)) dismiss(id); // their rows are from before
     if (title) toast({ title, variant: "error" });
@@ -692,12 +693,14 @@ export default function OrderDetailPage() {
       setCreditsTouched(false);
       returnSave.onSuccess();
       const title = savedTitle(order!, editItems, pendingDeletes);
-      toast(orderEditSavedToast(title, res, router, order, inlineReturn && editItems)); // r4 F16 toast; B1659 N3 warns when the invoice stayed as it was
+      const saved = orderEditSavedToast(title, res, router, order, inlineReturn && editItems);
+      toast(withMovedNote(saved, stale.movedNote())); // r4 F16 toast; B1659 N3 warns when the invoice stayed as it was
     };
+    const kept = overpay.ack(body);
     updateItems.mutate(
       rw.attach({
         ...body,
-        ...{ ...sentEdit.ack(), ...overpay.ack() }, // B1372 N2 revert; B1659 C2 invoiceUpdate
+        ...{ ...sentEdit.ack(), ...kept }, // B1372 N2 revert; B1659 C2 invoiceUpdate
         ...(inlineReturn ? { inlineReturn } : {}),
       }),
       {
@@ -717,7 +720,7 @@ export default function OrderDetailPage() {
           void stale
             .isOwnReplay(err, updates, {
               fee: feeChanged ? editShippingFee : undefined,
-              unverifiable: creditsTouched || !!inlineReturn,
+              unverifiable: creditsTouched || !!inlineReturn || "paidCut" in kept, // W-3353: the lines don't say which answer was kept
             })
             .then((mine) => (mine ? onSaved() : fail(err)))
             .finally(() => {
