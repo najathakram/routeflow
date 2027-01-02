@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { lineNameKey as nameKey } from "@routeflow/pricing";
 import type { BulkSetCategoryResult, UndoSetCategoryResult } from "@routeflow/types";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
@@ -30,14 +30,11 @@ export function SetCategoryButton({ selected, rows, onDone }: Props) {
   const qc = useQueryClient();
   const [open, setOpen] = React.useState(false);
   const [value, setValue] = React.useState("");
-  const [busy, setBusy] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
   // the same products and category keep their id, so sending them again after a lost answer changes nothing
   const press = React.useRef({ key: "", id: "" });
   const field = React.useId();
   const ids = Array.from(selected);
   const category = value.trim();
-  const ready = !!category && ids.length <= RESTRICT_MAX && !busy;
 
   const refresh = () => {
     invalidateProductSet(qc);
@@ -57,17 +54,10 @@ export function SetCategoryButton({ selected, rows, onDone }: Props) {
     }
   };
 
-  const save = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!ready) return;
-    const key = JSON.stringify([category, ids]);
-    if (press.current.key !== key) press.current = { key, id: newClientId() };
-    const pressId = press.current.id;
-    setBusy(true);
-    setError(null);
-    try {
-      const body = { pressId, ids, category };
-      const { data } = await apiClient.post<BulkSetCategoryResult>(PATH, body);
+  const save = useMutation({
+    mutationFn: (pressId: string) =>
+      apiClient.post<BulkSetCategoryResult>(PATH, { pressId, ids, category }).then((r) => r.data),
+    onSuccess: (data, pressId) => {
       press.current.key = "";
       refresh();
       const variant = data.changed ? "success" : "info";
@@ -75,12 +65,21 @@ export function SetCategoryButton({ selected, rows, onDone }: Props) {
       toast({ ...setCategoryCopy(data), variant, duration, action });
       setOpen(false);
       onDone();
-    } catch (err) {
-      const unsure =
-        "We couldn't confirm that it was saved. Press Set category again: nothing is set twice.";
-      setError(ownedErrorLine(err, () => (outcomeUnknown(err) ? unsure : genericToastCopy(err))));
-    }
-    setBusy(false);
+    },
+    meta: { localErrorToast: true }, // the window says it itself
+  });
+  const unsure =
+    "We couldn't confirm that it was saved. Press Set category again: nothing is set twice.";
+  const err = save.error;
+  const error =
+    err && ownedErrorLine(err, () => (outcomeUnknown(err) ? unsure : genericToastCopy(err)));
+  const ready = !!category && ids.length <= RESTRICT_MAX && !save.isPending;
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ready) return;
+    const key = JSON.stringify([category, ids]);
+    if (press.current.key !== key) press.current = { key, id: newClientId() };
+    save.mutate(press.current.id);
   };
 
   const close = () => setOpen(false);
@@ -105,14 +104,14 @@ export function SetCategoryButton({ selected, rows, onDone }: Props) {
               type="submit"
               className={TAP}
               disabled={!ready}
-              loading={busy}
+              loading={save.isPending}
             >
               Set category
             </Button>
           </>
         }
       >
-        <form id={`${field}f`} onSubmit={save} className="space-y-3 text-sm text-navy">
+        <form id={`${field}f`} onSubmit={submit} className="space-y-3 text-sm text-navy">
           <label htmlFor={field} className="block font-medium">
             Category
           </label>
