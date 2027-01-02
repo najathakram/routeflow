@@ -75,8 +75,9 @@ const SITES: Site[] = [
     file: "credit-notes/credit-notes.service.ts",
     fn: "applyCreditInTx",
     gate: "GATED",
-    why: "applies stored value to an invoice. The manual apply (applyToInvoice) refuses; the two system callers (send-time sweep, order-intent settle) skip a flagged order before reaching it.",
-    caller: "applyToInvoice, autoApplyOldestCreditsInTx, settleOrderCreditsInTx",
+    why: "applies stored value to an invoice. The manual apply (applyToInvoice) refuses; the three system callers (send-time sweep, order-intent settle, the Send after the Unvoid of a voided sale) skip a flagged order before reaching it.",
+    caller:
+      "applyToInvoice, autoApplyOldestCreditsInTx, settleOrderCreditsInTx, putBackInTx (W-3626 1b)",
   },
   {
     file: "customers/customers.service.ts",
@@ -123,10 +124,11 @@ const SITES: Site[] = [
   },
   {
     file: "invoices/own-credit.ts",
-    fn: "useOwnCreditInTx",
+    fn: "drawCreditsInTx",
     gate: "GATED_NO_MOVE",
     why: "W-2591: a raised invoice uses the credit its own cut made; while the order has a price to review no credit moves and the rise shows as due.",
-    caller: "settleRestatedMoneyInTx (the order edit's restate, signed-in office staff only)",
+    caller:
+      "settleRestatedMoneyInTx (the order edit's restate, signed-in office staff only) and putBackInTx (W-3626 1b: the Send after the Unvoid of a voided sale)",
   },
   {
     file: "returns/cash-on-older-invoice.ts",

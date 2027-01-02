@@ -18,7 +18,14 @@ describe("unvoidedNote: W-2938, the unvoid toast's text", () => {
     expect(unvoidedNote(undefined, money)).toBe("");
   });
 
-  const back = { delivered: false, creditMade: 0, creditLeft: 0, otherCredit: 0 };
+  const back = {
+    delivered: false,
+    creditMade: 0,
+    creditLeft: 0,
+    otherCredit: 0,
+    taken: 0,
+    goesBack: 0,
+  };
   it.each([
     [{ ...back, order: "as-was" }, "The sale is back as before."],
     [{ ...back, order: "as-was", delivered: true }, "The sale is back, delivered as before."],
@@ -34,6 +41,14 @@ describe("unvoidedNote: W-2938, the unvoid toast's text", () => {
       { ...back, order: "as-was", creditMade: 20, creditLeft: 0, otherCredit: 30 },
       "The sale is back as before. $20.00 paid stays as customer credit, $0.00 of it unused. $30.00 of the credit this invoice used can be applied again after you send it.",
     ],
+    [
+      { ...back, order: "as-was", delivered: true, creditMade: 500, taken: 500, goesBack: 500 },
+      "The sale is back, delivered as before. Send it as it is, with no new payment, and the $500.00 that paid it goes back on the invoice.",
+    ],
+    [
+      { ...back, order: "as-was", delivered: true, creditMade: 500, taken: 500, goesBack: 380 },
+      "The sale is back, delivered as before. Send it as it is, with no new payment, and $380.00 of the $500.00 that paid it goes back on the invoice.",
+    ],
   ] as const)("W-3626: a sale that came back, %j", (saleRestored, shown) => {
     expect(unvoidedNote({ saleRestored }, money)).toBe(shown);
   });
@@ -47,6 +62,8 @@ describe("unvoidedNote: W-3626, the credit memos of the invoice", () => {
     creditMade: 0,
     creditLeft: 0,
     otherCredit: 100,
+    taken: 0,
+    goesBack: 0,
   } as const;
   it.each([
     [{ credit: { back: 100, notBack: 0 } }, "$100.00 credit is back."],

@@ -37,6 +37,7 @@ import {
 import type { CatalogTx } from "../products/product-catalog-sync";
 import { nameHolder } from "../products/product-name-rules";
 import { ProductsService } from "../products/products.service";
+import { sameAnyCase } from "../common/any-case";
 
 /** SA-823 section 5: the most rows a file with a Family column may carry (it fits the largest known catalog, 2,202). */
 export const IMPORT_FAMILY_MAX_ROWS = 2500;
@@ -214,7 +215,7 @@ export class ProductFamilyImportService {
       bares.length
         ? db.findMany({
             where: {
-              OR: bares.map((name) => ({ name: { equals: name, mode: "insensitive" as const } })),
+              OR: bares.map((name) => ({ name: sameAnyCase(name) })),
             },
             select,
           })
@@ -480,7 +481,7 @@ export class ProductFamilyImportService {
       tobaccoId: () => {
         tobacco ??= db.trackedCategory
           .findFirst({
-            where: { name: { equals: TOBACCO_CATEGORY_NAME, mode: "insensitive" } },
+            where: { name: sameAnyCase(TOBACCO_CATEGORY_NAME) },
             select: { id: true },
           })
           .then((c) => c?.id ?? null);
@@ -567,7 +568,7 @@ export class ProductFamilyImportService {
       // a complete name in a family is no reason: only the family's own check judges it, as when it was stored short
       const byName = await db.findMany({
         where: {
-          name: { equals: r.nameCell, mode: "insensitive" },
+          name: sameAnyCase(r.nameCell),
           OR: [{ parentProductId: null }, { nameIsWhole: false }],
         },
         take: 1,
@@ -665,8 +666,10 @@ export class ProductFamilyImportService {
       const named = existing || label ? write(cell) : null;
       choices.unshift(named ?? { name: cell, variantName: null, nameIsWhole: true });
       const { name, variantName } = choices[0];
-      const is = (equals: string) => ({ equals, mode: "insensitive" as const });
-      const same = { name: is(name), variantName: variantName && is(variantName) };
+      const same = {
+        name: sameAnyCase(name),
+        variantName: variantName && sameAnyCase(variantName),
+      };
       const where = { ...same, parentProductId: target.id, isActive: true, nameIsWhole: true };
       if (!existing && target.id && (await db.findFirst({ where, select: { id: true } }))) {
         return {
@@ -715,7 +718,7 @@ export class ProductFamilyImportService {
   private async resolveFamily(name: string): Promise<FamilyResolution> {
     const db = this.prisma.forTenant().product;
     const roots = await db.findMany({
-      where: { name: { equals: name, mode: "insensitive" }, parentProductId: null },
+      where: { name: sameAnyCase(name), parentProductId: null },
     });
     const active = roots.filter((p) => p.isActive);
     if (active.length === 0) {

@@ -5,8 +5,9 @@ import { lockCreditsForSend } from "../credit-notes/credit-note-locks";
 import type { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { retryCreditTx } from "../common/tx-retry";
 import type { PrismaService } from "../prisma/prisma.service";
-import { lockInvoiceRow, sendRefusal } from "./invoice-send-guard";
+import { lockInvoiceRow, sendRefusal, type SendOpts } from "./invoice-send-guard";
 import { assertInvoiceCurrent } from "./invoice-current";
+import { voidedMoneyOf } from "./unvoided-money";
 import type { InvoiceLedConfig } from "./invoice-led";
 import { assertSendInStep } from "./invoice-order-match";
 import { BILL_TO_ADDRESS_ORDER } from "./invoice-bill-to";
@@ -120,6 +121,7 @@ export async function runSendCredits(
   id: string,
   issuing: boolean,
   row: { orderId: string | null; customerId: string },
+  opts?: Pick<SendOpts, "paying">,
 ): Promise<{ applied: number; invoiceStatus: InvoiceStatus | null }> {
   if (!issuing) return { applied: 0, invoiceStatus: null };
   // B108: an operator's explicit-amount OrderCreditNote intents are settled HERE, at their recorded amount, before the
@@ -139,9 +141,17 @@ export async function runSendCredits(
         })
       ).map((r: any) => r.creditNoteId)
     : [];
-  return creditNotes.autoApplyOldestCreditsInTx(tx, id, row.customerId, SYSTEM_RECORDER, {
-    excludeCreditNoteIds: explicitIds,
-  });
+  // W-3626 1b: after the order's own choices, before any other credit is looked at
+  const back = opts?.paying ? [] : await voidedMoneyOf(tx, id);
+  const paid = back.length ? await creditNotes.putBackInTx(tx, id, back, SYSTEM_RECORDER) : null;
+  const swept = await creditNotes.autoApplyOldestCreditsInTx(
+    tx,
+    id,
+    row.customerId,
+    SYSTEM_RECORDER,
+    { excludeCreditNoteIds: explicitIds },
+  );
+  return paid && !swept.invoiceStatus ? { ...swept, invoiceStatus: paid } : swept;
 }
 
 /**

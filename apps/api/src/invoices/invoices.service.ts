@@ -3045,7 +3045,7 @@ export class InvoicesService {
           if (issuing) await du.writeIssueBaseLabels(tx, id, this.prisma.getTenantId(), words); // SA-1029: never gated on a pieces line (D-R2)
           if (issuing && !emailSent)
             await invAudit.auditInvoiceMarkedSent(tx, { id, tenantId: this.prisma.getTenantId() });
-          const auto = await runSendCredits(this.creditNotes, tx, id, issuing, updated);
+          const auto = await runSendCredits(this.creditNotes, tx, id, issuing, updated, opts);
           // A credit pre-applied at order time can already cover this invoice. Auto-apply
           // returns {applied:0, invoiceStatus:null} on a zero balance, which used to leave
           // a fully-credited invoice stuck SENT — recompute from the payments it has.
@@ -3419,7 +3419,7 @@ export class InvoicesService {
     // back to DRAFT re-claims that qty so a later invoice can't double-bill the
     // same lines, and re-books the regulated ledger (SA-839 / B706). Atomic with the status flip.
     const run: uGate.InTx = inTx ?? ((unvoid) => this.prisma.tenantTransaction(unvoid));
-    return run(async (tx) => {
+    return run(async (tx, taken) => {
       // SA-760 R-1: Order -> Invoice before the invoicedQty write; the VOID check is re-read under them.
       const locked = await lockInvoiceRow(tx, id, inv.orderId);
       if (locked?.status !== InvoiceStatus.VOID)
@@ -3441,7 +3441,7 @@ export class InvoicesService {
         data: { status: InvoiceStatus.DRAFT },
       });
       await overridden?.stamp(tx, id); // row 460: the staff override of a restricted line
-      await invAudit.auditInvoiceUnvoided(tx, restored, auditActorOf(actor), ack?.reason); // W-1504 PR-2
+      await invAudit.auditInvoiceUnvoided(tx, restored, auditActorOf(actor), ack?.reason, taken); // W-1504 PR-2
       if (inv.orderId) await shiftDiscount(tx, inv.orderId, [id], undefined, "invoice-edit"); // W-3086
       await du.clearIssueDisplayUnits(tx, id); // SA-827 rule 5 / B1275: a DRAFT renders live
       // SA-839 F2 (B706): re-book from the items read in this tx, in the UNVOID's period (§3); the void's

@@ -1,3 +1,4 @@
+import { sameAnyCase } from "../common/any-case";
 /**
  * H6 (qa-azm 2026-10-13): the buyer catalog's search and category clauses. A family variant stores only its own
  * label ("Classic") and no category of its own, so the staff list's clauses (name/sku/barcode/unitSku contains,
@@ -39,6 +40,6 @@ export const BUYER_INHERITS_FAMILY_CATEGORY = {
 
 /** The product's own category, or (when it has none) its family's. Case-insensitive like the staff list. */
 export function buyerCategoryWhere(category: string): Record<string, unknown> {
-  const eq = { equals: category, mode: "insensitive" as const };
+  const eq = sameAnyCase(category);
   return { OR: [{ category: eq }, { AND: [BUYER_NO_OWN_CATEGORY, { parent: { category: eq } }] }] };
 }

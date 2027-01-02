@@ -119,7 +119,7 @@ export function usePaymentPlanForm({
   const markSent = (u: NonNullable<PaymentPreviewPlan["unsent"]>[number]) => {
     setTapped((t) => ({ ...t, [u.invoiceId]: true })); // one tap: the button is gone until a refusal
     const { updatedAt, balance: balanceDue } = u;
-    const shown = { id: u.invoiceId, customerId, updatedAt, balanceDue };
+    const shown = { id: u.invoiceId, customerId, updatedAt, balanceDue, paying: true as const };
     const mark = (stopped?: true) => {
       const others = marked.current.filter((m) => m.id !== u.invoiceId);
       const { invoiceId: id, invoiceNumber: number, balance } = u;

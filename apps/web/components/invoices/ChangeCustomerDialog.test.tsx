@@ -411,6 +411,8 @@ describe("ChangeCustomerDialog on a VOID invoice (W-1909)", () => {
       creditMade: 0,
       creditLeft: 0,
       otherCredit: 0,
+      taken: 0,
+      goesBack: 0,
     };
     openVoid(jest.fn().mockResolvedValue({ saleRestored, credit: { back: 0, notBack: 100 } }));
     await pickNew();

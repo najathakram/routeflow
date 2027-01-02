@@ -102,6 +102,12 @@ import { BulkDeleteSkipReport, type SkippedProduct } from "@/components/BulkDele
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { ProductsExportButton } from "./_components/ProductsExportButton";
 import { ProductNameLink } from "./_components/ProductNameLink";
+import {
+  FindFamiliesLink,
+  TickNote,
+  useVariantRows,
+  VariantTools,
+} from "./_components/variant-rows";
 import { PRODUCT_COLUMNS } from "./_components/product-columns";
 import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
 import { useMaySeeCost } from "@/lib/api/my-permissions";
@@ -161,6 +167,9 @@ interface ApiProduct {
   variantName?: string | null;
   variants?: ApiProduct[];
   parent?: ApiProduct | null;
+  /** W-4027: false = the search or filters didn't match this product itself. */
+  matches?: boolean;
+  inView?: ApiProduct[];
   /** Buyer-portal flag (hidden products never reach buyers). */
   portalVisible?: boolean;
   isFeatured?: boolean;
@@ -211,7 +220,7 @@ function ProductCard({
   selected,
   onSelect,
   selectionMode,
-  onAddVariant,
+  variantTools,
   sectionNameById,
   show,
 }: {
@@ -220,7 +229,7 @@ function ProductCard({
   selected: boolean;
   onSelect: (e: React.MouseEvent) => void;
   selectionMode: boolean;
-  onAddVariant?: (parentId: string) => void;
+  variantTools: React.ReactNode;
   sectionNameById: Map<string, string>;
   show: (id: string) => boolean;
 }) {
@@ -235,6 +244,7 @@ function ProductCard({
       className={cn(
         "relative flex flex-col overflow-hidden rounded-lg border bg-white text-left shadow-card transition-shadow hover:shadow-dropdown cursor-pointer",
         "border-surface-border",
+        product.parent && "border-l-4 border-l-brand-200",
         selected && "ring-2 ring-brand-500 border-brand-500",
       )}
       onClick={selectionMode ? onSelect : onClick}
@@ -315,11 +325,6 @@ function ProductCard({
               </span>
             </p>
           )}
-          {product.variants && product.variants.length > 0 && (
-            <span className="ml-auto shrink-0 rounded-full bg-brand-50 px-1.5 py-0.5 text-[10px] font-medium text-brand-600 ring-1 ring-brand-200">
-              {product.variants.length} var.
-            </span>
-          )}
         </div>
         <div className="flex items-center gap-1.5">
           {show("currentStock") && (
@@ -336,20 +341,7 @@ function ProductCard({
             </span>
           )}
         </div>
-        {/* Add variant button for parent products */}
-        {product.variants && product.variants.length > 0 && onAddVariant && !selectionMode && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onAddVariant(product.id);
-            }}
-            className="relative z-10 -mx-3 -mb-3 mt-1 flex min-h-[44px] items-center gap-1.5 px-3 text-xs text-navy/70 transition-colors hover:text-brand-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Add variant
-          </button>
-        )}
+        {variantTools}
       </div>
     </div>
   );
@@ -423,6 +415,7 @@ function makeTableColumns(
   show: (id: string) => boolean,
   seesCost: boolean,
   onSetCost: ((product: ApiProduct) => void) | undefined,
+  variantTools: (product: ApiProduct) => React.ReactNode,
 ): ColumnDef<ApiProduct, unknown>[] {
   const allSelected = allIds.length > 0 && allIds.every((id) => selected.has(id));
   const someSelected = !allSelected && allIds.some((id) => selected.has(id));
@@ -539,7 +532,7 @@ function makeTableColumns(
       cell: ({ row }) => {
         const p = row.original;
         return (
-          <div className="flex items-center gap-3">
+          <div className={cn("flex items-center gap-3", row.depth > 0 && "pl-8")}>
             <div className="flex h-11 w-9 flex-none items-center justify-center overflow-hidden rounded-md border border-surface-border bg-surface-raised">
               {p.thumbnailUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -592,6 +585,7 @@ function makeTableColumns(
                   .filter(Boolean)
                   .join(" · ")}
               </p>
+              {variantTools(p)}
             </div>
           </div>
         );
@@ -884,7 +878,10 @@ export default function ProductsPage() {
   );
   // Regulated-section filter is the one deep-linkable filter (?section=) — the
   // Compliance hub's per-section KPI links here.
-  const [urlFilters, setUrlFilter] = useUrlFilters({ section: "" });
+  const [urlFilters, writeUrlFilter] = useUrlFilters({ section: "" });
+  const [turning, startTurning] = React.useTransition();
+  const setUrlFilter: typeof writeUrlFilter = (key, value) =>
+    startTurning(() => writeUrlFilter(key, value));
   const sectionFilter = urlFilters.section;
   // W-2344: the last grid/table pick is remembered; the list below already waits for the same prefs read.
   const {
@@ -907,7 +904,11 @@ export default function ProductsPage() {
   // Names of the products in the last bulk delete, taken before the selection clears, for the skip report.
   const [skipNames, setSkipNames] = React.useState<ReadonlyMap<string, string>>(new Map());
   const [hiddenOnly, setHiddenOnly] = React.useState(false);
-  const [page, setPage] = useUrlPage("page", debouncedSearch);
+  const [page, setUrlPage] = useUrlPage("page", debouncedSearch);
+  const setPage = React.useCallback<typeof setUrlPage>(
+    (next) => startTurning(() => setUrlPage(next)),
+    [setUrlPage],
+  );
   // IF-9b (lead ruling A): the person's rows per page (10-200), else the business default, else 50. "Show all" is
   // Products' own extra and never saved.
   const sizeChoice = useListPageSize("products");
@@ -916,6 +917,8 @@ export default function ProductsPage() {
   const setPageSize = (next: number) => {
     setShowAll(next === 0);
     if (next !== 0) sizeChoice.setLimit(next);
+    // the pager goes to page 1 itself; `pageSize` is in neither reset below: a saved size arriving late is no choice
+    variantRows.reset();
   };
   const hasMsrpAddon = useHasAddon(MSRP_ADDON);
   const { data: tierLabels } = useTierLabels();
@@ -1171,7 +1174,7 @@ export default function ProductsPage() {
     if (!editPriceValue) return;
     try {
       // Find the product to check if tiers should auto-copy
-      const product = productList.find((p: ApiProduct) => p.id === id);
+      const product = productById.get(id);
       const newPriceStr = parseFloat(editPriceValue).toFixed(2);
       const updates: { id: string; [k: string]: unknown } = { id, pricePerUnit: newPriceStr };
       // The ONE list → tiers rule (applyLadderChange("pricePerUnit"), SA ruling 2026-10-14). The old inline copy here
@@ -1242,9 +1245,14 @@ export default function ProductsPage() {
     categoryFilter,
     stockFilter,
     sectionFilter,
-    pageSize,
     hiddenOnly,
   ]);
+
+  // The rows opened by hand close on a real change only, so Back finds them open.
+  useResetPageOnChange(
+    () => variantRows.reset(),
+    [page, debouncedSearch, categoryFilter, stockFilter, sectionFilter, hiddenOnly],
+  );
 
   // REG-B154: the selection Set used to accumulate across page/search/category/
   // section changes (toggleAll only ever concatenated — see toggleAll below), so
@@ -1275,6 +1283,7 @@ export default function ProductsPage() {
   const productsQuery = useProducts(
     {
       ...listFilters,
+      topLevel: true, // not in listFilters: "Select all matching" still fetches every matching product
       page,
       limit: pageSize, // 0 = all
     },
@@ -1308,6 +1317,8 @@ export default function ProductsPage() {
   const totalPages = meta?.totalPages ?? 1;
   useClampPage(setPage, page, meta?.totalPages);
   const totalItems = meta?.total ?? 0;
+  /** Every matching product, variants too; `totalItems` counts the rows that pages are made of. */
+  const productCount = meta?.products ?? totalItems;
 
   const categories = (tenantCategories ??
     Array.from(
@@ -1320,14 +1331,19 @@ export default function ProductsPage() {
 
   // Items are now fully server-filtered — no client-side filtering needed
   const filtered = productList;
+  const variantRows = useVariantRows(filtered, selected, page, turning);
 
-  const filteredIds = filtered.map((p) => p.id);
+  // "Select all" ticks what the filters matched and the page shows, never a main product that only holds a match.
+  const filteredIds = variantRows.shown.filter((p) => p.matches !== false).map((p) => p.id);
   const allFilteredSelected = filteredIds.length > 0 && filteredIds.every((id) => selected.has(id));
   // Lookup for the FULL selection (not just the currently-visible page) — REG-B154:
   // AssignToSectionModal used to receive `filtered.filter(p => selected.has(p.id))`,
   // the intersection of the selection with whatever page happened to be loaded, which
   // silently dropped any id selected on a different page/filter view.
-  const productById = React.useMemo(() => new Map(filtered.map((p) => [p.id, p])), [filtered]);
+  const productById = React.useMemo(
+    () => new Map(variantRows.loaded.map((p) => [p.id, p])),
+    [variantRows.loaded],
+  );
 
   // Row 509: "Select all matching" puts ids BEYOND this page in the selection. Derived from the ids themselves (not from
   // the banner's state), so deselecting one visible row cannot turn the other actions back on for ids the operator
@@ -1395,7 +1411,24 @@ export default function ProductsPage() {
     }
   };
 
-  const productIdList = (result?.data ?? []).map((p: ApiProduct) => p.id);
+  const productIdList = variantRows.shown.map((p) => p.id);
+  const variantTools = (product: ApiProduct) => (
+    <VariantTools
+      product={product}
+      open={!!variantRows.open[product.id]}
+      selected={selected}
+      onPress={(show) => variantRows.press(product.id, show)}
+      onFocus={variantRows.focus}
+      onAdd={
+        limited || selectMode
+          ? undefined
+          : () => {
+              setNewVariantParentId(product.id);
+              setShowCreate(true);
+            }
+      }
+    />
+  );
 
   const tableColumns = React.useMemo(
     () =>
@@ -1425,6 +1458,7 @@ export default function ProductsPage() {
         show,
         seesCost,
         seesCost && !limited ? setCostFor : undefined,
+        variantTools,
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
@@ -1462,8 +1496,8 @@ export default function ProductsPage() {
       <PageHeader
         title="Products"
         subtitle={
-          totalItems > 0
-            ? `${totalItems} SKU${totalItems !== 1 ? "s" : ""} across ${categories.length} ${categories.length === 1 ? "category" : "categories"}.`
+          productCount > 0
+            ? `${productCount} SKU${productCount !== 1 ? "s" : ""} across ${categories.length} ${categories.length === 1 ? "category" : "categories"}.`
             : "Manage your product catalog"
         }
         action={
@@ -1500,7 +1534,7 @@ export default function ProductsPage() {
               )}
               <CostEye />
               <ProductsExportButton
-                total={totalItems}
+                total={productCount}
                 loading={isLoading}
                 filters={{
                   search: debouncedSearch,
@@ -1510,6 +1544,7 @@ export default function ProductsPage() {
                   section: sectionFilter,
                 }}
               />
+              <FindFamiliesLink />
               <NewFamilyButton />
               <WriteButton
                 leftIcon={<Plus className="h-4 w-4" />}
@@ -1732,9 +1767,10 @@ export default function ProductsPage() {
           selected={selected}
           setSelected={setSelected}
           pageIds={filteredIds}
-          total={totalItems}
+          total={productCount}
         />
       )}
+      {selectMode && <TickNote rows={filtered} />}
 
       {/* Selection action bar */}
       {selectMode && selected.size > 0 && (
@@ -1910,7 +1946,7 @@ export default function ProductsPage() {
         </div>
       ) : viewMode === "grid" ? (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-          {filtered.map((p) => (
+          {variantRows.shown.map((p) => (
             <ProductCard
               key={p.id}
               product={p}
@@ -1921,14 +1957,7 @@ export default function ProductsPage() {
                 toggleOne(p.id);
               }}
               onClick={() => router.push(`/products/${p.id}`)}
-              onAddVariant={
-                limited
-                  ? undefined
-                  : (parentId) => {
-                      setNewVariantParentId(parentId);
-                      setShowCreate(true);
-                    }
-              }
+              variantTools={variantTools(p)}
               sectionNameById={sectionNameById}
               show={show}
             />
@@ -1936,8 +1965,9 @@ export default function ProductsPage() {
         </div>
       ) : (
         <Table
-          data={filtered}
+          data={variantRows.mains}
           columns={tableColumns}
+          subRows={{ id: (p) => p.id, of: (p) => p.inView, open: variantRows.open }}
           columnVisibility={columnVisibility}
           onRowClick={(row) => {
             if (selectMode) toggleOne(row.original.id);
@@ -1958,7 +1988,7 @@ export default function ProductsPage() {
               limit={pageSize}
               total={totalItems}
               totalPages={pageSize === 0 ? 1 : totalPages}
-              noun="products"
+              noun={productCount > totalItems ? "main products" : "products"}
               limits={sizeChoice.limits}
               onLimitChange={setPageSize}
               firstLast

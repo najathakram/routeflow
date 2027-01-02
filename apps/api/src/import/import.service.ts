@@ -154,6 +154,7 @@ import { hasOpenReviewBlock } from "../orders/offline/order-review-gate";
 import { skipDeniedGatedColumns } from "./import-gated-columns";
 import { stampInvoicePositions } from "../invoices/invoice-line-position";
 import { maskedIdentity } from "../customers/customer-identity-fields";
+import { sameAnyCase } from "../common/any-case";
 
 /**
  * F9-008: hard row-count cap on any CSV import. The byte-size caps on the upload
@@ -351,9 +352,9 @@ export class ImportService {
     const matchingCustomers = await this.prisma.forTenant().customer.findMany({
       where: {
         OR: [
-          { businessName: { equals: name, mode: "insensitive" } },
-          { displayName: { equals: name, mode: "insensitive" } },
-          { contactName: { equals: name, mode: "insensitive" } },
+          { businessName: sameAnyCase(name) },
+          { displayName: sameAnyCase(name) },
+          { contactName: sameAnyCase(name) },
         ],
       },
       include: { addresses: true },
@@ -744,7 +745,7 @@ export class ImportService {
         // rule and "same normalization" (case-insensitive exact) as the product name match.
         const byName = await this.prisma.forTenant().customer.findMany({
           where: excludeWalkIn({
-            businessName: { equals: name, mode: "insensitive" as const },
+            businessName: sameAnyCase(name),
             deletedAt: null,
           }),
           include: { addresses: true, contactPersons: true },
@@ -1516,19 +1517,19 @@ export class ImportService {
         let productId: string | undefined;
         if (sku) {
           const product = await this.prisma.forTenant().product.findFirst({
-            where: { sku: { equals: sku, mode: "insensitive" } },
+            where: { sku: sameAnyCase(sku) },
           });
           if (product) productId = product.id;
         }
         if (!productId && sku) {
           const product = await this.prisma.forTenant().product.findFirst({
-            where: { unitSku: { equals: sku, mode: "insensitive" } },
+            where: { unitSku: sameAnyCase(sku) },
           });
           if (product) productId = product.id;
         }
         if (!productId && description && description !== "Item") {
           const product = await this.prisma.forTenant().product.findFirst({
-            where: { name: { equals: description, mode: "insensitive" } },
+            where: { name: sameAnyCase(description) },
           });
           if (product) productId = product.id;
         }
@@ -2185,7 +2186,7 @@ export class ImportService {
         const supplierData = await this.buildSupplierData(name, sampleRow);
 
         const existing = await this.prisma.forTenant().supplier.findFirst({
-          where: { name: { equals: name, mode: "insensitive" } },
+          where: { name: sameAnyCase(name) },
         });
         if (existing) {
           // Update — remove the 'name' key (not needed in update) and apply the rest
@@ -3295,7 +3296,7 @@ export class ImportService {
 
         // Upsert supplier (match by name case-insensitive)
         const existing = await this.prisma.forTenant().supplier.findFirst({
-          where: { name: { equals: name, mode: "insensitive" } },
+          where: { name: sameAnyCase(name) },
         });
 
         if (existing) {
