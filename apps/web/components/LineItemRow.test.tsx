@@ -405,3 +405,53 @@ describe("the struck list price on a SPECIAL line", () => {
     expect(container.querySelector(".line-through")).toHaveTextContent("$10.00");
   });
 });
+
+describe("LineItemRow: a flavor under its family's name (W-4049)", () => {
+  const FULL = "Acme Bar Ultra 50K -Blue Razz Ice - 5ct";
+  const parent = { name: "Acme Bar Ultra 50K 5ct" };
+  const product = {
+    id: "v-blue",
+    name: FULL,
+    variantName: "Blue Razz Ice",
+    nameIsWhole: true,
+    parentProductId: "fam",
+    parent,
+  };
+  const mint = { id: "v-mint", name: "Mint", parentProductId: "fam", parent };
+  const item = { ...plainItem, productName: FULL, product };
+
+  it("a flavor line shows the family, then the flavor", () => {
+    renderRow(makeProps(item));
+    const family = screen.getByText(parent.name);
+    expect(family).not.toHaveClass("sm:hidden");
+    expect(family.nextElementSibling).toHaveTextContent(/^Blue Razz Ice$/);
+    expect(family.closest('[aria-hidden="true"]')).not.toBeNull();
+    expect(family.closest("p")).not.toHaveClass("truncate");
+    expect(screen.getByText(FULL)).toHaveClass("sr-only");
+    expect(screen.getByTitle(FULL)).toBeInTheDocument();
+  });
+
+  it("a neighbor of the same family leaves it out from sm up, not on a phone", () => {
+    renderRow({ ...makeProps(item), above: mint });
+    expect(screen.getByText(parent.name)).toHaveClass("sm:hidden");
+  });
+
+  it.each([
+    ["another family", { ...mint, parentProductId: "fam-2" }],
+    ["a line of that family that shows its full name", { ...product, variantName: null }],
+  ])("below %s the family shows", (_why, above) => {
+    renderRow({ ...makeProps(item), above });
+    expect(screen.getByText(parent.name)).not.toHaveClass("sm:hidden");
+  });
+
+  it("a line without product facts shows its full name, as before", () => {
+    renderRow(makeProps({ ...item, product: undefined }));
+    expect(screen.getByText(FULL)).toBeVisible();
+    expect(screen.getByText(FULL)).not.toHaveClass("sr-only");
+  });
+
+  it("a custom line keeps its name box", () => {
+    renderRow(makeProps({ ...plainItem, isUnlisted: true, productName: "Acme Mint" }));
+    expect(screen.getByPlaceholderText("Item name")).toHaveValue("Acme Mint");
+  });
+});

@@ -34,6 +34,7 @@ export function counterRowItem(
     tempId: l.tempId,
     productId: l.productId,
     productName: l.name,
+    product: l.product,
     unit: l.unit || "piece", // the till's word for a line held without one (a plain line printed "/ piece")
     packLabel: l.packLabel,
     baseLabel: l.baseLabel,
@@ -62,6 +63,7 @@ const COUNTER_QTY_ENTRY = { commit: "enter" } as const;
 
 export function CounterLineRow({
   line: l,
+  above,
   locked,
   onStep,
   onRemove,
@@ -82,6 +84,8 @@ export function CounterLineRow({
   active = true,
 }: {
   line: SaleLine;
+  /** The product of the line right above. */
+  above?: SaleLine["product"];
   locked: boolean;
   onStep: (tempId: string, unit: StepUnit, dir: 1 | -1) => void;
   onRemove: (tempId: string) => void;
@@ -147,6 +151,7 @@ export function CounterLineRow({
   return (
     <LineItemRow
       item={counterRowItem(l, { noteOpen, sellBy })}
+      above={above}
       marginFloor={0}
       floorAcked={false}
       locked={locked}

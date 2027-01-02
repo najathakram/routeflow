@@ -6,6 +6,7 @@ import { cn } from "@routeflow/ui/web";
 import { formatMoney } from "@/lib/format";
 import { countNoun } from "@/lib/plural";
 import { attachParent, isGroupExpanded, pickerProductName } from "@/lib/product-search-groups";
+import { FlavorName } from "@/components/FlavorName";
 
 /**
  * B1373: the ONE product type-ahead list. Lifted out of Create Order's inline dropdown so the counter
@@ -150,16 +151,18 @@ export function ProductSearchList({
                   optionClassName,
                 )}
               >
-                <div className="flex items-center gap-1.5 min-w-0">
-                  {hasVariants && (
-                    <ChevronRight
-                      className={cn(
-                        "h-3.5 w-3.5 shrink-0 text-navy/70 transition-transform",
-                        isExpanded && "rotate-90",
-                      )}
-                    />
-                  )}
-                  <span className="font-medium truncate">{p.name}</span>
+                <div className="flex min-w-0 flex-wrap items-center gap-x-1.5">
+                  <span className="flex min-w-0 items-center gap-1.5 font-medium">
+                    {hasVariants && (
+                      <ChevronRight
+                        className={cn(
+                          "h-3.5 w-3.5 shrink-0 text-navy/70 transition-transform",
+                          isExpanded && "rotate-90",
+                        )}
+                      />
+                    )}
+                    <span className="min-w-0 break-words">{p.name}</span>
+                  </span>
                   {p.sku && <span className="text-xs text-navy/70 shrink-0">{p.sku}</span>}
                   {hasVariants && (
                     <span className="ml-1 text-[10px] text-navy/70 shrink-0">
@@ -201,8 +204,10 @@ export function ProductSearchList({
                         optionClassName,
                       )}
                     >
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="font-medium truncate">{pickerProductName(v, p)}</span>
+                      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5">
+                        <span className="min-w-0 break-words font-medium">
+                          <FlavorName name={pickerProductName(v, p)} product={v} heading={p.name} />
+                        </span>
                         {v.sku && <span className="text-xs text-navy/70 shrink-0">{v.sku}</span>}
                         <span className="text-xs text-navy/70 shrink-0">{v.unit}</span>
                       </div>

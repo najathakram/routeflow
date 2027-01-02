@@ -1100,9 +1100,7 @@ export function CreateOrderModal({
     const baseLine: LineItem = {
       tempId: newTempId,
       productId: product.id,
-      // Show the full "<Parent> - <Variant>" name on the order line so the
-      // customer knows which flavor / variety they ordered. Variants store
-      // just the variant name in `product.name` (PR #44).
+      // The full name: what is saved, printed and said (PR #44); `FlavorName` only draws it shorter.
       productName: displayProductName(product),
       product: totalsProduct(product),
       unit: product.unit ?? "each",
@@ -2395,6 +2393,7 @@ export function CreateOrderModal({
       onTapPrice?: () => void;
       priceHistory?: boolean;
       moveId?: string;
+      above?: TotalsProduct;
       acceptSums?: boolean;
     },
   ) => (
@@ -2420,6 +2419,7 @@ export function CreateOrderModal({
       }
       highlighted={ctx?.highlighted}
       moveId={ctx?.moveId}
+      above={ctx?.above}
       acceptSums={ctx?.acceptSums}
       stock={lineStock.get(li.tempId)}
       onTapPrice={ctx?.onTapPrice}
@@ -3126,9 +3126,10 @@ export function CreateOrderModal({
                 onMove={lineMove.onMove}
                 enabled={lineMove.enabled}
               >
-                {lineItems.map((li) =>
+                {lineItems.map((li, i) =>
                   renderLine(li, {
                     moveId: li.tempId,
+                    above: lineItems[i - 1]?.product,
                     // #2696 (b)/(c): tap the price → the line's price/qty sheet, a SPECIAL-priced line
                     // too — moving off the special price takes a reason there (SA-558).
                     onTapPrice: () => setEditingLineId(li.tempId),

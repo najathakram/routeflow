@@ -2104,10 +2104,11 @@ export function CounterSaleScreen() {
             {lines.length === 0 ? (
               <li className="p-3 text-sm text-navy/60">No items yet.</li>
             ) : null}
-            {lines.map((l) => (
+            {lines.map((l, i) => (
               <CounterLineRow
                 key={l.tempId}
                 line={l}
+                above={lines[i - 1]?.product}
                 stock={lineStock.get(l.tempId)}
                 needsLicense={needsLicense(l)}
                 locked={lineLocked}

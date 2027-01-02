@@ -64,6 +64,32 @@ function afterFamily(name: string, family: string): string | null {
   return words && start.test(text) ? text.replace(start, "") : null;
 }
 
+export const PACK_WORDS = "ct|cnt|count|pk|pack|pc|piece|case|box";
+const PACK = new RegExp(
+  String.raw`(?<![\p{L}\p{N}]|\p{N}[.,/])(\d+(?:[.,]\d+)*)[\s/-]*(${PACK_WORDS})(?:e?s)?(?![\p{L}\p{N}])`,
+  "giu",
+);
+/** The packs a name says, as written: "5ct", "5-CT" and "5 cts" are one. */
+const packsIn = (name: string) =>
+  new Map([...name.matchAll(PACK)].map((m) => [`${m[1]}${m[2]}`.toLowerCase(), m[0]]));
+
+/**
+ * W-4049: what a flavor is called right under its family's name. A pack that only the whole name says is added, so two
+ * sizes never look the same. Null = show the full name.
+ */
+export function flavorLabel(
+  product: { name: string; variantName?: string | null; nameIsWhole?: boolean },
+  family: string | null | undefined,
+): string | null {
+  const stored = product.variantName?.trim() || (product.nameIsWhole ? "" : product.name);
+  if (!family?.trim()) return null;
+  const flavor = (afterFamily(stored, family) ?? stored).replace(/^[\s\-–—|:,]+/, "").trim();
+  if (!flavor) return null;
+  const said = packsIn(`${family} | ${stored}`);
+  const unsaid = [...packsIn(product.name)].filter(([pack]) => !said.has(pack));
+  return [flavor, ...unsaid.map(([, text]) => text)].join(" ");
+}
+
 /**
  * W-3743: a flavor's complete name after its family is renamed: only its beginning changes. Null when it begins with
  * something else. A name that fits the longer new name already ("Acme Bar" becomes "Acme Bar 20K") stays as it is.

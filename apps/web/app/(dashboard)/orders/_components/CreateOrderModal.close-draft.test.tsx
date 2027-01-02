@@ -236,6 +236,7 @@ describe("W-2719: a line's product is kept for the count only", () => {
     await waitFor(() => expect(mockCreateDraft).toHaveBeenCalled(), { timeout: 4000 });
     const sent = JSON.stringify(mockCreateDraft.mock.calls);
     expect(sent).toContain('"productId":"p1"');
+    expect(sent).toContain('"productName":"Acme Pod - Widget p1"');
     expect(sent).not.toContain("parentProductId");
     expect(sent).not.toContain('"product":');
   });
