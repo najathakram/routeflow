@@ -34,6 +34,8 @@ export interface KeptBill {
   termsPicked: boolean;
   invoiceNumber: string;
   notes: string;
+  /** "Raise a purchase order" as left (W-2994). */
+  raisePo?: boolean;
   lines: LineItemRow[];
   submitKey?: string;
   /** "Create anyway" is a second bill, under a key of its own. */

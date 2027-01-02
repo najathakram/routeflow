@@ -70,6 +70,7 @@
 - `apps/web/components/PackSizePrompt.tsx`: `interface PackSizePromptProps`, `PackSizePrompt({…})`
 - `apps/web/components/PackSizeUnknownModal.tsx`: `LOOSE_PIECES_CONSEQUENCE`, `PackSizeUnknownModal({…})`
 - `apps/web/components/PackingSlipButton.tsx`: `PackingSlipButton({…})`
+- `apps/web/components/PaidCutQuestion.tsx`: `PaidCutQuestion`
 - `apps/web/components/PaymentDueBanner.tsx`: `PaymentDueBanner({…})`
 - `apps/web/components/PaymentMethodPicker.tsx`: `checkFieldsOf(check)`, `PaymentMethodPicker({…})`
 - `apps/web/components/PaymentPlanSection.tsx`: `NO_HAND_SPLIT_COPY`, `usePaymentPlanForm({…})`, `type PaymentPlanForm`, `planBlocked(form)`, `shownPlan(form)`, `handlePlanSaveError(form, err, toast)`, `PaymentPlanSection({…})`
