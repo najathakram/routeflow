@@ -2129,7 +2129,7 @@ describeDb("W-3620: the customer was wrong, and the person can still finish the 
       await h.prisma.order.update({ where: { id }, data: { notes: `${notes}\noffice` } });
       await t.move(s, t.a);
       const again = await submit();
-      const page = await t.run(() => store.getOrder(id, ctx));
+      const page: any = await t.run(() => store.getOrder(id, ctx));
       expect([again.id, again.replayed]).toEqual([id, true]);
       expect(again.notes).toBe(page.notes);
       expect(again.lineItems.map((l: any) => l.notes)).toEqual(["a-line"]);
