@@ -864,7 +864,7 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
     it("the history row can't be written: the import stands, and no Undo is offered", async () => {
       const F = fresh();
       const { rows, lines } = await two(F);
-      const broken = jest.spyOn(prisma.auditLog, "createMany").mockRejectedValue(new Error("down"));
+      const broken = jest.spyOn(prisma.auditLog, "create").mockRejectedValue(new Error("down"));
       try {
         const out = await run(HEAD + lines);
         expect([out.updated, out.skippedRows, out.familyJoin]).toEqual([2, [], undefined]);

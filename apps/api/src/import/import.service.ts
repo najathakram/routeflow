@@ -2720,7 +2720,7 @@ export class ImportService {
         const cleanup = dryRun
           ? { deactivated: [], cleanupFailed: [] }
           : await this.familyImport.deactivateEmpty(famPlan);
-        if (famPlan.joined.length) await this.familyImport.recordLinks(famPlan, userId);
+        await this.familyImport.recordLinks(famPlan, userId);
         for (const d of cleanup.deactivated) {
           IN.addNote(sink, IN.familyDeactivatedNote(d.name));
         }
@@ -3209,7 +3209,8 @@ export class ImportService {
     const { linkId, joined = [] } = (famPlan as FamilyPlan | null) ?? {};
     const alone = await this.familyJoin?.join(aloneIds, { actorId: userId }, undefined, linkId);
     const all = [...joined, ...(alone?.joined ?? [])];
-    const familyJoin = joined.length ? { linkId, unsure: [], ...alone, joined: all } : alone;
+    const familyJoin =
+      linkId && joined.length ? { linkId, unsure: [], ...alone, joined: all } : alone;
 
     // One bulk catalog-changed emission per file, never per row (SA-284 / cause-ruling.md §2.B).
     if (!dryRun && anyWrite) this.productsService.emitCatalogBulkChanged();

@@ -836,26 +836,22 @@ export class ProductFamilyImportService {
     plan.joined.push({ id, name: fam.shown, family });
   }
 
-  /** W-4027: a press row a family, by which `undo` and `last` find the import. Never throws: the products are saved. */
+  /** W-4027: a press row a family, by which `undo` and `last` find the import. One that isn't written offers no Undo. */
   async recordLinks(plan: FamilyPlan, userId: string): Promise<void> {
     const made = new Set([...plan.created.values()].map((f) => f.id));
-    const row = (familyId: string) => ({
-      tenantId: this.tenant(),
-      userId,
-      action: AUDIT_ACTIONS.PRODUCT_FAMILY_LINKED,
-      entityType: "ProductLink",
-      entityId: plan.linkId,
-      meta: {
-        familyId,
-        made: made.has(familyId),
-        productIds: plan.joined.filter((p) => p.family.id === familyId).map((p) => p.id),
-      },
-    });
-    const data = [...new Set(plan.joined.map((p) => p.family.id))].map(row);
-    await this.prisma.auditLog.createMany({ data }).catch((e: unknown) => {
-      this.logger.warn(`import ${plan.linkId} has no Undo: ${(e as Error).message}`);
-      plan.joined = []; // none is offered
-    });
+    const action = AUDIT_ACTIONS.PRODUCT_FAMILY_LINKED;
+    const row = { action, entityType: "ProductLink", entityId: plan.linkId };
+    for (const familyId of new Set(plan.joined.map((p) => p.family.id))) {
+      const productIds = plan.joined.filter((p) => p.family.id === familyId).map((p) => p.id);
+      const meta = { familyId, made: made.has(familyId), productIds };
+      const tenantId = this.tenant();
+      // eslint-disable-next-line no-await-in-loop
+      await this.audit.log({ ...row, tenantId, userId, meta });
+      const where = { ...row, tenantId, meta: { path: ["familyId"], equals: familyId } };
+      // eslint-disable-next-line no-await-in-loop -- `log` never says that it failed
+      const isWritten = await this.prisma.auditLog.findFirst({ where }).catch(() => null);
+      if (!isWritten) plan.joined = plan.joined.filter((p) => p.family.id !== familyId);
+    }
   }
 
   /**
