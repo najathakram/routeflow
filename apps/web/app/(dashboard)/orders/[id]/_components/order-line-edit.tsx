@@ -18,6 +18,7 @@ import { EditCasesPieces } from "./EditCasesPieces";
 import { isCasesPiecesLine } from "../edit-cases-pieces";
 import { useEditLineStock } from "../edit-line-stock";
 import { DiscountUsed } from "@/components/DiscountUsed";
+import { STICKY_ADD_BOTTOM, useAddBoxRoom } from "@/components/sticky-add";
 import { CostEye } from "@/components/cost/CostDisplay";
 import { LineStockNote } from "@/components/LineStockNote";
 import { EDIT_QTY_INPUT, EDIT_TAP_BELOW_LG } from "../edit-line-controls";
@@ -813,9 +814,17 @@ function SubstitutePicker({
     includeVariants: true,
   });
   const options = sellableFlat<SubstituteOption>(data?.data ?? []);
+  // W-4026: the whole list comes clear of the add box and the Save bar, again when its products arrive.
+  const ref = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    ref.current?.scrollIntoView?.({ block: "nearest" }); // never returned: Chrome answers with a promise
+  }, [options.length]);
 
   return (
-    <div className="mt-2 rounded-lg border border-surface-border bg-white shadow-md">
+    <div
+      ref={ref}
+      className="mt-2 scroll-mb-[calc(var(--rf-bottom-bar-h,0px)+7rem)] rounded-lg border border-surface-border bg-white shadow-md"
+    >
       <div className="flex items-center gap-2 border-b border-surface-border px-3 py-2">
         <Search className="h-4 w-4 shrink-0 text-navy/30" />
         <input
@@ -826,7 +835,7 @@ function SubstitutePicker({
           onChange={(e) => setSearch(e.target.value)}
         />
       </div>
-      <div className="max-h-48 overflow-y-auto">
+      <div className="max-h-[clamp(5rem,calc(100dvh-var(--rf-bottom-bar-h,0px)-16rem),12rem)] overflow-y-auto">
         {data?.data && options.length === 0 && (
           <p className="px-3 py-2 text-sm text-navy/70">No products found.</p>
         )}
@@ -975,6 +984,7 @@ export function EditableLineItems({
   const [customError, setCustomError] = React.useState("");
   const savedLine = (id: string) => savedLines?.find((l) => l.id === id);
   const addRef = React.useRef<HTMLDivElement>(null);
+  useAddBoxRoom(addRef);
   const addInputRef = React.useRef<HTMLInputElement>(null);
   const linesRef = React.useRef<HTMLDivElement>(null);
   const fam = useOrderFamilyPrice({
@@ -1085,7 +1095,8 @@ export function EditableLineItems({
     setAddOpen(false);
     // Refocus for next scan — two tries: first after state settles, second as fallback. Each
     // is guarded on its own (B744): never taken from a note or qty field the operator is in.
-    scheduleScannerRefocus(addInputRef, [80, 200]);
+    // preventScroll: a focus that scrolls stops the page on its way to the new line.
+    scheduleScannerRefocus(addInputRef, [80, 200], { preventScroll: true });
   }
 
   /** The New product window, started from text the clerk typed or a code that was scanned. */
@@ -1256,6 +1267,8 @@ export function EditableLineItems({
           // bordered card — the price row and the note used to be bare ml-11 siblings under it.
           className={cn(
             "rounded-lg border px-3 py-2.5 transition-colors",
+            // W-4026: a new line, or a field reached by Tab, stops above the add box and the Save bar.
+            "scroll-mb-[calc(var(--rf-bottom-bar-h,0px)+8rem)] [&_:is(input,button,select,textarea)]:scroll-mb-[calc(var(--rf-bottom-bar-h,0px)+8rem)]",
             item.cancelled
               ? "border-surface-border bg-surface-raised opacity-60"
               : "border-surface-border bg-white",
@@ -1610,6 +1623,10 @@ export function EditableLineItems({
                 maxLength={2000}
                 value={item.notes ?? ""}
                 onChange={(e) => update(item.id, { notes: e.target.value })}
+                // Chrome skips the scroll margin when Tab lands in a textarea.
+                onKeyUp={(e) =>
+                  e.key === "Tab" && e.currentTarget.scrollIntoView({ block: "nearest" })
+                }
                 placeholder="Note for this line (prints on invoice)"
                 className="w-full resize-y rounded border border-surface-border bg-white px-2 py-1 text-xs text-navy max-lg:min-h-11 placeholder:text-navy/40 focus:outline-none focus:ring-1 focus:ring-brand-500"
               />
@@ -1674,7 +1691,15 @@ export function EditableLineItems({
       ))}
 
       {/* ── Add Item / Scan row ── */}
-      <div ref={addRef} className="relative">
+      <div
+        ref={addRef}
+        className={STICKY_ADD_BOTTOM}
+        onBlur={(e) =>
+          e.relatedTarget?.contains(e.currentTarget) === false && // a press on the scrollbar focuses <main>
+          !e.currentTarget.contains(e.relatedTarget) &&
+          setAddOpen(false)
+        }
+      >
         <EditScanBar
           inputRef={addInputRef}
           value={addSearch}
@@ -1696,10 +1721,10 @@ export function EditableLineItems({
           }}
           onError={(message) => toast({ variant: "error", title: message })}
         />
-        {/* r5 N09: below sm the results open ABOVE the field; below it the pinned Save bar hid all but one row. */}
+        {/* r5 N09: the results open ABOVE the field (the Save bar is below it), or under it where only that side has room. */}
         {addOpen && addSearch.trim() && addListReady && (
-          <div className="absolute left-0 top-full z-50 mt-1 w-full rounded-lg border border-surface-border bg-white shadow-lg max-sm:bottom-full max-sm:top-auto max-sm:mb-1 max-sm:mt-0">
-            <ul className="max-h-52 overflow-y-auto py-1">
+          <div className="absolute bottom-full left-0 z-50 my-1 w-full group-data-[down]/add:bottom-auto group-data-[down]/add:top-full rounded-lg border border-surface-border bg-white shadow-lg">
+            <ul className="max-h-[clamp(5rem,var(--rf-add-room,13rem),13rem)] overflow-y-auto py-1">
               {products.length === 0 && (
                 <li role="status" className="px-3 py-2 text-sm text-navy/70">
                   No products found.
