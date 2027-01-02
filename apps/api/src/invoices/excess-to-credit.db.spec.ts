@@ -25,6 +25,7 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { InvoicesService } from "./invoices.service";
 import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { readAuditHistory } from "../audit/audit-history-query";
+import { PAYMENTS_CHANGED } from "@routeflow/types";
 import { EXCESS_HOLD_SENTENCES } from "../orders/delivered-line-copy";
 import { readLoweredAfterPayment } from "./lowered-after-payment";
 import {
@@ -1100,6 +1101,40 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
           expect(await snapshot(w.o.id)).toEqual(before);
         }, 60_000);
 
+      const besideCredit = async () => {
+        const payments: Pay[] = [
+          { status: "PAID", amount: 50 },
+          { method: "ADVANCE", status: "PAID", amount: 50 },
+        ];
+        const w = await world({ payments, freeLine: true });
+        await raw.order.update({ where: { id: w.o.id }, data: { status } });
+        return w;
+      };
+      const typed = { answer: "PAYMENT", from: 50, to: 30 };
+      if (!led)
+        it("cash 50.00 and credit 50.00, down to 30.00: the question names the 50.00 that goes back either way", async () => {
+          const w = await besideCredit();
+          const before = await snapshot(w.o.id);
+          const cash = w.rows.find((r) => r.method === "CASH")!.id;
+          const asked: any = await price(w, 3).catch((e: any) => e.getResponse());
+          expect(asked.choices).toEqual({
+            ...{ credit: 20, creditReturned: 50 },
+            correctPayment: { invoiceId: w.invoiceId, paymentId: cash, from: 50, to: 30 },
+          });
+          expect(await snapshot(w.o.id)).toEqual(before);
+          await price(w, 3, { ...typed, paymentId: cash });
+          expect(await money(w)).toEqual([30, "PAID", [30], [50]]);
+        }, 60_000);
+
+      it("only applied credit comes off: nothing is asked, and a payment answer changes no payment", async () => {
+        for (const answer of [undefined, typed]) {
+          const w = await besideCredit();
+          const cash = w.rows.find((r) => r.method === "CASH")!.id;
+          await price(w, 6, answer && { ...answer, paymentId: cash });
+          expect(await money(w)).toEqual([60, "PAID", [50, 10], [40]]);
+        }
+      }, 60_000);
+
       it("credit of which 15.00 was spent: up again 5.00 comes back and 15.00 is owed", async () => {
         const w = await paid100();
         await price(w, 8, CREDIT);
@@ -1143,6 +1178,33 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
         });
         expect(await snapshot(w.o.id)).toEqual(before);
       }, 60_000);
+
+      it.each([
+        [90, 10],
+        [150, 70],
+      ])(
+        "the page showed credit 20.00 and the payment is now %i.00: asked again, nothing written",
+        async (now, credit) => {
+          const w = await paid100();
+          const where = { id: w.rows[0].id };
+          await raw.invoicePayment.update({ where, data: { amount: now } });
+          const before = await snapshot(w.o.id);
+          await expect(price(w, 8, { ...CREDIT, credit: 20 })).rejects.toMatchObject({
+            status: 409,
+            response: {
+              ...{ code: "ORDER_EDIT_WOULD_OVERPAY", paid: now, excess: credit },
+              message: PAYMENTS_CHANGED,
+              choices: { credit, correctPayment: { paymentId: w.rows[0].id, from: now, to: 80 } },
+            },
+          });
+          expect(await snapshot(w.o.id)).toEqual(before);
+          await price(w, 8, { ...CREDIT, credit });
+          expect(await money(w)).toEqual([80, "PAID", [80], [credit]]);
+          await price(w, 8, { ...CREDIT, credit });
+          expect(await money(w)).toEqual([80, "PAID", [80], [credit]]);
+        },
+        60_000,
+      );
 
       it("the payment write fails, or a step after it: price, invoice and payment are as before", async () => {
         const w = await paid100();

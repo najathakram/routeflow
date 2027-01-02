@@ -14,6 +14,7 @@ import {
   invoiceStaffDetailFields,
   loadInvoiceEditInputs,
   readCorrectIssued,
+  type InvoiceEditChange,
   type InvoiceEditInputs,
 } from "./invoice-edit-policy";
 import { INVOICE_EDIT_BLOCK_REASONS } from "@routeflow/types";
@@ -127,7 +128,6 @@ describe("invoiceEditDecision: the state table (SA-1508 section 6)", () => {
 describe("invoiceEditDecision: money gates and precedence (A2-6)", () => {
   it.each<[string, Partial<InvoiceEditInputs>, string]>([
     ["filed month", { filedBlocked: true }, "FILED"],
-    ["a payment row not yet confirmed", { payments: { live: 1, confirmed: 0 } }, "PENDING_PAYMENT"],
     ["a confirmed payment", { payments: { live: 1, confirmed: 1 } }, "PAID"],
     ["a credit note or return", { creditAgainst: true }, "CREDIT"],
     ["a unit line", { hasUnitLine: true }, "UNIT_LINE"],
@@ -148,6 +148,13 @@ describe("invoiceEditDecision: money gates and precedence (A2-6)", () => {
     expect(invoiceEditDecision(all, { money: false })).toEqual({ action: "EDIT", blocked: null });
   });
 
+  it("W-3638: a payment not yet confirmed stops only a total below all live payments", () => {
+    const waiting = base({ payments: { live: 1, confirmed: 0 } });
+    expect(reasonOf(waiting)).toBeNull(); // the detail read: the screen opens
+    expect(reasonOf(waiting, { money: true })).toBeNull();
+    expect(reasonOf(waiting, { money: true, belowLivePayments: true })).toBe("PENDING_PAYMENT");
+  });
+
   it("precedence, first hit wins: FILED, PENDING_PAYMENT, PAID, CREDIT, UNIT_LINE, TOTAL_NOT_FROM_LINES", () => {
     let i = base({
       filedBlocked: true,
@@ -159,7 +166,7 @@ describe("invoiceEditDecision: money gates and precedence (A2-6)", () => {
     const seen: string[] = [];
     seen.push(reasonOf(i)!);
     i = { ...i, filedBlocked: false };
-    seen.push(reasonOf(i)!); // live 2 > confirmed 1: pending first
+    seen.push(reasonOf(i, { money: true, belowLivePayments: true })!); // live 2 > confirmed 1: pending first
     i = { ...i, payments: { live: 1, confirmed: 1 } };
     seen.push(reasonOf(i)!);
     i = { ...i, payments: { live: 0, confirmed: 0 } };
@@ -755,7 +762,7 @@ describe("REG-B1593: the sale profile (R3)", () => {
     };
     const cut = { ...seam(), lineChanges: { l1: { qty: 2, subtotal: 10 } } };
     const rows: Array<
-      [string, Partial<InvoiceEditInputs>, ReturnType<typeof seam>, string | null, string | null]
+      [string, Partial<InvoiceEditInputs>, InvoiceEditChange, string | null, string | null]
     > = [
       // [name, inputs, change, sale must, order-less (unchanged)]
       ["PARTIAL + off", paid, seam(), "PAID", "PAID"], // red today: EDIT (the sale returned EDIT before any check)
@@ -764,7 +771,7 @@ describe("REG-B1593: the sale profile (R3)", () => {
       [
         "live 2 / confirmed 1 + on",
         { ...paid, payments: { live: 2, confirmed: 1 }, correctIssued: true },
-        seam(),
+        { ...seam(), belowLivePayments: true },
         null,
         "PENDING_PAYMENT",
       ],

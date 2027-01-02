@@ -1,5 +1,6 @@
 import * as React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
+import { EXCESS_HOLD_SENTENCES, EXCESS_HOLD_VALUES, PAYMENTS_CHANGED } from "@routeflow/types";
 
 let mockHasAddon = true;
 jest.mock("@/lib/api/tobacco", () => ({ useHasAddon: () => mockHasAddon }));
@@ -204,5 +205,204 @@ describe("W-3624: an edit that would empty the invoice (409 ORDER_EDIT_EMPTIES_I
     go(empties(number), two);
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent("false");
+  });
+});
+
+describe("W-3353: a lower price on a paid invoice asks credit, or fix the payment", () => {
+  const correctPayment = { invoiceId: "inv-1", paymentId: "pay-1", from: 100, to: 80 };
+  const figures = { code: "ORDER_EDIT_WOULD_OVERPAY", paid: 100, projectedTotal: 80, excess: 20 };
+  const refused = (choices: object, more: object = {}, sentBody?: object) => ({
+    ...(sentBody ? { config: { data: JSON.stringify(sentBody) } } : {}),
+    response: { status: 409, data: { ...figures, ...more, choices } },
+  });
+  const both = refused({ credit: 20, correctPayment });
+  const creditOnly = refused({ credit: 20, whyNot: "This payment was made online." });
+  const BODY = { id: "o1", items: [{ id: "li-1", unitPrice: 8 }], expectedRevisionNumber: 3 };
+  const sent = jest.fn();
+
+  /** The page: its save spreads `ack(body)` into the body, as orders/[id]/page.tsx does. */
+  function Page({ errors, body = BODY }: { errors: unknown[]; body?: Record<string, unknown> }) {
+    const save = () => sent({ ...body, ...guard.ack(body) });
+    const guard = useOrderOverpayGuard({ id: "o1", customerId: "c1" }, true, () => save());
+    const next = React.useRef(0);
+    return (
+      <div>
+        <button onClick={save}>page save</button>
+        <button onClick={() => guard.capture(errors[next.current++])}>refuse</button>
+        {guard.node}
+      </div>
+    );
+  }
+  const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+  const ask = (errors: unknown[] = [both], body?: Record<string, unknown>) => {
+    const view = render(<Page errors={errors} body={body} />);
+    press("page save");
+    press("refuse");
+    return view;
+  };
+  const radios = () => screen.queryAllByRole("radio") as HTMLInputElement[];
+  const choose = (name: RegExp) => fireEvent.click(screen.getByRole("radio", { name }));
+  const SAVE = "Save with this choice";
+  const lastSent = () => sent.mock.calls.at(-1)![0];
+
+  beforeEach(() => sent.mockReset());
+
+  it("asks with both figures and both choices, none chosen, and focus on the question", () => {
+    ask();
+    const group = screen.getByRole("radiogroup", {
+      name: "The customer paid $100.00. The new total is $80.00.",
+    });
+    expect(group).toHaveFocus();
+    expect(radios().map((r) => [r.closest("label")!.textContent, r.checked])).toEqual([
+      ["Leave $20.00 as credit", false],
+      ["The payment was typed wrong. Change it to $80.00", false],
+    ]);
+    expect(new Set(radios().map((r) => r.name)).size).toBe(1);
+    expect(screen.getByRole("button", { name: "Record a return" })).toBeInTheDocument();
+    expect(screen.queryByText(/overpaid on the invoice/)).toBeNull();
+  });
+
+  it("with nothing chosen it can't be sent", () => {
+    ask();
+    expect(screen.getByRole("button", { name: SAVE })).toBeDisabled();
+    press(SAVE);
+    expect(sent).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<[RegExp, object]>([
+    [/as credit/, { answer: "CREDIT", credit: 20 }],
+    [/typed wrong/, { answer: "PAYMENT", paymentId: "pay-1", from: 100, to: 80 }],
+  ])("%s: the same save goes again with exactly that answer", (name, paidCut) => {
+    ask();
+    choose(name);
+    press(SAVE);
+    expect(lastSent()).toStrictEqual({ ...BODY, paidCut });
+    press("page save"); // still on screen, so it goes again
+    expect(lastSent()).toStrictEqual({ ...BODY, paidCut });
+    press("Dismiss");
+    press("page save");
+    expect(lastSent()).toStrictEqual(BODY);
+  });
+
+  it("the page's own Save sends the choice on screen, and none when nothing is picked", () => {
+    ask();
+    press("page save");
+    expect(lastSent()).toStrictEqual(BODY);
+    choose(/typed wrong/);
+    press("page save");
+    const paidCut = { answer: "PAYMENT", paymentId: "pay-1", from: 100, to: 80 };
+    expect(lastSent()).toStrictEqual({ ...BODY, paidCut });
+  });
+
+  it("only credit possible: the server's reason, and no second choice", () => {
+    ask([creditOnly]);
+    expect(radios()).toHaveLength(1);
+    expect(screen.getByRole("radiogroup")).toHaveAccessibleDescription(
+      "This payment was made online.",
+    );
+    choose(/as credit/);
+    press(SAVE);
+    expect(lastSent().paidCut).toStrictEqual({ answer: "CREDIT", credit: 20 });
+  });
+
+  it("applied credit that goes back whatever is chosen is said before the choices", () => {
+    const whyNot = "This payment was made online.";
+    ask([refused({ credit: 30, creditReturned: 50, whyNot })]);
+    expect(screen.getByRole("radiogroup")).toHaveAccessibleDescription(
+      `$50.00 of applied credit goes back to the customer either way. ${whyNot}`,
+    );
+  });
+
+  it("a refusal without choices: the plain message, and no question", () => {
+    render(<Harness error={{ response: { status: 409, data: figures } }} />);
+    fireEvent.click(screen.getByText("go"));
+    expect(screen.getByRole("alert")).toHaveTextContent("$20.00 overpaid on the invoice");
+    expect(screen.queryByRole("radiogroup")).toBeNull();
+    expect(screen.queryByRole("button", { name: SAVE })).toBeNull();
+  });
+
+  it("new figures: asks again with them, the old answer cleared, focus back on the question", () => {
+    const newer = refused(
+      { credit: 10, correctPayment: { ...correctPayment, from: 90 } },
+      { paid: 90, excess: 10 },
+    );
+    ask([both, newer]);
+    choose(/typed wrong/);
+    press(SAVE);
+    (document.activeElement as HTMLElement).blur();
+    press("refuse");
+    expect(screen.getByRole("radiogroup")).toHaveAccessibleName(
+      "The customer paid $90.00. The new total is $80.00.",
+    );
+    expect(screen.getByRole("radiogroup")).toHaveFocus();
+    expect(radios().map((r) => r.checked)).toEqual([false, false]);
+    expect(screen.getByRole("button", { name: SAVE })).toBeDisabled();
+  });
+
+  it.each<[string, RegExp, object]>([
+    ["credit", /as credit/, { answer: "CREDIT", credit: 10 }],
+    ["payment", /typed wrong/, { answer: "PAYMENT", paymentId: "pay-1", from: 90, to: 80 }],
+  ])("the %s sent no longer fits: says why it asks again, then sends today's", (_n, name, now) => {
+    const newer = refused(
+      { credit: 10, correctPayment: { ...correctPayment, from: 90 }, changed: true },
+      { paid: 90, excess: 10 },
+    );
+    ask([both, newer]);
+    expect(screen.queryByText(PAYMENTS_CHANGED)).toBeNull();
+    choose(name);
+    press(SAVE);
+    press("refuse");
+    expect(screen.getByText(PAYMENTS_CHANGED)).toBeVisible();
+    expect(screen.getByRole("radiogroup")).toHaveAccessibleDescription(PAYMENTS_CHANGED);
+    choose(name);
+    press(SAVE);
+    expect(lastSent().paidCut).toStrictEqual(now);
+  });
+
+  it("the edit changed since the question: the choice goes along, and the server checks its figures", () => {
+    const { rerender } = ask();
+    choose(/as credit/);
+    const changed = { ...BODY, items: [{ id: "li-1", unitPrice: 1 }] };
+    rerender(<Page errors={[both]} body={changed} />);
+    press(SAVE);
+    expect(lastSent()).toStrictEqual({ ...changed, paidCut: { answer: "CREDIT", credit: 20 } });
+  });
+
+  it("a restriction the refused save had acknowledged goes with the answer", () => {
+    const acks = { restrictionOverrides: [{ ruleId: "r1" }], warningHash: "h1" };
+    ask([refused({ credit: 20, correctPayment }, {}, { ...BODY, ...acks, notes: "x" })]);
+    choose(/as credit/);
+    press(SAVE);
+    expect(lastSent()).toStrictEqual({
+      ...{ ...BODY, ...acks },
+      paidCut: { answer: "CREDIT", credit: 20 },
+    });
+  });
+
+  it("Dismiss clears the question and its answer", () => {
+    ask([both, both]);
+    choose(/as credit/);
+    press("Dismiss");
+    expect(screen.queryByRole("radiogroup")).toBeNull();
+    press("refuse");
+    expect(radios().map((r) => r.checked)).toEqual([false, false]);
+  });
+
+  it.each(EXCESS_HOLD_VALUES)("held money (%s) says its own sentence", (heldBy) => {
+    render(
+      <Harness
+        error={{ response: { status: 409, data: { ...figures, heldBy, message: "RAW" } } }}
+      />,
+    );
+    fireEvent.click(screen.getByText("go"));
+    const notice = screen.getByRole("alert");
+    expect(notice.querySelector("p")!.textContent).toBe(EXCESS_HOLD_SENTENCES[heldBy]);
+    expect(screen.queryByRole("radiogroup")).toBeNull();
+  });
+
+  it("a hold nobody wrote words for keeps the words it had", () => {
+    render(<Harness error={{ response: { status: 409, data: { ...figures, heldBy: "NEW" } } }} />);
+    fireEvent.click(screen.getByText("go"));
+    expect(screen.getByRole("alert")).toHaveTextContent("$20.00 overpaid on the invoice");
   });
 });
