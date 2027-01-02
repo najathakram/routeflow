@@ -21,6 +21,7 @@ import { RequiredStopCard } from "./_components/RequiredStopCard";
 import { usePageTitle } from "@/lib/page-title-context";
 import { LONG_TOAST_MS, codedToastCopy, genericToastCopy } from "@/lib/generic-toast-copy";
 import { useAuth } from "@/lib/auth-context";
+import { isStaffRole } from "@/lib/default-unit-line";
 import {
   useRouteRun,
   useRunPackingList,
@@ -292,7 +293,7 @@ export default function DispatchPage() {
   const { setTitle } = usePageTitle();
   const { user } = useAuth();
   const { toast } = useToast();
-  const isOperator = user?.role === "OPERATOR";
+  const isOperator = isStaffRole(user?.role);
 
   const { data: run, isLoading: runLoading } = useRouteRun(id);
   const { data: packingData, isLoading: packingLoading } = useRunPackingList(id);

@@ -121,6 +121,7 @@ describe("TenantsController.getMyFeatures — SA-138 policy modes carrier", () =
       fulfilment_model: "unset",
       counter_sales: "unset",
       promotions: "unset",
+      mixed_packs: "off",
       invoice_change_customer: "on",
       sale_active_customers_only: "on",
     });
@@ -187,6 +188,7 @@ describe("TenantsController.getMyFeatures: fulfilment modes + capabilities.fulfi
       fulfilment_model: "unset",
       counter_sales: "unset",
       promotions: "unset",
+      mixed_packs: "off",
       invoice_change_customer: "on",
       sale_active_customers_only: "on",
     });
@@ -244,6 +246,14 @@ describe("TenantsController.getMyFeatures: fulfilment modes + capabilities.fulfi
     const r = await controller.getMyFeatures({ tenantId: "t9" } as unknown as JwtPayload);
     expect((r.modes as Record<string, string>).promotions).toBe("off");
     expect(featureConfig.getEffectiveMode).toHaveBeenCalledWith("t9", "promotions");
+  });
+
+  it("W-4027: modes.mixed_packs says whether family pricing is on", async () => {
+    const { controller, featureConfig } = build({});
+    featureConfig.getEffectiveMode.mockImplementation((_t: string, key: string) =>
+      Promise.resolve(key === "mixed_packs" ? "on" : "unset"),
+    );
+    expect((await controller.getMyFeatures(caller)).modes.mixed_packs).toBe("on");
   });
 
   it("me/features modes carry both switches, on by default", async () => {

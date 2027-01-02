@@ -92,7 +92,9 @@ export const AUDIT_ACTIONS = {
   IMPORT_PRODUCTS_APPLIED: "import.products.applied",
   /** SA-823 (row 655 PR-2): the product import created an empty family container; the mark a re-run reads to reuse it if every row failed; entityId = the family, meta {name}. */
   IMPORT_FAMILY_CREATED: "import.family.created",
-  /** SA-823 (row 655 PR-2): an import re-run reactivated the empty family an earlier import made; meta {reason}. Written in the reactivation's own transaction. */
+  /** W-4027: an Undo emptied a heading a press had made, and archived it; meta {archivedAt}: its updatedAt then, so a later change by a person shows. */
+  PRODUCT_FAMILY_UNDO_ARCHIVED: "product.family.undo-archived",
+  /** SA-823 (row 655 PR-2): an import re-run, or an Undo, reactivated the empty family an earlier import made; meta {reason}. Written in the reactivation's own transaction. */
   PRODUCT_FAMILY_REACTIVATED: "product.family.reactivated",
   /** SA-824 race ruling 4: one POST /invoices/payments/by-key/:key/resolve; meta {keyHash (sha256, never the raw key), outcome found|tombstoned, scope, invoiceId, customerId, paymentGroupId, advancePaymentId}. */
   PAYMENT_KEY_RESOLVE: "payment-key.resolve",
