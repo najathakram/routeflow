@@ -2,6 +2,7 @@ import {
   changeProductLines,
   findProductLines,
   flavorGroups,
+  flavorInName,
   parseProductLines,
   summarizeByProduct,
   type ProductLine,
@@ -894,5 +895,50 @@ describe("findProductLines: a country alone, and a bracket", () => {
   ])("a name is never cut inside a bracket: %s", (name, line) => {
     const names = ["Assorted", "Brown", "Mint"].map((f) => name.replace("@", f));
     expect(findProductLines(priced(names), []).map((l) => l.name)).toEqual([line]);
+  });
+});
+
+describe("a pack behind the flavor (W-4027)", () => {
+  it.each([
+    [["Acme 50K - Mint - 5ct", "Acme 50K - Grape - 5cts"], ["Acme 50K 5CT"]],
+    [["Acme 50K - Mint - 5 ct", "Acme 50K - Grape - (5-CT)"], ["Acme 50K 5CT"]],
+    [["Acme 50K - Mint - 5ct", "Acme 50K - Grape Mint 5ct"], ["Acme 50K 5CT"]],
+    [["Acme 50K 5CT - Mint", "Acme 50K - Grape - 5ct"], ["Acme 50K 5CT"]],
+    [["Acme 50K - Mint - 10/Box", "Acme 50K - Grape - 10/Box"], ["Acme 50K 10/BOX"]],
+    // another pack, or none, is another line
+    [["Acme 50K - Mint - 5ct", "Acme 50K - Grape - 10ct"], []],
+    [["Acme 50K - Mint - 5ct", "Acme 50K - Grape"], []],
+    [["Acme 50K - Mint - 5ct", "Acme 50K - Mint - 10ct"], []],
+    // one flavor typed twice is no family
+    [["Acme 50K - Mint - 5ct", "Acme 50K - Mint - 5 cts"], []],
+    // no flavor in front of the pack, or a model or kind of goods
+    [["Acme Bar - 5ct", "Acme Wrap - 5ct"], []],
+    [["Acme - 15K - 5ct", "Acme - 30K - 5ct"], []],
+    [["Acme 50K - Battery - 5ct", "Acme 50K - Mint - 5ct"], []],
+    // the pack in the middle: as before
+    [["Acme Bar - 5ct - Mint", "Acme Bar - 5ct - Grape"], ["Acme Bar - 5ct"]],
+    [["Acme Bar 5ct - Mint", "Acme Bar 5ct - Grape"], ["Acme Bar 5ct"]],
+    // a size is no pack
+    [["Acme 50K - Mint - 30ml", "Acme 50K - Grape - 30ml"], []],
+  ])("%j: %j", (names, lines) => {
+    expect(findProductLines(priced(names), []).map((l) => l.name)).toEqual(lines);
+  });
+
+  it("the card shows each flavor with its pack", () => {
+    const names = ["Mint", "Grape", "Peach"].map((f) => `Acme 50K - ${f} - 5ct`);
+    expect(offers(priced(names))).toEqual([
+      "Acme 50K 5CT [tick] Grape - 5ct · Mint - 5ct · Peach - 5ct",
+    ]);
+    expect(names.map(flavorInName)).toEqual(["Mint - 5ct", "Grape - 5ct", "Peach - 5ct"]);
+    // a model in front of the pack is no flavor
+    expect(flavorInName("Acme Wave - 15K - 5ct")).toBe("5ct");
+  });
+
+  it("the sum stays; only the hint now counts a flavor the card would offer", () => {
+    const names = ["Mint", "Lime", "Grape"].map((f) => `Acme 50K - ${f} - 5ct`);
+    expect(rowsOf(names, [line("Acme 50K 5CT", names.slice(0, 2))])).toEqual([
+      "Acme 50K 5CT (2 of 3 lines): 2",
+      "Acme 50K - Grape - 5ct: 1",
+    ]);
   });
 });

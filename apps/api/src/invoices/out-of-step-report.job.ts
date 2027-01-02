@@ -9,6 +9,7 @@ import { TenantContextService } from "../tenant/tenant-context.service";
 import { RECORD_KEEPING_EXCLUDED_STATUSES } from "../tenant/tenant-automation";
 import { nightlyFindings, type NightlyCode } from "./nightly-checks";
 import type { OutOfStepOrder } from "./out-of-step-finder";
+import { stockRuleDay } from "../orders/line-stock-compare";
 
 /** The mail lists every new record, and known ones up to this many in all; the counts always cover all of them. */
 const MAIL_LIST_CAP = 200;
@@ -270,7 +271,10 @@ export class OutOfStepReportJob {
     );
     await this.recordRun(now, unreadable, askedBefore, result);
 
-    await this.sendDigest({ records, freshOrders, result, failed });
+    const stockRule = await stockRuleDay(this.prisma).catch(
+      () => "New stock rule: yesterday's counts could not be read.",
+    );
+    await this.sendDigest({ records, freshOrders, result, failed, stockRule });
     return result;
   }
 
@@ -358,6 +362,7 @@ export class OutOfStepReportJob {
     freshOrders: ReadonlySet<string>;
     result: OutOfStepRunResult;
     failed: number;
+    stockRule: string;
   }): Promise<void> {
     if (outOfStepReportMode() !== "email") return;
     const recipients = (process.env.PLATFORM_ALERT_EMAILS ?? "")
@@ -389,6 +394,7 @@ export class OutOfStepReportJob {
       `${r.fresh} new, ${r.open} known, ${r.fixed} fixed since the last check.`,
       ...(r.fresh + r.open > 0 ? [`By kind: ${wordsOf(r.current)}.`] : []),
       `${business(r.tenants - failed)} read.`,
+      ctx.stockRule,
       ...(statusText ? [`Invoices of the orders found, by status: ${statusText}.`] : []),
       ...(failed > 0 ? [`${failed} business(es) could not be read; see the log.`] : []),
       ...countOnly(r.current).map((words) => `${words} (not part of the alarm).`),

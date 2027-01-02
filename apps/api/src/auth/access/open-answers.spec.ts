@@ -494,13 +494,13 @@ describe("errors", () => {
       const row = {
         id: "i1", status: "SENT", issuedEditOn: true, creditedLineIds: ["l1"], discountEnds: ["l1"], unitCost: 7,
         movedPrices: [{ id: "l1", was: 20, reason: null, price: 18, unitCost: 7 }],
-        editBlocked: { reason: "CREDIT", creditedTotal: 45 }, items: [{ id: "l1", overrideReason: "Deal", unitCost: 7 }],
+        editBlocked: { reason: "CREDIT", creditedTotal: 45 }, items: [{ id: "l1", overrideReason: "Deal", packAtNewPrice: 4, unitCost: 7 }],
       }; // prettier-ignore
       const key = "InvoicesController.findOne";
       expect(await as([access], key, row, SWITCH)).toEqual({
         id: "i1", status: "SENT", editableByMe: false, addressesEditable: true, issuedEditOn: true, creditedLineIds: ["l1"], discountEnds: ["l1"],
         movedPrices: [{ id: "l1", was: 20, reason: null, price: 18 }],
-        editBlocked: { reason: "CREDIT" }, items: [{ id: "l1", overrideReason: "Deal" }],
+        editBlocked: { reason: "CREDIT" }, items: [{ id: "l1", overrideReason: "Deal", packAtNewPrice: 4 }],
       }); // prettier-ignore
       expect(await as([access], key, row)).toEqual({ id: "i1", status: "SENT", editableByMe: false, addressesEditable: false, items: [{ id: "l1" }] }); // prettier-ignore
       const save = "InvoicesController.update";
@@ -509,7 +509,7 @@ describe("errors", () => {
         notice: "“A” stayed on the invoice. $45.00 was credited.",
         invoicesRestated: [{ creditCreated: 45 }],
       };
-      const told = { id: "i1", status: "SENT", items: [{ id: "l1", overrideReason: "Deal" }], notice: STAYED }; // prettier-ignore
+      const told = { id: "i1", status: "SENT", items: [{ id: "l1", overrideReason: "Deal", packAtNewPrice: 4 }], notice: STAYED }; // prettier-ignore
       expect(await as([access], save, saved, SWITCH)).toEqual({ ...told, creditMoved: true });
       // any of the four, on any invoice of the sale; a changed total alone moves none
       const other = { invoiceId: "i2", totalBefore: 100, totalAfter: 120 };

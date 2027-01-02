@@ -297,7 +297,12 @@ export class ProductFamiliesService {
    * SA-823 (PR-2): reactivate an EMPTY family container (the import's re-run reuse of the family an earlier, all-failed run
    * made). House lock order: the name lock first, then the row; refused when it has members or the name is taken again.
    */
-  async reactivateFamilyContainer(familyId: string, actorId: string | null, mark?: FamilyMark) {
+  async reactivateFamilyContainer(
+    familyId: string,
+    actorId: string | null,
+    mark?: FamilyMark,
+    reason = "import re-run",
+  ): Promise<void> {
     const { isTobacco, trackedCategoryId } = mark ?? ({} as Partial<FamilyMark>);
     const tenantId = this.tenant();
     await this.prisma.tenantTransaction(async (tx: CatalogTx) => {
@@ -328,7 +333,7 @@ export class ProductFamiliesService {
           action: AUDIT_ACTIONS.PRODUCT_FAMILY_REACTIVATED,
           entityType: "Product",
           entityId: familyId,
-          meta: { reason: "import re-run", ...mark },
+          meta: { reason, ...mark },
         },
       });
     });

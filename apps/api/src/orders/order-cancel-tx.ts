@@ -21,6 +21,7 @@ import {
 import { CANCELLABLE_FROM } from "./order-status-transitions";
 import { appendStatusNoteInTx, claimData } from "./order-status-claim";
 import { throwIfInTransitUnderLock, type CarrierEditGuard } from "./order-carrier-guard";
+import { markGoodsKept } from "./line-stock-record";
 import { STOCK_SETTLE_SELECT, type StockArgs, type settleStockForEdit } from "./order-stock";
 import type { VoidSaleRecord } from "../invoices/correction/void-sale-record";
 
@@ -242,6 +243,7 @@ export async function cancelOrderInTx(
       activeItems = activeItems.map((li: any) =>
         floor.has(li.id) ? { ...li, qty: Math.max(Number(li.qty), floor.get(li.id)!) } : li,
       );
+    if (keptLines) markGoodsKept(keptLines.keys());
     await deps.settleStockForEdit(tx, lockedOrder, activeItems, [], user, {
       notes,
     });

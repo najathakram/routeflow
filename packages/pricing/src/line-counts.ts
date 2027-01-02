@@ -158,7 +158,8 @@ function isUnclearLine(li: CountableLine): boolean {
 
 /** W-2776: the ORDER's reading of an unclear line, the same as its own row's: the qty counts boxes. */
 export function boxesIfUnclear<L extends CountableLine>(li: L): L {
-  return isUnclearLine(li) ? { ...li, boxes: li.qty, pieces: 0 } : li;
+  // W-3985: a line's own 1 says pieces
+  return num(li.unitsPerBox) !== 1 && isUnclearLine(li) ? { ...li, boxes: li.qty, pieces: 0 } : li;
 }
 
 /** "1 line", "12 lines", "0 lines". */

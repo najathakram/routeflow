@@ -163,7 +163,7 @@ export function useFamilyLinks(isOn: boolean) {
       none = "";
       isWhole = false;
     }
-    const text = `${productCount(back)} ${back === 1 ? "is back where it was" : "are back where they were"}.`;
+    const text = `Undone for ${productCount(back)}.`;
     finish({ text: back ? text : left.length ? "" : none, left });
     return isWhole; // to its end, whatever stayed
   };

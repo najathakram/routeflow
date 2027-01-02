@@ -51,6 +51,9 @@ const BASELINE: Record<string, number> = {
   // W-3802: ONE read, used only to notice that a box line with no stored pack can't be read, so it isn't followed. The
   // pack never reaches a line's count, price or stock.
   "invoices/correction/follow-invoice-lines.ts": 1,
+  // W-3985: THREE reads, and the count comes from none: one skips lines whose product has no box size today, one names that
+  // size for the edit page (what the save takes at a new price), one sees which lines this rule itself set to 1.
+  "invoices/loose-line-pack.ts": 3,
   // Three reads today (B717/SA-077 lowered this from 6; SA-068b's earlier note predicted 5, which
   // the hoist overtook — four reads in update()'s mapper became one). Do not read that history as
   // a forecast; what is left, and what retires each:
@@ -221,6 +224,8 @@ const NON_WRITERS = new Set([
   // W-3345: the stock settle takes the live pack only when the line has none of its own, as `toPieces` does, and stores it
   // as `packAtSale`. No line factor and no amount.
   "orders/order-stock.ts",
+  // W-3345 step 1: the comparison with the new stock rule takes it as the same fallback and only logs.
+  "orders/line-stock-compare.ts",
 ]);
 
 const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");

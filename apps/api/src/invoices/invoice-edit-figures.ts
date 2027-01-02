@@ -14,6 +14,7 @@ import {
   withRowCategories,
   type EditedLine,
 } from "./invoice-edit-plan";
+import { ownSingles } from "./loose-line-pack";
 import { zeroExemptCategoryTax } from "./manual-invoice-context";
 import { isNsfLine } from "./nsf-line";
 
@@ -103,6 +104,7 @@ export async function planEditedLines(a: {
       : undefined;
   });
   const plan = {
+    ownSingles: await ownSingles(a.readDb, a.storedRows),
     resolved,
     items: sent,
     stored: a.storedRows,

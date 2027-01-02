@@ -679,6 +679,18 @@ describe("PurchaseOrderDetail", () => {
       expect(screen.getByRole("link", { name: "Create supplier bill" })).toBeInTheDocument();
     });
 
+    it("W-3633: reads the list: any live bill of it counts, a void one before it does not", () => {
+      const voided = { id: "b1", billNumber: "BILL-1", status: "VOID" };
+      const live = { id: "b2", billNumber: "BILL-2", status: "DRAFT" };
+      const a = show(po({ status: "SENT", vendorBills: [voided, live], vendorBill: null }));
+      expect(screen.queryByRole("link", { name: "Create supplier bill" })).toBeNull();
+      expect(screen.getByRole("link", { name: /Open bill BILL-2/ })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Cancel PO" })).toBeNull();
+      a.unmount();
+      show(po({ status: "RECEIVED", vendorBills: [voided], vendorBill: voided }));
+      expect(screen.getByRole("link", { name: "Create supplier bill" })).toBeInTheDocument();
+    });
+
     it("a full receive offers the same button where the success lands (?received=1)", () => {
       search = "received=1";
       show(po({ status: "RECEIVED" }));

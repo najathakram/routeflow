@@ -82,6 +82,22 @@ describe("BuyerCatalogService — W7 visibility gate", () => {
     expect(res.hiddenCategories).toEqual([{ id: "cat-alc", name: "Alcohol", status: "NONE" }]);
   });
 
+  it("a search of more words narrows what the buyer may see, never widens it (W-4027)", async () => {
+    gated([{ id: "cat-alc", name: "Alcohol" }]);
+    auths([]);
+    await service.getCatalog({ search: " acme  mint " }, "c1");
+    const asked = products.findAll.mock.calls.map(([, opts]) => opts);
+    expect(asked).toEqual(
+      [{ OR: expect.any(Array) }, { AND: [expect.anything(), expect.anything()] }].map((by) => ({
+        excludeTrackedCategoryIds: ["cat-alc"],
+        andWhere: [VIS, by],
+      })),
+    );
+    products.findAll.mockClear();
+    await service.getCatalog({ search: "   " }, "c1");
+    expect(products.findAll.mock.calls[0][1].andWhere).toEqual([VIS]);
+  });
+
   it("shows a category the buyer is VERIFIED (non-expired) for — no exclusion", async () => {
     gated([{ id: "cat-alc", name: "Alcohol" }]);
     auths([{ trackedCategoryId: "cat-alc", status: "VERIFIED", expiresAt: future }]);
