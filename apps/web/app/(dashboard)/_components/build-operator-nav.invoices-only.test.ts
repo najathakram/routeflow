@@ -85,23 +85,25 @@ describe("Invoices only, other viewers and actions", () => {
   });
 });
 
-describe("Invoices only, search still finds Routes (a finished run can hold unsettled cash)", () => {
+describe("Invoices only, search still finds the two lists that lead to a run's cash", () => {
   const hrefs = (o: object) => navLeaves(searchNavFor(o)).map((l) => l.href);
 
-  it("adds Routes alone to what the menu has", () => {
-    const on = { invoicesOnly: true };
-    expect(hrefs(on)).toEqual([...navLeaves(navFor(on)).map((l) => l.href), "/routes"]);
+  it.each([
+    ["both", {}, ["/routes", "/deliveries"]],
+    ["delivery only", { routesAccess: false }, ["/deliveries"]],
+    ["routes only", { deliveryAccess: false }, ["/routes"]],
+    ["neither", { routesAccess: false, deliveryAccess: false }, []],
+  ])("a business with %s: adds those lists alone to what the menu has", (_name, has, added) => {
+    const on = { ...has, invoicesOnly: true };
+    expect(hrefs(on)).toEqual([...navLeaves(navFor(on)).map((l) => l.href), ...added]);
   });
 
   it.each([
-    ["no routes add-on", { routesAccess: false }],
     ["a ready-made invoicing access", { limited: true }],
     ["a driver", { role: "DRIVER" }],
     ["a customer", { role: "CUSTOMER" }],
   ])("%s finds what they found before", (_who, who) => {
-    expect(hrefs({ ...who, invoicesOnly: true }).includes("/routes")).toBe(
-      hrefs(who).includes("/routes"),
-    );
+    expect(hrefs({ ...who, invoicesOnly: true })).toEqual(hrefs(who));
   });
 
   it("any other business searches its own menu (guard)", () => {

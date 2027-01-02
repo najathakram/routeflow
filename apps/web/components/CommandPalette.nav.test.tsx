@@ -335,14 +335,17 @@ describe("W-2923: search in an Invoices only business", () => {
     return { rows: allRows(), urls: get.mock.calls.map(([url]) => url) };
   };
 
-  it("finds Past orders, and no New Order, order delivery or order record", async () => {
+  it("finds Past orders and Order delivery, and no New Order or order record", async () => {
     const { rows, urls } = await search(true);
-    expect(rows).toEqual(["Past orders", "Purchase orders"]);
+    expect(rows).toEqual(["Past orders", "Purchase orders", "Order delivery"]);
     expect(urls).toEqual(["/customers", "/invoices", "/products"]);
   });
 
-  it("finds Routes, and no New Route", async () => {
-    expect((await search(true, "route")).rows).toEqual(["Routes"]);
+  it.each([
+    ["route", "Routes"], // and no New Route
+    ["delivery", "Order delivery"], // and no Plan delivery
+  ])("%s finds %s alone", async (query, row) => {
+    expect((await search(true, query)).rows).toEqual([row]);
   });
 
   it("any other business searches orders as before (guard)", async () => {

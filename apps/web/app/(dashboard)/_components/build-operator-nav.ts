@@ -219,15 +219,18 @@ export function buildOperatorNavIndex(ctx: OperatorNavContext): NavEntry[] {
   return buildBaseNav(ctx);
 }
 
+const RUN_LISTS = ["/routes", "/deliveries"];
+
 /**
- * The same index, for search and the g keys. W-2923: "Invoices only" still finds Routes, whoever finds it without that
- * setting, because a finished run can hold unsettled cash and is settled only on its own page.
+ * The same index, for search and the g keys. W-2923: "Invoices only" still finds Routes and Order delivery, whoever finds
+ * them without that setting: a run stays open until its cash is settled on its own page, and these lists lead to it.
  */
 export function buildSearchNav(ctx: OperatorNavContext): NavEntry[] {
   const nav = buildOperatorNavIndex(ctx);
-  if (!ctx.invoicesOnly || navLeaves(nav).some((l) => l.href === "/routes")) return nav;
+  if (!ctx.invoicesOnly) return nav;
+  const have = new Set(navLeaves(nav).map((l) => l.href));
   const full = navLeaves(buildOperatorNavIndex({ ...ctx, invoicesOnly: false }));
-  return [...nav, ...full.filter((l) => l.href === "/routes")];
+  return [...nav, ...full.filter((l) => RUN_LISTS.includes(l.href) && !have.has(l.href))];
 }
 
 const LIMITED_NAV = ["/invoices", "/customers", "/products"].map((href) =>
