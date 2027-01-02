@@ -536,6 +536,7 @@
 - `apps/web/app/(dashboard)/products/[id]/ReactivateConflictDialog.tsx`: `type NewCodes`, `ReactivateConflictDialog({…})`
 - `apps/web/app/(dashboard)/products/[id]/SalesHistoryCard.tsx`: `SalesHistoryCard({…})`
 - `apps/web/app/(dashboard)/products/[id]/SalesPeriodRow.tsx`: `SalesPeriodRow({…})`
+- `apps/web/app/(dashboard)/products/[id]/SoldVariantLine.tsx`: `KEEPS_COPY`, `newVariantForm(product)`, `newVariantBody(product, form)`, `SoldVariantLine({…})`
 - `apps/web/app/(dashboard)/products/[id]/UnitCost.tsx`: `useShowsUnitCost(product)`, `UnitCost({…})`
 - `apps/web/app/(dashboard)/products/[id]/costing-switch-copy.ts`: `COSTING_SWITCH_SENTENCE`, `NEEDS_STANDARD_COST_HINT`, `effectiveCostingMethod(stored)`, `hasStandardCost(standardCost)`
 - `apps/web/app/(dashboard)/products/[id]/page.tsx`: `ProductDetailPage()`
@@ -589,8 +590,10 @@
 - `apps/web/app/(dashboard)/products/_components/ProductsExportButton.tsx`: `interface ProductsExportFilters`, `ProductsExportButton({…})`
 - `apps/web/app/(dashboard)/products/_components/QuickEditCell.tsx`: `interface EditRecord`, `type CellEdit`, `QuickEditCell`
 - `apps/web/app/(dashboard)/products/_components/SectionEditCell.tsx`: `SectionEditCell({…})`
+- `apps/web/app/(dashboard)/products/_components/SetCategoryButton.tsx`: `SetCategoryButton({…})`
 - `apps/web/app/(dashboard)/products/_components/product-columns.ts`: `PRODUCT_COLUMNS`
-- `apps/web/app/(dashboard)/products/_components/product-status.tsx`: `type ProductStatus`, `type ProductStockFilter`, `getProductStatus(p)`, `getDetailStockStatus(currentStock, isActive, kind?, reorderPoint?)`, `initialStockFilter(lowStockParam)`, `STATUS_CHIP_CLASS`, `STOCK_FILTER_CHIPS`, `stockFilterParams(filter)`, `stockCountLabel(currentStock)`, `ProductStatusBadge({…})`
+- `apps/web/app/(dashboard)/products/_components/product-status.tsx`: `type ProductStatus`, `type ProductStockFilter`, `getProductStatus(p)`, `getDetailStockStatus(currentStock, isActive, kind?, reorderPoint?)`, `initialStockFilter(lowStockParam)`, `STATUS_CHIP_CLASS`, `STOCK_FILTER_CHIPS`, `stockFilterParams(filter)`, `NO_CATEGORY`, `categoryFilterParams(value)`, `stockCountLabel(currentStock)`, `ProductStatusBadge({…})`
+- `apps/web/app/(dashboard)/products/_components/variant-rows.tsx`: `useVariantRows(list, selected, page, turning)`, `VariantTools({…})`, `TickNote({…})`, `FindFamiliesLink()`
 - `apps/web/app/(dashboard)/products/page.tsx`: `ProductsPage()`
 - `apps/web/app/(dashboard)/promotions/page.tsx`: `PromotionsPage()`
 - `apps/web/app/(dashboard)/purchase-orders/ScanPoButton.tsx`: `ScanPoButton({…})`
@@ -655,6 +658,3 @@
 - `apps/web/app/(dashboard)/settings/_components/CostDisplayCard.tsx`: `COST_DISPLAY_COPY`, `CostDisplayCard({…})`
 - `apps/web/app/(dashboard)/settings/_components/CreditAutoApplyCard.tsx`: `CREDIT_AUTO_APPLY_HELPER`, `CreditAutoApplyCard()`
 - `apps/web/app/(dashboard)/settings/_components/DeliveryHealthStrip.tsx`: `DeliveryHealthStrip({…})`
-- `apps/web/app/(dashboard)/settings/_components/DueDigestCard.tsx`: `DUE_DIGEST_COPY`, `DueDigestCard({…})`
-- `apps/web/app/(dashboard)/settings/_components/DueDigestToggle.tsx`: `DueDigestToggle()`
-- `apps/web/app/(dashboard)/settings/_components/FulfillmentSettingsTab.tsx`: `FulfillmentSettingsTab()`

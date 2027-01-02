@@ -8,4 +8,4 @@
 - `apps/api/src/promotions/promotions.controller.ts`: `PromotionsController{create(dto), findAll(), findOne(id), update(id, dto), setActive(id, body), remove(id)}`
   - routes: `POST /promotions create`, `GET /promotions findAll`, `GET /promotions/:id findOne`, `PATCH /promotions/:id update`, `PATCH /promotions/:id/active setActive`, `DELETE /promotions/:id remove`
 - `apps/api/src/promotions/promotions.module.ts`: `PromotionsModule`
-- `apps/api/src/promotions/promotions.service.ts`: `PromotionsService{create(dto), findAll(), findOne(id, db), update(id, dto), setActive(id, isActive), remove(id), activeForCatalog(now), everRan(productIds)}`
+- `apps/api/src/promotions/promotions.service.ts`: `PromotionsService{create(dto), findAll(db), findOne(id, db), update(id, dto), setActive(id, isActive), remove(id), activeForCatalog(now), everRan(productIds)}`

@@ -24,6 +24,7 @@
 - `apps/web/lib/billing-paid-notice.ts`: `billingScope(user)`, `usePaidTransition(view, scope)`, `usePaidNotice(scope)`
 - `apps/web/lib/brand-domain.ts`: `BRAND_DOMAIN`
 - `apps/web/lib/bulk-cancel-summary.ts`: `BULK_CANCEL_GENERIC_FAILURE`, `bulkCancelFailureTitle(failures)`
+- `apps/web/lib/bulk-category.ts`: `setCategoryCopy(data)`, `undoCategoryCopy({…})`
 - `apps/web/lib/buyer-api-client.ts`: `buyerApiClient`
 - `apps/web/lib/buyer-auth-context.tsx`: `type BuyerSellersStatus`, `BuyerAuthProvider({…})`, `useBuyerAuth()`
 - `apps/web/lib/buyer-auth.ts`: `interface BuyerUser`, `interface BuyerSeller`, `getBuyerAccessToken()`, `getStoredBuyer()`, `getStoredBuyerId()`, `BUYER_NOTIFICATIONS_PREFIX`, `buyerNotificationsKey(buyerId, sellerTenantId)`, `getStoredActiveSeller()`, `storeActiveSeller(seller)`, `clearActiveSeller()`, `{BUYER_PRESENCE_COOKIE, clearBuyerPresenceCookie} from ./presence-cookies`, `adoptBuyerTokenPair(data)`, `buyerLogin(email, password)`, `buyerRegister(email, password, name)`, `buyerLogout(reason?)`, `buyerRefreshTokens()`, `buyerChangePassword(currentPassword, newPassword, accessToken)`, `buyerSetPassword(newPassword, accessToken)`, `interface BuyerProfile`, `getBuyerProfile(accessToken)`, `buyerRequestPasswordReset(email)`, `buyerResetPassword(token, newPassword)`, `buyerVerifyEmail(token)`, `buyerVerifyMerge(token)`, `buyerResendVerification(accessToken)`, `requestSellerConnection(sellerSlug, emailAtSeller, accessToken)`, `getInviteDetails(token)`, `acceptInvite(token, accessToken)`, `getBuyerSellers(accessToken)`
