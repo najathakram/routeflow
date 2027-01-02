@@ -568,6 +568,13 @@ describe("W-3164: the discount typed on a sent sale", () => {
         expect(summary().at(-1)).toBe("Total$0.00");
       });
 
+      it("guard: a delivered draft's save keeps every discount: 0.00", async () => {
+        const draft = { status: "DRAFT", issuedEditOn: false, order: { status: "DELIVERED" } };
+        beside(50, saved, { ...draft, discountEnds: ["li-0", "li-1", "li-2"] });
+        await type(PRICE, "6");
+        expect(summary().at(-1)).toBe("Total$0.00");
+      });
+
       it("guard: a price typed back: 0.00 again", async () => {
         start(50, saved, "Case");
         await type(PRICE, "6");
