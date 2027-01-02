@@ -13,6 +13,7 @@ import type {
   ImportFamilyMatchKey,
   ImportFamilyRowInfo,
   ImportFamilySummary,
+  ImportNote,
 } from "@routeflow/types";
 import { flavorInName, roundMoney } from "@routeflow/pricing";
 import { AuditService } from "../audit/audit.service";
@@ -38,6 +39,7 @@ import {
 import type { CatalogTx } from "../products/product-catalog-sync";
 import { nameHolder } from "../products/product-name-rules";
 import { ProductsService } from "../products/products.service";
+import { familyMarkNote } from "./import-notes";
 
 /** SA-823 section 5: the most rows a file with a Family column may carry (it fits the largest known catalog, 2,202). */
 export const IMPORT_FAMILY_MAX_ROWS = 2500;
@@ -46,7 +48,7 @@ export const IMPORT_FAMILY_NAME_ONLY_REASON =
   "Add the product's id, SKU or barcode to move it into a family.";
 export const IMPORT_FAMILY_CLASS_REASON = "A family's items must share their regulated category.";
 export const IMPORT_FAMILY_TOBACCO_HINT = "Set Tobacco to Yes to add this to a tobacco family.";
-export const NEW_TOBACCO_TYPE = "new:tobacco"; // a Yes makes it
+const NEW_TOBACCO_TYPE = "new:tobacco"; // a Yes makes it
 /**
  * SA-1193 K7 + A1: the same row when the tenant lacks the Tobacco add-on (with or without a Tobacco column): "Set Tobacco
  * to Yes" would be a false fix. `addonName` is the catalog's name for the add-on (the billing page's), never typed here.
@@ -112,6 +114,27 @@ export interface FamilyPlan {
   /** W-4027: the one Undo of the import, and the products that came into a family. */
   linkId: string;
   joined: FamilyJoinDto["joined"];
+}
+
+/** W-4043: puts the plan's mark for a NEW row into its cells, preview and notes; returns the mark to hand to create(). */
+export function applyPlannedMark(
+  fam: Extract<FamilyDecision, { shown: string }> | undefined,
+  dto: Record<string, unknown>,
+  changes: Record<string, { from: unknown; to: unknown }>,
+  notes: ImportNote[],
+): FamilyMark | undefined {
+  const mark = fam?.mark;
+  if (!mark) return undefined;
+  if (mark.isTobacco !== (dto.isTobacco === true)) {
+    changes.isTobacco = { from: null, to: mark.isTobacco };
+    notes.push(familyMarkNote(mark.isTobacco));
+  }
+  // a family that was there before this file: create() asks the database, where the rows above are saved already
+  const isPlanned = !fam.target.id || !!fam.target.reactivate;
+  const isNewType = isPlanned && mark.trackedCategoryId === NEW_TOBACCO_TYPE;
+  if (isNewType) dto.isTobacco = true;
+  else if (mark.isTobacco && !dto.isTobacco) delete dto.isTobacco; // no flag by hand: the mark brings it
+  return isPlanned && !isNewType ? mark : undefined;
 }
 
 /** `isOpen`: its products' flags differ, so it keeps nothing out, as any mix. */

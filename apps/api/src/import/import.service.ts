@@ -44,8 +44,8 @@ import { onePriceLine, ProductsService } from "../products/products.service";
 import { FamilyJoinService } from "../products/family-join.service";
 import {
   IMPORT_FAMILY_TOBACCO_HINT,
-  NEW_TOBACCO_TYPE,
   ProductFamilyImportService,
+  applyPlannedMark,
   importFamilyTobaccoAddonReason,
   type FamilyDecision,
   type FamilyPlan,
@@ -3143,16 +3143,7 @@ export class ImportService {
         });
         if (createNotes.costAbove) packCostAbovePiece += 1;
         Object.assign(createdPlan, createNotes.inherited);
-        const mark = fam?.mark;
-        if (mark && mark.isTobacco !== (dto.isTobacco === true)) {
-          createdPlan.isTobacco = { from: null, to: mark.isTobacco };
-          createNotes.notes.push(IN.familyMarkNote(mark.isTobacco));
-        }
-        // a family that was there before this file: create() asks the database, where the rows above are saved already
-        const isPlanned = !fam?.target.id || !!fam.target.reactivate;
-        const isNewType = isPlanned && mark?.trackedCategoryId === NEW_TOBACCO_TYPE;
-        if (isNewType) dto.isTobacco = true;
-        else if (mark?.isTobacco && !dto.isTobacco) delete dto.isTobacco; // no flag by hand: the mark brings it
+        const mark = applyPlannedMark(fam, dto, createdPlan, createNotes.notes);
         IN.addRowNotes(sink, rowNumber, label, createNotes.notes);
         const createPlan: ImportRowPlan = {
           row: rowNumber,
@@ -3187,7 +3178,7 @@ export class ImportService {
               nameIsWhole: true, // the plan's names, as previewed
               reparentVia: "import",
               actorId: userId,
-              mark: isPlanned && !isNewType ? mark : undefined,
+              mark,
             });
             this.familyImport!.markAssigned(famPlan!, fam, id);
             anyWrite = true;
