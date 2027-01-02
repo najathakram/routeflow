@@ -2041,9 +2041,10 @@ export class ImportService {
       const ran = await run.row(`Row${open[1] ? "s" : ""} ${open.join(", ")}`, async () => {
         // read inside the lock: another upload may have written a payment a moment ago
         const here = (
-          await this.prisma
-            .forTenant()
-            .invoicePayment.findMany({ where: { invoiceId: invoice.id } })
+          await this.prisma.forTenant().invoicePayment.findMany({
+            where: { invoiceId: invoice.id },
+            orderBy: [{ createdAt: "asc" }, { reference: "asc" }, { id: "asc" }], // W-3768
+          })
         ).filter(
           // an import's stand-in is replaced by the real payment, and a void one repeats nothing
           (p) =>
