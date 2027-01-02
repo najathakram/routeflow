@@ -9,6 +9,8 @@ import { OVERPAID_EPSILON, toPieces, type MismatchCode } from "@routeflow/pricin
 import { isPostDeliveryOrderStatus } from "../common/terminal-order-statuses";
 import { REVERSED_SUFFIX } from "../customers/advance-balance-write";
 import { SYSTEM_MERGE_REVISION } from "../orders/order-revisions";
+import { packIntrosByProduct } from "../products/pack-intro-undo";
+import { figuresAddUp } from "../orders/line-stock-proof";
 import { needsLivePack, orderStockReference } from "../orders/order-stock";
 import type { RfPrismaClient } from "../prisma/prisma.service";
 import {
@@ -19,7 +21,7 @@ import {
 
 const EPS = 0.0005; // quantities are Decimal(10,3)
 
-type Db = Pick<RfPrismaClient, "order" | "stockMovement" | "$queryRaw">;
+type Db = Pick<RfPrismaClient, "order" | "stockMovement" | "product" | "auditLog" | "$queryRaw">;
 
 /** What was drawn from each credit memo or advance: live applications (a draft one has drawn too) and refunds paid out. */
 const drawn = (tenantId: string, key: Prisma.Sql) => Prisma.sql`(
@@ -58,6 +60,7 @@ export type NightlyCode =
   | "TAX_DIFF"
   | "PIECES_OUT"
   | "PIECES_OVER"
+  | "LINE_STOCK"
   | keyof typeof SQL_QUESTIONS;
 /** `order` is there when the finder named it: its status and its invoices' statuses, for the mail. */
 export type NightlyFinding = { code: NightlyCode; id: string; order?: OutOfStepOrder };
@@ -138,6 +141,17 @@ function piecesDiffer(o: OrderRow, moved: ReadonlyMap<string, number>): NightlyC
   return [...new Set(codes)];
 }
 
+/** W-3345: the lines' own pieces don't add up to the stock rows as they stand; `figuresAddUp` then counts both in today's pieces. */
+function lineStockDiffers(
+  lines: OrderRow["lineItems"],
+  moved: ReadonlyMap<string, number>,
+): boolean {
+  const off = new Map<string, number>();
+  for (const l of lines)
+    if (l.productId) off.set(l.productId, (off.get(l.productId) ?? 0) + Number(l.outPieces ?? 0));
+  return [...off].some(([id, n]) => Math.abs(n + (moved.get(id) ?? 0)) > EPS);
+}
+
 /** The totals and the pieces, a page of orders at a time; each page reads its own stock rows by business and reference. */
 async function askOrders(db: Db, tenantId: string): Promise<NightlyFinding[]> {
   const found: NightlyFinding[] = [];
@@ -158,9 +172,30 @@ async function askOrders(db: Db, tenantId: string): Promise<NightlyFinding[]> {
       const byProduct = moved.get(r.reference) ?? new Map<string, number>();
       moved.set(r.reference, byProduct.set(r.productId, Number(r._sum.quantity)));
     }
+    const sold = page.flatMap((o) =>
+      o.lineItems.flatMap((l) => (l.outPieces != null && l.productId) || []),
+    );
+    const answers = await packIntrosByProduct(db, sold);
+    const boxed = (id: string | null) =>
+      (answers.get(id ?? "") ?? []).some((a) => a.reading === "box");
     for (const o of page) {
-      const pieces = piecesDiffer(o, moved.get(orderStockReference(o.id)) ?? new Map());
-      found.push(...[...totalsDiffer(o), ...pieces].map((code) => ({ code, id: o.id })));
+      const reference = orderStockReference(o.id);
+      const rowsOf = moved.get(reference) ?? new Map<string, number>();
+      const codes = [...totalsDiffer(o), ...piecesDiffer(o, rowsOf)];
+      // Left out: a recipe's own goods, and an order that took over another one. Part of its lines' stock rows stand under
+      // the other order's number, that order is deleted, and nothing keeps the number, so nobody can add them up.
+      const recipes = new Set(o.lineItems.flatMap((l) => (l.compositionMode ? l.productId : [])));
+      const lines =
+        o.revisions.length > 0 ? [] : o.lineItems.filter((l) => !recipes.has(l.productId));
+      // One fault, one alarm: PIECES_OUT already names the order, and the lines are asked again once that is cured.
+      const known = codes.includes("PIECES_OUT") ? [] : lines.filter((l) => l.outPieces != null);
+      // After a "Boxes" answer the two can agree as stored and still be the old singles on a line that isn't converted.
+      if (
+        known.some((l) => boxed(l.productId)) ||
+        (known.length > 0 && lineStockDiffers(lines, rowsOf))
+      )
+        if (!(await figuresAddUp(db, reference, lines))) codes.push("LINE_STOCK");
+      found.push(...codes.map((code) => ({ code, id: o.id })));
     }
     after = page[page.length - 1].id;
   }

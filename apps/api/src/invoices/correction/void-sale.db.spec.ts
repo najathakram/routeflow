@@ -2314,6 +2314,24 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       usedElsewhere: 0,
       withEarlierCustomer: 0,
     };
+    /** W-3505: what the lines say is off the shelf is what the order's SALE rows say, or a line doesn't say. */
+    const ownStockAgrees = async (s: Seeded) => {
+      const lines = await h.prisma.orderItem.findMany({ where: { orderId: s.order.id } });
+      const rows = await h.prisma.stockMovement.findMany({
+        where: { reference: `ORDER:${s.order.id}`, type: "SALE" },
+      });
+      for (const { id } of [s.pA, s.pB]) {
+        const own = lines.filter((l) => l.productId === id);
+        if (own.length === 0 || own.some((l) => l.outPieces === null)) continue;
+        const out = rows.filter((r) => r.productId === id);
+        expect(own.reduce((sum, l) => sum + Number(l.outPieces), 0)).toBe(
+          -out.reduce((sum, r) => sum + Number(r.quantity), 0) + 0,
+        );
+        proved += 1;
+      }
+    };
+    let proved = 0;
+    afterAll(() => expect(proved).toBeGreaterThan(0));
     /** One plain Save of the order and one of the invoice, nothing changed. */
     const saveMovesNothing = async (s: Seeded) => {
       const before = await picture(s);
@@ -2342,6 +2360,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
         h.invoicesService.update(s.invoice.id, { items: lines, ...tokens } as any, s.principal),
       );
       expect(await picture(s)).toEqual(before);
+      await ownStockAgrees(s);
     };
     /** Void, Unvoid: the sale as it was, the invoice a draft; then a plain Save moves nothing; then the same again. */
     const roundTrip = async (s: Seeded, dto: () => Promise<object> | object, delivered = true) => {
@@ -3571,14 +3590,17 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
         const m = await h.prisma.creditNote.findUniqueOrThrow({ where: { id } });
         return [m.status, Number(m.amount), Number(m.amountUsed)];
       };
-      const send = ({ s, id }: Doc) =>
-        as(s, () => h.invoicesService.send(id, { principal: s.principal }));
+      const send = async ({ s, id }: Doc) => {
+        await as(s, () => h.invoicesService.send(id, { principal: s.principal }));
+        await ownStockAgrees(s);
+      };
       const email = async ({ s, id }: Doc) => {
         const pdf = (h.invoicesService as any).pdfService.getOrGenerate as jest.Mock;
         pdf.mockClear();
         await as(s, () =>
           h.invoicesService.sendEmail(id, "buyer@example.invalid", "final", s.principal.sub),
         );
+        await ownStockAgrees(s);
         const { model } = pdf.mock.calls[0][1];
         const paid = model.payments.filter((p: any) => p.status === "PAID");
         return Number(model.total) - sum(paid.map((p: any) => p.amount)); // the due the customer's PDF shows
@@ -3822,6 +3844,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
             );
             pressed.push(await press(d, mail));
           }
+          await ownStockAgrees(d.s);
           expect([pressed, await money(d)]).toEqual([buttons, ["PAID", 0, 0, 2]]);
         },
         120_000,
