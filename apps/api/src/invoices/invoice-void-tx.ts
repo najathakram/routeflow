@@ -17,6 +17,7 @@ import { invoiceAuditSnapshot } from "./invoice-audit";
 import { CONFIRMED_PAYMENT } from "./payment-predicates";
 import { assertNotWrittenOff, writtenOffLocked, type WrittenOffDoor } from "./written-off-rule";
 import { linesNow, noteVoided } from "../orders/invoice-owed";
+import { voidedMoneyOf } from "./unvoided-money";
 
 // W-2620: the operator's plain void asks this on its locked row; the order cancel's void never does.
 export { lockedVoidRefusal } from "./invoice-sale-void-guard";
@@ -158,10 +159,10 @@ export async function voidInvoiceAndAuditInTx(
 }
 
 /**
- * W-3626: the core's memo loop undone, by the unvoid, once the sale is on the regulated ledger again. With `open` (the
- * whole sale comes back) each memo the invoice's last void voided or capped is open again at the amount that void's row
- * holds; `back` is the free credit this adds. Left as they are, with what the void took in `notBack`: every memo without
- * `open`, and one changed by hand since, another customer's, or with no row.
+ * W-3626: the core's memo loop undone, once the sale is on the regulated ledger again: each memo of the invoice that a void
+ * voided or capped is open again at the amount that void's row holds. `open`: now (the whole sale comes back, or W-3998 the
+ * Send); else the Send will. Never one changed by hand since, another customer's, with no row, or for goods the draft no
+ * longer bills in full: they would come off twice. In free credit: `back` now, `atSend` then, `notBack` neither.
  */
 export async function reopenSourcedNotesInTx(
   tx: any,
@@ -173,34 +174,58 @@ export async function reopenSourcedNotesInTx(
     where: { entityType: "invoice", entityId: inv.id, action: "invoice.voided" },
     orderBy: { createdAt: "desc" },
   });
-  const cut: string[] | undefined = lastVoid?.meta?.refs
-    ?.filter((r: any) => r.type === "CreditNote" && r.label)
-    .map((r: any) => r.id);
-  await lockCreditNotes(tx, inv.tenantId, cut ?? []);
-  const where = cut ? { id: { in: cut } } : { invoiceId: inv.id, status: CreditNoteStatus.VOID };
-  const notes: any[] = await tx.creditNote.findMany({ where });
+  const where = { invoiceId: inv.id };
+  const ids: any[] = await tx.creditNote.findMany({ where, select: { id: true } });
+  await lockCreditNotes(
+    tx,
+    inv.tenantId,
+    ids.map((n) => n.id),
+  );
+  const notes: any[] = await tx.creditNote.findMany({ where, include: { items: true } });
   const entityId = { in: notes.map((cn) => cn.id) };
   const endings = { in: ["VOIDED", "credit-note.capped", "credit-note.cancelled"] };
   const ended: any[] = await tx.auditLog.findMany({
     where: { entityType: "CreditNote", entityId, action: endings },
     orderBy: { createdAt: "desc" },
   });
-  const credit = { back: 0, notBack: 0 };
+  const now = await tx.invoice.findUnique({ where: { id: inv.id }, include: { items: true } });
+  const unvoids: any[] = await tx.auditLog.findMany({
+    where: { entityType: "invoice", entityId: inv.id, action: "invoice.unvoided" },
+    orderBy: { createdAt: "asc" },
+  });
+  /** The total and the lines the memo names are at least what the first Unvoid after the memo's end brought back. */
+  const notLowered = (cn: any, endedAt: Date) => {
+    const then = (unvoids.find((u) => u.createdAt > endedAt) ?? unvoids.at(-1))?.meta;
+    const lines: Record<string, [number, number]> = JSON.parse(then?.extra?.lines ?? "null");
+    if (!lines || Number(now.total) < then.after.total) return false;
+    return cn.items.every(({ invoiceItemId }: any) => {
+      const [qty, subtotal] = lines[invoiceItemId] ?? [0, 0];
+      const line = now.items.find((i: any) => i.id === invoiceItemId);
+      return Number(line?.qty ?? 0) >= qty && Number(line?.subtotal ?? 0) >= subtotal;
+    });
+  };
+  const credit = { back: 0, notBack: 0, atSend: 0 };
   for (const cn of notes) {
     const rows = ended.filter((r) => r.entityId === cn.id);
     const was = rows.find((r) => r.meta?.extra?.cause === "invoice-void")?.meta; // the last void's
     const isVoid = cn.status === CreditNoteStatus.VOID;
     const asLeft =
+      rows[0]?.meta === was &&
       cn.customerId === inv.customerId &&
       isVoid === (was?.after.status === CreditNoteStatus.VOID) &&
       Number(cn.amount) === was?.after.amount;
     // no row of this void's: named, unless a row says a person voided it before the invoice
-    const taken = was ? was.before.remaining : isVoid && !rows.length ? Number(cn.amount) : 0;
-    const opens = open && asLeft;
+    const taken = was
+      ? was.before.remaining
+      : isVoid && !rows.length && !lastVoid?.meta?.refs
+        ? Number(cn.amount)
+        : 0;
+    const comes = asLeft && notLowered(cn, rows[0].createdAt);
     const data = { status: CreditNoteStatus.ISSUED, amount: was?.before.amount };
     const free = (n: any) => creditNoteRemaining(n, new Date());
-    credit[opens ? "back" : "notBack"] += asLeft ? free({ ...cn, ...data }) - free(cn) : taken;
-    if (!opens || !(taken > 0)) continue;
+    const gives = asLeft ? free({ ...cn, ...data }) - free(cn) : taken;
+    credit[!comes ? "notBack" : open ? "back" : "atSend"] += gives;
+    if (!open || !comes || !(taken > 0)) continue;
     const before = await snapshotCreditNoteInTx(tx, cn.id);
     await tx.creditNote.update({ where: { id: cn.id }, data });
     if (isVoid) await ledger.reverseCreditNoteEntries({ creditNoteId: cn.id, db: tx });
@@ -208,7 +233,12 @@ export async function reopenSourcedNotesInTx(
     const action = "credit-note.reopened" as const;
     await writeCreditNoteEventInTx(tx, { action, noteId: cn.id, before, refs });
   }
-  return { back: roundMoney(credit.back), notBack: roundMoney(credit.notBack) };
+  return {
+    back: roundMoney(credit.back),
+    notBack: roundMoney(credit.notBack),
+    atSend: roundMoney(credit.atSend),
+    ...(await voidedMoneyOf(tx, inv.id)).money,
+  };
 }
 
 /** F09/B66: the credit notes SOURCED from this invoice that are still live. The guard and the core read the same set. */

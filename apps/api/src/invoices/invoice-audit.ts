@@ -440,7 +440,7 @@ function auditStatusMove(
   actor: AuditActor,
   before: Record<string, unknown>,
   after: Record<string, unknown> | null,
-  opts: { reason?: string | null; refs?: Array<{ type: string; id: string; label?: string }> } = {},
+  opts: Partial<Pick<Parameters<typeof writeAuditEvent>[1], "reason" | "refs" | "extra">> = {},
 ) {
   return writeAuditEvent(tx, {
     tenantId: inv.tenantId,
@@ -451,17 +451,20 @@ function auditStatusMove(
     after,
     reason: opts.reason ?? null,
     refs: [...(inv.orderId ? [{ type: "Order", id: inv.orderId }] : []), ...(opts.refs ?? [])],
+    extra: opts.extra,
   });
 }
 
 /** Unvoid: VOID back to DRAFT, the total unchanged; the reason is the staff member's optional words. */
-export function auditInvoiceUnvoided(
-  tx: Parameters<typeof writeAuditEvent>[0],
+export async function auditInvoiceUnvoided(
+  tx: Parameters<typeof writeAuditEvent>[0] & { invoiceItem: { findMany: (a: any) => any } },
   inv: MovedInvoice & { total: unknown },
   actor: AuditActor,
   reason: string | null | undefined,
 ) {
   const total = roundMoney(Number(inv.total));
+  const items: any[] = await tx.invoiceItem.findMany({ where: { invoiceId: inv.id } });
+  const lines = items.map((i) => [i.id, [Number(i.qty), Number(i.subtotal)]]);
   return auditStatusMove(
     tx,
     "invoice.unvoided",
@@ -469,7 +472,8 @@ export function auditInvoiceUnvoided(
     actor,
     { status: "VOID", total },
     { status: "DRAFT", total },
-    { reason },
+    // W-3998: each line as it came back, for the Send. One text: a long invoice stays under the row's value cap
+    { reason, extra: { lines: JSON.stringify(Object.fromEntries(lines)) } },
   );
 }
 

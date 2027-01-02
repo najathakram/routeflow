@@ -123,10 +123,11 @@ const SITES: Site[] = [
   },
   {
     file: "invoices/own-credit.ts",
-    fn: "useOwnCreditInTx",
+    fn: "drawCreditsInTx",
     gate: "GATED_NO_MOVE",
     why: "W-2591: a raised invoice uses the credit its own cut made; while the order has a price to review no credit moves and the rise shows as due.",
-    caller: "settleRestatedMoneyInTx (the order edit's restate, signed-in office staff only)",
+    caller:
+      "settleRestatedMoneyInTx (the order edit's restate, signed-in office staff only) and putVoidedMoneyBackInTx (W-3998: the Send after an Unvoid)",
   },
   {
     file: "returns/cash-on-older-invoice.ts",

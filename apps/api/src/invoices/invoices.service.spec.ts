@@ -3235,6 +3235,8 @@ describe("InvoicesService", () => {
         id: "inv-1",
         status: "VOID",
         orderId: "ord-1",
+        total: 40,
+        payments: [],
       });
       // W-1504 PR-2: the restored row feeds the invoice.unvoided row (tenant, order, total)
       prisma.invoice.update.mockResolvedValue({

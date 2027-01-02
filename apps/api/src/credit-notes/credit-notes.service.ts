@@ -84,6 +84,9 @@ import * as cnAudit from "./credit-audit"; // W-1504 PR-3b: the note's own audit
 import { requestAuditActor } from "../audit/request-actor";
 import { auditPaymentEdit } from "../invoices/payment-audit";
 import { releasePaymentRowInTx } from "../invoices/payment-row-writer";
+import { reopenSourcedNotesInTx } from "../invoices/invoice-void-tx";
+import { drawCreditsInTx } from "../invoices/own-credit";
+import { voidedMoneyOf } from "../invoices/unvoided-money";
 import { IdempotencyService } from "../common/idempotency.service";
 import { assertInvoiceCurrent } from "../invoices/invoice-current";
 import {
@@ -1270,6 +1273,28 @@ export class CreditNotesService {
       if (next) inv = next;
     }
     return { applied: totalApplied, invoiceStatus };
+  }
+
+  /**
+   * W-3998: the Send of an invoice that was void. Its own memos open again, then what the void took off it pays it again
+   * (`voidedMoneyOf`), in the caller's transaction, under `lockCreditsForSend`. Returns the invoice's status, null when nothing went back.
+   */
+  async putVoidedMoneyBackInTx(tx: any, invoiceId: string, by: PaymentRecorder) {
+    const tz = await tenantTimeZone(this.prisma);
+    const fresh = () =>
+      tx.invoice.findUnique({ where: { id: invoiceId }, include: { payments: true } });
+    await reopenSourcedNotesInTx(tx, this.ledger, await fresh(), true);
+    const { memos, credits } = await voidedMoneyOf(tx, invoiceId);
+    for (const { id, balance } of memos) {
+      const cn = await tx.creditNote.findUnique({ where: { id } });
+      await this.applyCreditInTx(tx, tz, cn, await fresh(), by, balance, {
+        skipWhenUnreviewed: true,
+      });
+    }
+    const now = await fresh();
+    const room = remainingCapacity(Number(now.total), now.payments);
+    const drawn = credits.length ? await drawCreditsInTx(tx, now, credits, room, by, tz) : null;
+    return (drawn?.status ?? (memos.length ? now.status : null)) as InvoiceStatus | null;
   }
 
   /**

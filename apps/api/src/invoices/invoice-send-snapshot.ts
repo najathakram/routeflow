@@ -139,9 +139,19 @@ export async function runSendCredits(
         })
       ).map((r: any) => r.creditNoteId)
     : [];
-  return creditNotes.autoApplyOldestCreditsInTx(tx, id, row.customerId, SYSTEM_RECORDER, {
-    excludeCreditNoteIds: explicitIds,
+  // W-3998: an invoice that was void takes back the money the void took off it, before any other credit is looked at.
+  const unvoided = await tx.auditLog.findFirst({
+    where: { entityType: "invoice", entityId: id, action: "invoice.unvoided" },
   });
+  const back = unvoided && (await creditNotes.putVoidedMoneyBackInTx(tx, id, SYSTEM_RECORDER));
+  const swept = await creditNotes.autoApplyOldestCreditsInTx(
+    tx,
+    id,
+    row.customerId,
+    SYSTEM_RECORDER,
+    { excludeCreditNoteIds: explicitIds },
+  );
+  return back && !swept.invoiceStatus ? { ...swept, invoiceStatus: back } : swept;
 }
 
 /**

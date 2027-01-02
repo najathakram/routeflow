@@ -123,7 +123,7 @@ export function UnvoidConfirmModal({
         Are you sure you want to unvoid this invoice? It will return to Draft status and can be
         edited and re-sent.
         {saleWord
-          ? ` The ${saleWord} comes back too, with the stock it took.${paid ? " Money the customer paid stays as customer credit." : ""}`
+          ? ` The ${saleWord} comes back too, with the stock it took.${paid ? " Money the customer paid goes back on the invoice when you send it." : ""}`
           : null}
       </p>
       <ReasonField

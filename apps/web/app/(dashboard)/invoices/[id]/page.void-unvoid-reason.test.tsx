@@ -224,20 +224,15 @@ describe("invoices/[id]: Unvoid asks why (W-1504 PR-8a)", () => {
     ];
     mockPost.mockResolvedValue({
       data: {
-        saleRestored: {
-          order: "as-was",
-          delivered: true,
-          creditMade: 50,
-          creditLeft: 38,
-          otherCredit: 0,
-        },
+        saleRestored: { order: "as-was", delivered: true },
+        credit: { goesBack: 38, usedElsewhere: 12 },
       },
     });
     render();
     const u = user();
     const dialog = await openUnvoid(u);
     expect(dialog).toHaveTextContent(
-      "The order comes back too, with the stock it took. Money the customer paid stays as customer credit.",
+      "The order comes back too, with the stock it took. Money the customer paid goes back on the invoice when you send it.",
     );
     await u.click(confirmIn(dialog, "Unvoid"));
     await waitFor(() => expect(mockPost.mock.calls).toEqual([["/invoices/inv-1/restore-sale"]]));
@@ -245,7 +240,7 @@ describe("invoices/[id]: Unvoid asks why (W-1504 PR-8a)", () => {
     expect(mockToast.mock.calls[0][0]).toMatchObject({
       variant: "success",
       description:
-        "The sale is back, delivered as before. $50.00 paid stays as customer credit, $38.00 of it unused.",
+        "The sale is back, delivered as before. $38.00 goes back on the invoice when you send it. $12.00 was used elsewhere.",
     });
   });
 

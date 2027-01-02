@@ -128,6 +128,7 @@ export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }
     v: "N/A",
     why: "a write or guard on one invoice by id: a marked invoice is reached only by its own id",
   },
+  "invoices/invoice-void-tx.ts": { v: "N/A", why: "the void and unvoid of one invoice by id" },
   "invoices/invoice-write-off-backfill.ts": {
     v: "N/A",
     why: "backfill over written-off invoices by id",

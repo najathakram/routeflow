@@ -402,13 +402,7 @@ describe("ChangeCustomerDialog on a VOID invoice (W-1909)", () => {
 
   it("W-3626: Unvoid now brought the order back too: the sheet says so, and that it isn't marked delivered", async () => {
     landMove();
-    const saleRestored = {
-      order: "no-record",
-      delivered: false,
-      creditMade: 0,
-      creditLeft: 0,
-      otherCredit: 0,
-    };
+    const saleRestored = { order: "no-record", delivered: false };
     openVoid(jest.fn().mockResolvedValue({ saleRestored, credit: { back: 0, notBack: 100 } }));
     await pickNew();
     fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));

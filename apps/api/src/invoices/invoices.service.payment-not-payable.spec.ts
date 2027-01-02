@@ -273,8 +273,8 @@ describe("B1396 inventory: every invoice payment writer goes through the one ref
     // W-1503 A4: moved from InvoicesService.recordDeliveryPaymentInTx
     "invoices/delivery-payment-writer.ts#recordDeliveryPayment":
       "the delivery writer's ruled issue-first path: it issues a DRAFT to SENT, then pays",
-    "invoices/own-credit.ts#useOwnCreditInTx":
-      "W-2591: a credit application inside an invoice edit; it returns before any row on a DRAFT, VOID or WRITTEN_OFF invoice",
+    "invoices/own-credit.ts#drawCreditsInTx":
+      "W-2591: a credit application inside an invoice edit, whose caller returns before it on a DRAFT, VOID or WRITTEN_OFF invoice; W-3998: the Send of an unvoided invoice",
     "returns/cash-on-older-invoice.ts#payFromOlderInvoiceInTx":
       "W-3361: pays the invoice for paid-out credit, written as SENT by the same transaction",
   };
