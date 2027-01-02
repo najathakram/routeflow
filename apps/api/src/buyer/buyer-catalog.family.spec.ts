@@ -202,7 +202,8 @@ describe("only the page's pictures are signed", () => {
 });
 
 describe("group=family: one row per main product (W-4027)", () => {
-  it.each(["mint chips", "Acme Chips - Mint"])(
+  const copied = ["\u2212", "\u2011"].map((dash) => `Acme Chips ${dash} Mint`); // minus sign, non-breaking hyphen
+  it.each(["mint chips", "Acme Chips - Mint", ...copied])(
     "%j, a flavor stored by its short name, finds it as an ordinary tile (W-4055)",
     async (search) => {
       // no dash in any stored field: only the name the shop shows has one

@@ -4,6 +4,7 @@ import { hasAnyCase, sameAnyCase } from "../common/any-case";
  * label ("Classic") and no category of its own, so the staff list's clauses (name/sku/barcode/unitSku contains,
  * category equals) never find it by what a buyer types ("chips") or under its family's category ("Snacks").
  */
+
 /** Matches the product's own name/codes, its variant label, or its family's name/SKU. */
 export function buyerSearchWhere(search: string): Record<string, unknown> {
   return {
@@ -25,7 +26,8 @@ export const buyerWordsWhere = (search: string): Record<string, unknown> => ({
 });
 
 /** The search without its lone dashes: "Acme Chips - Mint" is how the shop shows a flavor stored as "Mint". */
-export const withoutDashes = (search: string) => search.replace(/(?<!\S)[-–—]+(?!\S)/g, "").trim();
+export const withoutDashes = (search: string) =>
+  search.replace(/(?<!\S)[-–—\u2011\u2212]+(?!\S)/g, "").trim();
 
 /**
  * B1608: "no category of its own" is null OR blank (''). Categories are stored as typed, so a cleared field can
