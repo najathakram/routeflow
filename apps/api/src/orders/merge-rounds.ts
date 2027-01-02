@@ -2,7 +2,7 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import { refusalCode } from "./merge-candidates";
 
 const PRICES = ["typed", "stay", "asBefore"] as const;
-/** How staff's Merge prices the open lines this round, and whether its save checks the order is still as it was read. */
+/** How staff's Merge (and the shop cart, W-4052) prices the open lines this round, and whether its save checks the order is still as it was read. */
 export type MergeRound = { prices: (typeof PRICES)[number]; check: boolean };
 
 /**

@@ -318,21 +318,20 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
     });
     return [Number(l.qty), l.unitsPerBox, Number(l.unitPrice)];
   };
-  /** A credit memo of one piece on the bill's one line. */
-  const creditOne = async (s: Seeded) => {
+  /** A credit memo on the bill's one line, of one piece unless said; `lump`: it names no line. */
+  const creditOne = async (s: Seeded, amount = 3.5, lump = false) => {
     const [row] = await billed(s);
+    const line = { invoiceItemId: row.id, qty: 1, amount, tenantId: s.tenantId };
     await db.creditNote.create({
       data: {
         ...{
           tenantId: s.tenantId,
           customerId: s.customerId,
           invoiceId: row.invoiceId,
-          amount: 3.5,
+          amount,
         },
         ...{ creditNoteNumber: `CM-W3985-${RUN}-${++numbers}`, status: "ISSUED", reason: "RETURN" },
-        items: {
-          create: [{ invoiceItemId: row.id, qty: 1, amount: 3.5, tenantId: s.tenantId }],
-        },
+        ...(lump ? {} : { items: { create: [line] } }),
       },
     });
   };
@@ -1532,6 +1531,14 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
   const free = { line: { promoFreeUnits: 2, subtotal: 77, priceType: "PROMO" } };
   const half = { line: { qty: 24.5, subtotal: 85.75 } };
   const QUARTER = [{ id: "pr", type: "PERCENT", value: 25, minQty: null, scope: "ALL" }];
+  const FROM_25 = [{ id: "pr", type: "QTY_BREAK", value: 20, minQty: 25, scope: "ALL" }];
+  const DEAL = [{ id: "pr", type: "BUY_N_GET_M", value: 1, minQty: 1, scope: "ALL" }];
+  /** The same start, and a credit memo on its draft. */
+  const credited = (start: () => Promise<Seeded>, amount: number, lump: boolean) => async () => {
+    const s = await start();
+    await creditOne(s, amount, lump);
+    return s;
+  };
   type Door = "cart" | "merge";
   type JoinRow = [
     what: string,
@@ -1617,6 +1624,40 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
     ],
     ["a bare 1, no size by now", () => sizedAgain(null, 3.5), { qty: 1 }, ["25 @3.5", 87.5, 475]],
     ["as live: a box, answered Boxes", () => waits("box"), BOX, ["100 = 25+0/4 @3.5", 87.5, 1900]],
+    // a cheaper box would bring the line below its credit memo: the old price stays, never a refusal
+    ["a box, 11.00 today", () => today(11), BOX, ["28 = 7+0/4 @11", 77, 472]],
+    [
+      "a box, 11.00 today, a memo of 5.00",
+      credited(() => today(11), 5, true),
+      BOX,
+      ["28 @3.5", 98, 472],
+    ],
+    [
+      "a box, 11.00 today, 82.00 credited on the line",
+      credited(() => today(11), 82, false),
+      BOX,
+      ["28 @3.5", 98, 472],
+    ],
+    [
+      "a box, 20 % off from 25 pieces, a memo of 5.00",
+      credited(waits, 5, true),
+      BOX,
+      ["28 @3.5", 98, 472],
+      { promos: FROM_25, only: "cart" },
+    ],
+    [
+      "a box, 2 free, buy 1 get 1 by now, a memo of 5.00",
+      credited(() => waits("one piece", free), 5, true),
+      BOX,
+      ["28 @3.5 free 2", 91, 472],
+      { promos: DEAL, only: "cart" },
+    ],
+    [
+      "a box on 24.5, 11.00 today, a memo of 5.00",
+      credited(() => today(11, half, 24.5), 5, true),
+      BOX,
+      ["28.5 @3.5", 99.75, 471.5],
+    ],
     [
       "as live: a box on a count of 2 boxes",
       () => boxLine({ qty: 2, subtotal: 28 }, 8),

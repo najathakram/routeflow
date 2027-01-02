@@ -91,6 +91,7 @@ import {
 import type { CreateOrderOptions } from "../orders/order-create-options";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { logDiscountedSkip, mergeBlockedByDiscount } from "../orders/merge-discount-guard";
+import { mergeRounds } from "../orders/merge-rounds";
 import { collectedDayOf, overdueCutoff } from "../common/calendar-date";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { buyerAnalyticsSpend } from "./buyer-spend";
@@ -741,7 +742,7 @@ export class BuyerController {
           // that waits at all: both POST-COMMIT consolidations below pass `{ lockMode: "try" }`,
           // and only the sweep/force paths (no client attached) take the service's 20s wait.
           { family: "order-merge", key: ctx.customerId, mode: "wait", waitMs: 10_000 },
-          async () => {
+          mergeRounds(async ({ prices }) => {
             const waiting = await this.ordersService.findActiveOrder(ctx.customerId, search);
             if (!waiting) return null;
             if (!mergeBlockedByDiscount([waiting])) beside = waiting;
@@ -807,7 +808,8 @@ export class BuyerController {
             // rewritten only when its incoming counterpart carries a split, and a bare
             // incoming item is expanded only when the STORED line is box-split (where
             // the accumulator is in pieces). Where both sides are bare they already
-            // agree in selling units and neither is touched.
+            // agree in selling units and neither is touched. W-4052: a line sold in single pieces before its
+            // product had a size is the exception: there a bare qty is pieces, as the line is.
             const productIds = lineItems
               .map((li: { productId?: string | null }) => li.productId)
               .filter((id: string | null | undefined): id is string => !!id);
@@ -852,6 +854,8 @@ export class BuyerController {
                 liveUnitsPerBoxByProductId: upbByProduct,
                 // a buyer's bare qty is selling units
                 bare: "sellingUnits",
+                // W-4052: credit on the draft refused a cheaper price: a line sold in pieces keeps its own
+                ...(prices === "typed" ? {} : { open: prices }),
                 // B297 row 343 (foldTarget): the rate trio a NEW sale of each incoming product takes today —
                 // an existing line sold at a different trio does not absorb the added quantity.
                 liveTrioByProductId: await this.ordersService.liveTrioByProduct(
@@ -923,7 +927,7 @@ export class BuyerController {
             }
 
             return { orderId: activeOrder.id, replayed: false };
-          },
+          }),
         );
         // `wait` mode either acquires or throws, so this is defensive only — but it must NOT
         // collapse into `null`. That is the same value "this customer has no active order"

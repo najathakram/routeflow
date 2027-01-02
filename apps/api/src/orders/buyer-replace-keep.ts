@@ -414,11 +414,13 @@ export function priceReplacedLine(a: ReplacedLineArgs): ReplacedLine {
 function pricePieces(a: ReplacedLineArgs, own: HeldPriceLine, livePack: unknown): ReplacedLine {
   const denomination = { boxes: null, pieces: null, unitsPerBox: 1 };
   const pieces = { ...a, qtyUnits: a.qtyPieces, denomination };
-  const priced = { ...soldPriceOf(pieces, own, false), freeUnits: earnedFreeUnits(pieces, own) };
+  const stays = a.item.loose === "stay"; // also its free units, so it never falls below credit given on it
+  const freeUnits = stays ? Number(own.promoFreeUnits ?? 0) : earnedFreeUnits(pieces, own);
+  const priced = { ...soldPriceOf(pieces, own, false), freeUnits };
   const now = priceAfresh({ ...a, item: { productId: a.item.productId } }, livePack);
   const boxed = a.denomination.boxes != null ? a.qtyPieces : a.qtyUnits; // with half a piece: a part of a box
   const less = amountOf(a, boxed, now.priced) < amountOf(pieces, a.qtyPieces, priced);
-  if (less && !isAgreed(own) && a.item.loose !== "stay") return now;
+  if (less && !isAgreed(own) && !stays) return now;
   const { overrideReason = null, overriddenBy = null } = own;
   return { priced, stamp: { overrideReason, overriddenBy }, asPieces: true };
 }
