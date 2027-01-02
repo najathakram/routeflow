@@ -136,13 +136,17 @@ describe("W-1757: a refused issued save keeps the review and says why", () => {
     await user.click(screen.getByRole("button", { name: /back to editing/i }));
     const refusal = { reason: "PENDING_PAYMENT" };
     previewMutate.mockImplementation((_dto, o) =>
-      o.onSuccess({ ...preview(), wouldRefuse: refusal.reason, refusal }),
+      o.onSuccess({
+        ...{ ...preview(), paid: 50, totalAfter: 40, excess: 10 }, // part paid: the server names no memo route
+        ...{ wouldRefuse: refusal.reason, refusal },
+      }),
     );
     await user.click(screen.getByRole("button", { name: /review changes/i }));
     expect(screen.getByRole("alert")).toHaveTextContent(
       "A payment is waiting to be confirmed. Confirm or remove it first, then edit.",
     );
-    expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /save changes|credit memo/i })).toBeNull();
+    expect(screen.queryByText(/credit memo/i)).toBeNull();
   });
 
   it("Back to editing returns to the form with the input kept", async () => {

@@ -261,7 +261,7 @@ export async function previewInvoiceEdit(
     invoice.status === InvoiceStatus.DRAFT
       ? null
       : await wouldRefuseOf(deps, db, {
-          locked: { invoice, storedRows, payments, recompute },
+          locked: { invoice, storedRows, payments, recompute, isTaxExempt },
           edit: {
             mayEdit: true, // asked and answered above: only a caller the save lets edit gets this far
             tenantId,
@@ -285,7 +285,9 @@ export async function previewInvoiceEdit(
     where: { invoiceId: id, status: { not: "VOID" } },
     select: { amount: true },
   });
-  const raw = correctionRoute({ orderId: null, filedPeriodKey, paid, newTotal: figures.total });
+  // W-3638: a credit memo is no way around a payment still waiting
+  const newTotal = refused?.reason === "PENDING_PAYMENT" ? null : figures.total;
+  const raw = correctionRoute({ orderId: null, filedPeriodKey, paid, newTotal });
   // W-2600: the save keeps the part paid over the new total as customer credit, so nothing is left to memo.
   // W-3415: judged on what stays on this invoice; what goes on its own invoice is owed there.
   const own = split?.own?.total ?? figures.total;

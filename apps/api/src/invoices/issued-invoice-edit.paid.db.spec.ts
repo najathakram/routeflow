@@ -577,14 +577,59 @@ describeDb(
         await refusedUntouched(s, dto, refused("PENDING_PAYMENT"));
       });
 
+      it("50.00 confirmed, 10.00 waiting, cut to 40.00: the waiting payment is the answer, no credit memo beside it", async () => {
+        const { s } = await waitingOn("w-below-paid", { confirmed: 50, waiting: 10 });
+        const dto = { items: screen(s, { qty: 4 }) };
+        expect(await preview(s, dto)).toMatchObject({
+          wouldRefuse: "PENDING_PAYMENT",
+          route: "in_place",
+        });
+        // the save names the confirmed money first, as on master
+        await refusedUntouched(s, dto, { code: "INVOICE_TOTAL_BELOW_PAID" });
+      });
+
+      /** 80.00 after 20.00 off the line, a check of 80.00 waiting, then Adjust prices to 9.00 a piece: 70.00. */
+      const adjusted = (label: string) => {
+        const line = { qty: 10, unitPrice: 9, discount: 20, subtotal: 70 } as LineSeed;
+        return waitingOn(label, { waiting: 80, lines: [line] });
+      };
+      it.each([
+        ["up, still below it", { unitPrice: 7.5 }, 75],
+        ["the same total without the line's discount", { unitPrice: 7 }, 70],
+      ])("80.00 waiting on 70.00, %s: refused, and it still confirms", async (_n, line, total) => {
+        const { s, check } = await adjusted(`w-adj-${total}`);
+        const dto = { items: screen(s, line) };
+        expect(await preview(s, dto)).toMatchObject({
+          wouldRefuse: "PENDING_PAYMENT",
+          totalAfter: total,
+        });
+        await refusedUntouched(s, dto, refused("PENDING_PAYMENT"));
+        await confirm(s, check.id, 80);
+      });
+      it("80.00 waiting on 70.00, the same total with its discount kept: saves, and it still confirms", async () => {
+        const { s, check } = await adjusted("w-adj-kept");
+        const dto = { items: screen(s, { qty: 9, unitPrice: 10, discount: 20 }) };
+        expect(await preview(s, dto)).toMatchObject({ wouldRefuse: null, totalAfter: 70 });
+        await save(s, dto);
+        expect((await read(s))!.items.map((l) => Number(l.qty))).toEqual([9]);
+        await confirm(s, check.id, 80);
+      });
+
       it("a voided payment is not counted, and a page opened before a confirmation is stale", async () => {
         const { s, check } = await waitingOn("w-void", { waiting: 30 });
-        await pay(s, 100, "VOID");
+        const other = await pay(s, 70, "PENDING");
+        const dto = { items: screen(s, { qty: 4 }) };
+        await refusedUntouched(s, dto, refused("PENDING_PAYMENT"));
+        await prisma.invoicePayment.update({ where: { id: other.id }, data: { status: "VOID" } });
+        await save(s, dto);
+        expect(await due(s)).toEqual([40, "SENT", 40]);
         const opened = await token(s.inv.id);
         await confirm(s, check.id, 30);
-        const dto = { items: screen(s, { qty: 4 }) };
-        await refusedUntouched(s, { ...dto, expectedUpdatedAt: opened }, { code: "INVOICE_STALE" });
-        await save(s, dto);
+        await refusedUntouched(
+          s,
+          { items: screen(s, { qty: 5 }), expectedUpdatedAt: opened },
+          { code: "INVOICE_STALE" },
+        );
         expect(await due(s)).toEqual([40, "PARTIAL", 10]);
       });
     });

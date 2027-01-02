@@ -1,4 +1,9 @@
-import { remainingCapacity, roundMoney, type ConfirmablePaymentRow } from "@routeflow/pricing";
+import {
+  keptDiscounts,
+  remainingCapacity,
+  roundMoney,
+  type ConfirmablePaymentRow,
+} from "@routeflow/pricing";
 import type { AcceptLineTotal } from "@routeflow/types";
 import { headerKeysChanged, invoiceHeaderData, type EditedLine } from "./invoice-edit-plan";
 import {
@@ -32,6 +37,7 @@ export interface VerdictInvoice {
   payments: Array<{ amount: unknown; status: unknown }>;
   /** SA-1508: the three-state judge of the stored figures (null for an order-linked invoice). */
   recompute?: IssuedRecompute | null;
+  isTaxExempt?: boolean;
 }
 
 /** What the verdict reads of the request (a subset of the save's `IssuedEditCtx`). */
@@ -144,8 +150,11 @@ export async function issuedEditVerdict(
   const keys = headerKeysChanged(invoiceHeaderData(edit.dto, edit.due, edit.issueDate), inv);
   const lineChanges =
     correctIssued && change.lines ? lineChangesOf(locked.storedRows, change.lines) : null;
-  const lowersTotal =
-    change.newTotal !== undefined && roundMoney(change.newTotal) < roundMoney(Number(inv.total));
+  const was = roundMoney(Number(inv.total));
+  const total = roundMoney(change.newTotal ?? was);
+  // W-3647: at the same total, confirming also counts the discounts the lines keep (`mayHold`)
+  const rows = change.lines?.map((l) => l.data) ?? locked.storedRows;
+  const kept = total === was ? keptDiscounts(rows, locked) : 0;
   const { blocked } = invoiceEditDecision(
     {
       admin,
@@ -159,13 +168,9 @@ export async function issuedEditVerdict(
     {
       ...change,
       ...(lineChanges && { lineChanges: cutsOf(locked.storedRows, lineChanges) }),
-      lowersTotal,
+      lowersTotal: total < was,
       belowLivePayments:
-        lowersTotal &&
-        remainingCapacity(
-          roundMoney(Number(change.newTotal)),
-          locked.payments as ConfirmablePaymentRow[],
-        ) < 0,
+        remainingCapacity(total + kept, locked.payments as ConfirmablePaymentRow[]) < 0,
       issueDateChanged: keys.includes("issueDate"),
       depositChanged: keys.includes("depositPercent") || keys.includes("depositDueDate"),
     },
