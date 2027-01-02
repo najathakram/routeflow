@@ -190,6 +190,18 @@ describe("SetCategoryButton", () => {
     expect(undoCategoryCopy({ changed: 1, kept: [] }).variant).toBe("success");
   });
 
+  it("an Undo says which label is still there, and who can take it off when that is why", () => {
+    const text = (label: object, kept: string[] = []) =>
+      undoCategoryCopy({ changed: 3, kept, label: { name: "Snacks", ...label } as never })
+        .description;
+    const still = "The label “Snacks” stays on 2 of them.";
+    expect(text({ on: 2, admin: false })).toBe(still);
+    expect(text({ on: 2, admin: true }, ["Widget B"])).toBe(
+      `Changed since, so left as it is: Widget B. ${still} An account admin can take it off.`,
+    );
+    expect(undoCategoryCopy({ changed: 1, kept: [] }).description).toBeUndefined();
+  });
+
   it("Enter saves the name as it is typed, not the one name that contains it", async () => {
     mockPost.mockResolvedValue(answer());
     const user = await open();
@@ -197,6 +209,59 @@ describe("SetCategoryButton", () => {
     await screen.findByRole("option", { name: "Mint" });
     await user.type(field(), "in{Enter}");
     await waitFor(() => expect(mockPost.mock.calls[0]?.[1].category).toBe("in"));
+  });
+
+  it("takes the name there is when only capitals or outer spaces differ, by Enter and by the button", async () => {
+    mockPost.mockResolvedValue(answer());
+    const user = await open();
+    await user.type(field(), "mint{Enter}");
+    await waitFor(() => expect(mockPost.mock.calls[0]?.[1].category).toBe("Mint"));
+    act(() => tick(["a"]));
+    reopen();
+    await user.clear(field());
+    await user.type(field(), " SNACKS ");
+    await user.click(save());
+    await waitFor(() => expect(mockPost.mock.calls[1]?.[1].category).toBe("Snacks"));
+  });
+
+  it("two spellings: a running deal's comes first, since the deal needs it to the letter", async () => {
+    mockPost.mockResolvedValue(answer());
+    deals = () => [deal("MINT"), deal("SNACKS", { isActive: false })];
+    const user = await open();
+    await user.type(field(), "mint{Enter}");
+    await waitFor(() => expect(mockPost.mock.calls[0]?.[1].category).toBe("MINT"));
+    act(() => tick(["a"]));
+    reopen();
+    await user.clear(field());
+    await user.type(field(), "snacks{Enter}");
+    await waitFor(() => expect(mockPost.mock.calls[1]?.[1].category).toBe("Snacks"));
+  });
+
+  it("names a category that is new, and only then", async () => {
+    mockPost.mockResolvedValue(answer());
+    const user = await open();
+    await user.type(field(), "Sna{Enter}");
+    expect(await screen.findByText("New category “Sna”.")).toBeInTheDocument();
+    act(() => tick(["a"]));
+    reopen();
+    await user.clear(field());
+    await user.type(field(), "mint{Enter}");
+    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText(/New category “/)).toBeNull());
+  });
+
+  it("an Undo that fails can be tried again, for the same press", async () => {
+    mockPost.mockResolvedValue(answer());
+    const user = await open();
+    await user.type(field(), "Mint{Enter}");
+    mockPost.mockRejectedValueOnce(lost);
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    expect(await screen.findByText("Couldn't undo")).toBeInTheDocument();
+    mockPost.mockResolvedValue({ data: { changed: 2, kept: [] } });
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("2 products put back.")).toBeInTheDocument();
+    const [pressed, ...undos] = mockPost.mock.calls.map((c) => c[1].pressId);
+    expect(undos).toEqual([pressed, pressed]);
   });
 
   it("reads the deals and the labels as it opens, before a name is typed", async () => {
@@ -213,7 +278,7 @@ describe("SetCategoryButton", () => {
     expect(await screen.findByText("Category set on 188 products.")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "3 had it already. 17 kept theirs, because it comes from their regulated type: Widget 1, Widget 2, Widget 3, Widget 4, Widget 5 and 12 more. 2 are no longer in your list.",
+        "New category “New”. 3 had it already. 17 kept theirs, because it comes from their regulated type: Widget 1, Widget 2, Widget 3, Widget 4, Widget 5 and 12 more. 2 are no longer in your list.",
       ),
     ).toBeInTheDocument();
   });

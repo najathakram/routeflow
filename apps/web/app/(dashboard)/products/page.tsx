@@ -1331,7 +1331,7 @@ export default function ProductsPage() {
 
   // Row 509: "Select all matching" puts ids BEYOND this page in the selection. Derived from the ids themselves (not from
   // the banner's state), so deselecting one visible row cannot turn the other actions back on for ids the operator
-  // cannot see. Only Restrict… may act on such a selection; every other bulk action is off, with a hint.
+  // cannot see. Only Restrict… and Set category… act on such a selection; the others are off, with a hint.
   const { offPage: bannerSelected, hint: offPageHint } = useOffPageSelection(selected, (id) =>
     productById.has(id),
   );

@@ -9,7 +9,8 @@ import { CategoryCombobox } from "@/components/CategoryCombobox";
 import { apiClient } from "@/lib/api-client";
 import { useProductCategories as useLabels } from "@/lib/api/product-labels";
 import { invalidateProductSet } from "@/lib/api/product-set";
-import { promotionStatus, usePromotions } from "@/lib/api/promotions";
+import { useProductCategories } from "@/lib/api/products";
+import { promotionStatus, usePromotions, type Promotion } from "@/lib/api/promotions";
 import { setCategoryCopy, undoCategoryCopy } from "@/lib/bulk-category";
 import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { LONG_TOAST_MS as duration, genericToastCopy } from "@/lib/generic-toast-copy";
@@ -22,6 +23,7 @@ const PATH = "/products/bulk-category";
 const TAP = "max-sm:h-11";
 /** A product of this page; none for one that "Select all matching" ticked on another. */
 type Row = { category?: string | null; trackedSubcategoryId?: string | null } | undefined;
+const running = (d: Promotion) => d.scope === "CATEGORY" && promotionStatus(d) === "ACTIVE";
 type Ticks = { selected: Set<string>; setSelected: (f: (now: Set<string>) => Set<string>) => void };
 type Props = Ticks & { rows: ReadonlyMap<string, Row> };
 
@@ -32,10 +34,16 @@ export function SetCategoryButton({ selected, rows, setSelected }: Props) {
   const [open, setOpen] = React.useState(false);
   const [value, setValue] = React.useState("");
   // the same products and category keep their id, so sending them again after a lost answer changes nothing
-  const press = React.useRef({ key: "", id: "" });
+  const press = React.useRef({ key: "", id: "", made: "" });
   const field = React.useId();
   const ids = Array.from(selected);
-  const category = value.trim();
+  const typed = value.trim();
+  const { data: known } = useProductCategories();
+  const { data: deals = [] } = usePromotions();
+  // a deal needs its category to the letter: of names that differ only in capitals, a deal's comes first, then the list's
+  const names = [...deals.filter(running).map((d) => d.category ?? ""), ...(known ?? [])];
+  const same = names.find((n) => n === typed) ?? names.find((n) => nameKey(n) === nameKey(typed));
+  const category = same ?? typed;
   const key = JSON.stringify([category, ids]);
   // true while the window shows the press that was sent; a failure at any other time is the app's message
   const shown = React.useRef(false);
@@ -71,7 +79,7 @@ export function SetCategoryButton({ selected, rows, setSelected }: Props) {
       refresh();
       const variant = data.changed ? "success" : "info";
       const action = data.changed ? { label: "Undo", onClick: () => undo(pressId) } : undefined;
-      toast({ ...setCategoryCopy(data), variant, duration, action });
+      toast({ ...setCategoryCopy(data, press.current.made), variant, duration, action });
       setSelected((now) => new Set([...now].filter((id) => !done.includes(id))));
     },
     meta: { localErrorToast: () => shown.current },
@@ -85,7 +93,8 @@ export function SetCategoryButton({ selected, rows, setSelected }: Props) {
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!ready) return;
-    if (press.current.key !== key) press.current = { key, id: newClientId() };
+    const made = known && !names.includes(category) ? category : ""; // a new one
+    if (press.current.key !== key) press.current = { key, id: newClientId(), made };
     shown.current = true;
     save.mutate({ pressId: press.current.id, ids, category });
   };
@@ -122,13 +131,7 @@ export function SetCategoryButton({ selected, rows, setSelected }: Props) {
           <label htmlFor={field} className="block font-medium">
             Category
           </label>
-          <CategoryCombobox
-            keepTyped
-            id={field}
-            value={value}
-            onChange={setValue}
-            className={TAP}
-          />
+          <CategoryCombobox exact id={field} value={value} onChange={setValue} className={TAP} />
           {ids.length > RESTRICT_MAX && <p className="text-danger">{RESTRICT_TOO_MANY}</p>}
           <Consequences category={category} picked={ids.map((id) => rows.get(id))} />
           {error && (
@@ -150,8 +153,7 @@ function Consequences({ category, picked }: { category: string; picked: Row[] })
   const moving = picked.filter((r) => !r || (r.category !== category && !r.trackedSubcategoryId));
   const dealMoves = promotions.some(
     (d) =>
-      d.scope === "CATEGORY" &&
-      promotionStatus(d) === "ACTIVE" &&
+      running(d) &&
       (d.category === category || moving.some((r) => !r || r.category === d.category)),
   );
   const key = nameKey(category); // as the server matches a category to a label
