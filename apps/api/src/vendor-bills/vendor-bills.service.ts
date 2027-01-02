@@ -97,7 +97,7 @@ import {
   resolveEditIdentities,
 } from "./bill-line-identity";
 import { assertMoneyInvariantsOrThrow } from "../common/money-invariants.util";
-import { calendarFieldStamp } from "../common/calendar-date";
+import { calendarDateFromIso, calendarDayRange, calendarFieldStamp } from "../common/calendar-date";
 import { periodBucketOf } from "../regulated/period";
 import Anthropic from "@anthropic-ai/sdk";
 import sharp from "sharp";
@@ -773,7 +773,16 @@ export class VendorBillsService {
     if (!dto.allowDuplicate) {
       // A batch row is compared without its tax, as before W-3478: a repeat order asks nothing new.
       const compared = notDuplicateOf ? preTaxOwed : totalOwed;
-      await this.assertNoPostedLineMatch(dto, compared, supplierId ?? null, notDuplicateOf);
+      const filled = dto.items?.some((i: any) => i.fillCost != null);
+      if (filled) {
+        // W-3053: first as ever, at the cost the last price replaced; then as sent, on the bill's own day.
+        const items = dto.items.map((i: any) => ({ ...i, unitCost: i.fillCost ?? i.unitCost }));
+        const total = roundMoney(billLinesTotal(items) + billTaxAmount);
+        await this.assertNoPostedLineMatch({ ...dto, items }, total, supplierId);
+      }
+      const day = filled && calendarDateFromIso(billDate);
+      const onBill = day ? { billDate: calendarDayRange(day, day) } : undefined;
+      await this.assertNoPostedLineMatch(dto, compared, supplierId, notDuplicateOf, onBill);
     }
 
     // Wrapped in a transaction (not the plain forTenant() write this used to
@@ -1064,6 +1073,7 @@ export class VendorBillsService {
     totalOwed: number,
     supplierId: string | null,
     notDuplicateOf?: string[],
+    onBill?: Prisma.VendorBillWhereInput,
   ): Promise<void> {
     const fingerprint = await this.resolveLineFingerprint(dto, totalOwed);
     if (!fingerprint) return;
@@ -1072,6 +1082,7 @@ export class VendorBillsService {
       lineFingerprint: fingerprint,
       supplierId,
       excludeBillIds: notDuplicateOf,
+      onBill,
     });
     if (
       !priorScan ||
