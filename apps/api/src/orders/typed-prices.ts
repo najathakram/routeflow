@@ -53,9 +53,6 @@ export async function stampTypedPrices(
     // W-4009: counted in single pieces, a line stays so at the same price
     const where = { AND: [orderLines, { id: { notIn: await countedInPieces(db, orderLines) } }] };
     await db.orderItem.updateMany({ where, data: { pricedAt } });
-    // and a box that a bill left on a bare count goes, as with another price
-    const bare = { ...where, unitLabel: null, boxes: null, pieces: null };
-    await db.orderItem.updateMany({ where: bare, data: { unitsPerBox: null } });
     if (invoiceLines) await db.invoiceItem.updateMany({ where: invoiceLines, data: { pricedAt } });
     for (const { id, line, undo, at } of before) {
       await db.invoiceItem.updateMany({ where: line, data: { pricedAt: at } });
