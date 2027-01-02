@@ -44,13 +44,14 @@ export function useBillSaved(windowOpen: boolean) {
     savePrefs.mutate({ [PREF.billLastSupplierId]: supplierId });
     // W-3053: stays until closed, because only a person can tell the same paper from a new delivery.
     const like = bill?.looksLike;
-    const now = Number(bill?.totalOwed) === like?.totalOwed ? "" : " now";
+    const same = like?.costsDiffer ? "quantities" : "quantities, prices and total";
+    const now = like?.costsDiffer || Number(bill?.totalOwed) === like?.totalOwed ? "" : " now";
     const day = like?.billDate && fmtCalendarDay(like.billDate);
     const facts = [day, like && shown && fmt(like.totalOwed) + now].filter(Boolean).join(", ");
     toast({
       ...billSavedToast(purchaseOrderId, items, bill, router.push),
       ...(like && {
-        description: `${bill.billNumber} has the same quantities, prices and total as the paper scanned for ${like.billNumber}${facts && ` (${facts})`}. If it is the same paper, void ${bill.billNumber}. If it is a new delivery, leave it.`,
+        description: `${bill.billNumber} has the same ${same} as the paper scanned for ${like.billNumber}${facts && ` (${facts})`}. If it is the same paper, void ${bill.billNumber}. If it is a new delivery, leave it.`,
         id: "bill-like",
         variant: "warning",
         duration: Infinity,

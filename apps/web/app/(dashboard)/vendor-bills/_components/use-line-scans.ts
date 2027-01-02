@@ -179,8 +179,7 @@ export function useLineScans<Row extends Line>(
       const at = newest.current.findIndex((r) => r[LINE] === line); // its number and figure as they are now
       const now = newest.current[at];
       const figures = key && `is ${now?.[key] || "empty"}, it was ${old[key] || "empty"}`;
-      const last = now && (isLast(now) || isLast(old));
-      const hidden = key === "unitCost" && (!costs.shown || last);
+      const hidden = key === "unitCost" && (!costs.shown || isLast(old) || (now && isLast(now)));
       const description = key && `${FIELDS[key]} ${hidden ? "has changed" : figures}.`;
       const title = `Check line ${at + 1}: ${whole} may be one code.`;
       if (now && (!key || now[key] !== old[key])) toast({ title, description, variant: "warning" });

@@ -832,11 +832,7 @@ function CreateBillModal({
                           // MONEY_INVARIANT check catches a bill that nets negative overall.
                           step="0.0001"
                           value={shown[i].unitCost}
-                          {...caseCostHintProps(
-                            shown[i],
-                            i,
-                            errors[`cost_${i}`] && `vb-cost-err-${i}`,
-                          )}
+                          {...caseCostHintProps(shown[i], i, !!errors[`cost_${i}`])}
                           onChange={(e) =>
                             updateLineItem(i, {
                               unitCost: e.target.value,

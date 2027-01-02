@@ -23,7 +23,7 @@ export interface VendorBillDuplicateMatch {
   supplierId: string | null;
   itemCount: number;
   /** `lines` is reported by callers that matched through an InvoiceScan fingerprint. */
-  matchedBy: "number" | "fuzzy" | "lines";
+  matchedBy: "number" | "fuzzy" | "lines" | "quantities";
   totalMatches: boolean;
 }
 

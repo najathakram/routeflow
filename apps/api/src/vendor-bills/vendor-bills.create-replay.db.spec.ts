@@ -271,20 +271,30 @@ describeDb("W-3004 a lost answer on a bill or expense create — real Postgres",
     const SAME = { billDate: "2026-01-15" };
     const FILL = { unitCost: 10, fillCost: 9.5 };
 
-    it.each<[string, object, object, object]>([
-      ["A1 10.00 over 9.50, same day", FILL, SAME, {}],
-      ["A5 12.00 over 10.00, other day", { unitCost: 12, fillCost: 10 }, {}, {}],
-      ["A6 10.00 typed, other day", { unitCost: 10 }, {}, {}],
-      ["A10 with tax 2.00 on both", FILL, { ...SAME, taxAmount: 2 }, { taxAmount: 2 }],
-      ["A10 tax, as live asks", { unitCost: 12, fillCost: 10 }, { taxAmount: 2 }, { taxAmount: 2 }],
-    ])("%s: asks", async (label, line, extra, earlier) => {
-      const w = await world(`ask-${label.slice(0, 3).trim()}`.toLowerCase());
+    it.each<[string, object, object, object, boolean]>([
+      ["A1 10.00 over 9.50, same day", FILL, SAME, {}, false],
+      ["A6b 10.00 over 10.00, other day", { unitCost: 10, fillCost: 10 }, {}, {}, false],
+      ["A5 12.00 over 10.00, same day", { unitCost: 12, fillCost: 10 }, SAME, {}, true],
+      ["A6 10.00 typed, other day", { unitCost: 10 }, {}, {}, false],
+      ["A10 with tax 2.00 on both", FILL, { ...SAME, taxAmount: 2 }, { taxAmount: 2 }, false],
+      [
+        "A10b 12.00 over 10.00 with tax, same day",
+        { unitCost: 12, fillCost: 10 },
+        { ...SAME, taxAmount: 2 },
+        { taxAmount: 2 },
+        true,
+      ],
+    ])("%s: asks", async (label, line, extra, earlier, costsDiffer) => {
+      const w = await world(`ask-${label.split(" ")[0]}`.toLowerCase());
       const first = await scanned(w, earlier);
       const said = await refusal(post(w, sent(w, line, extra), "f"));
       expect(said).toMatchObject({
         code: "DUPLICATE_VENDOR_BILL",
-        duplicate: { matchedBy: "lines", billId: first.id },
+        duplicate: { matchedBy: costsDiffer ? "quantities" : "lines", billId: first.id },
       });
+      expect((said as any).message).toContain(
+        `An invoice with ${costsDiffer ? "the same quantities" : "identical quantities and unit costs"} `,
+      );
       expect(JSON.stringify(said)).not.toContain("fillCost");
       expect((await counts(w)).bills).toBe(1);
     });
@@ -302,6 +312,24 @@ describeDb("W-3004 a lost answer on a bill or expense create — real Postgres",
       const audit = await rig.prisma.auditLog.findMany({ where: { tenantId: w.tenantId } });
       expect(JSON.stringify(audit)).not.toMatch(/fillCost|9\.5/);
     });
+
+    it.each([0, 2])(
+      "A5 12.00 over 10.00 on another day, tax %d: saves and names the earlier bill, twice with one key",
+      async (taxAmount) => {
+        const w = await world(`a5-${taxAmount}`);
+        const earlier = await scanned(w, { taxAmount });
+        const body = sent(w, { unitCost: 12, fillCost: 10 }, { taxAmount });
+        const named5 = { ...named(earlier), costsDiffer: true };
+        const bill = await post(w, body, "f");
+        expect([Number(bill.totalOwed), bill.status]).toEqual([36 + taxAmount, "DRAFT"]);
+        expect(bill.looksLike).toEqual(named5);
+        const again = await post(w, body, "f");
+        expect(again).toMatchObject({ id: bill.id, replayed: true, looksLike: named5 });
+        expect((await counts(w)).bills).toBe(2);
+        // The replaced cost is never stored, so the page of the draft can't know of it.
+        expect(await open(w, bill.id)).not.toHaveProperty("looksLike");
+      },
+    );
 
     it("the scanned bill was corrected after its scan: the note gives the amount it has now", async () => {
       const w = await world("fixed");

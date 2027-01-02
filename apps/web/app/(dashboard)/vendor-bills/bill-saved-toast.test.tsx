@@ -185,6 +185,13 @@ describe("the same numbers as the paper of a scanned bill (W-3053)", () => {
     expect(screen.getByText(text("").replace(`(${DAY})`, facts))).toBeInTheDocument();
   });
 
+  it("only the quantities are the same: says no more, and no now", async () => {
+    answer({ ...saved, totalOwed: "36.00", looksLike: { ...looksLike, costsDiffer: true } });
+    await create(productLine);
+    const said = text(", $30.00").replace("quantities, prices and total", "quantities");
+    expect(screen.getByText(said)).toBeInTheDocument();
+  });
+
   it.each(["the button", "an order", "a link"])(
     "New bill opened from %s closes this message, and no other",
     async (road) => {

@@ -12,10 +12,11 @@ const hintText = (row: Row) =>
     : hintOn(row) && "Type the cost per case from the bill.";
 
 /** Spread on the case-cost input so a screen reader reads the hint, and any error, with the field. */
-export const caseCostHintProps = (row: Row, i: number, errorId?: string) => {
-  const ids = [errorId, hintText(row) && `vb-cost-hint-${i}`].filter(Boolean).join(" ");
+export const caseCostHintProps = (row: Row, i: number, wrong?: boolean) => {
+  const hint = hintText(row) && `vb-cost-hint-${i}`;
+  const ids = [wrong && `vb-cost-err-${i}`, hint].filter(Boolean).join(" ");
   return {
-    ...(errorId ? { "aria-invalid": true } : {}),
+    ...(wrong ? { "aria-invalid": true } : {}),
     ...(ids ? { "aria-describedby": ids } : {}),
   };
 };
