@@ -135,7 +135,7 @@ export function CategoryRail({ counts, selection, onSelect }: CategoryRailProps)
         />
       )}
 
-      {showsDealsChip({ total, collections }) && (
+      {showsDealsChip({ collections }) && (
         <RailRow
           label="Deals"
           count={collections.deals}

@@ -20,14 +20,14 @@ export function buyerSearchWhere(search: string): Record<string, unknown> {
   };
 }
 
-/**
- * For a phrase that finds nothing: every word (the first 20), each in any field. "mint acme" finds "Acme 50K - Mint".
- * A lone "-" is no word; a search of nothing else stays the phrase, never a clause that finds everything.
- */
-export function buyerWordsWhere(search: string): Record<string, unknown> {
-  const words = search.split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word));
-  return { AND: (words.length ? words.slice(0, 20) : [search]).map(buyerSearchWhere) };
-}
+/** For a phrase that finds nothing: every word (the first 20), each in any field. "mint acme" finds "Acme 50K - Mint". */
+export const buyerWordsWhere = (search: string): Record<string, unknown> => ({
+  AND: search.split(/\s+/, 20).map((word) => buyerSearchWhere(word)),
+});
+
+/** The search without its lone signs: "Acme Chips - Mint" is how the shop shows a flavor stored as "Mint". */
+export const withoutSigns = (search: string) =>
+  search.replace(/(?<!\S)[^\p{L}\p{N}\s]+(?!\S)/gu, "").trim();
 
 /**
  * B1608: "no category of its own" is null OR blank (''). Categories are stored as typed, so a cleared field can

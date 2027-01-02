@@ -215,6 +215,19 @@ describe("group=family: one row per main product (W-4027)", () => {
     },
   );
 
+  it.each([
+    ["A & W", "A&W Root Beer", ["Raw Almond", "Water", "Wafer"]],
+    ["M & M", "M&M Peanut", ["Acme Mint", "Lemon", "Gum", "Mango", "Salmon", "Cream"]],
+    ["1 / 2", "Pipe 1/2", ["Cup 12", "Cup 21", "Cup 120", "Cup 212"]],
+    ["- /", null, ["Acme Mint", "Cup 12"]],
+    ["& &", null, ["Acme Mint", "Cup 12"]],
+  ])("%j finds what holds its signs, not all that lacks them", async (search, want, others) => {
+    const names = [...(want ? [want] : []), ...others];
+    const catalog = names.map((name, i) => row(`n${i}`, name, { sku: `S${"x".repeat(i)}` }));
+    const res = await (await build(catalog))({ group: "family", search });
+    expect(res.data.map((p: any) => p.name)).toEqual(want ? [want] : []);
+  });
+
   const big = row("big", "Acme 50K", { kind: "FAMILY" });
   const flavors = Array.from({ length: 25 }, (_, i) => under(big, `f${i}`, `Flavor ${i}`));
   const twentySix = [big, ...flavors, row("one", "Zebra")];

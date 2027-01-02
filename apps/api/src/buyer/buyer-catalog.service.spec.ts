@@ -814,7 +814,30 @@ describe("BuyerCatalogService — W7 visibility gate", () => {
           { name: "Alpha", count: 3 },
           { name: "Bravo", count: 1 },
         ]);
-        expect(res.collections).toEqual({ usuals: 1, favorites: 2, new: 2, deals: 2 });
+        expect(res.collections).toEqual({
+          usuals: 1,
+          favorites: 2,
+          new: 2,
+          deals: 2,
+          allOnDeal: false,
+        });
+      });
+
+      it.each([
+        ["one family of 25, 3 on deal", 1, 25, 3, false],
+        ["3 families of 2, one flavor of each on deal", 3, 2, 1, false],
+        ["3 families of 2, every flavor on deal", 3, 2, 2, true],
+      ])("%s", async (_, families, size, deals, allOnDeal) => {
+        gated([]);
+        const shown = Array.from({ length: families * size }, (_x, i) =>
+          visible(`v${i}`, { parentProductId: `f${Math.floor(i / size)}` }),
+        );
+        prisma.product.findMany.mockImplementation(async ({ where }: any) =>
+          where.AND.length === 2 ? shown.filter((_p, i) => i % size < deals) : shown,
+        );
+        const res = await service.getCatalogCounts("c1", "ba1");
+        expect([res.total, res.collections.deals]).toEqual([families, families]);
+        expect(res.collections.allOnDeal).toBe(allOnDeal);
       });
 
       it("both reads carry the NULL-safe license gate, and the locked category is named", async () => {

@@ -20,6 +20,7 @@ import {
   buyerCategoryWhere,
   buyerSearchWhere,
   buyerWordsWhere,
+  withoutSigns,
 } from "./buyer-catalog-where";
 import { pageByFamily } from "./buyer-catalog-family";
 import { displayCategory, productDisplayName } from "../products/product-display-name";
@@ -238,8 +239,12 @@ export class BuyerCatalogService {
       );
     let result = await read(search ? [buyerSearchWhere(search)] : []);
     // judged by the total, not the page: every page of one search makes the same choice
-    if (search && /\s/.test(search) && !result.meta.total)
+    if (search && /\s/.test(search) && !result.meta.total) {
       result = await read([buyerWordsWhere(search)]);
+      const words = withoutSigns(search);
+      if (words && words !== search && !result.meta.total)
+        result = await read([buyerWordsWhere(words)]);
+    }
 
     // Load customer's pricing tier
     const customer = await this.prisma
@@ -428,6 +433,7 @@ export class BuyerCatalogService {
         favorites: rows(shown.filter((p) => favorites.has(p.id))),
         new: rows(shown.filter((p) => p.isNew)),
         deals: rows(onDeal),
+        allOnDeal: onDeal.length === shown.length,
       },
       lockedCategories: locked,
     };

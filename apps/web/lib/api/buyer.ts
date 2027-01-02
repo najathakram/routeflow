@@ -242,7 +242,14 @@ export function useBuyerCategories() {
 export interface BuyerCatalogCounts {
   total: number;
   categories: Array<{ name: string; count: number }>;
-  collections: { usuals: number; favorites: number; new: number; deals: number };
+  /** The numbers count main products; `allOnDeal`: every variant shown is a deal. */
+  collections: {
+    usuals: number;
+    favorites: number;
+    new: number;
+    deals: number;
+    allOnDeal: boolean;
+  };
   lockedCategories: LockedCategory[];
 }
 
