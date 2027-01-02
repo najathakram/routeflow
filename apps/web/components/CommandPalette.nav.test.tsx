@@ -1,11 +1,12 @@
 import * as React from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import * as fs from "fs";
 import * as path from "path";
 import type { SubscriptionView } from "@routeflow/types";
 import { navLeaves, quickActions, quickActionHref } from "@/app/(dashboard)/_components/nav-index";
 import { ReadOnlyGateProvider } from "@/lib/read-only-gate";
-import { navFor } from "@/test-utils/nav";
+import { navFor, searchNavFor } from "@/test-utils/nav";
+import { apiClient } from "@/lib/api-client";
 import { CommandPalette } from "./CommandPalette";
 
 /**
@@ -312,5 +313,44 @@ describe("CommandPalette empty Enter and duplicate rows (SA-1205 P1-P5)", () => 
     fireEvent.keyDown(input(), { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(mockPush).not.toHaveBeenCalled();
+  });
+});
+
+describe("W-2923: search in an Invoices only business", () => {
+  const get = apiClient.get as jest.Mock;
+  const search = async (invoicesOnly: boolean, query = "order") => {
+    get.mockClear();
+    render(
+      <CommandPalette
+        open
+        onClose={() => {}}
+        nav={searchNavFor({ invoicesOnly })}
+        invoicesOnly={invoicesOnly}
+      />,
+    );
+    fireEvent.change(screen.getByPlaceholderText("palette.placeholder"), {
+      target: { value: query },
+    });
+    await waitFor(() => expect(get).toHaveBeenCalledWith("/invoices", expect.anything()));
+    return { rows: allRows(), urls: get.mock.calls.map(([url]) => url) };
+  };
+
+  it("finds Past orders and Order delivery, and no New Order or order record", async () => {
+    const { rows, urls } = await search(true);
+    expect(rows).toEqual(["Past orders", "Purchase orders", "Order delivery"]);
+    expect(urls).toEqual(["/customers", "/invoices", "/products"]);
+  });
+
+  it.each([
+    ["route", "Routes"], // and no New Route
+    ["delivery", "Order delivery"], // and no Plan delivery
+  ])("%s finds %s alone", async (query, row) => {
+    expect((await search(true, query)).rows).toEqual([row]);
+  });
+
+  it("any other business searches orders as before (guard)", async () => {
+    const { rows, urls } = await search(false);
+    expect(rows).toEqual(expect.arrayContaining(["All Orders", "Order delivery", "New Order"]));
+    expect(urls).toContain("/orders");
   });
 });

@@ -35,12 +35,12 @@ const layout = (extra: Partial<NavLayout> = {}): NavLayout => ({
   ...extra,
 });
 
-function renderEditor(saved: NavLayout | Error = layout()) {
+function renderEditor(saved: NavLayout | Error = layout(), over: Partial<OperatorNavContext> = {}) {
   if (saved instanceof Error) get.mockRejectedValue(saved);
   else get.mockResolvedValue({ data: { navLayout: saved } });
   patch.mockImplementation((_url: string, body: NavLayout) => Promise.resolve({ data: body }));
   return renderWithProviders(
-    <OperatorNavContextProvider value={ctx}>
+    <OperatorNavContextProvider value={{ ...ctx, ...over }}>
       <SidebarEditor />
     </OperatorNavContextProvider>,
   );
@@ -260,5 +260,62 @@ describe("SidebarEditor", () => {
     expect(title.parentElement).toHaveTextContent(/^Couldn't save the sidebar\. Try again\.$/);
     expect(screen.queryByText(/internal detail the user must not see/)).toBeNull();
     expect(screen.queryByText(/please try again/i)).toBeNull();
+  });
+});
+
+describe("W-2923: the menu editor of an Invoices only business", () => {
+  const order = [
+    "/dashboard",
+    "dispatch",
+    "orders",
+    "/customers",
+    "warehouse",
+    "finance",
+    "reports",
+    "/settings",
+  ];
+  const saved = layout({ pinned: ["/routes"], order, hidden: ["/drivers"] });
+  const save = async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    return patch.mock.calls[0][1];
+  };
+
+  it("lists no Dispatch, and a save keeps its place, its pin and its hidden page", async () => {
+    renderEditor(saved, { invoicesOnly: true });
+    fireEvent.click(await screen.findByRole("button", { name: "Hide Estimates" }));
+    expect(previewTop()).not.toContain("Dispatch");
+    expect(await save()).toEqual({ ...saved, hidden: ["/drivers", "/estimates"] });
+  });
+
+  it("a move there leaves Dispatch where it was", async () => {
+    renderEditor(saved, { invoicesOnly: true });
+    fireEvent.click(await screen.findByRole("button", { name: "Move Finance up" }));
+    const moved = [
+      "/dashboard",
+      "dispatch",
+      "orders",
+      "/customers",
+      "finance",
+      "warehouse",
+      "reports",
+      "/settings",
+    ];
+    expect(await save()).toEqual({ ...saved, order: moved });
+  });
+
+  it("a first move, with nothing saved yet, still writes Dispatch's place", async () => {
+    renderEditor(layout(), { invoicesOnly: true });
+    fireEvent.click(await screen.findByRole("button", { name: "Move Customers up" }));
+    expect((await save()).order).toEqual([
+      "/dashboard",
+      "/customers",
+      "orders",
+      "dispatch",
+      "warehouse",
+      "finance",
+      "reports",
+      "/settings",
+    ]);
   });
 });
