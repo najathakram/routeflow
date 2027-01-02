@@ -221,6 +221,36 @@ describe("Save on Edit Items never reports your own save as a conflict (row 698)
     expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Order updated" }));
   });
 
+  it.each([
+    ["the credit", /as credit/],
+    ["the payment", /typed wrong/],
+  ])(
+    "W-3353: someone else saved the same change, this person chose %s => conflict, never success",
+    async (_n, answer) => {
+      const correctPayment = { invoiceId: "i1", paymentId: "pay-1", from: 20, to: 14 };
+      const asked = Object.assign(new Error("Request failed with status code 409"), {
+        response: {
+          status: 409,
+          data: {
+            ...{ code: "ORDER_EDIT_WOULD_OVERPAY", paid: 20, projectedTotal: 14, excess: 6 },
+            choices: { credit: 6, correctPayment },
+          },
+        },
+      });
+      patch.mockRejectedValueOnce(asked).mockRejectedValueOnce(stale409());
+      await openEdit();
+      fireEvent.change(qty(), { target: { value: "7" } });
+      fireEvent.click(saveBtn());
+      fireEvent.click(await screen.findByRole("radio", { name: answer }));
+      server = order(7, 2); // the same lines, kept with an answer nobody here can see
+      fireEvent.click(screen.getByRole("button", { name: "Save with this choice" }));
+      await waitFor(() => expect(conflictNotice()).not.toBeNull());
+      expect(patch.mock.calls[1][1]).toHaveProperty("paidCut");
+      expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument();
+      expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Order updated" }));
+    },
+  );
+
   it("a click on Save DURING the own-replay re-read sends no further write", async () => {
     patch.mockRejectedValueOnce(lostReply()).mockRejectedValueOnce(stale409());
     await openEdit();

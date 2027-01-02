@@ -7,6 +7,7 @@
  * The start of a row: invoice 300.00 paid by a check of 500.00, 200.00 kept as credit and paid out in cash, check returned.
  * SAFETY: throwaway `qa-w3415-*` tenants only; afterAll deletes what it made.
  */
+import { PAYMENTS_CHANGED } from "@routeflow/types";
 import { withDiscountCutover } from "../common/testing/discount-cutover"; // first: it mocks the cutover date
 import { randomUUID } from "crypto";
 import { roundMoney } from "@routeflow/pricing";
@@ -765,6 +766,10 @@ describeDb("W-3415 the invoice that bills paid-out credit — real Postgres", ()
           const s = await start("typo", TWO);
           await put(s);
           const pay = await cash(s, from);
+          // the page asks what the save would: the same two choices, before anything is sent
+          const correctPayment = { invoiceId: s.paidOut.id, paymentId: pay.id, from, to };
+          const choices = { credit: from - to, correctPayment };
+          expect(await s.preview(swap)).toMatchObject({ ...moved, choices });
           const said: any = await s.preview(swap, typo(pay, from, to));
           expect(said).toMatchObject({ ...moved, wouldRefuse: null, statusAfter: "PAID" });
           const res = await s.save(swap, typo(pay, from, to));
@@ -779,7 +784,7 @@ describeDb("W-3415 the invoice that bills paid-out credit — real Postgres", ()
         60_000,
       );
 
-      row("the figures moved: today's words and the new choice, and nothing is saved", async () => {
+      row("the figures moved: asked again with the new choice, and nothing is saved", async () => {
         const s = await start("typo-stale", TWO);
         await credited(s, 50);
         const pay = await cash(s, 150);
@@ -787,7 +792,7 @@ describeDb("W-3415 the invoice that bills paid-out credit — real Postgres", ()
         await expect(s.save(swap, typo(pay, 150, 70))).rejects.toMatchObject({
           response: {
             code: API_ERROR_CODES.INVOICE_TOTAL_BELOW_PAID,
-            message: expect.stringContaining("already paid or credited"),
+            message: PAYMENTS_CHANGED,
             choices: { credit: 30, correctPayment },
           },
         });
@@ -802,6 +807,7 @@ describeDb("W-3415 the invoice that bills paid-out credit — real Postgres", ()
         const s = await start("typo-credit", TWO);
         await credited(s, 150);
         const pay = await cash(s, 50);
+        expect(await s.preview(swap)).not.toHaveProperty("choices");
         const res = await s.save(swap, typo(pay, 50, 10));
         expect(res.invoicesRestated).toMatchObject([{ creditReturned: 80 }]);
         expect([await amountOf(pay), await s.due(), await free(s)]).toEqual([50, [0, 80], 80]);
