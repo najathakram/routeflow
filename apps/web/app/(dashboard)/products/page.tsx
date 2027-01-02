@@ -900,10 +900,7 @@ export default function ProductsPage() {
   const [hiddenOnly, setHiddenOnly] = React.useState(false);
   const [page, setUrlPage] = useUrlPage("page", debouncedSearch);
   const [turning, startTurning] = React.useTransition();
-  const setPage = React.useCallback<typeof setUrlPage>(
-    (next) => startTurning(() => setUrlPage(next)),
-    [setUrlPage],
-  );
+  const setPage: typeof setUrlPage = (next) => startTurning(() => setUrlPage(next));
   // IF-9b (lead ruling A): the person's rows per page (10-200), else the business default, else 50. "Show all" is
   // Products' own extra and never saved.
   const sizeChoice = useListPageSize("products");

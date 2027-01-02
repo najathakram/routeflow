@@ -14,7 +14,6 @@ interface ListRow<T> {
   /** False: the search or filters didn't match this product itself. */
   matches?: boolean;
   variants?: T[];
-  /** The variants the page shows under it. */
   inView?: T[];
 }
 
@@ -71,7 +70,6 @@ export function useVariantRows<T extends ListRow<T>>(
   const open = Object.fromEntries(mains.filter((p) => p.inView.length).map((p) => [p.id, true]));
   return {
     mains,
-    /** Every product the page holds, closed rows too. */
     loaded,
     open,
     shown: mains.flatMap((p) => [p, ...p.inView]),
