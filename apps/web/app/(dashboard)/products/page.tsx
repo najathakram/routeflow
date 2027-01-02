@@ -166,6 +166,7 @@ interface ApiProduct {
   parent?: ApiProduct | null;
   /** W-4027: false = the search or filters didn't match this product itself. */
   matches?: boolean;
+  inView?: ApiProduct[];
   /** Buyer-portal flag (hidden products never reach buyers). */
   portalVisible?: boolean;
   isFeatured?: boolean;
@@ -906,6 +907,8 @@ export default function ProductsPage() {
   const setPageSize = (next: number) => {
     setShowAll(next === 0);
     if (next !== 0) sizeChoice.setLimit(next);
+    // the pager goes to page 1 itself; `pageSize` is in neither reset below: a saved size arriving late is no choice
+    variantRows.reset();
   };
   const hasMsrpAddon = useHasAddon(MSRP_ADDON);
   const { data: tierLabels } = useTierLabels();
@@ -1232,14 +1235,13 @@ export default function ProductsPage() {
     categoryFilter,
     stockFilter,
     sectionFilter,
-    pageSize,
     hiddenOnly,
   ]);
 
   // The rows opened by hand close on a real change only, so Back finds them open.
   useResetPageOnChange(
     () => variantRows.reset(),
-    [page, debouncedSearch, categoryFilter, stockFilter, sectionFilter, pageSize, hiddenOnly],
+    [page, debouncedSearch, categoryFilter, stockFilter, sectionFilter, hiddenOnly],
   );
 
   // REG-B154: the selection Set used to accumulate across page/search/category/
@@ -1405,7 +1407,7 @@ export default function ProductsPage() {
       product={product}
       open={!!variantRows.open[product.id]}
       selected={selected}
-      onToggle={() => variantRows.toggle(product.id)}
+      onPress={(show) => variantRows.press(product.id, show)}
       onAdd={
         limited || selectMode
           ? undefined
@@ -1952,7 +1954,7 @@ export default function ProductsPage() {
         <Table
           data={variantRows.mains}
           columns={tableColumns}
-          subRows={{ id: (p) => p.id, of: (p) => p.variants, open: variantRows.open }}
+          subRows={{ id: (p) => p.id, of: (p) => p.inView, open: variantRows.open }}
           columnVisibility={columnVisibility}
           onRowClick={(row) => {
             if (selectMode) toggleOne(row.original.id);

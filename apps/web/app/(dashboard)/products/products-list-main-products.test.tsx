@@ -1,10 +1,17 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
+import { act, fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import { setWideViewport } from "@/test-utils/viewport";
 import ProductsPage from "./page";
 
 setWideViewport();
+
+// Next hands every address write on to useSearchParams
+const replaceState = window.history.replaceState;
+window.history.replaceState = function (...args) {
+  replaceState.apply(this, args);
+  window.dispatchEvent(new Event("address"));
+};
 
 // W-4027: the list shows main products; their variants open under them and can do what a row could do.
 
@@ -15,6 +22,7 @@ let mockParams: any;
 let mockRows: any[] = [];
 let mockMeta: any;
 let mockLimited = false;
+let mockPrefs: Record<string, string> = {};
 const mockCreate = jest.fn();
 const mockMatching = jest.fn();
 
@@ -24,18 +32,15 @@ jest.mock("@/lib/hooks/useBusinessColumns", () => ({
 jest.mock("next/navigation", () => ({
   useRouter: () => ({
     push: mockPush,
-    replace: (url: string) => {
-      window.history.replaceState(null, "", url);
-      window.dispatchEvent(new PopStateEvent("popstate")); // the page draws again, as Next does
-    },
+    replace: (url: string) => window.history.replaceState(null, "", url),
   }),
   usePathname: () => "/products",
   useSearchParams: () => {
     const { useMemo, useSyncExternalStore } = jest.requireActual("react");
     const query = useSyncExternalStore(
       (draw: () => void) => {
-        window.addEventListener("popstate", draw);
-        return () => window.removeEventListener("popstate", draw);
+        window.addEventListener("address", draw);
+        return () => window.removeEventListener("address", draw);
       },
       () => window.location.search,
     );
@@ -67,7 +72,8 @@ jest.mock("@/lib/api/tracked-categories", () => {
 });
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
-    get: () => Promise.resolve({ data: {} }),
+    get: (path: string) =>
+      Promise.resolve({ data: path === "/users/me/preferences" ? mockPrefs : {} }),
     patch: () => Promise.resolve({ data: {} }),
   },
 }));
@@ -132,6 +138,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   window.history.replaceState(null, "", "/products");
   mockLimited = false;
+  mockPrefs = {};
   mockRows = [P("s1", "Acme Cola"), FAMILY()];
   mockMeta = { total: 2, page: 1, limit: 50, totalPages: 1, products: 4 };
   mockSave.mockResolvedValue({});
@@ -167,7 +174,7 @@ describe("main products with their variants (W-4027)", () => {
     },
   );
 
-  // [what the filters matched: main, mint, grape] -> open by itself, label
+  // [what the filters matched: main, mint, grape] -> open by itself, label; an open one shows its matches
   it.each([
     [true, true, true, false, "2 variants"],
     [true, false, false, false, "2 variants"],
@@ -181,7 +188,118 @@ describe("main products with their variants (W-4027)", () => {
       "aria-expanded",
       String(open),
     );
-    expect(names()).toHaveLength(open ? 3 : 1);
+    expect(names()).toEqual([
+      "Acme Wraps",
+      ...(open && mint ? ["Acme Wraps - Mint"] : []),
+      ...(open && grape ? ["Acme Wraps - Grape"] : []),
+    ]);
+  });
+
+  describe("a search that matches one flavor of each family", () => {
+    const FLAVORS = ["Mint", "Grape", "Plum", "Lime", "Peach", "Berry", "Melon", "Cherry", "Mango"];
+    const family = (n: number) =>
+      P(`f${n}`, `Acme Pack ${n}`, {
+        kind: "FAMILY",
+        matches: false,
+        variants: [...FLAVORS, "Apple"].map((flavor, i) =>
+          V(`f${n}-${i}`, flavor, {
+            parentProductId: `f${n}`,
+            matches: i === 0,
+            pricePerUnit: String(20 - i),
+          }),
+        ),
+      });
+    const ids = (view?: string) =>
+      Array.from(document.querySelectorAll<HTMLAnchorElement>('a[href^="/products/f"]'))
+        .map((a) => a.getAttribute("href")!.split("/").pop()!)
+        .filter((id, i, all) => view !== "once" || all.indexOf(id) === i);
+    const all = (n: number) => `Show all 10 variants in Acme Pack ${n}`;
+
+    it("30 families of 10: 30 main products and 30 matches in view", async () => {
+      mockRows = Array.from({ length: 30 }, (_, i) => family(i + 1));
+      await start("table");
+      expect(document.querySelectorAll("tbody tr")).toHaveLength(60);
+      expect(screen.getAllByText(/ - Mint$/)).toHaveLength(30);
+      expect(screen.queryByText(/ - Grape$/)).toBeNull();
+    });
+
+    it("the cards show the same 60", async () => {
+      mockRows = Array.from({ length: 30 }, (_, i) => family(i + 1));
+      await start();
+      expect(ids("once")).toHaveLength(60);
+    });
+
+    it("Show all shows every variant of that family; the count button closes it; Back keeps both", async () => {
+      mockRows = [family(1), family(2)];
+      const user = userEvent.setup();
+      let page = renderWithProviders(<ProductsPage />);
+      const again = () => {
+        page.unmount();
+        page = renderWithProviders(<ProductsPage />);
+      };
+      await user.click(screen.getByRole("button", { name: "Table view" }));
+      const button = screen.getByRole("button", { name: all(1) });
+      expect(button.className).toContain("min-h-[44px]");
+      button.focus();
+      await user.keyboard("{Enter}");
+      expect(document.querySelectorAll("tbody tr")).toHaveLength(11 + 2);
+      expect(screen.queryByRole("button", { name: all(1) })).toBeNull();
+      const count = () =>
+        screen.getByRole("button", { name: "10 variants, 1 matches in Acme Pack 1" });
+      await waitFor(() => expect(count()).toHaveFocus()); // its button is gone: the next one in the row
+      again();
+      expect(ids("once")).toHaveLength(11 + 2);
+      await user.click(count());
+      expect(ids("once")).toHaveLength(1 + 2);
+      again();
+      expect(ids("once")).toHaveLength(1 + 2);
+      await user.click(count());
+      expect(ids("once")).toHaveLength(11 + 2);
+    });
+
+    it("the count button closes a row that opened by itself", async () => {
+      mockRows = [family(1)];
+      const user = await start("table");
+      await user.click(screen.getByRole("button", { name: /^10 variants/ }));
+      expect(document.querySelectorAll("tbody tr")).toHaveLength(1);
+      expect(screen.queryByRole("button", { name: all(1) })).toBeNull();
+    });
+
+    it("a sort orders the matches alone", async () => {
+      mockRows = [family(1)];
+      mockRows[0].variants[9].matches = true;
+      const user = await start("table");
+      const order = () => screen.getAllByText(/ - (Mint|Apple)$/).map((e) => e.textContent);
+      const price = screen.getByRole("columnheader", { name: "Price" });
+      await user.click(price);
+      const one = order();
+      await user.click(price);
+      expect([one, order()].sort()).toEqual([
+        ["Acme Pack 1 - Apple", "Acme Pack 1 - Mint"],
+        ["Acme Pack 1 - Mint", "Acme Pack 1 - Apple"],
+      ]);
+      expect(document.querySelectorAll("tbody tr")).toHaveLength(3);
+    });
+
+    it("Select all ticks the matches; a ticked variant that is no match stays in view", async () => {
+      mockRows = [FAMILY({ matches: false }, {}, { matches: false })];
+      const user = await start("table");
+      await user.click(screen.getByRole("button", { name: "Select" }));
+      expect(mockMatching.mock.lastCall[0].pageIds).toEqual(["v1"]);
+      expect(names()).toEqual(["Acme Wraps", "Acme Wraps - Mint"]);
+      await user.click(screen.getByRole("button", { name: "Matching" })); // ticks f1, v1 and v2
+      expect(names()).toEqual(["Acme Wraps", "Acme Wraps - Mint", "Acme Wraps - Grape"]);
+    });
+  });
+
+  it("Products in the menu closes the rows, and a later Back agrees with the address", async () => {
+    const user = await start("table");
+    await user.click(screen.getByRole("button", { name: /^2 variants/ }));
+    expect(names()).toHaveLength(4);
+    act(() => window.history.replaceState(null, "", "/products"));
+    expect(names()).toHaveLength(2);
+    act(() => window.history.replaceState(null, "", "/products?open=f1"));
+    expect(names()).toHaveLength(4);
   });
 
   it("the keyboard opens and closes a row and stays on its button", async () => {
@@ -228,6 +346,23 @@ describe("main products with their variants (W-4027)", () => {
       first.unmount();
       renderWithProviders(<ProductsPage />);
       expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    });
+
+    it("a saved page size that arrives late is no change; choosing another one is", async () => {
+      mockPrefs = { "list.products.pageSize": "100" };
+      window.history.replaceState(null, "", "/products?page=3&open=f1");
+      mockMeta = { total: 450, page: 3, limit: 100, totalPages: 5, products: 900 };
+      const user = userEvent.setup();
+      renderWithProviders(<ProductsPage />);
+      expect(mockParams.limit).toBe(50); // the settings are still on their way
+      await waitFor(() => expect(mockParams.limit).toBe(100));
+      expect(window.location.search).toBe("?page=3&open=f1");
+      expect(mockParams.page).toBe(3);
+      expect(screen.getByText("Acme Wraps - Mint")).toBeInTheDocument();
+      await user.selectOptions(screen.getByRole("combobox", { name: /Rows per page/ }), "20");
+      expect(mockParams).toMatchObject({ page: 1, limit: 20 });
+      expect(window.location.search).toBe("");
+      expect(screen.queryByText("Acme Wraps - Mint")).toBeNull();
     });
 
     it.each(["page", "stock", "search"])(
