@@ -18,7 +18,7 @@
 - `apps/web/lib/banner-dismiss.ts`: `isBannerDismissed(d, now)`, `dismissBanner(d, now)`
 - `apps/web/lib/barcode-resolve.ts`: `type BarcodeResolveSource`, `interface BarcodeResolveHit`, `interface BarcodeResolveArchived`, `interface BarcodeResolveMiss`, `type BarcodeResolveResult`, `archivedMessage(product)`, `SCAN_LOOKUP_TIMEOUT_MS`, `resolveProductByCode(rawCode, opts?)`
 - `apps/web/lib/batch-ship-copy.ts`: `BATCH_SHIP_COPY`, `BATCH_SHIP_TRACKING_SAVED_DETAIL`, `batchShipDetail(r)`, `shippedOrderIds(results)`
-- `apps/web/lib/bill-case-prefill.ts`: `caseCostPrefill(p)`, `linePrefillFor(p, row)`, `toPieces(row, product)`, `swapPrefill(product, from, row)`, `scanPickPatch(item, productId, product, swapped?)`, `savedPackBox(item)`, `packToSend(pack, row)`, `pickLineUpdate(p, row)`, `scanTarget(p, rows)`, `boxCostQuestion(row, p)`
+- `apps/web/lib/bill-case-prefill.ts`: `caseCostPrefill(p)`, `linePrefillFor(p, row)`, `toPieces(row, product)`, `swapPrefill(product, from, row)`, `scanPickPatch(item, productId, product, swapped?)`, `savedPackBox(item)`, `packToSend(pack, row)`, `pickLineUpdate(p, row)`, `scanTarget(p, rows)`, `withLastPrice(row, prices, product)`, `boxCostQuestion(row, p)`
 - `apps/web/lib/billing-card-model.ts`: `type CardState`, `interface BillingCardModel`, `billingCardModel(view, role, now)`
 - `apps/web/lib/billing-meter-label.ts`: `meterLabel(key)`
 - `apps/web/lib/billing-paid-notice.ts`: `billingScope(user)`, `usePaidTransition(view, scope)`, `usePaidNotice(scope)`
@@ -125,7 +125,7 @@
 - `apps/web/lib/fetch-pdf-blob.ts`: `fetchPdfBlob(url, authClient)`
 - `apps/web/lib/form-errors.ts`: `countFieldErrors(errors)`, `fixFieldsTitle(n)`, `onInvalidFocus(errors, toast)`, `useInvalidFocus()`
 - `apps/web/lib/format.ts`: `formatMoney(value)`, `formatQty(value)`, `formatDate(value)`, `formatDateTime(value)`, `humanizeEnum(value)`
-- `apps/web/lib/formatting.ts`: `fmt(n)`, `fmtShort(n)`, `fmtDate(d?)`, `fmtCalendarDate(d?)`, `fmtPaymentDay(day, moment)`, `dayStampZone(iso)`, `fmtMovementDate(iso?)`, `asOfLabel(iso)`, `fmtCalendarDateWithWeekday(d, weekday)`, `todayIso()`, `todayLocalIso()`, `calendarDaysUntil(d?)`, `{displayEmail, isInternalEmail, NO_EMAIL_COPY} from @routeflow/types`
+- `apps/web/lib/formatting.ts`: `fmt(n)`, `fmtShort(n)`, `fmtDate(d?)`, `fmtCalendarDate(d?)`, `fmtCalendarDay(d?)`, `fmtPaymentDay(day, moment)`, `dayStampZone(iso)`, `fmtMovementDate(iso?)`, `asOfLabel(iso)`, `fmtCalendarDateWithWeekday(d, weekday)`, `todayIso()`, `todayLocalIso()`, `calendarDaysUntil(d?)`, `{displayEmail, isInternalEmail, NO_EMAIL_COPY} from @routeflow/types`
 - `apps/web/lib/front-door-metadata.ts`: `FRONT_DOOR_SHARE_DESCRIPTION`, `FRONT_DOOR_THEME_COLOR`, `frontDoorViewport`, `interface FrontDoorInput`, `frontDoorMetadata(input)`
 - `apps/web/lib/fulfil-path-options.ts`: `type FulfilPath`, `fulfilPathLabel(path)`, `fulfilPathOptions(current)`
 - `apps/web/lib/fulfilment-caps.ts`: `useFulfilmentCaps()`, `type FormFulfilPath`, `useStaffFulfilment()`, `useOrderStatusLabel()`, `isUnsetCapabilities(c)`
@@ -147,7 +147,7 @@
 - `apps/web/lib/invoice-edit-rebase.ts`: `interface RebaseServer`, `interface SameChange`, `rebaseInvoiceEdit(base, mine, fresh, unanswered)`
 - `apps/web/lib/invoice-edit-refusal-copy.ts`: `INVOICE_EDIT_REFUSAL_COPY`, `INVOICE_LOCKED_BY_CREDIT`, `invoiceLockedCopy(reason)`, `invoiceEditRefusalCopy(reason, body?)`, `voidDisabledReason(status)`, `invoiceEditHint(reason, status)`, `voidMenuHint(canVoid, status, readOnlyGate)`, `type ReviewDoor`, `interface ReviewRefusal`, `HOLD_REFUSALS`, `CODE_REFUSALS`, `reviewRefusal(code, extra)`
 - `apps/web/lib/invoice-email-copy.ts`: `alreadyEmailedToast(to)`, `INVOICE_COPY_TOAST`, `withCcNote(text, ccTo?)`, `withCopyNote(text, copiedTo?)`
-- `apps/web/lib/invoice-first-business.ts`: `isInvoiceFirstBusiness(s)`, `useInvoiceFirstBusiness(o)`, `useInvoiceFirstRead()`, `useInvoiceLedSwitch(o)`
+- `apps/web/lib/invoice-first-business.ts`: `isInvoiceFirstBusiness(s)`, `isInvoicesOnlyBusiness(s)`, `useInvoiceFirstBusiness(o)`, `useInvoicesOnlyBusiness(o)`, `useInvoiceFirstRead()`, `useInvoiceLedSwitch(o)`
 - `apps/web/lib/invoice-item-display-lines.ts`: `invoiceItemDisplayLines(item)`, `showPerPieceColumn(items, opts?)`
 - `apps/web/lib/invoice-line-sections.ts`: `type InvoiceLineSectionRow`, `invoiceLineSections(items, lineGrouping, storedSubtotal?)`, `invoiceCategorySummary(items, lineGrouping, storedSubtotal)`
 - `apps/web/lib/invoice-line-unit.ts`: `{invoiceLineQtyText}`, `isUnitLine(it)`, `hasUnitLine(items)`, `unitLabelsOf(items)`, `unitLinesOpen(inv)`
@@ -205,6 +205,7 @@
 - `apps/web/lib/order-tax-label.ts`: `orderTaxLabel(order, invoices, configuredPercent)`
 - `apps/web/lib/page-parent.ts`: `type PageParent`, `declaredParentNow()`, `usePageParent(parent)`, `useDeclaredParent()`
 - `apps/web/lib/page-title-context.tsx`: `PageTitleProvider({…})`, `usePageTitle()`, `PageTitleHeading()`
+- `apps/web/lib/paid-cut.ts`: `interface PaidCutAsk`, `paidCutAskOf(err)`, `paidCutOf(answer, choices)`
 - `apps/web/lib/parse-products-csv.ts`: `UNCLOSED_QUOTE_PRICE`, `splitCsvChecked(text)`, `splitCsv(text)`, `parseProductsCsv(text)`
 - `apps/web/lib/password-policy.ts`: `interface PasswordRule`, `PASSWORD_RULES`, `missingRules(password)`, `missingMessage(missing)`, `newPasswordSchema`, `PASSWORD_ERROR_FALLBACK`, `passwordErrorMessage(err, newPassword?, fallback)`
 - `apps/web/lib/paste-list-parse.ts`: `PASTE_LIST_MAX_ROWS`, `type PasteRowError`, `interface PastedRow`, `interface PastedRowError`, `type PasteParse`, `parsePasteList(text, maxQty)`

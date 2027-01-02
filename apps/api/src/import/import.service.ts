@@ -2721,6 +2721,7 @@ export class ImportService {
         const cleanup = dryRun
           ? { deactivated: [], cleanupFailed: [] }
           : await this.familyImport.deactivateEmpty(famPlan);
+        await this.familyImport.recordLinks(famPlan, userId);
         for (const d of cleanup.deactivated) {
           IN.addNote(sink, IN.familyDeactivatedNote(d.name));
         }
@@ -3061,8 +3062,9 @@ export class ImportService {
                 suppressEmit: true,
                 extraChanges: { ...withImportPackReading(changes), name: fam.names.name },
                 names: fam.names,
+                link: { linkId: famPlan!.linkId, category: existing.category },
               });
-              this.familyImport!.markAssigned(famPlan!, fam.target);
+              this.familyImport!.markAssigned(famPlan!, fam, existing.id);
               anyWrite = true;
             } else {
               await this.productsService.update(
@@ -3168,13 +3170,14 @@ export class ImportService {
               userId,
             );
             dto.variantName = fam.names.variantName ?? undefined;
-            await this.productsService.create(dto as any, {
+            const { id } = await this.productsService.create(dto as any, {
               suppressEmit: true,
+              linkId: famPlan!.linkId,
               nameIsWhole: true, // the plan's names, as previewed
               reparentVia: "import",
               actorId: userId,
             });
-            this.familyImport!.markAssigned(famPlan!, fam.target);
+            this.familyImport!.markAssigned(famPlan!, fam, id);
             anyWrite = true;
           } else {
             const made = await this.productsService.create(dto as any, { suppressEmit: true });
@@ -3204,7 +3207,11 @@ export class ImportService {
     opts?.onProgress?.(rawRows.length, rawRows.length, { created, updated, unchanged, skipped });
     const families = await finishRun(true);
     // W-3743: the new products without a Family cell, all at once
-    const familyJoin = await this.familyJoin?.join(aloneIds, { actorId: userId });
+    const { linkId, joined = [] } = (famPlan as FamilyPlan | null) ?? {};
+    const alone = await this.familyJoin?.join(aloneIds, { actorId: userId }, undefined, linkId);
+    const all = [...joined, ...(alone?.joined ?? [])];
+    const familyJoin =
+      linkId && joined.length ? { linkId, unsure: [], ...alone, joined: all } : alone;
 
     // One bulk catalog-changed emission per file, never per row (SA-284 / cause-ruling.md §2.B).
     if (!dryRun && anyWrite) this.productsService.emitCatalogBulkChanged();

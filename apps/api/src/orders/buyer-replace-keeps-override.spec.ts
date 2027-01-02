@@ -4,8 +4,8 @@
  * alone was lost. Now an UNCHANGED line (same product, same unit, paired to its stored line) that carries an
  * OVERRIDE (DISCOUNTED / MANUAL, or SPECIAL with a stored reason) keeps unitPrice, priceType, originalPrice,
  * overrideReason and overriddenBy; the subtotal is recomputed from the kept price. A PLAIN tier line
- * (STANDARD, or SPECIAL without a reason) still re-prices at the current tier (SA-507b, as the unit buyer diff
- * does), and a new line or a changed product prices fresh at the tier.
+ * (STANDARD, or SPECIAL without a reason) whose quantity went up keeps its price unless today's is lower (W-2973);
+ * one that went down re-prices at the current tier (SA-507b), and a new line or a changed product prices fresh at the tier.
  * Row 496: the same DTO's overrideReason is capped, trimmed and refused when formula-led.
  * Harness: copied from orders.update-items-guards.spec.ts (mocked PrismaService).
  */
@@ -354,7 +354,7 @@ describe("OrdersService.updateOrderItems: a buyer's full-list replace keeps unch
     expect(created()[1]).toMatchObject({ unitPrice: 9, priceType: "SPECIAL", subtotal: 13.5 });
   });
 
-  it("a PLAIN tier line (STANDARD, or SPECIAL with no reason) whose quantity changed re-prices at the current tier (SA-507b)", async () => {
+  it("a PLAIN tier line (STANDARD, or SPECIAL with no reason) whose quantity went up keeps its price, lower than today's (W-2973)", async () => {
     prime([
       line({ id: "li-p", unitPrice: 11, priceType: "STANDARD" }),
       line({
@@ -369,9 +369,9 @@ describe("OrdersService.updateOrderItems: a buyer's full-list replace keeps unch
       { productId: "prod-a", qty: 30, orderItemId: "li-p" },
       { productId: "prod-b", qty: 30, orderItemId: "li-q" },
     ]);
-    // hand: tier 1 = the $12 box price: 2 x 12 + 6 x (12 / 12) = $30.00 each
-    expect(created()[0]).toMatchObject({ unitPrice: 12, priceType: "STANDARD", subtotal: 30 });
-    expect(created()[1]).toMatchObject({ unitPrice: 12, priceType: "STANDARD", subtotal: 30 });
+    // hand: 2 boxes and 6 pieces: 2.5 x 11 = 27.50 and 2.5 x 9 = 22.50; at today's 12.00 each costs 30.00
+    expect(created()[0]).toMatchObject({ unitPrice: 11, priceType: "STANDARD", subtotal: 27.5 });
+    expect(created()[1]).toMatchObject({ unitPrice: 9, priceType: "SPECIAL", subtotal: 22.5 });
   });
 
   it("a changed product prices fresh at the tier (the override belongs to the dropped line)", async () => {

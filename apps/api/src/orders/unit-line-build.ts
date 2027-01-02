@@ -391,8 +391,8 @@ export function buildUnitLine(input: {
    */
   stored?: StoredUnitLine | null;
   /**
-   * H3: on a qty-only edit (no price sent) re-price a stored TIER line at the customer's current tier instead of
-   * keeping its stored price: the buyer's count diff (SA-507b). Staff edits leave it off and keep, like the pack
+   * H3: on a qty-only edit (no price sent) re-price a stored TIER line at the customer's current tier when that is
+   * lower than its stored price (W-2973): the buyer's count diff. Staff edits leave it off and keep, like the pack
    * branch. An override is kept either way.
    */
   repriceTierOnQtyOnly?: boolean;
@@ -494,7 +494,7 @@ export function buildUnitLine(input: {
   // no price sent (a qty-only edit) or the stored price re-sent: the line keeps its stored decision, exactly as
   // the pack branch keeps `existingUnitPrice` (orders.service.ts, updateOrderItems); only a CHANGED price re-decides
   // an OVERRIDE (DISCOUNTED / MANUAL, or SPECIAL with a reason on file) is kept on every path; a plain tier line is
-  // kept too, except where the caller re-prices tier lines on a qty-only edit (the buyer's count diff, SA-507b)
+  // kept too, except where the caller re-prices on a qty-only edit (the buyer's count diff) and today's price is lower
   const heldIsOverride =
     held != null &&
     (held.priceType === PriceType.DISCOUNTED ||
@@ -503,7 +503,7 @@ export function buildUnitLine(input: {
   const echoesHeld =
     held != null &&
     (item.unitPrice == null
-      ? !input.repriceTierOnQtyOnly || heldIsOverride
+      ? !input.repriceTierOnQtyOnly || heldIsOverride || Number(held.unitPrice) <= tierPrice
       : withinStaffOverrideTolerance(Number(item.unitPrice), Number(held.unitPrice)));
   const decision =
     item.unitPrice != null && !echoesHeld

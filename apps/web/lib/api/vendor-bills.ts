@@ -89,7 +89,7 @@ export interface VendorBill {
   supplierId: string;
   supplier?: { id: string; name: string; contactName?: string; address?: string };
   purchaseOrderId?: string;
-  purchaseOrder?: { id: string; poNumber: string };
+  purchaseOrder?: { id: string; poNumber: string; status?: string };
   status: VendorBillStatus;
   billDate?: string;
   dueDate?: string;
@@ -293,7 +293,11 @@ export function useCreateVendorBill() {
   >({
     meta: { localErrorToast: isSavedTry },
     mutationFn: ({ keys, ...dto }) => postWithKey("/vendor-bills", dto, keys),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["vendor-bills"] }),
+    onSuccess: (_bill, { createPurchaseOrder }) => {
+      // Not awaited: the window closes without waiting for the orders.
+      if (createPurchaseOrder) void qc.invalidateQueries({ queryKey: ["inventory"] });
+      return qc.invalidateQueries({ queryKey: ["vendor-bills"] });
+    },
   });
 }
 
