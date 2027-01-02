@@ -81,6 +81,7 @@ import { useProduct, useLineProducts } from "@/lib/api/products";
 import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
 import { linePrefillFor, packToSend, savedPackBox, swapPrefill } from "@/lib/bill-case-prefill";
 import { CaseCostHint, caseCostHintProps } from "../_components/CaseCostHint";
+import { useLastPrices } from "../_components/last-prices";
 import { useMayReviewPrices } from "../_components/ReviewPrices";
 import {
   CasePackHint,
@@ -88,7 +89,7 @@ import {
   useOrderItems,
   type CaseRow,
 } from "../_components/CasePackHint";
-import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
+import { fmt, fmtCalendarDate, fmtCalendarDay, fmtDate } from "@/lib/formatting";
 import { usePreferences, useSavePreferences } from "@/lib/api/users";
 import {
   SELECTABLE_PAYMENT_METHODS,
@@ -659,6 +660,8 @@ const patchRow = (row: EditLineItemRow, patch: Partial<EditLineItemRow>): EditLi
 
 function EditLineItems({
   items,
+  shown,
+  products,
   lines,
   onChange,
   supplierName,
@@ -666,6 +669,9 @@ function EditLineItems({
   orderId,
 }: {
   items: EditLineItemRow[];
+  /** The same lines as shown and sent: an added one at the supplier's last price (W-3053). */
+  shown: EditLineItemRow[];
+  products: React.ComponentProps<typeof CasePackHint>["products"];
   lines: ReturnType<typeof useLineScans<EditLineItemRow>>;
   /** The state setter itself: a change is made on the newest lines, a scan may have just added one. */
   onChange: React.Dispatch<React.SetStateAction<EditLineItemRow[]>>;
@@ -679,8 +685,6 @@ function EditLineItems({
   const orderItems = useOrderItems(orderId);
   const saveMapping = useSaveProductMapping();
   const [createFromRow, setCreateFromRow] = React.useState<number | null>(null);
-  // One read for every line: the case hint needs each product's pieces per box.
-  const { data: lineProducts } = useLineProducts(items.map((r) => r.productId));
 
   const update = (i: number, patch: Partial<EditLineItemRow>) =>
     onChange((prev) => prev.map((row, idx) => (idx === i ? patchRow(row, patch) : row)));
@@ -766,23 +770,23 @@ function EditLineItems({
                   ? "Case Cost ($)"
                   : "Unit Cost ($)"}
             </label>
-            <CostField value={row.unitCost} label={`Cost, line ${i + 1}`}>
+            <CostField value={shown[i].unitCost} label={`Cost, line ${i + 1}`}>
               <input
                 type="number"
                 // B469: no `min` — a negative cost is a legitimate discount/deposit
                 // line (mirrors mobile scan-to-bill since #791); the server-side
                 // MONEY_INVARIANT check catches a bill that nets negative overall.
                 step="0.0001"
-                value={row.unitCost}
-                {...caseCostHintProps(row, i)}
+                value={shown[i].unitCost}
+                {...caseCostHintProps(shown[i], i)}
                 onChange={(e) =>
                   update(i, { unitCost: e.target.value, touched: true, costTyped: true })
                 }
                 className="h-9 w-full rounded border border-surface-border bg-white px-2 text-sm text-right text-navy focus:outline-none focus:ring-1 focus:ring-brand-500"
               />
             </CostField>
-            <CaseCostHint row={row} i={i} />
-            {costRequired && costMissing(row) && (
+            <CaseCostHint row={shown[i]} i={i} />
+            {costRequired && costMissing(shown[i]) && (
               <p role="alert" className="mt-1 text-xs text-danger">
                 Cost is required.
               </p>
@@ -804,7 +808,7 @@ function EditLineItems({
             row={row}
             rows={items}
             orderItems={orderItems}
-            products={lineProducts}
+            products={products}
             inputId={`vb-edit-pack-${i}`}
             onUse={(patch) => update(i, { ...patch, packSize: String(patch.packSize) })}
             className="sm:col-span-5"
@@ -933,7 +937,17 @@ export default function VendorBillDetailPage() {
       packSize: packSize ? String(packSize) : "",
       filled: true,
     }));
-  const lines = useLineScans(scans, editItems, setEditItems, add, pickedRow, updateBill.isPending);
+  // One read for every line: the case hint needs each product's pieces per box.
+  const { data: lineProducts } = useLineProducts(editItems.map((r) => r.productId));
+  // W-3053: a saved line counts as typed, so only a line added now takes a last price; `editItems` never holds one.
+  const { shown: shownItems, isLast } = useLastPrices(
+    isEditing && bill?.status === "DRAFT" ? editSupplierId : "",
+    editItems,
+    lineProducts,
+    !!bill?.purchaseOrder,
+  );
+  const busy = updateBill.isPending;
+  const lines = useLineScans(scans, editItems, setEditItems, add, pickedRow, busy, isLast);
   const { restart } = scans;
   const setEditing = React.useCallback(
     (on: boolean) => {
@@ -1215,12 +1229,12 @@ export default function VendorBillDetailPage() {
     if (!dueDateBox.current?.reportValidity()) return;
     if (scans.waits(allowDuplicate)) return;
     // Nothing is sent while a saved line has no cost: a blank is never booked as 0.
-    if (editItems.some(costMissing)) {
+    if (shownItems.some(costMissing)) {
       setCostRequired(true);
       return;
     }
     const leftOut = editItems.filter((r) => r.description.trim() && !(parseFloat(r.qty) > 0));
-    const items: CreateVendorBillItem[] = editItems
+    const items: CreateVendorBillItem[] = shownItems
       .filter((row) => row.description.trim() && parseFloat(row.qty) > 0)
       .map((row) => {
         const pack = rowUnit(row).factor;
@@ -1312,7 +1326,7 @@ export default function VendorBillDetailPage() {
 
   // ── Computed edit total ───────────────────────────────────────────────────────
   const editTotal = roundMoney(
-    editItems.reduce(
+    shownItems.reduce(
       (s, row) => s + (parseFloat(row.qty) || 0) * (parseFloat(row.unitCost) || 0),
       0,
     ),
@@ -1487,6 +1501,22 @@ export default function VendorBillDetailPage() {
             </p>
           </div>
         )}
+
+      {bill.looksLike && (
+        <p className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          This bill has the same quantities, prices and total as the paper scanned for{" "}
+          <Link href={`/vendor-bills/${bill.looksLike.id}`} className="font-semibold underline">
+            {bill.looksLike.billNumber}
+          </Link>
+          {" ("}
+          {bill.looksLike.billDate && `${fmtCalendarDay(bill.looksLike.billDate)}, `}
+          <Cost>
+            {fmt(bill.looksLike.totalOwed)}
+            {bill.looksLike.totalOwed !== Number(bill.totalOwed) && " now"}
+          </Cost>
+          ). If it is the same paper, void this one. If it is a new delivery, leave it.
+        </p>
+      )}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         {/* ── Bill detail (2/3) ── */}
@@ -1682,6 +1712,8 @@ export default function VendorBillDetailPage() {
                 <EditLineItems
                   orderId={bill.purchaseOrder?.id}
                   items={editItems}
+                  shown={shownItems}
+                  products={lineProducts}
                   lines={lines}
                   onChange={setEditItems}
                   supplierName={bill.supplier?.name}

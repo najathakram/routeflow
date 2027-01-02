@@ -59,7 +59,7 @@ describe("invoice customer move: the API's refusal union equals the shared one",
     const codes = [...shared.INVOICE_CUSTOMER_MOVE_REFUSAL_VALUES];
     expect(codes.indexOf("TARGET_INACTIVE")).toBe(codes.indexOf("TARGET_INVALID") + 1);
     expect(codes).not.toContain("REGULATED_HISTORY");
-    expect(codes).toHaveLength(18);
+    expect(codes).toHaveLength(17);
   });
 
   it("W-1909 PR-2: the money-received sentence and the closed-invoice sentence are the shared ones", () => {
@@ -125,9 +125,6 @@ describe("customerMoveRefusal: first hit wins, in the shared order", () => {
     invoiceGroupId: null,
     feeForPaymentId: null,
     legacyDocumentId: null,
-    recurringInvoiceId: null,
-    estimateLinks: 0,
-    claimedCommission: 0,
     order: null,
     target: {
       targetExempt: false,
@@ -165,7 +162,6 @@ describe("customerMoveRefusal: first hit wins, in the shared order", () => {
       { creditMemoLinks: 1 },
       { openPayRequests: 1 },
       { invoiceGroupId: "g" },
-      { claimedCommission: 1 },
       { totalsWouldChange: true },
       { deliveryBatchId: "b" },
     ] as Array<Partial<CustomerMoveFacts>>)
@@ -186,7 +182,6 @@ describe("customerMoveRefusal: first hit wins, in the shared order", () => {
       creditMemoLinks: 1,
       openPayRequests: 1,
       invoiceGroupId: "g",
-      claimedCommission: 1,
       target: {
         targetExempt: false,
         sameCustomer: true,
@@ -211,7 +206,6 @@ describe("customerMoveRefusal: first hit wins, in the shared order", () => {
       (x) => ({ ...x, creditMemoLinks: 0 }),
       (x) => ({ ...x, openPayRequests: 0 }),
       (x) => ({ ...x, invoiceGroupId: null }),
-      (x) => ({ ...x, claimedCommission: 0 }),
       (x) => ({ ...x, target: { ...CLEAN.target, inactive: true } }),
       (x) => ({ ...x, target: CLEAN.target }),
       (x) => ({ ...x, totalsWouldChange: false }),
@@ -294,7 +288,6 @@ describe("customerMoveRefusal: first hit wins, in the shared order", () => {
       creditMemoLinks: 1,
       openPayRequests: 1,
       invoiceGroupId: "g",
-      claimedCommission: 1,
       target: { ...CLEAN.target, sameCustomer: true, inactive: true },
       totalsWouldChange: true,
       filedPeriod: true,
@@ -312,7 +305,6 @@ describe("customerMoveRefusal: first hit wins, in the shared order", () => {
       (x) => ({ ...x, creditMemoLinks: 0 }),
       (x) => ({ ...x, openPayRequests: 0 }),
       (x) => ({ ...x, invoiceGroupId: null }),
-      (x) => ({ ...x, claimedCommission: 0 }),
       (x) => ({ ...x, target: { ...CLEAN.target, inactive: true } }),
       (x) => ({ ...x, target: CLEAN.target }),
       (x) => ({ ...x, totalsWouldChange: false }),
@@ -355,9 +347,6 @@ describe("W-1915: PAYMENT_GROUP, a payment group stays one customer's receipt", 
     invoiceGroupId: null,
     feeForPaymentId: null,
     legacyDocumentId: null,
-    recurringInvoiceId: null,
-    estimateLinks: 0,
-    claimedCommission: 0,
     order: null,
     target: {
       targetExempt: false,
@@ -379,7 +368,7 @@ describe("W-1915: PAYMENT_GROUP, a payment group stays one customer's receipt", 
     expect(MOVE_REFUSAL_COPY.PAYMENT_GROUP).toEqual(
       shared.INVOICE_CUSTOMER_MOVE_COPY.PAYMENT_GROUP,
     );
-    expect(codes).toHaveLength(18);
+    expect(codes).toHaveLength(17);
   });
 
   it("W-1915: sharedReceiptRows > 0 refuses PAYMENT_GROUP on a DRAFT and on a VOID invoice", () => {
@@ -410,9 +399,6 @@ describe("W-1909 PR-3: the one-step admission (admin, no payment row in any stat
     invoiceGroupId: null,
     feeForPaymentId: null,
     legacyDocumentId: null,
-    recurringInvoiceId: null,
-    estimateLinks: 0,
-    claimedCommission: 0,
     order: null,
     target: {
       targetExempt: false,

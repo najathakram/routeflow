@@ -4,7 +4,7 @@
 
 - `apps/web/app/(dashboard)/_components/HeaderBack.tsx`: `HeaderBack({…})`
 - `apps/web/app/(dashboard)/_components/LinkedDocPreviewModal.tsx`: `DivergenceNote({…})`, `LineTable({…})`, `LinkedOrderLine({…})`, `OrderPreviewModal({…})`, `InvoicePreviewModal({…})`
-- `apps/web/app/(dashboard)/_components/build-operator-nav.ts`: `SALES_AGENTS_LEAF`, `COMMISSIONS_LEAF`, `type OperatorNavContext`, `buildOperatorNav(ctx)`, `buildOperatorNavIndex(ctx)`
+- `apps/web/app/(dashboard)/_components/build-operator-nav.ts`: `SALES_AGENTS_LEAF`, `COMMISSIONS_LEAF`, `type OperatorNavContext`, `buildOperatorNav(ctx)`, `buildOperatorNavIndex(ctx)`, `buildSearchNav(ctx)`
 - `apps/web/app/(dashboard)/_components/gates/PlanGateBoundary.tsx`: `PlanGateBoundary({…})`
 - `apps/web/app/(dashboard)/_components/gates/PlanGates.tsx`: `LockedPage({…})`, `GraceBanner({…})`, `InlineResolveModal({…})`
 - `apps/web/app/(dashboard)/_components/gates/RouteGuard.tsx`: `RouteGuard({…})`
@@ -173,7 +173,7 @@
 - `apps/web/app/(dashboard)/inventory/_components/modal-panel.ts`: `MODAL_PANEL`, `MODAL_FORM`, `MODAL_BODY`, `MODAL_FOOTER`
 - `apps/web/app/(dashboard)/inventory/_components/po-scan-lines.ts`: `interface CatalogMeta`, `catalogMetaById(rows)`, `interface POProductRow`, `rowsCarryCatalogMeta(rows)`, `rowMetaById(rows)`, `interface POSelectProduct`, `poSelectOptions(products, meta)`, `addEntryUnit(lines, product, unitsPerBox, level?, makeLine)`, `poScanCue(r)`
 - `apps/web/app/(dashboard)/inventory/_components/purchase-orders-edit.ts`: `MIN_QTY`, `MAX_QTY`, `MAX_COST`, `interface EditLine`, `lineFloor(l)`, `emptyEditLine()`, `toEditLine(item, livePack)`, `validateEditLines(lines, unitsPerBoxFor)`, `buildUpdateItems(lines, unitsPerBoxFor)`, `lineNotesOf(po, lines)`, `linesChanged(po, items)`, `interface BulkResult`, `bulkSetQuantity(lines, picked, qty, unitsPerBoxFor)`, `costInRange(n)`, `bulkSetCost(lines, picked, cost)`, `bulkChangeCost(lines, picked, percent)`, `bulkRemove(lines, picked)`, `isReceived(po)`, `isEditable(po)`, `explainEditError(err)`
-- `apps/web/app/(dashboard)/inventory/_components/purchase-orders-shared.ts`: `interface Supplier`, `type POStatus`, `interface POItem`, `interface PurchaseOrder`, `interface POLineItem`, `emptyPOLine()`, `interface POLineResolved`, `resolvePOLineAmounts(line, unitsPerBox)`, `{linePack}`, `resolveStoredPOLineAmounts(item, livePack)`, `resolvePOLine(line, unitsPerBox)`, `toCreateItem(line, unitsPerBox)`, `onHandOf(v)`, `onHandLabel(raw, livePack)`, `poLineName(item, catalogName?)`, `costlessLineIndexes(lines, packFor)`, `costlessLineMessage(index)`, `outstandingQty(item)`, `sayQty(n, unitsPerBox)`, `overReceiptMessage(qty, item, unitsPerBox)`
+- `apps/web/app/(dashboard)/inventory/_components/purchase-orders-shared.ts`: `interface Supplier`, `type POStatus`, `interface POItem`, `interface PurchaseOrder`, `liveBillOf(po)`, `interface POLineItem`, `emptyPOLine()`, `interface POLineResolved`, `resolvePOLineAmounts(line, unitsPerBox)`, `{linePack}`, `resolveStoredPOLineAmounts(item, livePack)`, `resolvePOLine(line, unitsPerBox)`, `toCreateItem(line, unitsPerBox)`, `onHandOf(v)`, `onHandLabel(raw, livePack)`, `poLineName(item, catalogName?)`, `costlessLineIndexes(lines, packFor)`, `costlessLineMessage(index)`, `outstandingQty(item)`, `sayQty(n, unitsPerBox)`, `overReceiptMessage(qty, item, unitsPerBox)`
 - `apps/web/app/(dashboard)/inventory/_components/stock-kpis.ts`: `stockKpis(rows)`, `visibleStockRows(rows, showInactive)`
 - `apps/web/app/(dashboard)/inventory/_components/use-inventory-tab.ts`: `useInventoryTab()`
 - `apps/web/app/(dashboard)/inventory/_components/use-po-scan.ts`: `usePurchaseOrderScan({…})`
@@ -215,7 +215,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/_components/MirrorDelivery.tsx`: `MirrorDelivery(props)`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/MovedPricesNote.tsx`: `MovedPricesNote(o)`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/NoEmailModal.tsx`: `type SendBlocked`, `NoEmailModal({…})`
-- `apps/web/app/(dashboard)/invoices/[id]/_components/PaymentRowActions.tsx`: `isPaymentEditable(pmt, status, saleInvoice)`, `PaymentRowActions({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/_components/PaymentRowActions.tsx`: `isPaymentEditable(pmt, status)`, `PaymentRowActions({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/PendingMirrorNote.tsx`: `PendingMirrorNote({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/RecordPaymentModal.tsx`: `RecordPaymentModal({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/RevisedSendPrompt.tsx`: `RevisedSendPrompt({…})`
@@ -230,13 +230,13 @@
 - `apps/web/app/(dashboard)/invoices/[id]/credit-note-of.ts`: `creditNoteOf(pmt)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/LockedPackInput.tsx`: `LockedPackInput({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/SoldUnitQty.tsx`: `SoldUnitQty({…})`
-- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/ChargeNameField.tsx`: `ChargeNameField({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/CreditMemoForDifference.tsx`: `interface MemoHold`, `CreditMemoForDifference({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/EditLineAids.tsx`: `interface EditAidsLine`, `interface StartedFrom`, `useEditLineAids(o)`, `type EditLineAidsState`, `EditPriceAids({…})`, `EditStockNote({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/EditSaveBar.tsx`: `interface EditSaveBarProps`, `EditSaveBar(p)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/InvoiceNotEditable.tsx`: `InvoiceNotEditable({…})`
-- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/IssuedEditReview.tsx`: `IssuedEditReview({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/IssuedEditReview.tsx`: `interface OpenReview`, `IssuedEditReview({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/LastLineNotice.tsx`: `LastLineNotice({…})`, `EmptyDraftNotice({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/LineWording.tsx`: `ChargeNameField({…})`, `orderPart(lines)`, `LineWording({…})`, `fixedWhy(sent)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/NewLineUnit.tsx`: `pickedUnitFields(product, scanQty?, count)`, `withChosenUnit(item, option, refresh, tier)`, `useUnitList(item)`, `NewLineUnit({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/RefusalNotice.tsx`: `DOOR_LINK`, `RefusalNotice({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/StoredLineUnit.tsx`: `StoredLineUnit({…})`
@@ -658,4 +658,3 @@
 - `apps/web/app/(dashboard)/settings/_components/DueDigestCard.tsx`: `DUE_DIGEST_COPY`, `DueDigestCard({…})`
 - `apps/web/app/(dashboard)/settings/_components/DueDigestToggle.tsx`: `DueDigestToggle()`
 - `apps/web/app/(dashboard)/settings/_components/FulfillmentSettingsTab.tsx`: `FulfillmentSettingsTab()`
-- `apps/web/app/(dashboard)/settings/_components/GoHighLevelSettingsTab.tsx`: `interface CrmActivityRow`, `interface CrmConfigView`, `interface CrmImportPreviewView`, `interface GoHighLevelSettingsTabProps`, `GoHighLevelSettingsTab(props)`, `GoHighLevelSettingsTabConnected()`

@@ -114,6 +114,7 @@ import {
 import { auditTrackedCategoryWrite } from "../tracked-categories/tracked-category-audit";
 import { txConflictState } from "../common/tx-retry";
 import {
+  effectiveCategoryIdsUnder,
   keepLabelsOnReparent,
   planReparentLabels,
 } from "../product-labels/keep-labels-on-reparent";
@@ -912,6 +913,8 @@ export class ProductsService {
       reparentVia?: FamilyAssignVia;
       /** The catalog copy: `name` is a complete name already, taken over with its flavor (or none) as it is. */
       nameIsWhole?: boolean;
+      /** W-4027: the import this belongs to. Its Undo leaves the product on its own. */
+      linkId?: string;
     },
   ) {
     // SA-823 R11: a product born under a parent is audited with its door; refuse before any read or write.
@@ -1221,6 +1224,10 @@ export class ProductsService {
         actor: { id: options?.actorId ?? null, name: options?.actorName ?? null },
       });
       if (dto.parentProductId && options?.reparentVia) {
+        const { linkId } = options;
+        const after = linkState(row);
+        const own = { variantName: null, nameIsWhole: false, parentProductId: null };
+        const before = { ...after, ...own, kind: "STANDARD" as const };
         // SA-823 R11: a product born under a parent is an assignment too (fromParentId null), in this same tx.
         await writeFamilyAssigned(tx, {
           tenantId,
@@ -1230,6 +1237,7 @@ export class ProductsService {
           toParentId: dto.parentProductId,
           variantName: row.variantName ?? null,
           via: options.reparentVia,
+          link: linkId ? { linkId, labelIds: [], before, after } : undefined,
         });
       }
       return row;
@@ -2005,7 +2013,8 @@ export class ProductsService {
         }
       }
       if (size.to !== undefined && row.unitsPerBox !== size.to) {
-        const replaced = { ...product, from: row.unitsPerBox, to: size.to };
+        const { priceAnswer: prices } = dto;
+        const replaced = { ...product, from: row.unitsPerBox, to: size.to, prices };
         if (priceReading !== "piece") await recordBoxSize(tx, replaced, sizeActor);
         row = await tx.product.update({
           where: { id },
@@ -2061,6 +2070,12 @@ export class ProductsService {
       // effective before and is not after becomes its own INCLUDE, in this tx (rolls the parent write back on failure).
       const fromParentId = before?.parentProductId ?? null;
       if (dto.parentProductId !== undefined && dto.parentProductId !== fromParentId) {
+        const { back, labelIds, category } = options.link ?? {};
+        // W-4027: the category was changed by the import or since, so the label it names is no longer the family's alone
+        const named =
+          back && category !== undefined && labelNameKey(category) !== labelNameKey(row.category)
+            ? await labelIdForText(tx, tenantId, row.category)
+            : null;
         keptLabels = (
           await keepLabelsOnReparent(tx, {
             tenantId,
@@ -2071,7 +2086,7 @@ export class ProductsService {
             // An echo of a parent that moved concurrently took no locks up front: an empty set, so anything to keep is the
             // retryable 409 rather than a label lock after the row lock.
             lockedCategoryIds: reparentLocks ?? new Set<string>(),
-            dropCategoryIds: options.link?.back && options.link.labelIds,
+            dropCategoryIds: back && labelIds?.filter((label) => label !== named),
           })
         ).keptLabels;
         // SA-823 R11: the assignment is audited in THIS transaction (rolls back with the reparent); an echo never gets here.
@@ -2107,7 +2122,15 @@ export class ProductsService {
               ? { undoOf: options.link.linkId }
               : {
                   linkId: options.link.linkId,
-                  labelIds: options.link.labelIds,
+                  labelIds: labelIds ?? [
+                    ...((await effectiveCategoryIdsUnder(
+                      tx,
+                      tenantId,
+                      row.parentProductId,
+                      null,
+                    )) ?? []),
+                  ],
+                  category,
                   before: linkState(before),
                   after: linkState(row),
                 }),

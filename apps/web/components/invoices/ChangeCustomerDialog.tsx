@@ -56,8 +56,8 @@ import { moveFailureCopy } from "@/lib/invoice-customer-move-failure-copy";
 import { saleChangedMeanwhile } from "@/lib/sale-changed-meanwhile";
 import { unvoidFailureCopy } from "@/lib/unvoid-refusal-copy";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
-import { useChangeInvoiceCustomer, type Invoice } from "@/lib/api/invoices";
-import { issuedBeforeUndo, SaleMoveList, useSaleToMove } from "./SaleMoveList";
+import { fetchInvoice, useChangeInvoiceCustomer, type Invoice } from "@/lib/api/invoices";
+import { issuedBeforeUndo, SaleMoveList, SaleSourceNotes, useSaleToMove } from "./SaleMoveList";
 import { useOptionalAuth } from "@/lib/auth-context";
 import { fmt, fmtDate } from "@/lib/formatting";
 import {
@@ -190,6 +190,7 @@ export function ChangeCustomerDialog({
     | "payments"
     | "sendState"
     | "voidSaleOffered"
+    | "recurringInvoiceId"
   >;
   /** W-1909 PR-3: a tenant admin may move a SENT, unpaid invoice in one step (the server decides; this only shows the picker). */
   canMoveSent?: boolean;
@@ -337,11 +338,17 @@ export function ChangeCustomerDialog({
           const takeBack = async () => {
             const drafts = together.order ? await issuedBeforeUndo(invoice.id, together.order) : [];
             // mutateAsync: the dialog is unmounted by the time Undo is tapped, so per-call callbacks would not fire.
-            const undone = await move.mutateAsync({
+            const undo = move.mutateAsync({
               id: invoice.id,
               customerId: back!,
               expectedUpdatedAt: moved.updatedAt,
               ...(moved.customerMoveId ? { undoOf: moved.customerMoveId } : {}),
+            });
+            const undone: Awaited<typeof undo> = await undo.catch(async (e) => {
+              // W-3910: only the answer may have got lost; a sale that is back with the old customer is undone.
+              const now = await fetchInvoice(invoice.id).catch(() => null);
+              if (!now || now.customer?.id !== back) throw e;
+              return now;
             });
             const named = drafts.length > 0 && invoiceCustomerMoveUndoDrafts(drafts, oldName);
             const needsStop = undone.needsStop && INVOICE_CUSTOMER_MOVE_NEEDS_STOP_NOTE;
@@ -691,6 +698,13 @@ export function ChangeCustomerDialog({
             <SaleMoveList
               pressedId={invoice.id}
               order={together.order}
+              newName={picked.businessName}
+            />
+          )}
+          {picked && (
+            <SaleSourceNotes
+              order={together.order}
+              recurring={!!invoice.recurringInvoiceId}
               newName={picked.businessName}
             />
           )}

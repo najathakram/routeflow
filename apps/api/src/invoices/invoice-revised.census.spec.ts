@@ -65,6 +65,10 @@ describe("IF-2b census 1: no non-test file deletes or updates AuditLog rows", ()
       4,
       "updates the meta of ONE hand-over claim row (PICKUP_COMPLETE_CLAIM) by id and tenant; never another action",
     ],
+    "apps/api/src/orders/line-stock-compare.ts": [
+      1,
+      "writes the day's counts into the ONE row (STOCK_RULE_COUNTS) this server made, by its own random id; never another action",
+    ],
   };
 
   it("the deleters and updaters found are exactly the allowed list, at their counts", () => {

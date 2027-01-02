@@ -112,7 +112,8 @@ const editFields = only("issuedEditOn creditedLineIds discountEnds feeForPayment
   movedPrices: only("id was reason price back left unread"), // W-3621
 });
 const withReasons = (out: Row, row: Row): Row => {
-  const reasons = only("", { items: only("id overrideReason") })(row).items as Row[] | undefined;
+  const reasons = only("", { items: only("id overrideReason packAtNewPrice") })(row).items as
+    Row[] | undefined;
   const items = out.items as Row[] | undefined;
   return items ? { ...out, items: items.map((line, i) => ({ ...line, ...reasons![i] })) } : out;
 };
@@ -161,7 +162,7 @@ export const recordedWithCredit: Answer = (out) => ({
 });
 
 const FIGURES = `route wouldRefuse statusAfter totalAfter subtotalAfter taxAfter taxDifference balanceAfter creditCreated
-  reason`;
+  creditInAll reason`;
 /** Which rule or payment holds a refused change: words and a yes/no, never an amount. */
 const HOLD = "heldBy by uncited";
 const saleFigures = only(

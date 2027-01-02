@@ -642,7 +642,7 @@ describe("W-3164: the discount typed on a sent sale", () => {
 
   it("the note no longer names the discount", () => {
     open();
-    expect(screen.getByText("Wording and tax stay as billed on a sent sale.")).toBeInTheDocument();
+    expect(screen.getByText("Tax stays as billed on a sent sale.")).toBeInTheDocument();
   });
 });
 

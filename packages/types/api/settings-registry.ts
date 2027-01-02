@@ -143,7 +143,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   cfg("settings.listColumns.payments", "/finance/payments", { adminOnly: true }),
   // IF-9b: the business's default rows per page on lists (a person's own pick wins).
   cfg("lists.defaultPageSize", "/settings?tab=profile"),
-  // IF-1b: what New invoice opens on (chooser or sale); a tenant admin sets it on Settings > Invoicing.
+  // IF-1b: what New invoice opens on (chooser, sale or invoices_only); a tenant admin sets it on Settings > Invoicing.
   cfg("invoices.startMode", "/settings?tab=invoicing", { adminOnly: true }),
   // IF-8b: who is copied on the invoice email (0-3 addresses) and whether automatic sends copy them; a tenant admin sets both on Settings > Invoicing.
   cfg("invoice.ccRecipients", "/settings?tab=invoicing", { adminOnly: true }),

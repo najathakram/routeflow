@@ -50,6 +50,17 @@ describe("rebaseInvoiceEdit", () => {
     expect(out.state.header).toEqual({ notes: "their note", terms: "Net 30" });
   });
 
+  it("W-3164: someone's new words on a line are kept, mine on that line are named, and a landed save is known", () => {
+    const say = (description: string) => ({ ...line("b", 3), description });
+    const fresh = server({ updatedAt: "t2", lines: [line("a", 2), say("Crate, red")] });
+    const theirs = rebaseInvoiceEdit(base, mine, fresh);
+    expect(theirs.kind === "changed" && theirs.state.lines[1].description).toBe("Crate, red");
+    const other = { ...mine, lines: [line("a", 2), say("Crate, blue")] };
+    expect(rebaseInvoiceEdit(base, other, fresh)).toMatchObject({ clash: ["B"] });
+    const same = { ...mine, lines: [line("a", 2), say("Crate, red ")] };
+    expect(rebaseInvoiceEdit(base, same, fresh, true)).toEqual({ kind: "saved" });
+  });
+
   it("W-3164: a payment and someone's line discount: theirs is kept, and my own on that line is named", () => {
     const off = (n: number) => ({ ...line("b", 3), discount: n });
     const payments = [{ amount: 50, status: "PAID" }];

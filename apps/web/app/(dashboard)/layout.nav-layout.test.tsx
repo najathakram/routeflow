@@ -1,5 +1,5 @@
 import * as React from "react";
-import { render, screen, fireEvent, cleanup, within } from "@testing-library/react";
+import { act, render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@/lib/i18n";
 import { createTestQueryClient } from "@/test-utils/render";
@@ -13,6 +13,13 @@ import DashboardLayout from "./layout";
 let mockPath = "/orders";
 const mockPush = jest.fn();
 let paletteNav: NavEntry[] = [];
+let paletteInvoicesOnly: boolean | undefined;
+let mockHidden = ["/orders"];
+const mockGet = jest.fn();
+jest.mock("@/lib/api-client", () => ({
+  ...jest.requireActual("@/lib/api-client"),
+  apiClient: { get: (...a: unknown[]) => mockGet(...a) },
+}));
 // W-3531: this suite has no server, so an operator's access read would wait for ever.
 jest.mock("@/lib/staff-access", () => ({
   ...jest.requireActual("@/lib/staff-access"),
@@ -27,7 +34,7 @@ jest.mock("@/components/insights/use-insights-access", () => ({
   useInsightsAccess: () => false,
 }));
 jest.mock("@/lib/api/nav-layout", () => ({
-  useNavLayout: () => ({ data: { pinned: [], order: [], hidden: ["/orders"] } }),
+  useNavLayout: () => ({ data: { pinned: [], order: [], hidden: mockHidden } }),
 }));
 jest.mock("@/lib/api/counter-sale", () => ({
   useCounterSaleGate: () => ({ showButton: false }),
@@ -78,8 +85,9 @@ jest.mock("@/lib/drive-mode", () => ({
 jest.mock("@/lib/presence-cookies", () => ({ setLastPortalCookie: jest.fn() }));
 jest.mock("@/components/TenantLogo", () => ({ TenantLogo: () => <span>logo</span> }));
 jest.mock("@/components/CommandPalette", () => ({
-  CommandPalette: ({ nav }: { nav: NavEntry[] }) => {
+  CommandPalette: ({ nav, invoicesOnly }: { nav: NavEntry[]; invoicesOnly?: boolean }) => {
     paletteNav = nav;
+    paletteInvoicesOnly = invoicesOnly;
     return null;
   },
   useCommandPalette: () => ({ open: false, setOpen: jest.fn() }),
@@ -103,7 +111,10 @@ function renderShell() {
   );
 }
 
+beforeEach(() => mockGet.mockRejectedValue(new Error("offline")));
 afterEach(() => {
+  mockHidden = ["/orders"];
+  mockGet.mockReset();
   cleanup();
   localStorage.clear();
   mockPush.mockClear();
@@ -125,5 +136,52 @@ describe("SA-1228 F-2: a hidden page is hidden from the menu, never blocked", ()
     fireEvent.keyDown(window, { key: "g" });
     fireEvent.keyDown(window, { key: "o" });
     expect(mockPush).toHaveBeenCalledWith("/orders");
+  });
+});
+
+describe("W-2923: Past orders in the sidebar of an Invoices only business", () => {
+  const shell = (mode: string, orders: () => Promise<unknown>) => {
+    mockHidden = [];
+    mockGet.mockImplementation((url: string) =>
+      url === "/settings"
+        ? Promise.resolve({ data: { invoiceStartMode: mode } })
+        : url === "/orders"
+          ? orders()
+          : Promise.reject(new Error("offline")),
+    );
+    renderShell();
+    return within(screen.getByTestId("sidebar-aside"));
+  };
+  const total = (n: number) => () => Promise.resolve({ data: { data: [], meta: { total: n } } });
+  const orderReads = () => mockGet.mock.calls.filter(([url]) => url === "/orders");
+
+  it("names how many orders are open, counted as the dashboard counts them", async () => {
+    const aside = shell("invoices_only", total(12));
+    expect(await aside.findByText("Past orders · 12 open")).toBeInTheDocument();
+    expect(aside.queryByText("Dispatch")).toBeNull();
+    expect(aside.queryByText("Routes")).toBeNull();
+    expect(paletteInvoicesOnly).toBe(true);
+    expect(navLeaves(paletteNav).map((l) => l.label)).toContain("Routes");
+    expect(orderReads()[0][1]).toEqual({ params: { statusGroup: "ACTIVE", page: 1, limit: 1 } });
+  });
+
+  it.each([
+    ["none are open", total(0)],
+    ["the count can't load", () => Promise.reject(new Error("down"))],
+  ])("shows no number when %s", async (_name, orders) => {
+    const aside = shell("invoices_only", orders);
+    expect(await aside.findByText("Past orders")).toBeInTheDocument();
+    await waitFor(() => expect(orderReads()).toHaveLength(1));
+    expect(aside.queryByText(/open$/)).toBeNull();
+  });
+
+  it.each(["chooser", "sale"])("%s keeps the full menu and counts nothing", async (mode) => {
+    const aside = shell(mode, total(12));
+    await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/settings"));
+    await act(async () => {});
+    expect(aside.getByText("All Orders")).toBeInTheDocument();
+    expect(aside.getByText("Dispatch")).toBeInTheDocument();
+    expect(paletteInvoicesOnly).toBe(false);
+    expect(orderReads()).toHaveLength(0);
   });
 });

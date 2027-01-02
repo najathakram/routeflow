@@ -2,6 +2,7 @@ import { InvoiceStatus } from "@prisma/client";
 import { orderLineTest, roundMoney, unitNameKey } from "@routeflow/pricing";
 import type { Projected } from "../orders/edit-overpay-judge";
 import { ORDER_LINE_INCLUDE, statedTaxRate } from "./invoice-line-name";
+import { withLoosePacks } from "./loose-line-pack";
 import { isNsfLine, type NsfLineFacts } from "./nsf-line";
 import { REVISION_HEADER_SELECT, REVISION_LINE_SELECT } from "./invoice-audit";
 // discount-source: exempt (isPreTaxDoc reads the ORDER's own createdAt (an order has no source); the invoice rows it loads never reach the mode)
@@ -256,7 +257,7 @@ export async function loadResyncInputs(
         where: { id: orderId },
         include: { lineItems: { include: ORDER_LINE_INCLUDE } },
       })
-      .then((o: any) => statedTaxRate(db, o));
+      .then(async (o: any) => statedTaxRate(db, await withLoosePacks(db, o)));
   const loose = invoices.some((i: any) =>
     (i.items ?? []).some((it: any) => !it.orderItemId && !isNsfLine(it)),
   );

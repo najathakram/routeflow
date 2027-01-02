@@ -10,6 +10,8 @@ import {
   AuditController,
   assertMayReadHistory,
 } from "./audit.controller";
+import { validate } from "class-validator";
+import { AuditHistoryQueryDto } from "./dto/audit-history-query.dto";
 import { PERMISSION_KEY } from "../auth/permissions/permission.decorators";
 
 /**
@@ -39,6 +41,13 @@ describe("audit history read access (R13)", () => {
     expect(Object.keys(AUDIT_READ_ACCESS_BY_ENTITY).sort()).toEqual(
       [...AUDIT_ENTITY_TYPE_VALUES].sort(),
     );
+  });
+
+  it("GET /audit/history takes no Order: no screen shows an order's own history", async () => {
+    const problems = (entityType: string) =>
+      validate(Object.assign(new AuditHistoryQueryDto(), { entityType, entityId: "x" }));
+    expect(await problems("invoice")).toEqual([]);
+    expect((await problems("Order")).map((p) => p.property)).toEqual(["entityType"]);
   });
 
   it("a tenant admin reads every record type with no permissions read", async () => {

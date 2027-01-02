@@ -289,7 +289,7 @@ describeDb("row 497 — a buyer's full-list replace keeps unchanged overrides, r
     });
   });
 
-  it("R4: an untouched PLAIN tier line stays as stored; a changed quantity re-prices at the current tier (W-3131)", async () => {
+  it("R4: an untouched PLAIN tier line stays as stored; a raised one keeps its price (W-3131, W-2973)", async () => {
     const a = await product("r4a");
     const b = await product("r4b");
     const o = await order([
@@ -317,9 +317,11 @@ describeDb("row 497 — a buyer's full-list replace keeps unchanged overrides, r
       { productId: a, qty: 30, orderItemId: kept[a] },
       { productId: b, qty: 30, orderItemId: kept[b] },
     ]);
-    // hand: 30 pieces at the $12 box price: 2 x 12 + 6 x (12 / 12) = $30.00 each
-    for (const l of (await rows(o.id)).map(shape))
-      expect(l).toMatchObject({ unitPrice: 12, priceType: "STANDARD", subtotal: 30 });
+    // hand: 30 pieces are 2.5 boxes: x $11 = $27.50, x $9 = $22.50 (the $12 tier would give $30.00 each)
+    expect((await rows(o.id)).map(shape)).toMatchObject([
+      { unitPrice: 11, priceType: "STANDARD", subtotal: 27.5 },
+      { unitPrice: 9, priceType: "SPECIAL", originalPrice: 12, subtotal: 22.5 },
+    ]);
   });
 
   it("R5: a changed product prices at the tier; a new line beside a kept override carries no stamp", async () => {

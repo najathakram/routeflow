@@ -191,7 +191,7 @@ describe("invoices/[id]: a READ_ONLY refusal is one toast with Pay now (W-1942b)
 
   it("the row Void of a payment", async () => {
     seedSession("TENANT_ADMIN");
-    mockInvoiceStatus = "PAID";
+    mockInvoiceStatus = "WRITTEN_OFF"; // no Edit there, so the flagged row shows its own Void (W-3635)
     mockPatch.mockRejectedValueOnce(READ_ONLY());
     const queryClient = clientWithPayNow();
     renderWithProviders(<InvoiceDetailPage />, { queryClient });

@@ -3,7 +3,7 @@
 // the modes equal to the shared ones. Only the settings controller reads it: the mode picks a screen, never an API
 // behaviour (invoices/invoices.create.start-mode.spec.ts holds that census).
 
-export const INVOICE_START_MODES = ["chooser", "sale"] as const;
+export const INVOICE_START_MODES = ["chooser", "sale", "invoices_only"] as const;
 export type InvoiceStartMode = (typeof INVOICE_START_MODES)[number];
 
 /** The SystemConfig key (GET/PATCH /settings `invoiceStartMode`). */

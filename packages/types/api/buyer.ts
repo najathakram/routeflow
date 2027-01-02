@@ -283,6 +283,8 @@ export interface BuyerProduct {
    * Where the seller hides backorders, `inStock` / `stockStatus` already read as in stock.
    */
   canBackorder?: boolean;
+  /** Only with `group=family`, on neighbours that share a main product (two or more shown). */
+  family?: { id: string; name: string };
 }
 
 /** GET /buyer/favorites — NOT a BuyerProduct: `id` is the favorite row's id; the product is

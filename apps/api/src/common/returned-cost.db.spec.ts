@@ -27,6 +27,7 @@ import { SystemConfigService } from "../system-config/system-config.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { EncryptionService } from "./encryption.service";
 import { IdempotencyService } from "./idempotency.service";
+import { SIZES_MARKED_SINCE } from "../invoices/loose-line-pack";
 import { describeDb, requireLocalDatabaseUrl } from "./testing/db-spec";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -63,6 +64,7 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
 
   beforeAll(async () => {
     requireLocalDatabaseUrl();
+    SIZES_MARKED_SINCE.setTime(0); // W-3985 reads lines made since it went live
     tenantCtx = new TenantContextService();
     prisma = new PrismaService(tenantCtx);
     await prisma.$connect();
@@ -614,7 +616,7 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
     );
     const [bill] = (await b.run(() => invoices.createInvoiceFromOrder(order.id))) as any[];
     const line = await b.db.invoiceItem.findFirstOrThrow({ where: { invoiceId: bill.id } });
-    expect([Number(line.qty), line.unitsPerBox, line.boxes]).toEqual([24, 4, null]);
+    expect([Number(line.qty), line.unitsPerBox, line.boxes]).toEqual([24, 1, null]);
     await b.db.invoice.update({ where: { id: bill.id }, data: { status: "SENT" } });
     expect(await b.profit(THIS)).toEqual(figures(84, 24, 0, 60));
     expect(await b.margin(THIS)).toEqual(figures(84, 24, 0, 60));

@@ -7,7 +7,7 @@
  *     subtotal is the new count x the KEPT price (never the $20 tier price)
  *  Q2 an explicit price change without a reason saves (W-2854)
  *  Q3 a STANDARD (tier-priced) stored line keeps its stored price on a qty-only edit, as a pack line does
- *  Q4 the BUYER's count diff re-prices that tier line at the current tier (SA-507b: 19 -> 20)
+ *  Q4 the BUYER's count diff keeps that line's 19, below the current tier's 20 (W-2973)
  *  Q5 the BUYER's count diff keeps an override: price, type, reason and stamp
  *
  * Run via `npm run local:test:db` (compose Postgres); collected only by jest.db.config.js. Test tenant only
@@ -185,7 +185,7 @@ describeDb("H3 qty-only unit edit keeps the stored price — real Postgres", () 
     expect(row.overriddenBy).toBeNull();
   });
 
-  it("Q4: the BUYER's count diff re-prices a plain tier line at the current tier (SA-507b)", async () => {
+  it("Q4: the BUYER's count diff keeps a plain tier line's price below the current tier (W-2973)", async () => {
     const line = await seedLine({
       unitPrice: "19.00",
       subtotal: "57.00",
@@ -195,9 +195,9 @@ describeDb("H3 qty-only unit edit keeps the stored price — real Postgres", () 
       overriddenBy: null,
     });
     const row = await qtyEdit(line.id, { id: line.id, qty: 2 }, true);
-    expect(Number(row.unitPrice)).toBe(20);
-    expect(Number(row.subtotal)).toBe(40);
-    expect(row.priceType).toBe("SPECIAL");
+    expect(Number(row.unitPrice)).toBe(19);
+    expect(Number(row.subtotal)).toBe(38);
+    expect(row.priceType).toBe("STANDARD");
   });
 
   it("Q5: the BUYER's count diff keeps an override: price, type, reason and stamp", async () => {

@@ -11,6 +11,7 @@
 import { Test, TestingModule } from "@nestjs/testing";
 import { ConfigService } from "@nestjs/config";
 import { randomUUID } from "crypto";
+import { Client } from "pg";
 import { ImportService } from "./import.service";
 import {
   ProductFamilyImportService,
@@ -26,6 +27,8 @@ import { ProductsService } from "../products/products.service";
 import { FamilyJoinService } from "../products/family-join.service";
 import { ProductFamilyLinksService } from "../products/product-family-links.service";
 import { ProductFamiliesService } from "../products/product-families.service";
+import { ProductLabelsAdminService } from "../product-categories/product-labels-admin.service";
+import { ProductLabelsService } from "../product-labels/product-labels.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { EntitlementAuthority } from "../billing/entitlement-authority.service";
 import { FeatureOverrideService } from "../billing/feature-override.service";
@@ -53,6 +56,7 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
   let tenantCtx: TenantContextService;
   let importService: ImportService;
   let links: ProductFamilyLinksService;
+  let products: ProductsService;
   let tenantId: string;
   let pricingMode = "off";
 
@@ -119,11 +123,18 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
     }).compile();
     importService = module.get(ImportService);
     links = module.get(ProductFamilyLinksService);
+    products = module.get(ProductsService);
   });
 
   afterAll(async () => {
     if (tenantId) {
       await prisma.auditLog.deleteMany({ where: { tenantId } }).catch(() => {});
+      await prisma.sellingRestriction.deleteMany({ where: { tenantId } }).catch(() => {});
+      await prisma.productCategoryLabel.deleteMany({ where: { tenantId } }).catch(() => {});
+      await prisma.systemConfig.deleteMany({ where: { tenantId } }).catch(() => {});
+      await prisma.customerAddress.deleteMany({ where: { tenantId } }).catch(() => {});
+      await prisma.customer.deleteMany({ where: { tenantId } }).catch(() => {});
+      await prisma.user.deleteMany({ where: { tenantId } }).catch(() => {});
       // variants first (parent FK), then everything else of the throwaway tenant
       await prisma.product
         .deleteMany({ where: { tenantId, parentProductId: { not: null } } })
@@ -280,6 +291,7 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
         `${F} - Grape,41,5\n${F} - Plum,42,5\n${F} China - Melon,43,5\n` +
         `${F} - Date,44,10\nAcme Broom,9,5\n`;
       expect((await run(csv, true)).familyJoin).toBeUndefined();
+      const gte = new Date();
       const out = await run(csv);
       expect([out.created, out.skippedRows]).toEqual([5, []]);
       expect((await shown(fam.id)).slice(2).sort()).toEqual([
@@ -291,7 +303,7 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
       expect(out.familyJoin?.joined).toHaveLength(3);
       expect(out.familyJoin?.unsure).toMatchObject([{ name: `${F} - Date`, why: "pack" }]);
       const presses = await prisma.auditLog.findMany({
-        where: { tenantId, entityType: "ProductLink" },
+        where: { tenantId, entityType: "ProductLink", createdAt: { gte } },
       });
       expect(presses.map((p) => p.entityId)).toEqual([out.familyJoin!.linkId]);
       // the page was left: the settings card offers the same Undo
@@ -414,6 +426,637 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
         [`${F} - Zest`, "Zest", true],
       ]);
       expect((await run(csv)).unchanged).toBe(3);
+    });
+  });
+
+  describe("W-4027: one Undo takes back the families of one import", () => {
+    let n = 0;
+    const HEAD = "Item Name,SKU,Rate,Family,Variant Name\n";
+    const actor = { actorId: null, actorName: null };
+    const heading = (F: string) =>
+      prisma.product.findFirst({ where: { tenantId, name: F, kind: "FAMILY" } });
+    const fam = (F: string) => seed(`${F}-F`, F, { kind: "FAMILY" });
+    /** What a family decides of a product; the rest is asked where it matters. */
+    const place = async (id: string) => {
+      const p = await prisma.product.findUniqueOrThrow({ where: { id } });
+      return [p.name, p.variantName, p.nameIsWhole, p.kind, p.parentProductId];
+    };
+    const presses = () => prisma.auditLog.count({ where: { tenantId, entityType: "ProductLink" } });
+    const moves = () =>
+      prisma.auditLog.count({ where: { tenantId, action: "product.family_assigned" } });
+    const last = () => tenantCtx.run(tenantId, () => links.last());
+    /** The Undo of this import, as the note on its page sends it: to the end, whatever stays. */
+    const undo = async (out: Awaited<ReturnType<typeof run>>) => {
+      const linkId = out.familyJoin?.linkId;
+      const all = { done: [] as string[], kept: [] as Array<{ id: string; reason: string }> };
+      let after: string | undefined;
+      while (linkId) {
+        // eslint-disable-next-line no-await-in-loop
+        const part = await tenantCtx.run(tenantId, () => links.undo({ linkId, after }, actor));
+        all.done.push(...part.done);
+        all.kept.push(...part.kept);
+        if (!part.next) break;
+        after = part.next;
+      }
+      return all;
+    };
+    const fresh = () => `Acme Undo ${(n += 1)} ${RUN}`;
+    /** Two products on their own, and the file that puts them into the family F. */
+    const two = async (F: string) => {
+      const rows = [await seed(`${F}-1`, `${F} 12oz`), await seed(`${F}-2`, `${F} 1L`)];
+      return { rows, lines: `,${F}-1,6,${F},12oz\n,${F}-2,7,${F},1L\n` };
+    };
+
+    it.each([
+      ["a new family, which goes", false],
+      ["a family that was there, which stays", true],
+    ])("no family to %s: names back, the new prices stay", async (_c, was) => {
+      const F = fresh();
+      if (was) await fam(F);
+      const { rows, lines } = await two(F);
+      const before = await Promise.all(rows.map((r) => place(r.id)));
+      const out = await run(HEAD + lines);
+      expect(out.skippedRows).toEqual([]);
+      const { done, kept } = await undo(out);
+      expect([done.length, kept]).toEqual([2, []]);
+      expect(await Promise.all(rows.map((r) => place(r.id)))).toEqual(before);
+      const now = await prisma.product.findMany({
+        where: { id: { in: rows.map((r) => r.id) } },
+        orderBy: { sku: "asc" },
+      });
+      expect(now.map((p) => [p.sku, Number(p.pricePerUnit), Number(p.currentStock)])).toEqual([
+        [`${F}-1`, 6, 40],
+        [`${F}-2`, 7, 40],
+      ]);
+      expect((await heading(F))?.isActive).toBe(was);
+    });
+
+    it("from family A to B: back in A with its flavor, and B goes", async () => {
+      const [A, B] = [fresh(), fresh()];
+      const a = await fam(A);
+      const inA = {
+        parentProductId: a.id,
+        kind: "VARIANT",
+        variantName: "Mint",
+        nameIsWhole: true,
+      };
+      const p = await seed(`${A}-1`, `${A} - Mint`, inA);
+      const before = await place(p.id);
+      const out = await run(`${HEAD},${A}-1,,${B},Mint\n`);
+      expect((await place(p.id))[4]).toBe((await heading(B))!.id);
+      expect((await undo(out)).done).toEqual([p.id]);
+      expect(await place(p.id)).toEqual(before);
+      expect((await heading(B))?.isActive).toBe(false);
+    });
+
+    it("two families and a plain new row in one file: one link id, and the same file again moves nothing", async () => {
+      const [A, B, C] = [fresh(), fresh(), "Acme Ring 20K 5CT"];
+      const [a, b] = [await two(A), await two(B)];
+      const c = await fam(C);
+      const inC = { parentProductId: c.id, kind: "VARIANT", nameIsWhole: true, unitsPerBox: 5 };
+      await seed("RING-1", `${C} - Mint`, { ...inC, variantName: "Mint" });
+      await seed("RING-2", `${C} - Lime`, { ...inC, variantName: "Lime" });
+      const file =
+        "Item Name,SKU,Rate,Units per box,Family,Variant Name\n" +
+        (a.lines + b.lines).replace(/,(\d),/g, ",$1,,") +
+        `${C} - Grape,RING-3,5,5,,\n`;
+      const out = await run(file);
+      expect(out.skippedRows).toEqual([]);
+      expect(out.familyJoin?.joined).toHaveLength(5);
+      const linkId = out.familyJoin!.linkId;
+      expect((await last()).last).toMatchObject({ linkId, products: 5, families: 3 });
+      const was = [await presses(), await moves()];
+      await run(file);
+      expect([await presses(), await moves()]).toEqual(was);
+      expect((await last()).last).toMatchObject({ linkId, products: 5 });
+      expect((await undo(out)).done).toHaveLength(5);
+      expect([(await heading(A))?.isActive, (await heading(B))?.isActive]).toEqual([false, false]);
+      expect((await heading(C))?.isActive).toBe(true);
+    });
+
+    it("Undo pressed twice: the same answer, nothing written", async () => {
+      const F = fresh();
+      const out = await run(HEAD + (await two(F)).lines);
+      expect((await undo(out)).done).toHaveLength(2);
+      const was = await moves();
+      expect((await undo(out)).done).toHaveLength(2);
+      expect(await moves()).toBe(was);
+    });
+
+    it("moved by hand since: it stays and is listed; the heading stays for a product somebody added", async () => {
+      const [F, other] = [fresh(), fresh()];
+      const { rows, lines } = await two(F);
+      const to = await fam(other);
+      const guest = await seed(`${F}-3`, `${F} Guest`);
+      const out = await run(HEAD + lines);
+      const made = (await heading(F))!;
+      await tenantCtx.run(tenantId, async () => {
+        const assign = (id: string, parentProductId: string, variantName: string) =>
+          links.link({ parentProductId, assignments: [{ id, variantName }] } as never, actor);
+        await assign(rows[0].id, to.id, "12oz");
+        await assign(guest.id, made.id, "Guest");
+      });
+      const { done, kept } = await undo(out);
+      expect(done).toEqual([rows[1].id]);
+      expect(kept).toEqual([
+        expect.objectContaining({
+          id: rows[0].id,
+          reason: expect.stringContaining("changed after"),
+        }),
+      ]);
+      expect((await place(rows[0].id))[4]).toBe(to.id);
+      expect((await heading(F))?.isActive).toBe(true);
+    });
+
+    it("switched off or sold since: both go back, off stays off, the order line stays", async () => {
+      const F = fresh();
+      const { rows, lines } = await two(F);
+      const out = await run(HEAD + lines);
+      await prisma.product.update({ where: { id: rows[0].id }, data: { isActive: false } });
+      const email = `${randomUUID()}@acme.test`;
+      const user = await prisma.user.create({
+        data: { tenantId, email, username: email, password: "x", role: "CUSTOMER" } as never,
+      });
+      const customer = await prisma.customer.create({
+        data: { tenantId, userId: user.id, businessName: "Acme", contactName: "A" },
+      });
+      const order = await prisma.order.create({
+        data: {
+          tenantId,
+          customerId: customer.id,
+          orderNumber: F,
+          subtotal: 7,
+          tax: 0,
+          total: 7,
+        } as never,
+      });
+      const line = await prisma.orderItem.create({
+        data: { tenantId, orderId: order.id, productId: rows[1].id, qty: 1, unitPrice: 7 } as never,
+      });
+      try {
+        expect((await undo(out)).done).toHaveLength(2);
+        expect((await place(rows[0].id))[4]).toBeNull();
+        expect((await place(rows[1].id))[4]).toBeNull();
+        const off = await prisma.product.findUniqueOrThrow({ where: { id: rows[0].id } });
+        expect(off.isActive).toBe(false);
+        const now = await prisma.orderItem.findUniqueOrThrow({ where: { id: line.id } });
+        expect([now.productId, Number(now.unitPrice)]).toEqual([rows[1].id, 7]);
+      } finally {
+        await prisma.orderItem.delete({ where: { id: line.id } });
+        await prisma.order.delete({ where: { id: order.id } });
+        await prisma.customer.delete({ where: { id: customer.id } });
+        await prisma.user.delete({ where: { id: user.id } });
+      }
+    });
+
+    it("the category cell and its label stay as the import left them", async () => {
+      const F = fresh();
+      const category = `Snacks ${F}`;
+      const { id: categoryId } = await prisma.productCategory.create({
+        data: { tenantId, name: category } as never,
+      });
+      const { rows } = await two(F);
+      const file = `Item Name,SKU,Category,Family,Variant Name\n,${F}-1,${category},${F},12oz\n`;
+      const out = await run(file);
+      expect((await undo(out)).done).toEqual([rows[0].id]);
+      const p = await prisma.product.findUniqueOrThrow({ where: { id: rows[0].id } });
+      const labels = await prisma.productCategoryLabel.findMany({ where: { productId: p.id } });
+      expect([p.parentProductId, p.category, labels.map((l) => l.categoryId)]).toEqual([
+        null,
+        category,
+        [categoryId],
+      ]);
+    });
+
+    describe("labels with a selling rule (no sale to CA)", () => {
+      const buyers: Record<string, string> = {};
+      let engine: SellingRestrictionsService;
+      let admin: ProductLabelsAdminService;
+      beforeAll(async () => {
+        const labels = new ProductLabelsService(prisma);
+        engine = new SellingRestrictionsService(prisma, labels);
+        admin = new ProductLabelsAdminService(prisma, new AuditService(prisma), labels);
+        await prisma.systemConfig.create({
+          data: { tenantId, key: "selling_restrictions.enabled", value: "true" },
+        });
+        for (const state of ["CA", "TX"]) {
+          const email = `${randomUUID()}@acme.test`;
+          // eslint-disable-next-line no-await-in-loop
+          const user = await prisma.user.create({
+            data: { tenantId, email, username: email, password: "x", role: "CUSTOMER" },
+          });
+          // eslint-disable-next-line no-await-in-loop
+          const { id: customerId } = await prisma.customer.create({
+            data: { tenantId, userId: user.id, businessName: `Acme ${state}`, contactName: "A" },
+          });
+          const at = { line1: "1 Test St", city: "Testville", state, zip: "00000" };
+          const kind = { stateCode: state, isDefault: true, addressType: "BILLING" as const };
+          // eslint-disable-next-line no-await-in-loop
+          await prisma.customerAddress.create({ data: { tenantId, customerId, ...at, ...kind } });
+          buyers[state] = customerId;
+        }
+      });
+
+      /** A label with a rule on it. */
+      const ruled = async (name: string) => {
+        const { id: categoryId } = await prisma.productCategory.create({
+          data: { tenantId, name },
+        });
+        const effectiveFrom = new Date("2026-01-01T00:00:00Z");
+        const rule = { jurisdiction: "STATE" as const, states: ["CA"], reason: name };
+        await prisma.sellingRestriction.create({
+          data: { tenantId, categoryId, ...rule, effectiveFrom },
+        });
+        return categoryId;
+      };
+      const put = (productId: string, categoryId: string) =>
+        prisma.productCategoryLabel.create({
+          data: { tenantId, productId, categoryId, mode: "INCLUDE" },
+        });
+      const mayBuy = async (productId: string, state = "CA") => {
+        const { outcome } = await tenantCtx.run(tenantId, () =>
+          engine.checkLinesSellable({
+            tenantId,
+            customerId: buyers[state],
+            lines: [{ productId, qtyDelta: 1 }],
+            channel: "STAFF",
+            fulfilmentKind: "DELIVERY",
+          }),
+        );
+        return outcome;
+      };
+      /** One product on its own, a family that carries the label, and the file that moves it there. */
+      const world = async (category?: string) => {
+        const F = fresh();
+        const name = `Snacks ${F}`;
+        const categoryId = await ruled(name);
+        const family = await fam(F);
+        await put(family.id, categoryId);
+        const p = await seed(`${F}-1`, `${F} 12oz`, category ? { category: name } : {});
+        const file = `${HEAD},${F}-1,,${F},12oz\n`;
+        return { F, name, categoryId, family, p, file };
+      };
+
+      it("a. the label comes only from the family: it goes with it", async () => {
+        const { p, file } = await world();
+        const both = async () => [await mayBuy(p.id), await mayBuy(p.id, "TX")];
+        const before = await both();
+        const out = await run(file);
+        const after = await both();
+        await undo(out);
+        expect({ before, after, undone: await both() }).toEqual({
+          before: ["ALLOW", "ALLOW"],
+          after: ["BLOCK", "ALLOW"],
+          undone: ["ALLOW", "ALLOW"],
+        });
+      });
+
+      it("b. the product has the label itself as well: it stays", async () => {
+        const { p, file, categoryId } = await world();
+        await put(p.id, categoryId);
+        const before = await mayBuy(p.id);
+        const out = await run(file);
+        const after = await mayBuy(p.id);
+        expect((await undo(out)).done).toEqual([p.id]);
+        expect([before, after, await mayBuy(p.id)]).toEqual(["BLOCK", "BLOCK", "BLOCK"]);
+      });
+
+      it("c. the file changes the category to the one the label names: that label stays", async () => {
+        const { F, name, p } = await world();
+        const before = await mayBuy(p.id);
+        const out = await run(
+          `Item Name,SKU,Category,Family,Variant Name\n,${F}-1,${name},${F},12oz\n`,
+        );
+        const after = await mayBuy(p.id);
+        expect((await undo(out)).done).toEqual([p.id]);
+        expect([before, after, await mayBuy(p.id)]).toEqual(["ALLOW", "BLOCK", "BLOCK"]);
+      });
+
+      it("d. the cell says the category it had, without its label: none again", async () => {
+        const { F, name, p } = await world("same");
+        const before = await mayBuy(p.id);
+        const out = await run(
+          `Item Name,SKU,Category,Family,Variant Name\n,${F}-1,${name},${F},12oz\n`,
+        );
+        const after = await mayBuy(p.id);
+        expect((await undo(out)).done).toEqual([p.id]);
+        expect([before, after, await mayBuy(p.id)]).toEqual(["ALLOW", "BLOCK", "ALLOW"]);
+      });
+
+      /** The labels that reach a product, its own and its family's. */
+      const reach = async (id: string) => {
+        const { parentProductId } = await prisma.product.findUniqueOrThrow({ where: { id } });
+        const on = [id, ...(parentProductId ? [parentProductId] : [])];
+        const rows = await prisma.productCategoryLabel.findMany({
+          where: { productId: { in: on }, mode: "INCLUDE" },
+        });
+        return [...new Set(rows.map((l) => l.categoryId))].sort();
+      };
+
+      it("e. from A to B, each with a label: back in A with A's, without B's", async () => {
+        const [a, b] = [await world(), await world()];
+        const inA = { parentProductId: a.family.id, kind: "VARIANT", variantName: "Mint" };
+        const p = await seed(`${a.F}-2`, `${a.F} - Mint`, { ...inA, nameIsWhole: true });
+        const before = [await reach(p.id), await mayBuy(p.id)];
+        const out = await run(`${HEAD},${a.F}-2,,${b.F},Mint\n`);
+        const after = [await reach(p.id), await mayBuy(p.id)];
+        expect((await undo(out)).done).toEqual([p.id]);
+        expect({ before, after, undone: [await reach(p.id), await mayBuy(p.id)] }).toEqual({
+          before: [[a.categoryId], "BLOCK"],
+          after: [[a.categoryId, b.categoryId].sort(), "BLOCK"],
+          undone: [[a.categoryId], "BLOCK"],
+        });
+        expect((await place(p.id))[4]).toBe(a.family.id);
+      });
+
+      it("f. made by the import in the family: it keeps the label on its own", async () => {
+        const { F } = await world();
+        const out = await run(`${HEAD}${F} Zero,${F}-N,4,${F},Zero\n`);
+        const p = await prisma.product.findFirstOrThrow({ where: { tenantId, sku: `${F}-N` } });
+        const after = await mayBuy(p.id);
+        expect((await undo(out)).done).toEqual([p.id]);
+        expect([after, await mayBuy(p.id), (await place(p.id))[4]]).toEqual([
+          "BLOCK",
+          "BLOCK",
+          null,
+        ]);
+      });
+
+      it("g. a person puts the same label on it after the import: it stays", async () => {
+        const { p, file, categoryId } = await world();
+        const before = await mayBuy(p.id);
+        const out = await run(file);
+        const user = { sub: "user-1", username: "acme", role: "TENANT_ADMIN", tenantId };
+        await tenantCtx.run(tenantId, () =>
+          admin.setLabel(p.id, categoryId, { mode: "INCLUDE" }, user as never),
+        );
+        const after = await mayBuy(p.id);
+        expect((await undo(out)).done).toEqual([p.id]);
+        expect([before, after, await mayBuy(p.id)]).toEqual(["ALLOW", "BLOCK", "BLOCK"]);
+      });
+
+      it("h. a person gives it another regulated type after the import: the type's label stays", async () => {
+        const { name, p, file } = await world();
+        const before = await mayBuy(p.id);
+        const out = await run(file);
+        const type = await prisma.trackedCategory.create({
+          data: { tenantId, name: `Type ${name}` },
+        });
+        const sub = await prisma.trackedSubcategory.create({
+          data: { tenantId, trackedCategoryId: type.id, name },
+        });
+        const change = { trackedCategoryId: type.id, trackedSubcategoryId: sub.id };
+        await tenantCtx.run(tenantId, () =>
+          products.update(p.id, change as never, { packPrecondition: "internal" }),
+        );
+        const after = await mayBuy(p.id);
+        expect((await undo(out)).done).toEqual([p.id]);
+        expect([before, after, await mayBuy(p.id)]).toEqual(["ALLOW", "BLOCK", "BLOCK"]);
+      });
+
+      it("i. Undo twice: the second changes no label", async () => {
+        const { p, file } = await world();
+        const out = await run(file);
+        await undo(out);
+        const rows = () => prisma.auditLog.count({ where: { tenantId, entityId: p.id } });
+        const was = [await rows(), await reach(p.id)];
+        expect((await undo(out)).done).toEqual([p.id]);
+        expect([await rows(), await reach(p.id)]).toEqual(was);
+        expect(was[1]).toEqual([]);
+      });
+
+      describe("j. a second import moves it again", () => {
+        const twice = async () => {
+          const [a, b] = [await world(), await world()];
+          const before = await place(a.p.id);
+          const first = await run(a.file);
+          const inA = await place(a.p.id);
+          const second = await run(`${HEAD},${a.F}-1,,${b.F},12oz\n`);
+          return { a, b, p: a.p, before, inA, first, second };
+        };
+
+        it("the second back, then the first: as it was, but the label the second move kept stays", async () => {
+          const { a, p, before, inA, first, second } = await twice();
+          expect((await undo(second)).done).toEqual([p.id]);
+          expect(await place(p.id)).toEqual(inA);
+          expect(await reach(p.id)).toEqual([a.categoryId]);
+          expect((await undo(first)).done).toEqual([p.id]);
+          expect(await place(p.id)).toEqual(before);
+          // The move from A to B made A's label the product's own (a ban survives a move). That row looks the same as one a
+          // person set, so no Undo takes it off.
+          expect([await reach(p.id), await mayBuy(p.id)]).toEqual([[a.categoryId], "BLOCK"]);
+        });
+
+        it("only the first: it stays where the second put it, and is listed", async () => {
+          const { b, p, first } = await twice();
+          const was = [await place(p.id), await reach(p.id)];
+          const { done, kept } = await undo(first);
+          expect([done, kept]).toEqual([
+            [],
+            [expect.objectContaining({ id: p.id, reason: expect.stringContaining("changed") })],
+          ]);
+          expect([await place(p.id), await reach(p.id)]).toEqual(was);
+          expect((await place(p.id))[4]).toBe(b.family.id);
+        });
+      });
+    });
+
+    it("the history row can't be written: the import stands, and no Undo is offered", async () => {
+      const F = fresh();
+      const { rows, lines } = await two(F);
+      const broken = jest.spyOn(prisma.auditLog, "create").mockRejectedValue(new Error("down"));
+      try {
+        const out = await run(HEAD + lines);
+        expect([out.updated, out.skippedRows, out.familyJoin]).toEqual([2, [], undefined]);
+      } finally {
+        broken.mockRestore();
+      }
+      expect((await place(rows[0].id))[4]).toBe((await heading(F))!.id);
+    });
+
+    it("MEASURE: time and queries of an import and its Undo (1,000 rows: RF_MEASURE_ROWS=1000)", async () => {
+      const N = Number(process.env.RF_MEASURE_ROWS ?? 100);
+      const F = fresh();
+      const lines: string[] = [];
+      for (let i = 0; i < N; i++) {
+        // eslint-disable-next-line no-await-in-loop
+        await seed(`${F}-${i}`, `${F} Item ${i}`);
+        lines.push(`,${F}-${i},,${F} ${i % 10},V${i}`);
+      }
+      const sent = jest.spyOn(Client.prototype, "query");
+      const timed = async <T>(what: string, work: () => Promise<T>) => {
+        sent.mockClear();
+        const t0 = Date.now();
+        const answer = await work();
+        const took = `${Date.now() - t0} ms, ${sent.mock.calls.length} queries`;
+        // eslint-disable-next-line no-console
+        console.log(`W-4027 ${what}, ${N} rows in 10 families: ${took}`);
+        return answer;
+      };
+      try {
+        const out = await timed("import", () => run(`${HEAD}${lines.join("\n")}\n`));
+        expect(out.updated).toBe(N);
+        expect((await timed("Undo", () => undo(out))).done).toHaveLength(N);
+      } finally {
+        sent.mockRestore();
+      }
+    }, 300_000);
+
+    it("the preview writes nothing, and a row that fails has no link row", async () => {
+      const F = fresh();
+      const { rows, lines } = await two(F);
+      const all = () => prisma.auditLog.count({ where: { tenantId } });
+      const was = await all();
+      await run(HEAD + lines, true);
+      expect([await all(), await heading(F)]).toEqual([was, null]);
+      await seed(`${F}-9`, `${F} Other`, { barcode: `${F}-B` });
+      const file =
+        "Item Name,SKU,Barcode,Family,Variant Name\n" +
+        `,${F}-1,${F}-B,${F},12oz\n,${F}-2,,${F},1L\n`;
+      const out = await run(file);
+      expect(out.skippedRows.map((r) => r.row)).toEqual([1]);
+      const linked = await prisma.auditLog.findMany({
+        where: {
+          tenantId,
+          action: "product.family_assigned",
+          entityId: { in: rows.map((r) => r.id) },
+        },
+      });
+      expect(linked.map((l) => [l.entityId, !!(l.meta as { linkId?: string }).linkId])).toEqual([
+        [rows[1].id, true],
+      ]);
+    });
+
+    it("a product the import made in a family stays, on its own, under its whole name", async () => {
+      const F = fresh();
+      const out = await run(`${HEAD}${F} Zero,${F}-N,4,${F},Zero\n`);
+      const p = await prisma.product.findFirstOrThrow({ where: { tenantId, sku: `${F}-N` } });
+      expect((await undo(out)).done).toEqual([p.id]);
+      expect(await place(p.id)).toEqual([`${F} Zero`, null, false, "STANDARD", null]);
+      const now = await prisma.product.findUniqueOrThrow({ where: { id: p.id } });
+      expect([now.isActive, Number(now.pricePerUnit)]).toEqual([true, 4]);
+      expect((await heading(F))?.isActive).toBe(false);
+    });
+
+    it("a row with a new name and a family: Undo gives the name before the import", async () => {
+      const F = fresh();
+      const { rows } = await two(F);
+      const out = await run(`${HEAD}${F} Can 12oz,${F}-1,6,${F},12oz\n`);
+      expect((await place(rows[0].id))[0]).toBe(`${F} Can 12oz`);
+      expect((await undo(out)).done).toEqual([rows[0].id]);
+      expect(await place(rows[0].id)).toEqual([`${F} 12oz`, null, false, "STANDARD", null]);
+    });
+
+    describe("two imports, undone in either order", () => {
+      /** X makes the family A for two products, Y moves both on to the new family B. */
+      const both = async () => {
+        const [A, B] = [fresh(), fresh()];
+        const { rows, lines } = await two(A);
+        const ids = rows.map((r) => r.id);
+        const alone = await Promise.all(ids.map(place));
+        const x = await run(HEAD + lines);
+        const inA = await Promise.all(ids.map(place));
+        const y = await run(`${HEAD},${A}-1,8,${B},12oz\n,${A}-2,9,${B},1L\n`);
+        expect((await place(ids[0]))[4]).toBe((await heading(B))!.id);
+        return { A, B, ids, alone, inA, x, y };
+      };
+      const places = (ids: string[]) => Promise.all(ids.map(place));
+      const isOn = async (F: string) => (await heading(F))?.isActive;
+      const history = () => prisma.auditLog.count({ where: { tenantId } });
+      const remove = (id: string) => tenantCtx.run(tenantId, () => products.remove(id));
+
+      it("the first, then the second: back in A, which is on again; then the first once more", async () => {
+        const { A, B, ids, alone, inA, x, y } = await both();
+        const worth = async () =>
+          (
+            await prisma.product.findMany({ where: { id: { in: ids } }, orderBy: { id: "asc" } })
+          ).map((p) => [
+            p.pricePerUnit,
+            p.priceTier2,
+            p.standardCost,
+            p.currentStock,
+            p.unitsPerBox,
+          ]);
+        const was = await worth();
+        expect((await undo(x)).kept).toHaveLength(2);
+        expect(await isOn(A)).toBe(false);
+        expect((await last()).last).toMatchObject({ linkId: y.familyJoin!.linkId, products: 2 });
+        const { done, kept } = await undo(y);
+        expect([done.length, kept]).toEqual([2, []]);
+        expect(await places(ids)).toEqual(inA);
+        expect([await isOn(A), await isOn(B)]).toEqual([true, false]);
+
+        // the same press again writes nothing
+        const rows = [await history(), await heading(A)];
+        expect((await undo(y)).done).toHaveLength(2);
+        expect([await history(), await heading(A)]).toEqual(rows);
+
+        // and the older one behind it is in reach again
+        expect((await last()).last).toMatchObject({ linkId: x.familyJoin!.linkId, products: 2 });
+        expect((await undo(x)).done).toHaveLength(2);
+        expect(await places(ids)).toEqual(alone);
+        expect(await isOn(A)).toBe(false);
+        expect(await worth()).toEqual(was);
+      });
+
+      it("the second, then the first, as before: no heading is switched on", async () => {
+        const { A, B, ids, alone, inA, x, y } = await both();
+        const on = () =>
+          prisma.auditLog.count({ where: { tenantId, action: "product.family.reactivated" } });
+        const was = await on();
+        expect((await undo(y)).done).toHaveLength(2);
+        expect([await places(ids), await isOn(A)]).toEqual([inA, true]);
+        expect((await undo(x)).done).toHaveLength(2);
+        expect(await places(ids)).toEqual(alone);
+        expect([await isOn(A), await isOn(B), await on()]).toEqual([false, false, was]);
+      });
+
+      it.each([
+        ["before the first Undo", false],
+        ["after it, when a person had switched it on again", true],
+      ])("a heading a person archived %s stays archived", async (_c, isAfter) => {
+        const { A, ids, x, y } = await both();
+        const { id } = (await heading(A))!;
+        if (isAfter) {
+          await undo(x);
+          await tenantCtx.run(tenantId, () =>
+            products.update(id, { isActive: true } as never, { packPrecondition: "internal" }),
+          );
+        }
+        expect(await isOn(A)).toBe(true);
+        await remove(id);
+        if (!isAfter) await undo(x);
+        const was = await places(ids);
+        const { done, kept } = await undo(y);
+        expect([done, kept.map((k) => k.reason)]).toEqual([
+          [],
+          Array(2).fill("The parent product is inactive"),
+        ]);
+        expect([await places(ids), await isOn(A)]).toEqual([was, false]);
+      });
+
+      it("its name is another product's now: it stays archived, and the reason names it", async () => {
+        const { A, ids, x, y } = await both();
+        await undo(x);
+        await seed(`${A}-T`, A);
+        const was = await places(ids);
+        const { done, kept } = await undo(y);
+        expect(done).toEqual([]);
+        for (const k of kept) expect(k.reason).toContain("already");
+        expect([await places(ids), await isOn(A)]).toEqual([was, false]);
+      });
+
+      it("nothing came back to it: archived again", async () => {
+        const { A, ids, x, y } = await both();
+        await undo(x);
+        const other = await fam(fresh());
+        const assignments = ids.map((id, i) => ({ id, variantName: `V${i}` }));
+        await tenantCtx.run(tenantId, () =>
+          links.link({ parentProductId: other.id, assignments } as never, actor),
+        );
+        expect((await undo(y)).kept).toHaveLength(2);
+        expect(await isOn(A)).toBe(false);
+      });
     });
   });
 

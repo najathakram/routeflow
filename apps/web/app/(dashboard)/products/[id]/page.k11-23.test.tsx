@@ -9,6 +9,7 @@ import ProductDetailPage from "./page";
  * the Details card, then the Image and stock column, then everything else. No `order-*` classes.
  */
 let role = "OPERATOR";
+let invoicesOnly = false;
 const PRODUCT = {
   id: "p1",
   name: "Acme Widget",
@@ -34,6 +35,10 @@ const PRODUCT = {
   packTenantUnitId: "tu-case",
 };
 
+jest.mock("@/lib/invoice-first-business", () => ({
+  ...jest.requireActual("@/lib/invoice-first-business"),
+  useInvoicesOnlyBusiness: () => invoicesOnly,
+}));
 jest.mock("next/navigation", () => ({
   useParams: () => ({ id: "p1" }),
   useRouter: () => ({ push: jest.fn() }),
@@ -79,10 +84,14 @@ jest.mock("./ProductUnitsCard", () => ({
 }));
 jest.mock("./DemandCard", () => ({ DemandCard: () => <div data-testid="demand-card" /> }));
 jest.mock("./SalesHistoryCard", () => ({
-  SalesHistoryCard: () => <div data-testid="sales-card" />,
+  SalesHistoryCard: ({ hideCreateOrder }: { hideCreateOrder?: boolean }) => (
+    <div data-testid="sales-card" data-hide={String(!!hideCreateOrder)} />
+  ),
 }));
 jest.mock("./OpenOrdersCard", () => ({
-  OpenOrdersCard: () => <div data-testid="open-orders-card" />,
+  OpenOrdersCard: ({ hideEmpty }: { hideEmpty?: boolean }) => (
+    <div data-testid="open-orders-card" data-hide={String(!!hideEmpty)} />
+  ),
 }));
 for (const m of [
   "./DeleteProductConfirm",
@@ -137,6 +146,14 @@ describe("K11-23: Details first, then Image and stock, then the rest", () => {
     cards();
     expect(screen.queryByTestId("open-orders-card")).toBeNull();
     expect(screen.getByTestId("sales-card")).toBeInTheDocument();
+  });
+
+  it.each([false, true])("W-2923: Invoices only = %s decides both order parts", (on) => {
+    invoicesOnly = on;
+    cards();
+    invoicesOnly = false;
+    expect(screen.getByTestId("sales-card")).toHaveAttribute("data-hide", String(on));
+    expect(screen.getByTestId("open-orders-card")).toHaveAttribute("data-hide", String(on));
   });
 
   it("is built from three grid items placed at lg, never from order-* classes or display: contents", () => {

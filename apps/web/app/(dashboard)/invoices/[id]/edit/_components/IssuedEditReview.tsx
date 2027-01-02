@@ -1,14 +1,18 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import {
   API_ERROR_CODES,
   type InvoiceEditPreview,
   type InvoiceStatus,
+  type PaidCutChoice,
   type ShippedLineAnswerValue,
 } from "@routeflow/types";
 import { Button } from "@routeflow/ui/web";
+import { PaidCutQuestion } from "@/components/PaidCutQuestion";
+import { paidCutOf, type PaidCutAsk } from "@/lib/paid-cut";
 import { INVOICE_STALE_COPY } from "@/lib/invoice-stale";
 import { STAFF_ACCESS_COPY, useStaffAccess } from "@/lib/staff-access";
 import { reviewRefusal } from "@/lib/invoice-edit-refusal-copy";
@@ -19,6 +23,14 @@ import type { LineChange } from "./line-changes";
 import { DOOR_LINK, RefusalNotice } from "./RefusalNotice";
 import { piecesBack, useAnsweredPreview, type ReviewBody } from "./useAnsweredPreview";
 import { soldAs as soldAsOf, soldQty, stockCount, type SoldLine } from "./nothing-surprising";
+
+/** The page's open review: what Save sends, and the server's check of it. */
+export interface OpenReview {
+  dto: any;
+  preview: InvoiceEditPreview;
+  /** W-3353: the question the last Save came back with. */
+  asked?: PaidCutAsk;
+}
 
 /**
  * IF-2.13: the "What changes" step of an issued edit. Every figure is the server's `/edit-preview` answer, shown as
@@ -116,6 +128,7 @@ export function IssuedEditReview({
   hideBalance,
   dates,
   orderWay,
+  asked: refusedAsk,
 }: {
   preview: InvoiceEditPreview;
   /** W-3600: an email of it went out, so its status reads "Sent". */
@@ -128,11 +141,13 @@ export function IssuedEditReview({
   /** A 409 INVOICE_STALE on save: the same notice the editor shows, here, since this step replaces it. */
   stale?: boolean;
   onReload?: () => void;
-  /** W-1721: the optional reason, trimmed; undefined when left empty. IF-1S.4 PR 4b: `shippedLines` only when a shipped line is cut. */
-  onSave: (
-    reason?: string,
-    shippedLines?: Array<{ orderItemId: string; answer: ShippedLineAnswerValue }>,
-  ) => void;
+  /** W-1721: the optional reason, trimmed; absent when left empty. IF-1S.4 PR 4b: `shippedLines` only when a shipped line is cut. */
+  onSave: (answers: {
+    revisionReason?: string;
+    shippedLines?: Array<{ orderItemId: string; answer: ShippedLineAnswerValue }>;
+    /** W-3353: only when money left over was asked about. */
+    paidCut?: PaidCutChoice;
+  }) => void;
   onBack: () => void;
   /** W-1722: this invoice and its customer; with them a below-paid edit offers the credit memo for the difference. */
   creditMemo?: {
@@ -169,6 +184,8 @@ export function IssuedEditReview({
   dates?: string[][];
   /** W-3773: the way to the order, where the order takes what the invoice refuses. */
   orderWay?: ReactNode;
+  /** W-3353: Save was refused with new figures: ask again, with nothing chosen. */
+  asked?: PaidCutAsk;
 }) {
   // W-2705: held from Save until it fails, so the saved invoice read before the page leaves can't rewrite the list.
   const [atSave, setAtSave] = useState<LineChange[]>();
@@ -185,10 +202,22 @@ export function IssuedEditReview({
   };
   // W-2602: "Save changes" can open this instead of saving: say so to a screen reader.
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const questionRef = useRef<HTMLDivElement>(null);
   // Never off a notice that already took focus.
   useEffect(() => {
-    if (document.activeElement === document.body) headingRef.current?.focus();
+    if (document.activeElement === document.body)
+      (questionRef.current ?? headingRef.current)?.focus();
   }, []);
+  // W-3353: a question the save came back with takes the focus; a shelf answer picked after it drops its figures.
+  const [dropped, setDropped] = useState<PaidCutAsk>();
+  // W-3353: the choice and the figures it was made for, kept beside the shelf answers, so a second review has it too.
+  type Pick = { of: string; answer: PaidCutChoice["answer"] };
+  const client = useQueryClient();
+  const memory = ["invoice-edit-picks", body.id, "paid"];
+  const [pick, setPick] = useState(() => client.getQueryData<Pick>(memory));
+  useEffect(() => {
+    if (refusedAsk) questionRef.current?.focus();
+  }, [refusedAsk]);
   const statusRef = useRef<HTMLParagraphElement>(null);
   // W-2583: the memo button goes with the form, so focus lands on the check's status line.
   const focusCheck = useRef(false);
@@ -261,8 +290,33 @@ export function IssuedEditReview({
   const backFirst =
     (!!recheck || serverPreview.creditedBefore > 0) &&
     [planRefusal, saleRefusal].some((r) => r?.door === "memo");
-  const credit = canSave ? chosen?.creditCreated : undefined;
-  const returned = canSave ? (sale ? chosen : preview)?.creditReturned : undefined; // W-2591, W-3415
+  // W-3353: the server offers a choice only when all the money left over is this invoice's.
+  const offered = sale ? chosen?.choices : serverPreview.choices;
+  const again = refusedAsk === dropped ? undefined : refusedAsk;
+  const question = !canSave
+    ? undefined
+    : (again ??
+      (offered
+        ? { paid: preview.paid, total: preview.totalAfter as number, choices: offered }
+        : undefined));
+  const figures = JSON.stringify(
+    question && [
+      ...[question.paid, question.total, question.choices.credit],
+      question.choices.correctPayment,
+    ],
+  );
+  // Credit is today's result, so it starts chosen; after a refusal, or a choice made for other figures, nothing is.
+  const kept = pick && pick.of === figures ? pick.answer : undefined;
+  const answer = pick || again ? kept : "CREDIT";
+  const choose = (picked: PaidCutChoice["answer"]) => {
+    const next = { of: figures, answer: picked };
+    setPick(next);
+    client.setQueryDefaults(memory, { gcTime: Infinity });
+    client.setQueryData(memory, next);
+  };
+  const credit = canSave && !question ? (chosen?.creditInAll ?? chosen?.creditCreated) : undefined;
+  const saidBack = question?.choices.creditReturned; // the question says it itself
+  const returned = canSave && !saidBack ? (sale ? chosen : preview)?.creditReturned : undefined; // W-2591, W-3415
   const out = chosen?.stock.filter((r) => r.pieces < 0) ?? [];
   const goesOut = out.length > 0;
   // W-2602: no shelf question while no answer to it could be saved.
@@ -386,7 +440,10 @@ export function IssuedEditReview({
                   className="h-4 w-4 shrink-0"
                   checked={on}
                   disabled={saving}
-                  onChange={() => answers.pick(c.orderItemId, value)}
+                  onChange={() => {
+                    setDropped(refusedAsk);
+                    answers.pick(c.orderItemId, value);
+                  }}
                 />
                 <span>
                   {label}
@@ -496,7 +553,24 @@ export function IssuedEditReview({
           )}
         </div>
       ) : null}
-      {canSave && !sale && preview.creditCreated ? (
+      {question && (
+        <PaidCutQuestion
+          ref={questionRef}
+          {...question}
+          value={answer}
+          onChange={choose}
+          disabled={saving}
+          creditHint={
+            creditMemo && (
+              <span className="block text-xs text-navy/70">
+                After you save, find it on {creditMemo.customer.businessName}&apos;s Billing tab to
+                hand it back or use it.
+              </span>
+            )
+          }
+        />
+      )}
+      {canSave && !sale && !question && preview.creditCreated ? (
         <p className="text-sm font-medium text-navy" data-testid="paid-cut-credit">
           {formatMoney(preview.creditCreated)} becomes customer credit.
         </p>
@@ -519,7 +593,7 @@ export function IssuedEditReview({
         <dl className="grid grid-cols-2 gap-2 text-sm text-navy">
           <dt>Total</dt>
           <dd>
-            {fmt(preview.totalBefore)} → {fmt(preview.totalAfter)}
+            {fmt(preview.totalBefore)} → {fmt(question?.total ?? preview.totalAfter)}
           </dd>
           {preview.taxDifference != null && preview.taxDifference !== 0 && (
             <>
@@ -530,7 +604,7 @@ export function IssuedEditReview({
             </>
           )}
           <dt>{paidLabel}</dt>
-          <dd>{fmt(preview.paid)}</dd>
+          <dd>{fmt(question?.paid ?? preview.paid)}</dd>
           {!hideBalance && (
             <>
               <dt>New balance</dt>
@@ -590,11 +664,16 @@ export function IssuedEditReview({
             onClick={() => {
               onStock?.(chosen?.stock ?? []);
               setAtSave(lineChanges);
-              if (cuts.length > 0) onSave(reason.trim() || undefined, answers.shippedLines);
-              else onSave(reason.trim() || undefined);
+              const why = reason.trim();
+              const { shippedLines } = answers;
+              onSave({
+                ...(why ? { revisionReason: why } : {}),
+                ...(cuts.length > 0 && shippedLines ? { shippedLines } : {}),
+                ...(question ? { paidCut: paidCutOf(answer!, question.choices) } : {}),
+              });
             }}
             loading={saving}
-            disabled={saving || !canSave}
+            disabled={saving || !canSave || (!!question && !answer)}
           >
             {consent ? `Save at ${fmt(consent.newTotal)}` : mirror ? "Save both" : "Save changes"}
           </Button>

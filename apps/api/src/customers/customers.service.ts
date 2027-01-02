@@ -145,6 +145,7 @@ import { recordCreditLimitChange, type CreditLimitActor } from "./credit-limit-a
 import { lockInvoiceRowsInOrder } from "../regulated/ledger-locks";
 import { advancePaymentData } from "./advance-payment-data";
 import { assertAdvanceApplyGuard, type AdvanceApplyGuard } from "./advance-apply-guard";
+import { ownNotes } from "../invoices/invoice-moved-from";
 import { DISPUTE_FLAG_INCLUDE } from "../collections/dispute-flags";
 import { isLicenceExpired, licenceZone } from "../authorizations/licence-validity";
 import { assertOrderReviewed } from "../orders/offline/order-review-gate";
@@ -845,6 +846,7 @@ export class CustomersService {
       this.prisma.forTenant().order.count({ where: { customerId: id } }),
     ]);
     // Customer-facing fields only for the customer themself (common/staff-only-fields.ts).
+    if (user.role === UserRole.CUSTOMER) await ownNotes(this.prisma.forTenant(), ...data);
     const rows = user.role === UserRole.CUSTOMER ? data.map((o) => toCustomerOrder(o)) : data;
     return { data: rows, meta: { total, page: 1, limit: 50, totalPages: Math.ceil(total / 50) } };
   }

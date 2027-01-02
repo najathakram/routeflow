@@ -11,7 +11,7 @@ const products = (n: number, one: string, many: string) =>
 export function FamilyJoinNote({ result }: { result: FamilyJoinDto }) {
   const { linkId, joined, unsure } = result;
   const { add } = useFamilyJoin();
-  const { undo, outcome } = useFamilyLinks(false);
+  const { undo, running, outcome } = useFamilyLinks(false);
   const [busy, setBusy] = React.useState(false);
   const [isUndone, setUndone] = React.useState(false);
   const [chosen, setChosen] = React.useState<Record<string, string>>({}); // product id -> its family now
@@ -56,7 +56,7 @@ export function FamilyJoinNote({ result }: { result: FamilyJoinDto }) {
             void press(async () => setUndone(await undo({ linkId, products: joined.length })))
           }
         >
-          Undo
+          {running?.text ?? "Undo"}
         </Button>
       )}
       <details open={unsure.length > 0 || stayed > 0}>

@@ -8,6 +8,7 @@ import { payloadHash } from "@/lib/order-draft/payload-hash";
 import { impersonating, INVOICE_DRAFT_MAX_AGE_MS } from "@/lib/invoice-draft-storage";
 import { useInvoiceDraft, type DraftKind } from "../../invoices/new/use-invoice-draft";
 import { getDaysForBillTerms, type LineItemRow } from "./bill-line";
+import type { HeldPrices } from "./last-prices";
 import { addDaysIso } from "@/lib/invoice-terms";
 
 /**
@@ -33,10 +34,14 @@ export interface KeptBill {
   termsPicked: boolean;
   invoiceNumber: string;
   notes: string;
+  /** "Raise a purchase order" as left (W-2994). */
+  raisePo?: boolean;
   lines: LineItemRow[];
   submitKey?: string;
   /** "Create anyway" is a second bill, under a key of its own. */
   anywayKey?: string;
+  /** The last prices it was sent or closed with (W-3053). */
+  held?: HeldPrices;
   /** When a send got no answer: it may be a saved bill. 0: the server answered. */
   sentAt?: number;
 }
@@ -171,14 +176,17 @@ export function useBillDraft(
     orders,
     allOrders,
     suppliers,
+    keep,
     ...form
-  }: Omit<BillForm, "standardSupplierId" | "submitKey" | "sentAt" | "anywayKey" | "po"> & {
+  }: Omit<BillForm, "standardSupplierId" | "submitKey" | "sentAt" | "anywayKey" | "po" | "held"> & {
     poId: string;
     setPoId: (id: string) => void;
     orders: ReadonlyArray<{ id: string; poNumber: string }>;
     /** Every order of the supplier, billable or not. */
     allOrders: ReadonlyArray<{ id: string }>;
     suppliers: ReadonlyArray<{ id: string }>;
+    /** What the copy holds of the last prices, asked at each write. */
+    keep: () => HeldPrices;
   },
   open: (was: KeptBill | null) => void,
 ) {
@@ -204,6 +212,9 @@ export function useBillDraft(
       },
       get anywayKey() {
         return anyway.current;
+      },
+      get held() {
+        return keep();
       },
     },
     BILL_DRAFT,
@@ -308,6 +319,8 @@ export function useBillDraft(
   return {
     restored,
     keys,
+    /** A send has no answer yet: it may be a saved bill. */
+    unanswered: () => !!sentAt.current,
     /** A kept purchase order that can still be picked, and the number of one that can't. */
     order: !closed && restored?.po?.supplierId === form.supplierId ? restored.po : null,
     lostOrder: gone || closed ? restored!.po!.poNumber : undefined,

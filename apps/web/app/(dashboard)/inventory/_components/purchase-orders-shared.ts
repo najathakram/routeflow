@@ -96,8 +96,18 @@ export interface PurchaseOrder {
   /** Detail read only (`GET /inventory/purchase-orders/:id`): the receipts history and the linked bill. */
   receipts?: PurchaseOrderReceipt[];
   vendorBill?: PurchaseOrderBillLink | null;
+  /** W-3633: every linked bill, oldest first; absent from an older server. */
+  vendorBills?: PurchaseOrderBillLink[];
   /** Detail read only: the live expected (ESTIMATE) charges (W-1482 E0). */
   charges?: ChargeRow[];
+}
+
+/** The oldest live (not void) supplier bill of a purchase order. */
+export function liveBillOf<B extends { status?: string }>(po: {
+  vendorBills?: B[];
+  vendorBill?: B | null;
+}): B | null {
+  return (po.vendorBills ?? [po.vendorBill]).find((b) => !!b && b.status !== "VOID") ?? null;
 }
 
 export interface POLineItem {

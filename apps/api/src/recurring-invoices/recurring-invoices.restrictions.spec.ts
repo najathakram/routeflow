@@ -41,8 +41,16 @@ describe("RecurringInvoicesService — selling restrictions (F-05)", () => {
     reasons: [{ productId: "p-banned", productName: "Banned Cola", ruleId: "rule-1" }],
   };
   const cron = () => (service as any).generateInvoiceFromTemplate(ri);
+  // W-4023: a fixed mid-month "now", so no row's answer depends on the date the suite runs.
+  // The next run is built with local parts, as calcNextRunAt builds it.
+  const NEXT_AFTER_NOW = new Date(2027, 3, 1);
+  afterEach(() => jest.useRealTimers());
 
   beforeEach(async () => {
+    jest.useFakeTimers({
+      now: new Date("2027-03-15T12:00:00Z"),
+      doNotFake: ["setTimeout", "setInterval", "setImmediate", "nextTick", "queueMicrotask"],
+    });
     jest.clearAllMocks();
     prisma = createMockPrisma();
     prisma.getTenantId.mockReturnValue("test-tenant");
@@ -136,7 +144,7 @@ describe("RecurringInvoicesService — selling restrictions (F-05)", () => {
     await cron();
     const data = prisma.recurringInvoice.update.mock.calls[0][0].data;
     expect(data.isActive).toBe(false);
-    expect(data.nextRunAt.getTime()).toBeGreaterThan(Date.now()); // the skipped cycle is never a make-up
+    expect(data.nextRunAt).toEqual(NEXT_AFTER_NOW); // the skipped cycle is never a make-up
     // reactivation is audited...
     prisma.recurringInvoice.findUnique.mockResolvedValue({ ...ri, isActive: false });
     prisma.recurringInvoice.updateMany.mockResolvedValue({ count: 1 });
@@ -177,12 +185,45 @@ describe("RecurringInvoicesService — selling restrictions (F-05)", () => {
       const past = new Date(Date.now() - 3 * 24 * 3600 * 1000);
       const data = await activate(suspended(past));
       expect(data.isActive).toBe(true);
-      expect(data.nextRunAt.getTime()).toBeGreaterThan(Date.now());
+      expect(data.nextRunAt).toEqual(NEXT_AFTER_NOW);
       expect(prisma.auditLog.create.mock.calls[0][0].data).toMatchObject({
         action: "recurring-invoice.reactivated",
         meta: { skippedCycleDueAt: past.toISOString() },
       });
     });
+
+    // W-4023: monthly on the 1st, due 3 days before "now". The billing ticks are 00:00 and 10:00 UTC; the
+    // billed day is the business's own day at the last tick, and the next run is the first 1st after that day.
+    type Case = [name: string, now: string, zone: string | null, next: Date];
+    const resumesAt = async (_name: string, now: string, zone: string | null, next: Date) => {
+      jest.setSystemTime(new Date(now));
+      prisma.tenantConfig.findUnique.mockResolvedValue({ timezone: zone });
+      const past = new Date(Date.now() - 3 * 24 * 3600 * 1000);
+      const data = await activate(suspended(past));
+      expect(data.nextRunAt).toEqual(next);
+      expect(prisma.auditLog.create.mock.calls[0][0].data.meta).toEqual({
+        skippedCycleDueAt: past.toISOString(),
+        resumedAt: next,
+      });
+    };
+    const NY = "America/New_York";
+    const FEB_1 = new Date(2027, 1, 1);
+
+    it.each<Case>([
+      ["the 1st, New York, before 10:00", "2027-01-01T05:00:00Z", NY, new Date(2027, 0, 1)],
+      ["the 2nd", "2027-01-02T12:00:00Z", null, FEB_1],
+      ["the 15th", "2027-01-15T12:00:00Z", null, FEB_1],
+      ["the last day", "2027-01-31T12:00:00Z", null, FEB_1],
+    ])("resumes on the exact next run: %s", resumesAt);
+
+    // When the billed day IS the 1st these hold on a UTC server only: calcNextRunAt reads that day stamp with
+    // local getters, so west of UTC it answers the 1st again (the later product part of W-4023).
+    const utcHostIt = new Date(2027, 0, 1).getTimezoneOffset() === 0 ? it : it.skip;
+    utcHostIt.each<Case>([
+      ["the 1st before 10:00", "2027-01-01T05:00:00Z", null, FEB_1],
+      ["the 1st after 10:00", "2027-01-01T12:00:00Z", null, FEB_1],
+      ["the 1st, New York, after 10:00", "2027-01-01T18:00:00Z", NY, FEB_1],
+    ])("resumes on the exact next run (UTC server): %s", resumesAt);
 
     it("nextRunAt still in the future: left alone", async () => {
       const future = new Date(Date.now() + 5 * 24 * 3600 * 1000);
@@ -193,7 +234,7 @@ describe("RecurringInvoicesService — selling restrictions (F-05)", () => {
     it("an admin-paused template (no restriction suspension) is treated the same: a stale date is advanced (SA-268)", async () => {
       const past = new Date(Date.now() - 3 * 24 * 3600 * 1000);
       const data = await activate(suspended(past, "boom"));
-      expect(data.nextRunAt.getTime()).toBeGreaterThan(Date.now());
+      expect(data.nextRunAt).toEqual(NEXT_AFTER_NOW);
       expect(prisma.auditLog.create.mock.calls[0][0].data.meta).toMatchObject({
         skippedCycleDueAt: past.toISOString(),
       });

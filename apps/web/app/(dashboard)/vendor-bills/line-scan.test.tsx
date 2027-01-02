@@ -236,7 +236,7 @@ function backspace(el: HTMLInputElement) {
 }
 /** Types over what the box holds, as after a double click or Tab into it. */
 async function typeOver(el: HTMLInputElement, text: string, gap = 150) {
-  if (document.activeElement === el) fireEvent.mouseDown(el);
+  if (document.activeElement === el) (fireEvent.mouseDown(el), fireEvent.mouseUp(el));
   focus(el);
   marked = el;
   await type(el, text, gap);
@@ -280,12 +280,14 @@ async function scan(el: HTMLInputElement, code: string, end: End = "Enter") {
 }
 async function pick(n: number, name: string) {
   const el = boxes(n).name;
-  if (document.activeElement === el) (fireEvent.mouseDown(el), fireEvent.click(el));
+  if (document.activeElement === el)
+    (fireEvent.mouseDown(el), fireEvent.mouseUp(el), fireEvent.click(el));
   focus(el);
   if (!screen.queryByRole("listbox")) (act(() => el.blur()), focus(el)); // a scan shut the list
   if (el.value) set(el, "");
   await act(() => jest.advanceTimersByTimeAsync(400));
   fireEvent.mouseDown(screen.getAllByRole("option", { name: new RegExp(name) })[0]);
+  fireEvent.mouseUp(document.body); // a message waits while the mouse is down
   await wait(0);
 }
 
@@ -551,6 +553,7 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
         focus(boxes(1).name); // its list
         await wait(400);
         fireEvent.mouseDown(screen.getByRole("button", { name: /^create "/i }));
+        fireEvent.mouseUp(document.body);
       } else press("Create product from this line");
       press("create Acme Bag");
       await wait(0);
@@ -764,6 +767,7 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
       await scan(qty, B);
       await type(qty, "24", 150);
       fireEvent.mouseDown(qty);
+      fireEvent.mouseUp(qty);
       await wait(150);
       timed(createEvent.keyDown(qty, { key: "5" }), qty);
       const over = { target: { value: "25" }, data: "5", inputType: "insertText" };
@@ -1826,6 +1830,40 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s, a hidden cos
     screen.getByText("Check line 2: 0733000000014 may be one code.");
     screen.getByText("Cost has changed.");
     expect(screen.queryByText(/240/)).toBeNull();
+  });
+});
+
+describe("New bill, a line at the supplier's last price (W-3053)", () => {
+  it("a doubtful digit in its cost box: the notice names no cost the box did not show", async () => {
+    const answer = mockGet.getMockImplementation()!;
+    const row = { productId: COLA.id, packSize: null, unitCost: 8.25, billedOn: "2026-12-03" };
+    mockGet.mockImplementation((url: string, o?: object) =>
+      url === "/vendor-bills/last-prices"
+        ? Promise.resolve({ data: [row] })
+        : url === "/products"
+          ? Promise.resolve({ data: { data: [COLA] } })
+          : answer(url, o),
+    );
+    renderWithProviders(inDashboard(<NewBillPage />));
+    fireEvent.click((await screen.findAllByRole("button", { name: "New bill" }))[0]);
+    const dialog = await screen.findByRole("dialog", { name: /New supplier bill/ });
+    set(within(dialog).getAllByRole("combobox")[0], "s1");
+    jest.useFakeTimers();
+    await pick(0, "Acme Cola");
+    await wait(50);
+    const { cost } = boxes(0);
+    expect(cost.value).toBe("8.25"); // the last price; the product's own cost shows "8.2500"
+    focus(cost);
+    marked = cost;
+    await type(cost, "7", 2);
+    await wait(200);
+    await type(cost, "33000000014", 2);
+    key(cost, "Enter");
+    await reply();
+    await reply();
+    screen.getByText("Check line 1: 733000000014 may be one code.");
+    screen.getByText("Cost has changed.");
+    expect(boxes(0).cost.value).toBe("7");
   });
 });
 

@@ -5,7 +5,7 @@ import { overdueCutoff } from "../common/calendar-date";
 import { customerInvoiceList } from "../common/staff-only-fields";
 import type { ListInvoicesDto } from "./dto/list-invoices.dto";
 import { computeDepositFields } from "./deposit-fields";
-import { listAuditFacts } from "./invoice-moved-from";
+import { listAuditFacts, ownNotes } from "./invoice-moved-from";
 import { classifyInvoiceBalance } from "./invoice-balance-classify";
 import { emailedByInvoice } from "./invoice-send-state";
 import { listRowFlags } from "./invoice-row-flags";
@@ -124,6 +124,7 @@ export async function listInvoices(
     data,
     !isBuyer,
   );
+  if (isBuyer) await ownNotes(deps.prisma.forTenant(), ...data);
   // W-3600: staff only, one read for the page; a customer's list never asks.
   const ids = isBuyer ? [] : data.map((inv) => inv.id);
   const emailed = await emailedByInvoice(deps.prisma, tenantId, ids);

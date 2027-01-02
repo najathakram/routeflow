@@ -73,6 +73,7 @@ import {
 } from "../invoices/invoice-led";
 import { recorderOf } from "../invoices/payment-row-writer";
 import { assertNoNewProductLines } from "../invoices/product-door-guard";
+import { LineStockCompare } from "../orders/line-stock-compare";
 import { CounterSaleVoidDto } from "../orders/counter-sale/counter-sale-void.dto";
 import { CounterSaleVoidService } from "../orders/counter-sale/counter-sale-void.service";
 import { ChangeOrderStatusDto } from "../orders/dto/change-order-status.dto";
@@ -3023,6 +3024,46 @@ describeDb("W-3414: today's stock, kept", () => {
       async (_name, story) => {
         expect(story.today).not.toBe(story.out);
         expect(await play(story)).toBe(story.today);
+      },
+      60_000,
+    );
+  });
+  /** W-3505 step 1b: today's pieces, set right by what the log says save by save, are the right ones. */
+  describe("the log beside each save names these faults", () => {
+    const addedBox: Fault = {
+      name: "draft invoice, delivered: 6 packs of 24, a box added",
+      shop: { pack: 24 },
+      run: async (s) => {
+        const items = [
+          { productId: s.a, qty: 6 },
+          { productId: s.b, qty: 5 },
+        ];
+        await s.newInvoice(0, { delivered: false, items });
+        await s.deliver();
+        await s.findInvoice();
+        await s.invoiceSave([], [24]);
+      },
+      out: 168,
+      today: 720,
+      ref: "W-3342, W-3352",
+    };
+    const w3158 = WRONG_TODAY.filter((w) => w.ref === "W-3158" && w.name.startsWith("draft inv"));
+    it.each([...w3158, addedBox].map((w) => [`${w.name} (${w.ref})`, w] as const))(
+      "%s",
+      async (_name, story) => {
+        const beside: any = new LineStockCompare(world.prisma);
+        const said: any[] = [];
+        beside.logger = { log: (t: string) => said.push(JSON.parse(t.slice(t.indexOf("{")))) };
+        beside.onModuleInit();
+        try {
+          expect(await play(story)).toBe(story.today);
+          await beside.last;
+        } finally {
+          await beside.onModuleDestroy();
+        }
+        expect(said.map((l) => l.notCompared ?? "compared")).toEqual(said.map(() => "compared"));
+        const wrong = said.reduce((n, l) => n + l.today - (l.bill ?? l.rule), 0);
+        expect({ said, right: story.today - wrong }).toEqual({ said, right: story.out });
       },
       60_000,
     );
