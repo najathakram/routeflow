@@ -138,6 +138,11 @@ export const variantNameIgnoredNote: ImportNote = {
   next: "Add a Family to this row, or clear Variant Name, then import again.",
 };
 
+export const familyMarkNote = (isTobacco: boolean): ImportNote => ({
+  text: `The Tobacco cell is not used: a new product takes its family's mark (${isTobacco ? "Yes" : "No"}).`,
+  next: "If that is wrong, clear the Family cell, then import again.",
+});
+
 export const familyDeactivatedNote = (name: string): ImportNote => ({
   text: `Family "${name}" was created and then deactivated: none of its rows could be saved.`,
   next: "Fix the rows that failed, then import them again.",

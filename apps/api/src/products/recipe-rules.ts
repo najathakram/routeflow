@@ -100,6 +100,8 @@ export function assertRecipeShape(input: ShapeInput): void {
     throw recipeInvalid("NO_COMPONENTS", "A recipe needs at least one component.");
   }
   const seen = new Set<string>();
+  // W-4043: products without any type, in a family that got its own from others, are not a mix.
+  const isTyped = components.some((c) => c.product?.trackedCategoryId);
   let sum = 0;
   for (const c of components) {
     if (!Number.isInteger(c.qty) || c.qty <= 0) {
@@ -127,7 +129,7 @@ export function assertRecipeShape(input: ShapeInput): void {
         "Every component must be a variant of the family.",
       );
     }
-    if ((c.product.trackedCategoryId ?? null) !== (family.trackedCategoryId ?? null)) {
+    if (isTyped && (c.product.trackedCategoryId ?? null) !== (family.trackedCategoryId ?? null)) {
       throw recipeInvalid(
         "CATEGORY_MISMATCH",
         "Every component must be in the same tracked category as the family.",

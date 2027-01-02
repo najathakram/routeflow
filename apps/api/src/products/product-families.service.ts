@@ -329,7 +329,7 @@ export class ProductFamiliesService {
           action: AUDIT_ACTIONS.PRODUCT_FAMILY_REACTIVATED,
           entityType: "Product",
           entityId: familyId,
-          meta: { reason: "import re-run" },
+          meta: { reason: "import re-run", ...mark },
         },
       });
     });

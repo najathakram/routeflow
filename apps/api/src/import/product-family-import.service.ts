@@ -95,6 +95,8 @@ export type FamilyDecision =
       info: ImportFamilyRowInfo;
       /** The same row under its next best name, for when this one is taken. */
       next?: FamilyDecision;
+      /** A new product whose Tobacco cell says another thing than its family: what it is saved with. */
+      familyTobacco?: boolean;
     };
 
 interface NewFamily {
@@ -112,10 +114,12 @@ export interface FamilyPlan {
   linkId: string;
   joined: FamilyJoinDto["joined"];
   /** W-4043: the regulated class of each family's rows, by its target's key. */
-  classes: Map<string, RegClass | null>;
+  classes: Map<string, FamilyClass | null>;
 }
 
 type RegClass = { isTobacco: boolean; tracked: string | null };
+/** `kept`: the stored mark of the product it was read from, when the file leaves that as it is. */
+type FamilyClass = RegClass & { kept?: FamilyMark };
 type FamilyResolution = { skip: string } | { target: FamilyTarget };
 
 /**
@@ -406,7 +410,14 @@ export class ProductFamilyImportService {
         });
         continue;
       }
-      if (ref === undefined) classRef.set(d.target.key, cls);
+      const { existing } = d;
+      const cell = r.values.isTobacco;
+      const isOther = typeof cell === "boolean" && cell !== (existing ?? cls).isTobacco;
+      if (!existing && isOther) plan.decisions.set(r.index, { ...d, familyTobacco: cls.isTobacco });
+      if (ref === undefined) {
+        const kept = existing && !isOther ? existing : undefined;
+        classRef.set(d.target.key, { ...cls, kept });
+      }
     }
 
     // A4: what a NEW family is created with, from the rows the apply will ACCEPT: the category of the first such row, the
@@ -767,14 +778,20 @@ export class ProductFamilyImportService {
     const scoped = this.prisma.forTenant();
     if ((await scoped.product.count({ where: { parentProductId: old.id } })) > 0) return null;
     if ((await scoped.orderItem.count({ where: { productId: old.id } })) > 0) return null;
-    return this.prisma.auditLog.findFirst({
-      where: {
-        tenantId: this.tenant(),
-        action: AUDIT_ACTIONS.IMPORT_FAMILY_CREATED,
-        entityId: old.id,
-      },
+    const row = { tenantId: this.tenant(), entityId: old.id };
+    const created = await this.prisma.auditLog.findFirst({
+      where: { ...row, action: AUDIT_ACTIONS.IMPORT_FAMILY_CREATED },
       select: { meta: true },
     });
+    if (!created) return null;
+    // switching it on again may have given another mark: the newest one counts
+    const says = [true, false].map((equals) => ({ meta: { path: ["isTobacco"], equals } }));
+    const again = await this.prisma.auditLog.findFirst({
+      where: { ...row, action: AUDIT_ACTIONS.PRODUCT_FAMILY_REACTIVATED, OR: says },
+      orderBy: { createdAt: "desc" },
+      select: { meta: true },
+    });
+    return again ?? created;
   }
 
   /** The regulated class the family's active items share; `undefined` = no items yet; `null` = a legacy mix (no constraint). */
@@ -789,13 +806,9 @@ export class ProductFamilyImportService {
   }
 
   /** W-4043: the mark the rows' products have once written: a Tobacco cell moves one into the Tobacco type, or out of it. */
-  private async markOf(cls: RegClass | null | undefined, actorId: string): Promise<FamilyMark> {
-    const { isTobacco = false, tracked = null } = cls ?? {};
-    const where = { id: tracked ?? "" };
-    const type = tracked && (await this.prisma.forTenant().trackedCategory.findFirst({ where }));
-    if (!tracked || (type && isTobaccoCategoryName(type.name) === isTobacco)) {
-      return { isTobacco, trackedCategoryId: tracked };
-    }
+  private async markOf(cls: FamilyClass | null | undefined, actorId: string): Promise<FamilyMark> {
+    const { isTobacco = false, tracked = null, kept } = cls ?? {};
+    if (kept) return { isTobacco: kept.isTobacco, trackedCategoryId: kept.trackedCategoryId };
     if (!isTobacco) return { isTobacco, trackedCategoryId: null };
     const none = familyRegulated({});
     const { id } = await this.productsService.resolveOrCreateTobaccoCategory(none, { id: actorId });
@@ -811,9 +824,10 @@ export class ProductFamilyImportService {
     const done = plan.created.get(target.key);
     if (done) return done.id;
     if (target.id && !target.reactivate) return target.id;
-    const mark = await this.markOf(plan.classes.get(target.key), actorId);
+    const marked = () => this.markOf(plan.classes.get(target.key), actorId);
     if (target.id) {
-      const isNew = target.ownMark && !sharedMark([target.ownMark, mark]);
+      const mark = target.ownMark && (await marked());
+      const isNew = mark && !sharedMark([target.ownMark!, mark]);
       await this.families.reactivateFamilyContainer(target.id, actorId, ...(isNew ? [mark] : []));
       plan.created.set(target.key, { id: target.id, name: target.name, assigned: 0 });
       return target.id;
@@ -821,6 +835,7 @@ export class ProductFamilyImportService {
     const nf = plan.newFamilies.get(target.key);
     if (!nf) throw new BadRequestException("This family isn't part of the plan.");
     const tenantId = this.tenant();
+    const mark = await marked();
     const family = await this.prisma.tenantTransaction(async (tx: CatalogTx) => {
       const conflicts = await this.families.reserveFamilyName(tx, tenantId, nf.name);
       if (conflicts.length > 0) {

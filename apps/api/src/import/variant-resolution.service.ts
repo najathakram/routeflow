@@ -65,7 +65,6 @@ export class VariantResolutionService {
         // SA-804 (1): a variant never inherits a retired method (create() would refuse it); it takes the AVCO it is costed as.
         costingMethod: effectiveCostingMethod(parent.costingMethod),
         standardCost: parent.standardCost != null ? parent.standardCost.toString() : undefined,
-        isTobacco: parent.isTobacco,
       },
       { reparentVia: "import" },
     );

@@ -3141,6 +3141,10 @@ export class ImportService {
         });
         if (createNotes.costAbove) packCostAbovePiece += 1;
         Object.assign(createdPlan, createNotes.inherited);
+        if (fam?.familyTobacco !== undefined) {
+          createdPlan.isTobacco = { from: null, to: fam.familyTobacco };
+          createNotes.notes.push(IN.familyMarkNote(fam.familyTobacco));
+        }
         IN.addRowNotes(sink, rowNumber, label, createNotes.notes);
         const createPlan: ImportRowPlan = {
           row: rowNumber,
