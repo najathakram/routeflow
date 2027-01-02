@@ -288,6 +288,7 @@ export class DuplicateMatchService {
           : {}),
         ...(params.onBill && {
           status: "POSTED",
+          // scan-ok: draft-payment-not-void — the supplier bill's own status, no payment.
           vendorBill: { status: { not: "VOID" }, ...params.onBill },
         }),
         ...this.supplierScope(params.supplierId ?? null, true),

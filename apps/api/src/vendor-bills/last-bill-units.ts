@@ -62,7 +62,6 @@ export async function lastBilledPrices(
   prisma: PrismaService,
   supplierId: string,
 ): Promise<LastBilledPrice[]> {
-  if (!supplierId) throw new BadRequestException("supplierId is required.");
   const zone = (await tenantTimeZone(prisma)) ?? "UTC";
   return prisma.$queryRaw<LastBilledPrice[]>(Prisma.sql`
     SELECT DISTINCT ON (i."productId", k.pack) i."productId", k.pack AS "packSize", i."unitCost"::float8 AS "unitCost",
@@ -82,7 +81,10 @@ export async function lastBilledPrices(
 /** The lines `i` of bills `b` both reads count: this tenant's and supplier's, received, not void, no split line. */
 function receivedLines(prisma: PrismaService, supplierId: string) {
   const tenantId = prisma.getTenantId();
-  if (!tenantId) throw new BadRequestException("No tenant in this request.");
+  if (!tenantId || !supplierId)
+    throw new BadRequestException(
+      tenantId ? "supplierId is required." : "No tenant in this request.",
+    );
   return Prisma.sql`
       b."tenantId" = ${tenantId}
       AND b."supplierId" = ${supplierId}

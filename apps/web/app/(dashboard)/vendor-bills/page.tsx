@@ -863,7 +863,7 @@ function CreateBillModal({
                     <CaseCostHint row={shown[i]} i={i} className="col-span-2 col-start-3 !mt-0" />
                   </div>
                   <CasePackHint
-                    lastPrice={shown[i] !== row}
+                    filled={shown[i] !== row}
                     row={row}
                     rows={lineItems}
                     orderItems={orderItemsOf(purchaseOrderId, [...purchaseOrders, fromPo])}
