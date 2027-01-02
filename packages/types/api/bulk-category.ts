@@ -9,4 +9,6 @@ export interface BulkSetCategoryResult {
 export interface UndoSetCategoryResult {
   changed: number;
   kept: string[];
+  /** Still `on` that many of the products put back; `admin`: only an account admin may take it off. */
+  label?: { name: string; on: number; admin: boolean };
 }

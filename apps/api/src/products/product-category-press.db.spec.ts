@@ -389,6 +389,8 @@ describeDb("W-4027: no category, and one category for many products (real Postgr
         expect(await mayBuy(rows[2])).toBe("BLOCK");
       });
 
+      /** What the answer says of a label that is still there; `admin`: that is who can take it off. */
+      const stays = (on: number, admin = false) => ({ name: "Snacks", on, admin });
       it("one that was there before stays, and so does one set by hand since", async () => {
         await rule("STATE", ["CA"]);
         const [before, since] = [await mk(t, "Widget A"), await mk(t, "Widget B")];
@@ -396,7 +398,7 @@ describeDb("W-4027: no category, and one category for many products (real Postgr
         const id = randomUUID();
         await set(t, id, [before, since]);
         await byHand(since);
-        expect(await undo(t, id)).toEqual({ changed: 2, kept: [] });
+        expect(await undo(t, id)).toEqual({ changed: 2, kept: [], label: stays(1) });
         expect([await mayBuy(before), await mayBuy(since)]).toEqual(["BLOCK", "BLOCK"]);
       });
 
@@ -425,23 +427,51 @@ describeDb("W-4027: no category, and one category for many products (real Postgr
         await set(t, id, mains);
         await byHand(out, "EXCLUDE");
         await quickEdit(t, same.id, "snacks");
-        await undo(t, id);
+        expect(await undo(t, id)).toEqual({ changed: 3, kept: [], label: stays(2) });
         const own = await prisma.productCategoryLabel.findMany({
           where: { tenantId: t, mode: "INCLUDE" },
         });
         expect(own.map((l) => l.productId).sort()).toEqual([mains[0].id, mains[1].id].sort());
       });
 
-      it("under an all-customer rule only an account admin's Undo takes it off, as on the product", async () => {
+      it.each([
+        ["has the category already, without the label", false],
+        ["gets it in a press of its own, undone second", true],
+      ])(
+        "the answer says the label stays on a main product whose variant %s",
+        async (_, second) => {
+          await rule("STATE", ["CA"]);
+          const main = await mk(t, "Acme Cola", { kind: "FAMILY" });
+          const mint = await variant(t, main.id, "Mint", second ? {} : { category: "Snacks" });
+          const ids = [randomUUID(), randomUUID()];
+          await set(t, ids[0], [main]);
+          if (second) await set(t, ids[1], [mint]);
+          const admin = { role: "TENANT_ADMIN" } as never; // it isn't about who presses
+          const left = { changed: 1, kept: [], label: stays(1) };
+          expect(await undo(t, ids[0], admin)).toEqual(left);
+          expect(await mayBuy(mint)).toBe("BLOCK");
+          if (second) expect(await undo(t, ids[1], admin)).toEqual({ changed: 1, kept: [] });
+        },
+      );
+
+      it("under an all-customer rule only an account admin's Undo takes it off, and the answer says so", async () => {
         const rows = [await mk(t, "Widget A"), await mk(t, "Widget B")];
+        const had = await mk(t, "Widget C");
+        await byHand(had);
         const ids = [randomUUID(), randomUUID()];
-        await set(t, ids[0], [rows[0]]);
+        await set(t, ids[0], [rows[0], had]);
         await set(t, ids[1], [rows[1]]);
+        const before = randomUUID();
+        await set(t, before, [await mk(t, "Widget D", { category: "SNACKS" })]); // adds no label
         await rule("FEDERAL", []);
-        expect(await undo(t, ids[0])).toEqual({ changed: 1, kept: [] });
+        const left = { changed: 2, kept: [], label: stays(1, true) };
+        expect(await undo(t, ids[0])).toEqual(left);
+        expect(await undo(t, ids[0])).toEqual(left); // a repeat says the same
+        expect(await labelled(t)).toBe(3);
+        expect(await undo(t, before)).toEqual({ changed: 1, kept: [] });
+        const admin = { role: "TENANT_ADMIN" } as never;
+        expect(await undo(t, ids[1], admin)).toEqual({ changed: 1, kept: [] });
         expect(await labelled(t)).toBe(2);
-        await undo(t, ids[1], { role: "TENANT_ADMIN" } as never);
-        expect(await labelled(t)).toBe(1);
       });
     });
 

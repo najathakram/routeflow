@@ -42,6 +42,9 @@ describe("W-4027: the routes of one category for many products", () => {
     for (const bad of [
       { ids },
       { ids: [] },
+      { ids: "a" },
+      { ids: { 0: "a", length: 1 } },
+      { ids: null },
       { ids: ["a", "a"] },
       { ids: [1] },
       { category: "  " },

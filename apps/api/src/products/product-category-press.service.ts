@@ -104,11 +104,15 @@ export class ProductCategoryPressService {
       // a label under an all-customer rule is an admin's to take off, here too
       const may =
         isTenantAdmin(user) || !(await labelHasActiveFederalRule(tx, tenantId, categoryId));
-      const productIds = back.map((r) => r.id).filter((id) => may && on.includes(id));
+      const productIds = back.map((r) => r.id).filter((id) => on.includes(id));
       const by = { tenantId, categoryId, text: done.to, at: row.createdAt };
-      if (productIds.length) await takeBackIncludes(tx, { ...by, productIds });
+      if (may && productIds.length) await takeBackIncludes(tx, { ...by, productIds });
+      const still = { categoryId, productId: { in: productIds }, mode: "INCLUDE" as const };
+      const count = () => tx.productCategoryLabel.count({ where: { tenantId, ...still } });
+      const left = productIds.length && (await count()); // without one there may be no label at all
+      const label = left ? { name: done.to, on: left, admin: !may } : undefined;
       const kept = rows.filter((r) => !back.includes(r) && r.category !== from.get(r.id));
-      const out = { changed: back.length, kept: kept.map((r) => r.shown) };
+      const out = { changed: back.length, kept: kept.map((r) => r.shown), ...(label && { label }) };
       await this.log(tx, press, { result: out }, changes);
       return { out, wrote: true };
     });
