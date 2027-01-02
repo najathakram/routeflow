@@ -77,6 +77,7 @@ describe("BuyerCatalogService — W7 visibility gate", () => {
     const res = (await service.getCatalog({}, "c1")) as any;
     expect(products.findAll).toHaveBeenCalledWith(expect.anything(), {
       excludeTrackedCategoryIds: ["cat-alc"],
+      thumbnails: false,
       andWhere: [VIS],
     });
     expect(res.hiddenCategories).toEqual([{ id: "cat-alc", name: "Alcohol", status: "NONE" }]);
@@ -90,6 +91,7 @@ describe("BuyerCatalogService — W7 visibility gate", () => {
     expect(asked).toEqual(
       [{ OR: expect.any(Array) }, { AND: [expect.anything(), expect.anything()] }].map((by) => ({
         excludeTrackedCategoryIds: ["cat-alc"],
+        thumbnails: false,
         andWhere: [VIS, by],
       })),
     );
@@ -102,7 +104,10 @@ describe("BuyerCatalogService — W7 visibility gate", () => {
     gated([{ id: "cat-alc", name: "Alcohol" }]);
     auths([{ trackedCategoryId: "cat-alc", status: "VERIFIED", expiresAt: future }]);
     const res = (await service.getCatalog({}, "c1")) as any;
-    expect(products.findAll).toHaveBeenCalledWith(expect.anything(), { andWhere: [VIS] });
+    expect(products.findAll).toHaveBeenCalledWith(expect.anything(), {
+      thumbnails: false,
+      andWhere: [VIS],
+    });
     expect(res.hiddenCategories).toEqual([]);
   });
 
@@ -126,7 +131,10 @@ describe("BuyerCatalogService — W7 visibility gate", () => {
     gated([]); // no regulated program
     const res = (await service.getCatalog({}, "c1")) as any;
     expect(prisma.customerAuthorization.findMany).not.toHaveBeenCalled();
-    expect(products.findAll).toHaveBeenCalledWith(expect.anything(), { andWhere: [VIS] });
+    expect(products.findAll).toHaveBeenCalledWith(expect.anything(), {
+      thumbnails: false,
+      andWhere: [VIS],
+    });
     expect(res.hiddenCategories).toEqual([]);
   });
 
@@ -646,7 +654,7 @@ describe("BuyerCatalogService — W7 visibility gate", () => {
         // limit 0 = fetch-all: a page boundary would drop cart lines, and the
         // cart prices anything missing at 0.
         expect.objectContaining({ page: 1, limit: 0 }),
-        { andWhere: [{ id: { in: ["p9", "p42"] } }, VIS] },
+        { thumbnails: false, andWhere: [{ id: { in: ["p9", "p42"] } }, VIS] },
       );
     });
 
@@ -656,6 +664,7 @@ describe("BuyerCatalogService — W7 visibility gate", () => {
       await service.getCatalog({ ids: ["p9"] }, "c1");
       expect(products.findAll).toHaveBeenCalledWith(expect.anything(), {
         excludeTrackedCategoryIds: ["cat-alc"],
+        thumbnails: false,
         andWhere: [{ id: { in: ["p9"] } }, VIS],
       });
     });
@@ -664,6 +673,7 @@ describe("BuyerCatalogService — W7 visibility gate", () => {
       gated([]);
       await service.getCatalog({ collection: "new" }, "c1");
       expect(products.findAll).toHaveBeenCalledWith(expect.anything(), {
+        thumbnails: false,
         andWhere: [{ isNew: true }, VIS],
       });
     });
@@ -678,6 +688,7 @@ describe("BuyerCatalogService — W7 visibility gate", () => {
       ]);
       await service.getCatalog({ collection: "deals" }, "c1");
       expect(products.findAll).toHaveBeenCalledWith(expect.anything(), {
+        thumbnails: false,
         andWhere: [
           { OR: [{ isDeal: true }, { category: "Beverages" }, { id: { in: ["p1"] } }] },
           VIS,
@@ -691,7 +702,10 @@ describe("BuyerCatalogService — W7 visibility gate", () => {
         { scope: "ALL", category: null, productIds: [] },
       ]);
       await service.getCatalog({ collection: "deals" }, "c1");
-      expect(products.findAll).toHaveBeenCalledWith(expect.anything(), { andWhere: [{}, VIS] });
+      expect(products.findAll).toHaveBeenCalledWith(expect.anything(), {
+        thumbnails: false,
+        andWhere: [{}, VIS],
+      });
     });
 
     it("collection=usuals filters to ids with replenishment orderCount >= 2", async () => {
@@ -703,6 +717,7 @@ describe("BuyerCatalogService — W7 visibility gate", () => {
       ]);
       await service.getCatalog({ collection: "usuals" }, "c1");
       expect(products.findAll).toHaveBeenCalledWith(expect.anything(), {
+        thumbnails: false,
         andWhere: [{ id: { in: ["p1", "p3"] } }, VIS],
       });
     });
@@ -716,6 +731,7 @@ describe("BuyerCatalogService — W7 visibility gate", () => {
         select: { productId: true },
       });
       expect(products.findAll).toHaveBeenCalledWith(expect.anything(), {
+        thumbnails: false,
         andWhere: [{ id: { in: ["p9", "p2"] } }, VIS],
       });
     });
@@ -724,7 +740,10 @@ describe("BuyerCatalogService — W7 visibility gate", () => {
       gated([]);
       await service.getCatalog({ collection: "favorites" }, "c1");
       expect(prisma.buyerFavorite.findMany).not.toHaveBeenCalled();
-      expect(products.findAll).toHaveBeenCalledWith(expect.anything(), { andWhere: [VIS] });
+      expect(products.findAll).toHaveBeenCalledWith(expect.anything(), {
+        thumbnails: false,
+        andWhere: [VIS],
+      });
     });
 
     it("sort=best orders by replenishment orderCount desc, then estDaysLeft asc, no-history last; fetches all + paginates manually", async () => {
@@ -746,73 +765,98 @@ describe("BuyerCatalogService — W7 visibility gate", () => {
 
       expect(products.findAll).toHaveBeenCalledWith(
         { search: undefined, category: undefined, page: 1, limit: 0 },
-        { andWhere: [VIS] },
+        { thumbnails: false, andWhere: [VIS] },
       );
       expect(res.data.map((p: any) => p.id)).toEqual(["p2", "p1", "p3"]);
       expect(res.meta).toEqual({ total: 3, page: 1, limit: 20, totalPages: 1 });
     });
 
     describe("getCatalogCounts", () => {
-      it("gate-filters every count/groupBy, name-sorts categories, and wires collection counts", async () => {
-        gated([{ id: "cat-x", name: "Tobacco" }]);
-        auths([]); // no authorization -> locked, status NONE
+      const visible = (id: string, over: object = {}) => ({
+        id,
+        parentProductId: null,
+        category: null,
+        isNew: false,
+        parent: null,
+        ...over,
+      });
+      const mint = (id: string, over: object = {}) =>
+        visible(id, { parentProductId: "chips", parent: { category: "Bravo" }, ...over });
 
-        const productGroupBy = prisma.product.groupBy as unknown as jest.Mock;
-        const productCount = prisma.product.count as unknown as jest.Mock;
-
-        productGroupBy.mockResolvedValue([
-          { category: "Bravo", _count: { _all: 3 } },
-          { category: "Alpha", _count: { _all: 5 } },
-          { category: null, _count: { _all: 2 } }, // uncategorized — excluded from categories
-        ]);
+      it("counts main products as the shop shows them: a family is one, whatever it holds (W-4027)", async () => {
+        gated([]);
+        const shown = [
+          mint("m1", { isNew: true }),
+          mint("m2", { isNew: true, category: "" }),
+          mint("m3", { category: "Alpha" }), // its own category: the family stands in both
+          visible("bread", { category: "Alpha" }),
+          visible("cola", { category: "Alpha", isNew: true }),
+          visible("plain"), // no category at all: counted in the total only
+        ];
+        prisma.product.findMany.mockImplementation(async ({ where }: any) =>
+          // the deals read is { AND: [baseWhere, dealsWhere] }: two clauses, baseWhere has three or more
+          where.AND.length === 2 ? [shown[0], shown[1], shown[3]] : shown,
+        );
         replenishment.estimates.mockResolvedValue([
-          { productId: "p1", orderCount: 3 }, // >= 2 -> counted as a usual
-          { productId: "p2", orderCount: 1 }, // below threshold — excluded
+          { productId: "m1", orderCount: 3 },
+          { productId: "m2", orderCount: 2 },
+          { productId: "bread", orderCount: 1 }, // below the threshold
+          { productId: "gone", orderCount: 9 }, // no longer visible
         ]);
-        prisma.buyerFavorite.findMany.mockResolvedValue([{ productId: "p9" }]);
-
-        productCount.mockImplementation(async ({ where }: any) => {
-          if (where.isNew === true) return 4; // newCount
-          if (where.id?.in) return where.id.in.includes("p1") ? 2 : 1; // usuals : favorites
-          // deals = { AND: [baseWhere, dealsWhere] }: its first clause is the 4-clause baseWhere (the sellable
-          // clause inside a plain baseWhere has an AND of its own, but only 2 clauses)
-          if (where.AND?.[0]?.AND?.length >= 4) return 3;
-          return 9; // total (baseWhere only)
-        });
+        prisma.buyerFavorite.findMany.mockResolvedValue(
+          ["m1", "m3", "cola", "gone"].map((productId) => ({ productId })),
+        );
 
         const res = await service.getCatalogCounts("c1", "ba1");
 
-        // Every count/groupBy where carries the regulated-gate exclusion — in
-        // its NULL-SAFE form. This assertion previously pinned the bare
-        // `{ notIn: [...] }` shape, which Prisma evaluates as excluding NULL
-        // rows too: with one license-gated category, every UNTRACKED product
-        // dropped out of all rail counts (and the catalog itself). The gate
-        // must always be (trackedCategoryId IS NULL OR notIn hidden).
-        const NULL_SAFE_GATE = [
-          { trackedCategoryId: null },
-          { trackedCategoryId: { notIn: ["cat-x"] } },
-        ];
-        for (const call of productCount.mock.calls as any[]) {
-          const where = call[0].where;
-          // baseWhere = AND[sellable{AND[isActive, kind]}, portalVisible, parentOR, gate] (4 clauses); the deals
-          // count nests it one level down as { AND: [baseWhere, dealsWhere] }. The sellable clause has an AND of
-          // its own (2 clauses), so telling the two apart by "has an inner AND" is no longer enough.
-          const base = where.AND?.[0]?.AND?.length >= 4 ? where.AND[0] : where;
-          const gate = base.AND?.[3]?.OR;
-          expect(gate).toEqual(NULL_SAFE_GATE);
+        expect(res.total).toBe(4); // chips, bread, cola, plain
+        expect(res.categories).toEqual([
+          { name: "Alpha", count: 3 },
+          { name: "Bravo", count: 1 },
+        ]);
+        expect(res.collections).toEqual({
+          usuals: 1,
+          favorites: 2,
+          new: 2,
+          deals: 2,
+          allOnDeal: false,
+        });
+      });
+
+      it.each([
+        ["one family of 25, 3 on deal", 1, 25, 3, false],
+        ["3 families of 2, one flavor of each on deal", 3, 2, 1, false],
+        ["3 families of 2, every flavor on deal", 3, 2, 2, true],
+      ])("%s", async (_, families, size, deals, allOnDeal) => {
+        gated([]);
+        const shown = Array.from({ length: families * size }, (_x, i) =>
+          visible(`v${i}`, { parentProductId: `f${Math.floor(i / size)}` }),
+        );
+        prisma.product.findMany.mockImplementation(async ({ where }: any) =>
+          where.AND.length === 2 ? shown.filter((_p, i) => i % size < deals) : shown,
+        );
+        const res = await service.getCatalogCounts("c1", "ba1");
+        expect([res.total, res.collections.deals]).toEqual([families, families]);
+        expect(res.collections.allOnDeal).toBe(allOnDeal);
+      });
+
+      it("both reads carry the NULL-safe license gate, and the locked category is named", async () => {
+        gated([{ id: "cat-x", name: "Tobacco" }]);
+        auths([]); // no authorization -> locked, status NONE
+        prisma.product.findMany.mockResolvedValue([]);
+        const res = await service.getCatalogCounts("c1", "ba1");
+        const wheres = prisma.product.findMany.mock.calls.map(([arg]: any) => arg.where);
+        expect(wheres).toHaveLength(2);
+        for (const where of wheres) {
+          // a bare `notIn` would drop every untracked product: NULL never matches it
+          expect((where.AND.length === 2 ? where.AND[0] : where).AND[3].OR).toEqual([
+            { trackedCategoryId: null },
+            { trackedCategoryId: { notIn: ["cat-x"] } },
+          ]);
           expect(where.trackedCategoryId).toBeUndefined();
         }
-        const groupByWhere = (productGroupBy.mock.calls[0] as any[])[0].where;
-        expect(groupByWhere.AND[3].OR).toEqual(NULL_SAFE_GATE);
-        expect(groupByWhere.trackedCategoryId).toBeUndefined();
-
         expect(res.lockedCategories).toEqual([{ id: "cat-x", name: "Tobacco", status: "NONE" }]);
-        expect(res.categories).toEqual([
-          { name: "Alpha", count: 5 },
-          { name: "Bravo", count: 3 },
-        ]);
-        expect(res.collections).toEqual({ usuals: 2, favorites: 1, new: 4, deals: 3 });
-        expect(res.total).toBe(9);
+        expect(res.total).toBe(0);
       });
     });
   });

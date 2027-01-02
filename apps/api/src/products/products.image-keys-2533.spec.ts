@@ -147,6 +147,14 @@ describe("ProductsService — cross-tenant image keys (#2533)", () => {
       expect(res.data[0].thumbnailUrl).toBe(`signed:${own(1)}`);
     });
 
+    it("a caller that signs pictures itself gets the list without a signed link (W-4027)", async () => {
+      prisma.product.findMany.mockResolvedValue([row([own(1)])]);
+      prisma.product.count.mockResolvedValue(1);
+      const res: any = await service.findAll({} as any, { thumbnails: false });
+      expect(storage.presignedUrl).not.toHaveBeenCalled();
+      expect(res.data[0]).toMatchObject({ thumbnailUrl: null, imageKeys: [own(1)] });
+    });
+
     it("#2544: the list never returns a poisoned key in imageKeys either", async () => {
       prisma.product.findMany.mockResolvedValue([row([FOREIGN, own(1), TENANT_LOGO])]);
       prisma.product.count.mockResolvedValue(1);

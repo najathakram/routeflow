@@ -24,6 +24,9 @@ export const buyerWordsWhere = (search: string): Record<string, unknown> => ({
   AND: search.split(/\s+/, 20).map((word) => buyerSearchWhere(word)),
 });
 
+/** The search without its lone dashes: "Acme Chips - Mint" is how the shop shows a flavor stored as "Mint". */
+export const withoutDashes = (search: string) => search.replace(/(?<!\S)[-–—]+(?!\S)/g, "").trim();
+
 /**
  * B1608: "no category of its own" is null OR blank (''). Categories are stored as typed, so a cleared field can
  * save ''. The one rule for every buyer read that falls back to the family's category: the filter, the category
