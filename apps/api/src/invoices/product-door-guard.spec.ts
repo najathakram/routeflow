@@ -35,7 +35,10 @@ function door(
   const findInvoice = jest.fn(async () => stored);
   const prisma = {
     getTenantId: () => "t1",
-    forTenant: () => ({ invoice: { findUnique: findInvoice } }),
+    forTenant: () => ({
+      invoice: { findUnique: findInvoice },
+      invoiceItem: { findMany: async () => [] },
+    }),
     tenantFeatureConfig: { findUnique: findSwitch },
   };
   const c = new InvoicesController(
