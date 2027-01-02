@@ -5,6 +5,7 @@ import CustomersPage from "./page";
 // M3: fleet-off (fulfilment model set, no fleet module) has no routes, so no "Unassigned only" chip and
 // ?unassigned=1 is stripped. A fleet account (and an UNSET one) keeps the chip.
 let fleet = true;
+let invoicesOnly = false;
 let search = "";
 const replace = jest.fn();
 jest.mock("@/lib/hooks/useBusinessColumns", () => ({
@@ -13,6 +14,10 @@ jest.mock("@/lib/hooks/useBusinessColumns", () => ({
 jest.mock("@/lib/api/addons", () => ({
   ...jest.requireActual("@/lib/api/addons"),
   useFleetAccess: () => ({ fleet, loading: false }),
+}));
+jest.mock("@/lib/invoice-first-business", () => ({
+  ...jest.requireActual("@/lib/invoice-first-business"),
+  useInvoicesOnlyBusiness: () => invoicesOnly,
 }));
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace }),
@@ -66,6 +71,16 @@ describe("CustomersPage — fleet-off", () => {
     renderWithProviders(<CustomersPage />);
     expect(screen.queryByText("Unassigned only")).not.toBeInTheDocument();
     expect(replace).toHaveBeenCalled();
+    expect(String(replace.mock.calls[0][0])).not.toContain("unassigned");
+  });
+
+  it("W-2923: Invoices only: no chip, and ?unassigned=1 is stripped", () => {
+    fleet = true;
+    invoicesOnly = true;
+    search = "unassigned=1";
+    renderWithProviders(<CustomersPage />);
+    invoicesOnly = false;
+    expect(screen.queryByText("Unassigned only")).not.toBeInTheDocument();
     expect(String(replace.mock.calls[0][0])).not.toContain("unassigned");
   });
 

@@ -1,5 +1,5 @@
 import type { NavPreset } from "@routeflow/types";
-import { fullNavContext, navFor } from "@/test-utils/nav";
+import { fullNavContext, navFor, searchNavFor } from "@/test-utils/nav";
 import type { NavEntry, NavGroup } from "./nav-config";
 import { navLeaves, quickActions } from "./nav-index";
 
@@ -77,10 +77,34 @@ describe("Invoices only, other viewers and actions", () => {
   });
 
   it("offers New Invoice but no New Order, New Route or Plan delivery", () => {
-    const nav = navFor(fullNavContext({ invoicesOnly: true }));
+    const nav = searchNavFor({ invoicesOnly: true });
     const ids = quickActions(nav, { staff: true, readOnly: false, invoicesOnly: true }).map(
       (a) => a.id,
     );
     expect(ids).toEqual(["act-new-invoice", "act-new-customer", "act-new-product"]);
+  });
+});
+
+describe("Invoices only, search still finds Routes (a finished run can hold unsettled cash)", () => {
+  const hrefs = (o: object) => navLeaves(searchNavFor(o)).map((l) => l.href);
+
+  it("adds Routes alone to what the menu has", () => {
+    const on = { invoicesOnly: true };
+    expect(hrefs(on)).toEqual([...navLeaves(navFor(on)).map((l) => l.href), "/routes"]);
+  });
+
+  it.each([
+    ["no routes add-on", { routesAccess: false }],
+    ["a ready-made invoicing access", { limited: true }],
+    ["a driver", { role: "DRIVER" }],
+    ["a customer", { role: "CUSTOMER" }],
+  ])("%s finds what they found before", (_who, who) => {
+    expect(hrefs({ ...who, invoicesOnly: true }).includes("/routes")).toBe(
+      hrefs(who).includes("/routes"),
+    );
+  });
+
+  it("any other business searches its own menu (guard)", () => {
+    expect(searchNavFor({})).toEqual(navFor({}));
   });
 });

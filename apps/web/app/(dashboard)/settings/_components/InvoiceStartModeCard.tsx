@@ -19,7 +19,7 @@ const OPTIONS: { value: InvoiceStartMode; label: string; desc: string }[] = [
   {
     value: "invoices_only",
     label: "Invoices only",
-    desc: "You work with invoices only. Orders and dispatch are hidden. Nothing is deleted.",
+    desc: "You work with invoices only. Orders and dispatch are hidden. Nothing is deleted. Open orders stay under Sales, in Past orders.",
   },
 ];
 

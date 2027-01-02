@@ -5,7 +5,7 @@ import * as path from "path";
 import type { SubscriptionView } from "@routeflow/types";
 import { navLeaves, quickActions, quickActionHref } from "@/app/(dashboard)/_components/nav-index";
 import { ReadOnlyGateProvider } from "@/lib/read-only-gate";
-import { navFor } from "@/test-utils/nav";
+import { navFor, searchNavFor } from "@/test-utils/nav";
 import { apiClient } from "@/lib/api-client";
 import { CommandPalette } from "./CommandPalette";
 
@@ -318,18 +318,18 @@ describe("CommandPalette empty Enter and duplicate rows (SA-1205 P1-P5)", () => 
 
 describe("W-2923: search in an Invoices only business", () => {
   const get = apiClient.get as jest.Mock;
-  const search = async (invoicesOnly: boolean) => {
+  const search = async (invoicesOnly: boolean, query = "order") => {
     get.mockClear();
     render(
       <CommandPalette
         open
         onClose={() => {}}
-        nav={navFor({ invoicesOnly })}
+        nav={searchNavFor({ invoicesOnly })}
         invoicesOnly={invoicesOnly}
       />,
     );
     fireEvent.change(screen.getByPlaceholderText("palette.placeholder"), {
-      target: { value: "order" },
+      target: { value: query },
     });
     await waitFor(() => expect(get).toHaveBeenCalledWith("/invoices", expect.anything()));
     return { rows: allRows(), urls: get.mock.calls.map(([url]) => url) };
@@ -339,6 +339,10 @@ describe("W-2923: search in an Invoices only business", () => {
     const { rows, urls } = await search(true);
     expect(rows).toEqual(["Past orders", "Purchase orders"]);
     expect(urls).toEqual(["/customers", "/invoices", "/products"]);
+  });
+
+  it("finds Routes, and no New Route", async () => {
+    expect((await search(true, "route")).rows).toEqual(["Routes"]);
   });
 
   it("any other business searches orders as before (guard)", async () => {

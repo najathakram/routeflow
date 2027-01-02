@@ -45,7 +45,7 @@ describe("InvoiceStartModeCard (IF-1b)", () => {
   it("W-2923: saves Invoices only", async () => {
     renderWithProviders(<InvoiceStartModeCard />);
     const only = await screen.findByRole("radio", {
-      name: "Invoices only You work with invoices only. Orders and dispatch are hidden. Nothing is deleted.",
+      name: "Invoices only You work with invoices only. Orders and dispatch are hidden. Nothing is deleted. Open orders stay under Sales, in Past orders.",
     });
     await waitFor(() => expect(only).toBeEnabled());
     await userEvent.click(only);

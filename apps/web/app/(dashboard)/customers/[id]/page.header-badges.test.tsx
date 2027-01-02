@@ -8,6 +8,8 @@ import CustomerDetailPage from "./page";
 let fleet = true;
 let mockQuery = "";
 let mockSettings: Record<string, unknown> = {};
+let mockStanding: () => Promise<unknown>;
+let mockRoutes: unknown[] = [];
 const get = jest.fn();
 let mockParams = new URLSearchParams();
 const mockSearch = () =>
@@ -55,7 +57,8 @@ const open = async (over: Record<string, unknown> = {}) => {
     if (url === "/customers/c1") return Promise.resolve({ data: { ...customer, ...over } });
     if (url === "/customers/c1/statement")
       return Promise.resolve({ data: { transactions: [], creditExposure: 0 } });
-    if (url === "/customers/c1/routes") return Promise.resolve({ data: [] });
+    if (url === "/customers/c1/routes") return Promise.resolve({ data: mockRoutes });
+    if (url === "/order-templates") return mockStanding();
     if (url === "/settings") return Promise.resolve({ data: mockSettings });
     if (url === "/policies") return Promise.resolve({ data: { policies: [] } });
     return Promise.resolve({ data: [] });
@@ -73,6 +76,8 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockQuery = "";
   mockSettings = {};
+  mockStanding = () => Promise.resolve({ data: [] });
+  mockRoutes = [];
 });
 
 describe("customer detail header badges", () => {
@@ -122,6 +127,48 @@ describe("W-2923: the customer page of an Invoices only business", () => {
     mockSettings = { invoiceStartMode: "invoices_only" };
     await open();
     await waitFor(() => expect(selected()).toBe("Profile"));
+  });
+
+  const standing = {
+    id: "t1",
+    customerId: "c1",
+    name: "Monday order",
+    isActive: false,
+    daysOfWeek: [1],
+    items: [],
+  };
+  it("keeps Standing orders while the customer has one, paused too, and its link opens it", async () => {
+    mockQuery = "tab=standing-orders";
+    mockStanding = () => Promise.resolve({ data: [standing] });
+    mockSettings = { invoiceStartMode: "invoices_only" };
+    await open();
+    await waitFor(() => expect(tabs()).not.toContain("Orders"));
+    expect(selected()).toBe("Standing orders (1)");
+    expect(screen.getByText("Monday order")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["is still loading", () => new Promise(() => {})],
+    ["can't be read", () => Promise.reject(new Error("down"))],
+  ])("keeps Standing orders when the list %s", async (_name, read) => {
+    mockStanding = read;
+    mockSettings = { invoiceStartMode: "invoices_only" };
+    await open();
+    await waitFor(() => expect(tabs()).not.toContain("Orders"));
+    expect(tabs()).toContain("Standing orders");
+  });
+
+  it("shows no route name and no Assigned Routes; any other business does (guard)", async () => {
+    mockRoutes = [{ id: "r1", name: "North Loop" }];
+    mockSettings = { invoiceStartMode: "sale" };
+    await open();
+    await waitFor(() => expect(screen.getAllByText(/North Loop/)).toHaveLength(2)); // heading and card
+    expect(screen.getByText("Assigned Routes")).toBeInTheDocument();
+    cleanup();
+    mockSettings = { invoiceStartMode: "invoices_only" };
+    await open();
+    await waitFor(() => expect(screen.queryByText("Assigned Routes")).toBeNull());
+    expect(screen.queryByText(/North Loop/)).toBeNull();
   });
 
   it("the same link still opens Orders for every other business (guard)", async () => {

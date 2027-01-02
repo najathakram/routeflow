@@ -219,6 +219,17 @@ export function buildOperatorNavIndex(ctx: OperatorNavContext): NavEntry[] {
   return buildBaseNav(ctx);
 }
 
+/**
+ * The same index, for search and the g keys. W-2923: "Invoices only" still finds Routes, whoever finds it without that
+ * setting, because a finished run can hold unsettled cash and is settled only on its own page.
+ */
+export function buildSearchNav(ctx: OperatorNavContext): NavEntry[] {
+  const nav = buildOperatorNavIndex(ctx);
+  if (!ctx.invoicesOnly || navLeaves(nav).some((l) => l.href === "/routes")) return nav;
+  const full = navLeaves(buildOperatorNavIndex({ ...ctx, invoicesOnly: false }));
+  return [...nav, ...full.filter((l) => l.href === "/routes")];
+}
+
 const LIMITED_NAV = ["/invoices", "/customers", "/products"].map((href) =>
   navLeaves(OPERATOR_NAV).find((l) => l.href === href)!,
 );

@@ -88,7 +88,7 @@ import {
 } from "./_components/nav-index";
 import {
   buildOperatorNav,
-  buildOperatorNavIndex,
+  buildSearchNav,
   type OperatorNavContext,
 } from "./_components/build-operator-nav";
 import { PINNED_GROUP_LABEL } from "./_components/nav-layout";
@@ -1008,7 +1008,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
   );
   const navStructure = React.useMemo(() => buildOperatorNav(navCtx), [navCtx]);
   // The palette, the g keys and the quick actions read the menu before the business's layout: hiding only tidies the sidebar.
-  const navIndex = React.useMemo(() => buildOperatorNavIndex(navCtx), [navCtx]);
+  const navIndex = React.useMemo(() => buildSearchNav(navCtx), [navCtx]);
   const [collapsed, setCollapsed] = React.useState(() => {
     if (typeof window !== "undefined") {
       // Auto-collapse on small screens, otherwise respect saved preference

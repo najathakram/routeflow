@@ -13,6 +13,7 @@ import DashboardLayout from "./layout";
 let mockPath = "/orders";
 const mockPush = jest.fn();
 let paletteNav: NavEntry[] = [];
+let paletteInvoicesOnly: boolean | undefined;
 let mockHidden = ["/orders"];
 const mockGet = jest.fn();
 jest.mock("@/lib/api-client", () => ({
@@ -84,8 +85,9 @@ jest.mock("@/lib/drive-mode", () => ({
 jest.mock("@/lib/presence-cookies", () => ({ setLastPortalCookie: jest.fn() }));
 jest.mock("@/components/TenantLogo", () => ({ TenantLogo: () => <span>logo</span> }));
 jest.mock("@/components/CommandPalette", () => ({
-  CommandPalette: ({ nav }: { nav: NavEntry[] }) => {
+  CommandPalette: ({ nav, invoicesOnly }: { nav: NavEntry[]; invoicesOnly?: boolean }) => {
     paletteNav = nav;
+    paletteInvoicesOnly = invoicesOnly;
     return null;
   },
   useCommandPalette: () => ({ open: false, setOpen: jest.fn() }),
@@ -157,6 +159,9 @@ describe("W-2923: Past orders in the sidebar of an Invoices only business", () =
     const aside = shell("invoices_only", total(12));
     expect(await aside.findByText("Past orders · 12 open")).toBeInTheDocument();
     expect(aside.queryByText("Dispatch")).toBeNull();
+    expect(aside.queryByText("Routes")).toBeNull();
+    expect(paletteInvoicesOnly).toBe(true);
+    expect(navLeaves(paletteNav).map((l) => l.label)).toContain("Routes");
     expect(orderReads()[0][1]).toEqual({ params: { statusGroup: "ACTIVE", page: 1, limit: 1 } });
   });
 
@@ -176,6 +181,7 @@ describe("W-2923: Past orders in the sidebar of an Invoices only business", () =
     await act(async () => {});
     expect(aside.getByText("All Orders")).toBeInTheDocument();
     expect(aside.getByText("Dispatch")).toBeInTheDocument();
+    expect(paletteInvoicesOnly).toBe(false);
     expect(orderReads()).toHaveLength(0);
   });
 });

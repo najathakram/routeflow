@@ -1893,7 +1893,8 @@ function CustomerDetailPageInner({ id }: { id: string }) {
   // /routes 403s without a dispatch addon, so hide the entry point and keep the
   // modal's query off (this page is not behind the shell's RouteGuard).
   const { enabled: routesAccess } = useRoutesAccess();
-  const { fleet } = useFleetAccess(); // no fleet module: no route assignment surfaces
+  const invoicesOnly = useInvoicesOnlyBusiness();
+  const fleet = useFleetAccess().fleet && !invoicesOnly; // no fleet module or Invoices only: no route assignment surfaces
   const statusLabel = useOrderStatusLabel();
   const currentAgent = useCustomerCurrentAgent(id, { enabled: hasSalesAgents });
   const [agentModalOpen, setAgentModalOpen] = React.useState(false);
@@ -2016,10 +2017,12 @@ function CustomerDetailPageInner({ id }: { id: string }) {
   // when the modal was opened from the customers LIST page and lands here fresh.
   const searchParams = useSearchParams();
   const [pickedTab, setActiveTab] = React.useState("profile");
-  // W-2923: no order tabs for an "Invoices only" business; a link that names one opens the first tab.
-  const invoicesOnly = useInvoicesOnlyBusiness();
-  const activeTab =
-    invoicesOnly && ["orders", "standing-orders"].includes(pickedTab) ? "profile" : pickedTab;
+  // W-2923: no order tabs for an "Invoices only" business; a link to a hidden one opens the first tab. Standing orders
+  // still run, so that tab goes only when this customer's list was read and is empty.
+  const hiddenTabs = invoicesOnly
+    ? ["orders", ...(orderTemplates?.length === 0 ? ["standing-orders"] : [])]
+    : [];
+  const activeTab = hiddenTabs.includes(pickedTab) ? "profile" : pickedTab;
   React.useEffect(() => {
     const tab = searchParams.get("tab");
     if (tab) setActiveTab(tab);
@@ -2287,7 +2290,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
           isRemoved={isRemoved}
           status={currentStatus}
           tierLabel={tierLabel(tierLabels, customer.pricingTier ?? 1)}
-          routeName={customerRoutes?.[0]?.name}
+          routeName={fleet ? customerRoutes?.[0]?.name : undefined}
           toCollect={statement?.toCollect}
         />
         <CustomerHeaderActions
@@ -2310,7 +2313,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
             <TabTrigger value="orders">Orders{orderCount > 0 ? ` (${orderCount})` : ""}</TabTrigger>
           )}
           <TabTrigger value="addresses">Addresses ({addresses.length})</TabTrigger>
-          {!invoicesOnly && (
+          {!hiddenTabs.includes("standing-orders") && (
             <TabTrigger value="standing-orders">
               Standing orders
               {templates.length > 0 ? ` (${templates.length})` : ""}

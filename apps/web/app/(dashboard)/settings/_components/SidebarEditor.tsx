@@ -100,7 +100,7 @@ export function SidebarEditor() {
 
   const atDefault = sameNavLayout(current, DEFAULT_NAV_LAYOUT);
   const edit = (next: NavLayout) => setDraft(next);
-  // W-2923: a move counts the rows "Invoices only" hides too, so Dispatch keeps its place for the way back.
+  // W-2923: a move counts the rows "Invoices only" hides too, so the saved order never loses Dispatch.
   const allRows =
     editorRows(
       buildOperatorNavIndex({
