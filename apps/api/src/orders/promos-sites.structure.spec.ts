@@ -115,6 +115,10 @@ describe("every `promos:` argument site is registered with the settle that cover
       .filter((f) => /\ballocateFreeUnits\(/.test(fs.readFileSync(f, "utf8")))
       .map((f) => path.relative(SRC, f).replace(/\\/g, "/"))
       .sort();
-    expect(callers).toEqual(["orders/product-free-units.ts", "orders/split-promo-group.ts"]);
+    expect(callers).toEqual([
+      "orders/buyer-replace-keep.ts",
+      "orders/product-free-units.ts",
+      "orders/split-promo-group.ts",
+    ]);
   });
 });
