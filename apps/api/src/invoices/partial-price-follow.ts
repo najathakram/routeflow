@@ -4,6 +4,7 @@ import type { BillOpts } from "../orders/line-discounts";
 import { InvoiceStatus } from "@prisma/client";
 import { draftBillsLessThanOrder } from "./invoice-partition";
 import { isNsfLine } from "./nsf-line";
+import { tenantPreferredRate } from "./stored-tax-state";
 import { REVISION_SELECT } from "./invoice-audit";
 import { auditDiscount, handBack, shiftDiscount, unbilledDiscount } from "./order-discount-share";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
@@ -150,6 +151,7 @@ export async function planPartialPriceFollow(
     select: { isTaxExempt: true },
   });
   const isTaxExempt = !!customer?.isTaxExempt;
+  const business = await tenantPreferredRate(db);
   const orderMode = discountModeOf(order); // SA-1141 R4: a derived draft takes the ORDER's mode
 
   const billedBefore = new Map<string, number>(); // orderItemId -> qty billed by EARLIER live invoices
@@ -199,11 +201,16 @@ export async function planPartialPriceFollow(
       } else {
         await deps.applyMsrp(db, order.customerId, [...fresh.values()]);
         const rate = deps.taxRateOf(order, isTaxExempt, orderMode);
-        // W-3453: read back from a few cents of tax it is off, so a line keeps its own rate where that gives the order's tax
+        // W-3453: read back from a few cents of tax it is off: first the business's own, then the line's, where that gives the order's tax
         const base = taxRateBaseOf(+order.subtotal, +(order.discountAmount ?? 0), orderMode);
-        const rateOf = (own: number) =>
-          own > 0 && !isTaxExempt && roundMoney(base * own) === Number(order.tax) ? own : rate;
-        const itemUpdates = [...fresh].map(([id, f]) => ({
+        const gives = (r: number | null) => !!r && roundMoney(base * r) === Number(order.tax);
+        const rateOf = (it: any) => {
+          const own = Number(it.taxRate ?? 0);
+          if (isNsfLine(it)) return 0;
+          if (!it.orderItemId) return own;
+          return isTaxExempt ? rate : ([business, own].find(gives) ?? rate);
+        };
+        const itemUpdates: FollowDraftPlan["itemUpdates"] = [...fresh].map(([id, f]) => ({
           id,
           data: {
             unitPrice: f.unitPrice,
@@ -218,13 +225,17 @@ export async function planPartialPriceFollow(
             discount: f.discount,
             lineDiscount: f.lineDiscount,
             subtotal: f.subtotal,
-            taxRate: rateOf(Number(inv.items.find((it: any) => it.id === id).taxRate)),
+            taxRate: rateOf(inv.items.find((it: any) => it.id === id)),
             categoryTaxAmount: isTaxExempt ? 0 : f.categoryTaxAmount,
             categoryTaxType: f.categoryTaxType,
             categoryTaxRate: f.categoryTaxRate,
             categoryPriceIncludesTax: f.categoryPriceIncludesTax,
           },
         }));
+        // the other lines store the rate the draft is taxed at, or its next change counts with an old one
+        for (const it of rows)
+          if (it.orderItemId && !fresh.has(it.id) && rateOf(it) !== Number(it.taxRate ?? 0))
+            itemUpdates.push({ id: it.id, data: { taxRate: rateOf(it) } });
         // The draft's money after the follow, by the ONE totals formula (sumInvoiceTotals, B1043): stale lines at
         // their fresh figures, the rest as stored; the NSF fee line is untaxed (rate 0)
         // and a line that no order line stands behind keeps the rate it was billed at (W-3748).
@@ -232,7 +243,7 @@ export async function planPartialPriceFollow(
           const f = fresh.get(it.id);
           return {
             subtotal: f ? f.subtotal : it.subtotal,
-            taxRate: isNsfLine(it) ? 0 : it.orderItemId ? rate : Number(it.taxRate ?? 0),
+            taxRate: rateOf(it),
             categoryTaxAmount: f ? f.categoryTaxAmount : it.categoryTaxAmount,
           };
         });
@@ -299,7 +310,7 @@ export async function applyPartialPriceFollow(
       { id: d.invoiceId, status: d.status, tenantId: deps.tenantId },
       d.itemUpdates.map((u) => ({
         rowId: u.id,
-        untouched: false,
+        untouched: !("subtotal" in u.data),
         data: { qty: d.storedRows.find((r) => r.id === u.id)?.qty, subtotal: u.data.subtotal },
       })),
       d.storedRows,

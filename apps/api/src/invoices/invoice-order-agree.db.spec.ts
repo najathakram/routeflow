@@ -291,8 +291,9 @@ describeDb("the invoice and its order agree after Adjust prices, real Postgres",
   );
 
   /** 8.25 % tax; "SD" is delivered with its invoice still a draft. */
-  const taxed = async (state: State | "SD", off: number, switchesOff = true) => {
-    const w = await at(state === "SD" ? "SENT" : state, { off, switchesOff, taxRate: "8.25" });
+  const taxed = async (state: State | "SD", off: number, switchesOff = true, o: Opt = {}) => {
+    const opt = { off, switchesOff, taxRate: "8.25", ...o };
+    const w = await at(state === "SD" ? "SENT" : state, opt);
     if (state === "SD")
       await w.p.invoice.update({ where: { id: (await w.inv()).id }, data: { status: "DRAFT" } });
     return w;
@@ -426,6 +427,34 @@ describeDb("the invoice and its order agree after Adjust prices, real Postgres",
       expect([573.72, 573.73]).toContain(after[0]);
       await orderAgain(w);
       expect(await sums(w)).toEqual(after);
+    },
+    T,
+  );
+
+  /** A draft's rate is read back from cents (5.78 on 70.00): the business's own 8.25 % comes first. */
+  it.each<[number, number[], number, number, number, string?]>([
+    [300, [50, 10], 49, 55, 324.75],
+    [480, [50, 10], 49, 55, 129.9],
+    [480, [50, 10], 49, 200, 1699.53],
+    [0, [1, 0.1], 1.1, 10, 108.79],
+    // the business's rate moves before the order page's save: live refuses the first, the second said 27.37 and 27.40
+    [300, [50, 10], 49, 55, 328.5, "9.5"],
+    [535, [50, 10], 49, 51, 27.38, "9.5"],
+  ])(
+    "%d.00 off, A on two drafts, goods at %j, A to %d on the order page, then %d on each draft: %d on both",
+    async (off, [a, b], first, then, total, newRate) => {
+      const lines = [
+        { ...LINES[0], price: a },
+        { ...LINES[1], price: b },
+      ];
+      const w = await taxed("NO_BILL", off, true, { lines });
+      await part(w, { A: 6 });
+      await part(w, { A: 4, B: 5 });
+      if (newRate) await all.taxNow(w.tenantId, newRate);
+      await w.edit({ A: { unitPrice: first } });
+      await w.adjust(then);
+      await w.adjust(then, { index: 1 });
+      expect(await sums(w)).toEqual([total, total]);
     },
     T,
   );
