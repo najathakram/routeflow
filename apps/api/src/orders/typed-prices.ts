@@ -2,6 +2,7 @@ import { Logger, NotFoundException } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { priceEditAllowedFor } from "../auth/permissions/price-edit";
+import { countedInPieces } from "../invoices/loose-line-pack";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { UpdateOrderItemsDto } from "./dto/update-order-items.dto";
 import { readEditedOrder } from "./order-edit-cancelled";
@@ -9,7 +10,7 @@ import { pricedAtOf } from "./priced-at";
 
 const logger = new Logger("TypedPrices");
 
-type Typed = { id?: string; priceTyped?: boolean };
+type Typed = { id?: string; priceTyped?: boolean; productId?: string | null; unitPrice?: number };
 /** W-3965: takes the flag off every line before the save reads it; the ids of the lines whose price somebody typed, moved or not. */
 export function takeTypedPrices(items?: Typed[]): string[] {
   const typed = (items ?? []).filter((i) => i.priceTyped && i.id).map((i) => i.id!);
@@ -49,7 +50,9 @@ export async function stampTypedPrices(
     if (!(await priceEditAllowedFor(prisma, user, "typed price"))) return;
     const pricedAt = new Date();
     const db = prisma.forTenant();
-    await db.orderItem.updateMany({ where: orderLines, data: { pricedAt } });
+    // W-4009: counted in single pieces, a line stays so at the same price
+    const where = { AND: [orderLines, { id: { notIn: await countedInPieces(db, orderLines) } }] };
+    await db.orderItem.updateMany({ where, data: { pricedAt } });
     if (invoiceLines) await db.invoiceItem.updateMany({ where: invoiceLines, data: { pricedAt } });
     for (const { id, line, undo, at } of before) {
       await db.invoiceItem.updateMany({ where: line, data: { pricedAt: at } });
@@ -61,19 +64,32 @@ export async function stampTypedPrices(
 }
 
 /**
- * The same for an invoice: the order lines behind those lines, or a plain invoice's own, read before the save. A line that
- * stores another box than today's is left out (W-1871). `before`: the older time, kept on the sale's invoice line for Undo (false).
+ * The same for an invoice: the order lines behind those lines, or a plain invoice's own, read before the save. On a line that
+ * stores another box than today's any price is for that box, as its page says: it keeps its time (W-4009).
+ * `before`: the older time, kept on the sale's invoice line for Undo (false).
  */
 export async function typedOnInvoice(prisma: PrismaService, invoiceId: string, items?: Typed[]) {
-  const ids = (items ?? []).flatMap((i) => (i.priceTyped != null && i.id ? i.id : []));
-  const typed = takeTypedPrices(items);
-  if (!ids.length) return null;
-  const where = { invoiceId, id: { in: ids } };
+  if (!items?.length) return null;
+  const where = { invoiceId, id: { in: items.flatMap((i) => i.id ?? []) } };
   const include = { product: { select: { unitsPerBox: true } }, orderItem: true };
-  const held = await prisma.forTenant().invoiceItem.findMany({ where, include });
+  const held = (await prisma.forTenant().invoiceItem.findMany({ where, include })).filter((l) => {
+    const now = items.find((i) => i.id === l.id)!;
+    const oldBox = Number(l.unitsPerBox) > 1 && l.unitsPerBox !== (l.product?.unitsPerBox ?? 1);
+    const moved = now.productId === l.productId && Number(now.unitPrice) !== Number(l.unitPrice);
+    return now.priceTyped != null || (oldBox && moved);
+  });
+  const typed = takeTypedPrices(items);
+  if (!held.length) return null;
   const before = held.flatMap(({ id, orderItem: o, ...l }) => {
     const [undo, line] = [!typed.includes(id), { invoiceId, orderItemId: o?.id }];
-    return o ? { id: o.id, line, undo, at: pricedAtOf(undo ? l : o) } : [];
+    return o
+      ? {
+          id: o.id,
+          line,
+          undo,
+          at: pricedAtOf(undo || Number(l.unitPrice) !== Number(o.unitPrice) ? l : o),
+        }
+      : [];
   });
   const lines = held.filter((l) => [null, l.product?.unitsPerBox ?? 1].includes(l.unitsPerBox));
   const sold = lines.flatMap((l) => (typed.includes(l.id) && l.orderItemId) || []);

@@ -38,6 +38,14 @@ async function sizeRowsOf(db: any, lines: any[]): Promise<(l: any) => any[] | un
   };
 }
 
+/** W-4009: the order lines among these whose count is in single pieces. */
+export async function countedInPieces(db: any, where: object): Promise<string[]> {
+  const include = { product: { select: { unitsPerBox: true } } };
+  const lineItems: any[] = await db.orderItem.findMany({ where, include });
+  await withLoosePacks(db, { lineItems });
+  return lineItems.flatMap((l) => (l.sizeKnown && l.product.unitsPerBox === 1 ? l.id : []));
+}
+
 /** The bill lines whose stored 1 is this rule's own, before an invoice save. */
 export async function ownSingles(db: any, rows: any[]): Promise<Set<string>> {
   const ones = rows.filter((r) => r.productId && countsSingles(r) && marked(r));
