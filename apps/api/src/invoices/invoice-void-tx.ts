@@ -209,8 +209,9 @@ export async function reopenSourcedNotesInTx(
     const rows = ended.filter((r) => r.entityId === cn.id);
     const was = rows.find((r) => r.meta?.extra?.cause === "invoice-void")?.meta; // the last void's
     const isVoid = cn.status === CreditNoteStatus.VOID;
+    const last = rows[0];
     const asLeft =
-      rows[0]?.meta === was &&
+      last?.meta === was &&
       cn.customerId === inv.customerId &&
       isVoid === (was?.after.status === CreditNoteStatus.VOID) &&
       Number(cn.amount) === was?.after.amount;
@@ -220,7 +221,7 @@ export async function reopenSourcedNotesInTx(
       : isVoid && !rows.length && !lastVoid?.meta?.refs
         ? Number(cn.amount)
         : 0;
-    const comes = asLeft && notLowered(cn, rows[0].createdAt);
+    const comes = asLeft && notLowered(cn, last.createdAt);
     const data = { status: CreditNoteStatus.ISSUED, amount: was?.before.amount };
     const free = (n: any) => creditNoteRemaining(n, new Date());
     const gives = asLeft ? free({ ...cn, ...data }) - free(cn) : taken;

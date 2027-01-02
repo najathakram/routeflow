@@ -64,6 +64,7 @@ export async function voidedMoneyOf(tx: any, invoiceId: string) {
     where: {
       creditNoteId: { in: memos.map((c) => c.id) },
       orderId: { not: inv.orderId ?? "" },
+      // scan-ok: draft-payment-not-void (the order's invoices, not payments)
       order: { status: { not: "CANCELLED" }, invoices: { none: { status: { not: "VOID" } } } },
     },
   });

@@ -52,6 +52,8 @@ import { createPaymentRowInTx, lowerPaymentAmountInTx, recorderOf } from "../pay
 import { paymentAuditActor } from "../payment-audit";
 import { createAdvanceInTx, debitAdvanceBalanceInTx } from "../../customers/advance-balance-write";
 import { unvoidedNote } from "@routeflow/types";
+import { InvoicesController } from "../invoices.controller";
+import { InvoiceIssueSaleController } from "../../orders/invoice-issue-sale.controller";
 import {
   cancelBlockers,
   lockOrderForCancel,
@@ -3741,6 +3743,88 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
           );
         },
         240_000,
+      );
+
+      /** One press on the invoice page: the page's own read, then the button it shows with the body it posts. */
+      const press = async ({ s, id }: Doc, mail: boolean) => {
+        const page: any = await as(s, () => h.invoicesService.findOne(id, s.principal));
+        const at = page.updatedAt.toISOString();
+        if (page.issueSaleOffered) {
+          const body = {
+            expectedUpdatedAt: at,
+            expectedOrderRevisionNumber: page.orderRevisionNumber,
+          };
+          const door = new InvoiceIssueSaleController(h.orders);
+          await as(s, () => door.issueSale(id, body as any, s.principal));
+          return "Issue invoice (sale)";
+        }
+        if (page.sendLocked) return "locked";
+        const door = new InvoicesController(
+          h.invoicesService,
+          ...([] as unknown as [any, any, any, any, any]),
+        );
+        if (!mail) await as(s, () => door.send(id, s.principal, at));
+        else {
+          const body = {
+            variant: page.pdfVariant,
+            expectedUpdatedAt: at,
+            shownLastSentAt: page.sendState.lastSentAt,
+          };
+          await as(s, () => door.sendEmail(id, body, s.principal));
+        }
+        return mail ? "Email" : "Issue invoice";
+      };
+
+      // the page shows no Send while the order waits for delivery, before and after this change
+      it.each<[string, boolean, boolean, boolean, string[]]>([
+        ["a delivered order, Issue invoice", true, false, false, ["Issue invoice"]],
+        ["a delivered order, Email", true, false, true, ["Email"]],
+        ["a delivered sale that began as an invoice", true, true, false, ["Issue invoice (sale)"]],
+        ["an order not delivered, Issue invoice", false, false, false, ["locked", "Issue invoice"]],
+        ["an order not delivered, Email", false, false, true, ["locked", "Email"]],
+        [
+          "a sale not delivered that began as an invoice",
+          false,
+          true,
+          false,
+          ["locked", "Issue invoice (sale)"],
+        ],
+      ])(
+        "what the page posts at the first Send, %s: Paid, credit 0.00",
+        async (_n, shipped, invoiceFirst, mail, buttons) => {
+          const d = await sale({ ...CASH, shipped });
+          await h.prisma.customer.update({
+            where: { id: d.s.customerId },
+            data: { email: "buyer@example.com" },
+          });
+          if (invoiceFirst) {
+            await h.prisma.order.update({
+              where: { id: d.s.order.id },
+              data: { idempotencyKey: `w3998-${randomUUID()}` },
+            });
+            await h.prisma.auditLog.create({
+              data: {
+                tenantId: d.s.tenantId,
+                action: "order.invoice-first-draft",
+                entityType: "Order",
+                entityId: d.s.order.id,
+              } as any,
+            });
+          }
+          await run(d.s, await takeBack(d.s, shipped ? "CAME_BACK" : null));
+          await restore(d.s);
+          const pressed = [await press(d, mail)];
+          if (!shipped) {
+            expect(await money(d)).toEqual(["DRAFT", 500, 500, 0]);
+            const status = invoiceFirst ? "PENDING" : "DELIVERED";
+            await as(d.s, () =>
+              h.orders.changeStatus(d.s.order.id, { status, reason: "typo" } as any, d.s.principal),
+            );
+            pressed.push(await press(d, mail));
+          }
+          expect([pressed, await money(d)]).toEqual([buttons, ["PAID", 0, 0, 2]]);
+        },
+        120_000,
       );
 
       it.each<[string, Parameters<typeof seed>[0], unknown[]]>([
