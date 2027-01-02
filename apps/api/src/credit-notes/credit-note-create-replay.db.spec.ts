@@ -415,6 +415,75 @@ describeDb("IF-2c0: keyed, retry-safe credit-note create and apply: real Postgre
     expect(await s.notes()).toHaveLength(0);
   });
 
+  it("W-3715: apply, same key for another invoice: the 409 names the first invoice, also after a colleague's later use", async () => {
+    const s = await seed("apply-other-invoice");
+    const { id: _, ...row } = (await prisma.invoice.findUnique({ where: { id: s.invoice.id } }))!;
+    const sent = (n: string) =>
+      prisma.invoice.create({
+        data: {
+          ...{ tenantId: s.tenantId, customerId: s.customerId, status: "SENT" as const },
+          ...{ invoiceNumber: `${row.invoiceNumber}-${n}`, subtotal: 40, taxAmount: 0, total: 40 },
+        },
+      });
+    const first = await sent("a");
+    const other = await sent("b");
+    const cn = await s.as(() => svc().create({ customerId: s.customerId, amount: 100 }));
+    const guards = { idempotencyKey: applyKey(s.tenantId, cn.id) };
+    await s.as(() => svc().applyToInvoice(cn.id, first.id, TEST_RECORDER, undefined, guards));
+    await s.as(() => svc().applyToInvoice(cn.id, s.invoice.id, TEST_RECORDER));
+
+    const err = await s
+      .as(() => svc().applyToInvoice(cn.id, other.id, TEST_RECORDER, undefined, guards))
+      .catch((e: any) => e);
+
+    expect(err?.response).toMatchObject({
+      code: "IDEMPOTENCY_KEY_CONFLICT",
+      savedInvoiceId: first.id,
+    });
+    // what the page reads next: newest first, so the first try is the second line
+    const memo = await s.as(() => svc().findOneForUser(cn.id, { role: "TENANT_ADMIN" }));
+    expect(memo.uses.map((u: any) => [u.invoiceId, u.amount, u.status])).toEqual([
+      [s.invoice.id, 60, "LIVE"],
+      [first.id, 40, "LIVE"],
+    ]);
+  });
+
+  it("W-3715: apply repeated after the use was taken off: the answer shows no live use, and a new key applies it", async () => {
+    const s = await seed("apply-taken-off");
+    const cn = await s.as(() => svc().create({ customerId: s.customerId, amount: 30 }));
+    const guards = { idempotencyKey: applyKey(s.tenantId, cn.id) };
+    const press = (g: object) =>
+      s.as(() => svc().applyToInvoice(cn.id, s.invoice.id, TEST_RECORDER, undefined, g));
+    const live = (answer: any) =>
+      answer.payments.filter((p: any) => p.creditNoteId === cn.id && p.status !== "VOID").length;
+
+    expect(live(await press(guards))).toBe(1);
+    await s.as(() => svc().unapplyFromInvoice(cn.id, s.invoice.id));
+    expect(live(await press(guards))).toBe(0);
+    expect(live(await press({ idempotencyKey: applyKey(s.tenantId, cn.id) }))).toBe(1);
+    const note = await prisma.creditNote.findUnique({ where: { id: cn.id } });
+    expect(Number(note!.amountUsed)).toBe(30);
+  });
+
+  it("W-3715: 'Automatically apply credits' on, the create repeated: its second pass reports no use, and the credit is used", async () => {
+    const s = await seed("auto-apply");
+    await (prisma as any).tenantConfig.updateMany({
+      where: { tenantId: s.tenantId },
+      data: { creditAutoApplyOnSend: true },
+    });
+    const key = createKey(s.tenantId);
+    const press = async () => {
+      const dto = { customerId: s.customerId, amount: 40 };
+      const cn = await s.as(() => svc().create(dto, {}, { idempotencyKey: key }));
+      return s.as(() => svc().autoApplyMemoAcrossInvoices(cn.id, TEST_RECORDER));
+    };
+
+    expect((await press()).applications).toHaveLength(1);
+    const again = await press();
+    expect(again).toMatchObject({ enabled: true, applications: [], remaining: 0 });
+    expect(await s.creditPayments()).toHaveLength(1);
+  });
+
   it("no key header (guard): as today, two creates make two credit notes", async () => {
     const s = await seed("nokey");
     const dto = { customerId: s.customerId, invoiceId: s.invoice.id, amount: 5 };

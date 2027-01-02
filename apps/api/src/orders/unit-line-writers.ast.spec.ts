@@ -159,6 +159,11 @@ const INVENTORY: Record<string, Row> = {
     kind: "FIELD_ONLY",
     why: "deliveredQty raised on lines with no delivery evidence; never factor or price",
   },
+  // W-3626: a voided sale coming back.
+  "orders/delivered-stamp.ts::markSaleDelivered": {
+    kind: "FIELD_ONLY",
+    why: "deliveredQty back to the count the void recorded; never factor or price",
+  },
   // W-2653: a charge added to a delivered sale counts as delivered.
   "orders/delivered-stamp.ts::stampAddedCharges": {
     kind: "FIELD_ONLY",
@@ -576,6 +581,7 @@ const FREE_WRITER_DATA_KEYS: Record<string, string[]> = {
   "orders/order-delete-invoices.ts::teardownOrderInvoicesInTx": ["..."],
   "orders/delivered-stamp.ts::clearUnevidencedDelivered": ["deliveredQty"],
   "orders/delivered-stamp.ts::stampDeliveredInFull": ["deliveredQty"],
+  "orders/delivered-stamp.ts::markSaleDelivered": ["deliveredQty"],
   "orders/delivered-stamp.ts::stampAddedCharges": ["deliveredQty"],
   "orders/held-short-counts.ts::carryBilledCounts": ["invoicedQty"],
   "orders/note-alone.ts::saveNotesAlone": ["notes"],
@@ -1313,6 +1319,9 @@ const REVISIONS: Record<string, RevisionRow> = {
   ),
   "orders/delivered-stamp.ts::stampDeliveredInFull": statusOnly(
     "delivery evidence (deliveredQty), not the sale",
+  ),
+  "orders/delivered-stamp.ts::markSaleDelivered": statusOnly(
+    "delivery evidence (deliveredQty) of a voided sale coming back; the reopen in the same tx writes the revision",
   ),
   "orders/delivered-stamp.ts::stampAddedCharges": statusOnly(
     "delivery evidence on the added charge lines; updateOrderItems' own EDIT revision covers the new lines",

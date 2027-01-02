@@ -239,6 +239,7 @@ function replayOf(prior: any, requestHash: string): RefundResult {
     throw new ConflictException({
       code: IDEMPOTENCY_KEY_CONFLICT,
       message: "This Idempotency-Key was used for a different payout. Nothing was changed.",
+      ...(prior && { savedAmount: roundMoney(Number(prior.amount)) }), // W-3996: the sheet names what was paid
     });
   return {
     id: prior.id,

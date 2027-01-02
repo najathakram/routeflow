@@ -56,7 +56,7 @@ export class UpdateInvoiceItemDto extends CreateInvoiceItemDto {
   declare qty: number;
   @IsOptional() @IsUUID() id?: string;
   @IsOptional() @IsInt() @Min(2) unitsPerBox?: number;
-  /** W-3965: somebody typed this price, be it the same again. Only its time is kept; it moves no figure and refuses nothing. */
+  /** W-3965: somebody typed this price, be it the same again; false: Undo of that. Only its time is kept; it moves no figure and refuses nothing. */
   @IsOptional() @IsBoolean() priceTyped?: boolean;
 }
 

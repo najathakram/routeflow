@@ -187,7 +187,8 @@ describeDb(
         invoicesService: h.invoicesService,
         prisma: p,
       });
-      const invoiceBody = async (invoiceId: string, change: object) => {
+      /** `back`: the cut goods came back, as Undo says */
+      const invoiceBody = async (invoiceId: string, { back, ...change }: { back?: boolean }) => {
         const l = await p.invoiceItem.findFirstOrThrow({
           where: { invoiceId },
           include: { invoice: true },
@@ -199,6 +200,7 @@ describeDb(
           ...(orderId && {
             expectedOrderRevisionNumber: await latestEditRevisionNumber(p, orderId),
           }),
+          ...(back && { shippedLines: [{ orderItemId: l.orderItemId, answer: "CAME_BACK" }] }),
           items: [{ ...line, unitPrice: Number(l.unitPrice), ...change }],
         };
       };
@@ -835,6 +837,18 @@ describeDb(
       ],
     ];
 
+    const TYPED_ALONE = { priceTyped: true };
+    const UNDO = { qty: 1, priceTyped: false, back: true };
+    const UNDONE = [{ qty: 2, priceTyped: true }, UNDO] as const;
+    const PLAIN_UNDONE = [{ qty: 2 }, { qty: 1, back: true }] as const;
+    const billedAfter = async (s: Shop) => {
+      const { id } = await s.sell();
+      await s.answer();
+      await s.status(id, "DELIVERED");
+      const bill = await s.bill(id);
+      await s.send(bill.id);
+      return bill;
+    };
     const AGAIN: Row[] = [
       ...(
         [
@@ -897,6 +911,43 @@ describeDb(
           const bill = await s.bill(id);
           await s.answer();
           await s.patchInvoice(bill.id, { priceTyped: true });
+          return s.buyer;
+        },
+      ],
+      // the sale is billed after the answer, so its invoice stores today's box: a plain count, the mark, and Undo
+      ...(
+        [
+          ["another count on its sent invoice", 6, [{ qty: 2 }]],
+          ["another count, saved once more", 6, [{ qty: 2 }, { qty: 2 }]],
+          ["another count, then Undo", 6, PLAIN_UNDONE],
+          ["that, saved once more after the Undo", 6, [...PLAIN_UNDONE, { qty: 1 }]],
+          ["12.60 typed again with another count", 12.6, [{ qty: 2, priceTyped: true }]],
+          ["the same, saved once more", 12.6, [{ qty: 2, priceTyped: true }, { qty: 2 }]],
+          ["12.60 typed again with another count, then Undo", 6, UNDONE],
+          ["the same, saved once more after the Undo", 6, [...UNDONE, { qty: 1 }]],
+          [
+            "typed again, with another count, and Undo of only that",
+            12.6,
+            [TYPED_ALONE, ...UNDONE],
+          ],
+          ["typed again twice, then Undo of the second", 12.6, [TYPED_ALONE, TYPED_ALONE, UNDO]],
+        ] as const
+      ).map(([name, right, saves]): Row => [
+        `sold at 12.60, billed after the answer, ${name}`,
+        right,
+        async (s) => {
+          const bill = await billedAfter(s);
+          for (const change of saves) await s.patchInvoice(bill.id, change); // eslint-disable-line no-await-in-loop
+          return s.buyer;
+        },
+      ]),
+      [
+        "typed again on the order page, then again with another count on its invoice, then Undo",
+        12.6,
+        async (s) => {
+          const bill = await billedAfter(s);
+          await s.patchOrder(bill.orderId!, { priceTyped: true });
+          for (const change of UNDONE) await s.patchInvoice(bill.id, change); // eslint-disable-line no-await-in-loop
           return s.buyer;
         },
       ],

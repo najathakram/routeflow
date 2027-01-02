@@ -3402,7 +3402,7 @@ export class InvoicesService {
     return reverted;
   }
 
-  async unvoidInvoice(id: string, actor?: JwtPayload, ack?: iGate.Ack & { reason?: string }) {
+  async unvoidInvoice(id: string, actor?: JwtPayload, ack?: uGate.UnvoidAck, inTx?: uGate.InTx) {
     const inv = await this.findOneOrThrow(id);
     if (inv.status !== InvoiceStatus.VOID) {
       throw new BadRequestException(
@@ -3418,7 +3418,8 @@ export class InvoicesService {
     // Voiding RELEASED this invoice's invoicedQty back to the order; bringing it
     // back to DRAFT re-claims that qty so a later invoice can't double-bill the
     // same lines, and re-books the regulated ledger (SA-839 / B706). Atomic with the status flip.
-    return this.prisma.tenantTransaction(async (tx) => {
+    const run: uGate.InTx = inTx ?? ((unvoid) => this.prisma.tenantTransaction(unvoid));
+    return run(async (tx) => {
       // SA-760 R-1: Order -> Invoice before the invoicedQty write; the VOID check is re-read under them.
       const locked = await lockInvoiceRow(tx, id, inv.orderId);
       if (locked?.status !== InvoiceStatus.VOID)
@@ -3449,7 +3450,8 @@ export class InvoicesService {
       const { amendedPeriod } = await this.resyncInvoiceLedger(id, inv.orderId, items, tx, {
         restoresVoid: true,
       });
-      return { ...restored, amendedPeriod, invoicesRestated };
+      const credit = await voidTx.reopenSourcedNotesInTx(tx, this.ledger, restored, !!inTx); // W-3626
+      return { ...restored, amendedPeriod, invoicesRestated, credit };
     });
   }
 
