@@ -106,7 +106,11 @@ export async function ownNotes(db: any, ...papers: any[]): Promise<void> {
   if (!papers.flatMap(noted).some((row) => row.notes)) return;
   const orderOf = (paper: any) => paper.orderId ?? paper.id;
   const moves: any[] = await db.auditLog.findMany({
-    where: { action: ORDER_MOVE_ACTION, entityId: { in: papers.map(orderOf) } },
+    where: {
+      entityType: "Order",
+      action: ORDER_MOVE_ACTION,
+      entityId: { in: papers.map(orderOf) },
+    },
     orderBy: { createdAt: "desc" }, // the first move that holds a line has the last word
   });
   for (const paper of papers) {

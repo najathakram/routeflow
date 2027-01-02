@@ -1929,7 +1929,7 @@ describeDb("W-3620: the customer was wrong, and the person can still finish the 
       const sheets = { upload: async (_key: string, pdf: Buffer) => void (slip = pdf), presignedUrl: async () => "slip" };
       const all = { resolve: async (_t: string, key: string) => (key.endsWith("Notes") ? "show" : "all_paths") };
       const slips = new PackingSlipService(prisma, sheets as never, all as never);
-      let slip = Buffer.alloc(0);
+      let slip: Buffer = Buffer.alloc(0);
       let mail = "";
       const send = async (m: { html: string; text: string }) => ((mail = m.html + m.text), { delivered: true });
       const receipts = new ReceiptService(prisma, { send, tenantLook: async () => ({ kind: "neutral" }) } as never);
@@ -2088,6 +2088,53 @@ describeDb("W-3620: the customer was wrong, and the person can still finish the 
       await t.move(s, t.a);
       expect(await read(t.a)).toEqual(Array(3).fill([true, "a-order", "a-line"]));
     }, 120_000);
+
+    it("a moved order isn't joined by itself", async () => {
+      const t = await business("orders-first");
+      const s = await portal(t, { notes: "a-order", line: "a-line" });
+      await t.move(s, t.b);
+      await t.status(s, "CONFIRMED", "PENDING");
+      await t.run(() => h.invoicesService.deleteInvoice(s.invoiceId, t.user));
+      // An order with delivered counts is never joined: this one has none, as one delivered before they were kept.
+      await h.prisma.orderItem.updateMany({ where: { orderId: s.orderId }, data: { deliveredQty: 0 } });
+      const dto = { customerId: t.b, items: [{ productId: t.product, qty: 2 }] };
+      const made: any = await t.run(() => h.orders.create(dto, t.user));
+      await t.run(() => h.orders.mergeAllPendingForCustomer(t.b));
+      const orders = await h.prisma.order.findMany({
+        where: { tenantId: t.tenantId },
+        include: { lineItems: true },
+        orderBy: { createdAt: "asc" },
+      });
+      expect(orders.map((o) => [o.id, o.lineItems.map((l) => [Number(l.qty), l.notes])])).toEqual([
+        [s.orderId, [[5, "a-line"]]],
+        [made.id, [[2, null]]],
+      ]);
+    }, 60_000); // prettier-ignore
+
+    it.each([true, false])("the answer to a submit reads as the order page does (a new order asked for: %p)", async (forceNew) => {
+      const t = await business("orders-first");
+      const { userId } = await h.prisma.customer.findUniqueOrThrow({ where: { id: t.a } });
+      const ctx = { tenantId: t.tenantId, tenantSlug: t.user.tenantSlug, customerId: t.a, userId };
+      const store = Object.assign(Object.create(BuyerController.prototype), {
+        prisma: h.prisma, ordersService: h.orders,
+      });
+      const cart = { items: [{ productId: t.product, qty: 5, notes: "a-line" }], notes: "a-order", forceNew };
+      const key = randomUUID();
+      const submit = (): Promise<any> => t.run(() => store.createOrder(cart, ctx, key));
+      const { id } = await submit();
+      const s = await invoiceOf(t, id);
+      await t.status(s, "CONFIRMED", "DELIVERED");
+      await t.move(s, t.b);
+      const { notes } = await h.prisma.order.findUniqueOrThrow({ where: { id } });
+      await h.prisma.order.update({ where: { id }, data: { notes: `${notes}\noffice` } });
+      await t.move(s, t.a);
+      const again = await submit();
+      const page = await t.run(() => store.getOrder(id, ctx));
+      expect([again.id, again.replayed]).toEqual([id, true]);
+      expect(again.notes).toBe(page.notes);
+      expect(again.lineItems.map((l: any) => l.notes)).toEqual(["a-line"]);
+      expect(page.notes).toBe("a-order");
+    }, 60_000); // prettier-ignore
 
     it("an office order reads as before the move, and its audit row holds no notes", async () => {
       const t = await business("orders-first");

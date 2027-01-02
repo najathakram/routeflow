@@ -1219,7 +1219,7 @@ export class InvoiceCustomerMove {
           data: {
             customerId: now.targetId,
             // W-3620: else the new customer's next order is added to this one, and Undo can't part them.
-            skipAutoMerge: now.facts.order?.status !== "DELIVERED" ? true : undefined,
+            skipAutoMerge: true,
           },
         });
       }

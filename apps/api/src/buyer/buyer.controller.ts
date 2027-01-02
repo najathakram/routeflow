@@ -1048,6 +1048,7 @@ export class BuyerController {
         merged: false,
         pendingBefore: [],
       });
+      await ownNotes(this.prisma.forTenant(), created);
       return { ...toCustomerOrder(created), ...replayed };
     }
     // Newly-created order may share a customer with pre-existing PENDINGs —
@@ -1082,6 +1083,7 @@ export class BuyerController {
       merged: merged != null && merged.id !== created.id,
       pendingBefore,
     });
+    await ownNotes(this.prisma.forTenant(), merged ?? created);
     return { ...toCustomerOrder(merged ?? created), ...replayed };
   }
 
