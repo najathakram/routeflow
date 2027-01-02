@@ -162,7 +162,7 @@ export const recordedWithCredit: Answer = (out) => ({
 });
 
 const FIGURES = `route wouldRefuse statusAfter totalAfter subtotalAfter taxAfter taxDifference balanceAfter creditCreated
-  reason`;
+  creditInAll reason`;
 /** Which rule or payment holds a refused change: words and a yes/no, never an amount. */
 const HOLD = "heldBy by uncited";
 const saleFigures = only(

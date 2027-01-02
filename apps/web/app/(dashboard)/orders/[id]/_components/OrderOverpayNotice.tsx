@@ -2,7 +2,10 @@
 
 import * as React from "react";
 import Link from "next/link";
+import type { PaidCutChoice } from "@routeflow/types";
 import { Button } from "@routeflow/ui/web";
+import { PaidCutQuestion } from "@/components/PaidCutQuestion";
+import { paidCutOf } from "@/lib/paid-cut";
 import { useHasAddon } from "@/lib/api/tobacco";
 import { ORDERS_INLINE_RETURNS_ADDON } from "@/lib/api/addons";
 import {
@@ -27,6 +30,18 @@ export function useNoticeInView(refusal: object | null) {
     noticeRef.current?.focus({ preventScroll: true });
   }, [refusal]);
   return noticeRef;
+}
+
+/** W-3353: which edit a save carries: what was acknowledged goes again only with the very edit it was about. */
+const editOf = (b: Record<string, unknown>) =>
+  JSON.stringify([b.items, b.shippingFee, b.appliedCreditNotes, b.expectedRevisionNumber]);
+
+/** What the refused save had acknowledged once: it goes again with the answer, or the server asks for it again. */
+function acknowledgedIn(err: unknown): Record<string, unknown> {
+  const raw = (err as { config?: { data?: unknown } }).config?.data;
+  const body = typeof raw === "string" ? JSON.parse(raw) : {};
+  const keys = ["restrictionOverrides", "warningHash", "invoiceUpdate"].filter((k) => k in body);
+  return Object.fromEntries(keys.map((k) => [k, body[k]]));
 }
 
 /**
@@ -54,14 +69,23 @@ export function useOrderOverpayGuard(
   const [returnOpen, setReturnOpen] = React.useState(false);
   const hasInlineReturns = useHasAddon(ORDERS_INLINE_RETURNS_ADDON);
   const noticeRef = useNoticeInView(info ?? credit);
+  // W-3353: nothing is preselected; a choice on screen goes with every save, and the server checks its figures.
+  const [pick, setPick] = React.useState<PaidCutChoice["answer"]>();
+  const lastEdit = React.useRef("");
+  const asked = React.useRef<{ edit: string; carried: Record<string, unknown> } | undefined>(
+    undefined,
+  );
+  const ask = info?.choices && { ...info, choices: info.choices };
 
   // The notice belongs to edit mode: leaving it (Cancel, a successful save, a status change) must not leave a
   // stale "this edit would overpay" notice, or its open return dialog, on the read-only page.
-  React.useEffect(() => {
-    if (editing) return;
+  const reset = () => {
     setInfo(null);
     setCredit(null);
     setReturnOpen(false);
+  };
+  React.useEffect(() => {
+    if (!editing) reset();
   }, [editing]);
 
   const linked = (err: unknown) =>
@@ -73,6 +97,8 @@ export function useOrderOverpayGuard(
     const below = editing && !parsed ? linked(err) : null;
     if (parsed || below) {
       setInfo(parsed); // one notice at a time: the newest refusal
+      setPick(undefined);
+      if (parsed?.choices) asked.current = { edit: lastEdit.current, carried: acknowledgedIn(err) };
       setCredit(below);
       sync.dismissSheet(); // the open sheet must not hide this notice
     }
@@ -83,17 +109,42 @@ export function useOrderOverpayGuard(
     (editing && (parseOrderEditWouldOverpay(err) !== null || linked(err) !== null)) ||
     sync.ownsToast(err);
 
+  /** The page's save spreads this into its body; `body` says which edit is being saved. */
+  const ack = (body: Record<string, unknown> = {}) => {
+    lastEdit.current = editOf(body);
+    if (!ask || !pick) return sync.ack();
+    const carried = asked.current?.edit === lastEdit.current ? asked.current.carried : {};
+    return { ...sync.ack(), ...carried, paidCut: paidCutOf(pick, ask.choices) };
+  };
+
   const overpayNode =
     info || credit ? (
       <div
-        ref={noticeRef}
-        role="alert"
-        tabIndex={-1}
+        // a question takes the focus itself, so a screen reader hears it with its choices
+        ref={ask ? undefined : noticeRef}
+        role={ask ? undefined : "alert"}
+        tabIndex={ask ? undefined : -1}
         data-testid={info ? "order-overpay-notice" : "order-below-credit-notice"}
         className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-navy focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
       >
-        <p>{info ? orderOverpayCopy(info, hasInlineReturns) : credit?.copy}</p>
-        <div className="mt-2 flex gap-2">
+        {ask ? (
+          <PaidCutQuestion
+            ref={noticeRef}
+            paid={ask.paid as number}
+            total={ask.projectedTotal as number}
+            choices={ask.choices}
+            value={pick}
+            onChange={setPick}
+          />
+        ) : (
+          <p>{info ? orderOverpayCopy(info, hasInlineReturns) : credit?.copy}</p>
+        )}
+        <div className="mt-2 flex flex-wrap gap-2">
+          {ask && (
+            <Button size="sm" className="h-11" disabled={!pick} onClick={resave}>
+              Save with this choice
+            </Button>
+          )}
           {info && hasInlineReturns && (
             <Button
               variant="secondary"
@@ -143,5 +194,5 @@ export function useOrderOverpayGuard(
       {sync.node}
     </>
   );
-  return { capture, ownsToast, ack: sync.ack, node };
+  return { capture, ownsToast, ack, reset, node };
 }

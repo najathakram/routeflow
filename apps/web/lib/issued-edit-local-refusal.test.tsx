@@ -26,6 +26,13 @@ describe("issued-edit refusals the screen words itself (IF-2.13)", () => {
     expect(isIssuedEditLocalRefusal(null)).toBe(false);
   });
 
+  it("W-3353: a refusal that carries the choice is the review's own, whatever its code", () => {
+    const err = refusal("ORDER_EDIT_WOULD_OVERPAY");
+    expect(isIssuedEditLocalRefusal(err)).toBe(false);
+    Object.assign(err.response.data, { paid: 100, projectedTotal: 80, choices: { credit: 20 } });
+    expect(isIssuedEditLocalRefusal(err)).toBe(true);
+  });
+
   it("the save and the preview keep the app-wide toast off for them", async () => {
     const qc = new QueryClient();
     const wrapper = ({ children }: { children: React.ReactNode }) => (

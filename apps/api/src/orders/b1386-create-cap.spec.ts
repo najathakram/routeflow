@@ -177,6 +177,7 @@ const buyerQuote: EntryPoint = {
 const staffJwtCreate = (role: JwtPayload["role"]) => async () => {
   const ordersService = {
     create: jest.fn().mockResolvedValue(createdOrder),
+    prisma: { forTenant: () => ({ auditLog: { findMany: jest.fn().mockResolvedValue([]) } }) }, // W-3910: never moved
     mergeAllPendingForCustomer: jest.fn().mockResolvedValue(null),
     liveUnitsPerBoxByProduct: jest.fn(async (ids: string[]) => {
       const packs = new Map<string, number>();

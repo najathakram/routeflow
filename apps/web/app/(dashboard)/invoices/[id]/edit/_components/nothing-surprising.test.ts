@@ -26,7 +26,7 @@ const ask = (p: unknown, shown = 55, exemptButTaxed = false) =>
 // Not moves: the memo's id, and `creditedTotal`, which only comes with a refusal (`wouldRefuse`, already a surprise).
 type MoneyMove = Exclude<
   Extract<keyof SaleEditAnswerPreview, `credit${string}` | `memo${string}`>,
-  "creditNoteId" | "creditedTotal"
+  "creditNoteId" | "creditedTotal" | "creditInAll"
 >;
 const moneyMoves: Record<MoneyMove, true> = {
   creditCreated: true,
@@ -38,6 +38,9 @@ const moneyMoves: Record<MoneyMove, true> = {
 
 describe("W-2602 nothingSurprising", () => {
   it("is true for a plain change", () => expect(ask(quiet)).toBe(true));
+
+  it("credit that only another invoice of the order makes is no stop, as before (W-3353)", () =>
+    expect(ask(withKept({ creditInAll: 10 }))).toBe(true));
 
   it("i: is false when the footer shows another total than the server's, by a cent or more", () => {
     expect(ask(quiet, 54.99)).toBe(false);

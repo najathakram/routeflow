@@ -16,7 +16,7 @@ export const CUSTOMER_MOVE_LINKS: Readonly<Record<string, CustomerMoveLink>> = {
   Invoice: "MOVES",
   DeliveryBatch: "MOVES",
   RouteRunStop: "MOVES", // a finished stop; an undelivered order leaves its stop instead (customer-move-run.ts)
-  CommissionAccrual: "MOVES", // unclaimed; a claimed one refuses COMMISSION_CLAIMED until PR 4
+  CommissionAccrual: "MOVES", // what was already paid out on it is taken back by the sync
 
   // No customer on the row: read through its order or invoice, so there is nothing to write.
   OrderItem: "STAYS",
@@ -27,12 +27,14 @@ export const CUSTOMER_MOVE_LINKS: Readonly<Record<string, CustomerMoveLink>> = {
   InvoiceFollowUpState: "STAYS",
   RegulatedSalesLedger: "STAYS",
 
+  // Where the sale came from, or what is said of the order: it stays as it is (W-3910).
+  OrderReviewFlag: "STAYS",
+  OrderTemplate: "STAYS",
+  Estimate: "STAYS",
+  RecurringInvoice: "STAYS",
+
   // On the sale, and shut until its own PR.
   ChangeRequest: { shut: "OPEN_REVIEW", pr: 4 },
-  OrderReviewFlag: { shut: "OPEN_REVIEW", pr: 4 },
-  OrderTemplate: { shut: "TEMPLATE", pr: 4 },
-  Estimate: { shut: "LINKED_DOCUMENT", pr: 4 },
-  RecurringInvoice: { shut: "LINKED_DOCUMENT", pr: 4 },
   LegacySalesDocument: { shut: "LINKED_DOCUMENT", pr: 4 },
   InvoicePayment: { shut: "PAYMENT_RECORDED", pr: 6 },
   Transaction: { shut: "TRANSACTION", pr: 6 },

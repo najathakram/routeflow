@@ -6,7 +6,12 @@ import {
   Optional,
 } from "@nestjs/common"; // discount-source: exempt (maps an already-loaded invoice line to an order edit; reads no mode)
 import { roundMoney } from "@routeflow/pricing";
-import type { ExcessHold, OrderEditInvoiceOutOfStep, ShippedCut } from "@routeflow/types";
+import type {
+  ExcessHold,
+  OrderEditInvoiceOutOfStep,
+  ShippedCut,
+  PaidCutChoice,
+} from "@routeflow/types";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { priceEditAllowedFor } from "../../auth/permissions/price-edit";
 import { FeatureConfigService } from "../../billing/feature-config.service";
@@ -867,7 +872,8 @@ export async function previewSaleEdit(
         reason: null,
         siblings: siblingTokens(live, inv.id),
         header,
-        paidCut: dto.paidCut, // W-3353
+        // W-3353: `{}` has the right read also where a save would not ask, so the review's question is the person's own
+        paidCut: dto.paidCut ?? ({} as PaidCutChoice),
         typed,
         dryRun: true,
         ...(mirror ? { mirror: { orderRevision: dto.expectedOrderRevisionNumber } } : {}),

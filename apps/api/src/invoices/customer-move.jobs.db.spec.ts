@@ -6,7 +6,8 @@
  * Collected only by jest.db.config.js. Throwaway `qa-w3620-<run>-<n>` tenants (`assertTestTenant`), acme data.
  */
 jest.mock("@react-pdf/renderer", () => ({
-  renderToBuffer: async (el: { props: { invoice: object } }) => mockRealPdf(el.props.invoice),
+  renderToBuffer: async ({ props }: { props: { invoice?: object; pages?: object[] } }) =>
+    props.invoice ? mockRealPdf(props.invoice) : Buffer.from(JSON.stringify(props.pages)), // a packing slip: its data
 }));
 jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 jest.mock("../notifications/notifications.service", () => ({
@@ -17,14 +18,29 @@ import { spawnSync } from "child_process";
 import { randomUUID } from "crypto";
 import { join } from "path";
 import { inflateSync } from "zlib";
+import type { AuditEntityType } from "@routeflow/types";
+import { readAuditHistory } from "../audit/audit-history-query";
 import { AuditService } from "../audit/audit.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { AuthorizationGuardService } from "../authorizations/authorization-guard.service";
 import { AuthorizationOverridesService } from "../authorizations/authorization-overrides.service";
 import { describeDb, waitForBlockedSession } from "../common/testing/db-spec";
 import { warmLockPool } from "../common/testing/warm-lock-pool";
+import { EstimatesService } from "../estimates/estimates.service";
+import { CustomersService } from "../customers/customers.service";
+import { ReceiptService } from "../documents/receipt.service";
+import { ChangeRequestsService } from "../orders/change-requests.service";
+import { OrdersController } from "../orders/orders.controller";
+import { PackingSlipService } from "../orders/packing-slip.service";
+import { PlatformAdminService } from "../platform-admin/platform-admin.service";
+import { OrderTemplatesService } from "../order-templates/order-templates.service";
 import { ProductLabelsService } from "../product-labels/product-labels.service";
+import { RecurringInvoicesService } from "../recurring-invoices/recurring-invoices.service";
+import { BuyerController } from "../buyer/buyer.controller";
+import { RegulatedVisibilityService } from "../buyer/regulated-visibility.service";
 import { RoutesService } from "../routes/routes.service";
+import { CommissionEngineService } from "../sales-agents/commission-engine.service";
+import { CommissionStatementsService } from "../sales-agents/commission-statements.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import {
   buildInvoiceLedHarness,
@@ -81,6 +97,8 @@ const pdfText = (pdf: Buffer): string =>
 describeDb("W-3620: the customer was wrong, and the person can still finish the sale", () => {
   let h: Awaited<ReturnType<typeof buildInvoiceLedHarness>>;
   let mover: InvoiceCustomerMove;
+  let engine: CommissionEngineService;
+  const paysAgents = new Set<string>();
   let routes: RoutesService;
   const tenants: string[] = [];
   const deposit = new Set<string>();
@@ -139,9 +157,14 @@ describeDb("W-3620: the customer was wrong, and the person can still finish the 
       pdfService: pdfs,
       storage,
     });
+    engine = new CommissionEngineService(
+      prisma,
+      { hasFlag: async (tenantId: string) => paysAgents.has(tenantId) } as never,
+      new AuditService(prisma),
+    );
     mover = new InvoiceCustomerMove(
       h.prisma,
-      { syncInvoiceCommissionSafe: async () => undefined } as never,
+      engine, // the real one; a business pays agents only once `agents` names it
       sellingRestrictions,
       { can: async () => false } as never,
       authGuard,
@@ -161,10 +184,30 @@ describeDb("W-3620: the customer was wrong, and the person can still finish the 
   afterAll(async () => {
     for (const tenantId of tenants) {
       const w = { where: { tenantId } };
+      for (const model of [
+        "commissionPayout",
+        "commissionStatementLine",
+        "commissionAdjustment",
+        "commissionStatement",
+        "agentAssignment",
+        "salesAgentRate",
+        "expense",
+        "expenseCategory",
+        "orderReviewFlag",
+        "estimate",
+      ])
+        // prettier-ignore
+        await (h.prisma as any)[model]?.deleteMany(w);
       await h.prisma.commissionAccrual.deleteMany(w);
       await h.prisma.salesAgent.deleteMany(w);
       await h.prisma.customerPrice.deleteMany(w);
-      await h.prisma.invoice.updateMany({ ...w, data: { deliveryBatchId: null } });
+      await h.prisma.invoice.updateMany({
+        ...w,
+        data: { deliveryBatchId: null, recurringInvoiceId: null },
+      });
+      await h.prisma.order.updateMany({ ...w, data: { templateId: null } });
+      await h.prisma.orderTemplate.deleteMany(w);
+      await h.prisma.recurringInvoice.deleteMany(w);
       await h.prisma.deliveryBatch.deleteMany(w);
       await h.prisma.authorizationOverride.deleteMany(w);
       await h.prisma.customerAuthorization.deleteMany(w);
@@ -1355,6 +1398,983 @@ describeDb("W-3620: the customer was wrong, and the person can still finish the 
     expect((await t.book(s)).customers).toEqual([t.a]);
     expect(await t.moves(s)).toBe(0);
   }, 60_000);
+
+  describe("change requests follow the customer the order had when they were made", () => {
+    const BY = ["own login", "staff", "driver"] as const;
+    async function asking() {
+      const { prisma } = h;
+      const t = await business("orders-first");
+      const s = await t.sell(t.a);
+      await t.status(s, "CONFIRMED", "DELIVERED");
+      const login = async (customerId: string) =>
+        ({
+          ...t.user,
+          sub: (await prisma.customer.findUniqueOrThrow({ where: { id: customerId } })).userId,
+          role: "CUSTOMER",
+        }) as JwtPayload;
+      const driverUser = await prisma.user.create({
+        data: { email: `d-${t.tenantId}@example.invalid`, username: `d-${t.tenantId}`, role: "DRIVER", tenantId: t.tenantId },
+      }); // prettier-ignore
+      const driver = { ...t.user, sub: driverUser.id, role: "DRIVER" } as JwtPayload;
+      /** One answered request by each of the three, while the order is `customerId`'s. */
+      const ask = async (customerId: string, tag: string) => {
+        const by = { "own login": await login(customerId), staff: t.user, driver };
+        for (const who of BY)
+          await prisma.changeRequest.create({
+            data: {
+              tenantId: t.tenantId, orderId: s.orderId, type: "NOTE", status: "APPROVED", note: `${tag} ${who}`,
+              payload: { text: tag }, requestedById: by[who].sub, requestedByRole: by[who].role,
+            } as never,
+          }); // prettier-ignore
+        return BY.map((who) => `${tag} ${who}`);
+      };
+      const requests: ChangeRequestsService = Object.assign(
+        Object.create(ChangeRequestsService.prototype),
+        { prisma },
+      );
+      const notes = (rows: any[]) => rows.map((r) => r.note).sort();
+      const list = async (who: JwtPayload): Promise<any[]> =>
+        t.run(() => requests.listForOrder(s.orderId, who));
+      const listed = async (who: JwtPayload) => notes(await list(who));
+      const onOrder = async (who: JwtPayload) =>
+        notes(((await t.run(() => h.orders.findOne(s.orderId, who))) as any).changeRequests);
+      /** What a customer reads, in the list and on the order: the two must agree. */
+      const sees = async (customerId: string) => {
+        const who = await login(customerId);
+        const rows = await listed(who);
+        expect(await onOrder(who)).toEqual(rows);
+        return rows;
+      };
+      return { t, s, driver, login, ask, sees, list, listed, onOrder };
+    }
+
+    it("never moved: all of them, as before", async () => {
+      const { t, ask, sees } = await asking();
+      const a = await ask(t.a, "a");
+      expect(await sees(t.a)).toEqual([...a].sort());
+    }, 60_000);
+
+    it("the change request list carries the same fields as the order; staff get the row as it is", async () => {
+      const { t, s, login, ask, list } = await asking();
+      await ask(t.a, "a");
+      const who = await login(t.a);
+      const fields = (rows: any[]) => Object.keys(rows[0]).sort();
+      const order: any = await t.run(() => h.orders.findOne(s.orderId, who));
+      expect(fields(await list(who))).toEqual(fields(order.changeRequests));
+      expect(fields(await list(t.user))).toEqual(expect.arrayContaining(["requestedById", "resolvedById"]));
+    }, 60_000); // prettier-ignore
+
+    it.each(["as today", "before orders had a row of their own"])("the moved draft deleted later, moved %s: as before the delete", async (when) => {
+      const { t, s, ask, sees, listed } = await asking();
+      const a = await ask(t.a, "a");
+      await t.move(s, t.b);
+      const b = await ask(t.b, "b");
+      if (when !== "as today")
+        await h.prisma.auditLog.deleteMany({ where: { tenantId: t.tenantId, action: "order.customer-moved" } });
+      expect((await t.invoice(s)).status).toBe("DRAFT");
+      await t.run(() => h.invoicesService.deleteInvoice(s.invoiceId, t.user));
+      expect(await sees(t.b)).toEqual([...b].sort());
+      expect(await listed(t.user)).toEqual([...a, ...b].sort());
+      await t.run(() => h.invoicesService.createInvoiceFromOrder(s.orderId));
+      const { id } = await h.prisma.invoice.findFirstOrThrow({ where: { orderId: s.orderId } });
+      await t.move({ ...s, invoiceId: id }, t.a);
+      expect(await sees(t.a)).toEqual([...a].sort());
+    }, 60_000); // prettier-ignore
+
+    it("moved to b, back by Undo, then to b and on to c; staff and the driver read them all", async () => {
+      const { t, s, driver, ask, sees, listed, onOrder } = await asking();
+      const a1 = await ask(t.a, "a1");
+      const { customerMoveId } = await t.move(s, t.b);
+      expect(await sees(t.b)).toEqual([]);
+      const b1 = await ask(t.b, "b1");
+      expect(await sees(t.b)).toEqual([...b1].sort());
+      await t.move(s, t.a, { undoOf: customerMoveId });
+      expect(await sees(t.a)).toEqual([...a1].sort());
+      const a2 = await ask(t.a, "a2");
+      expect(await sees(t.a)).toEqual([...a1, ...a2].sort());
+      await t.move(s, t.b);
+      expect(await sees(t.b)).toEqual([...b1].sort());
+      await t.move(s, t.c);
+      const c1 = await ask(t.c, "c1");
+      expect(await sees(t.c)).toEqual([...c1].sort());
+
+      const all = [...a1, ...b1, ...a2, ...c1].sort();
+      expect([await listed(t.user), await onOrder(t.user), await listed(driver)]).toEqual([all, all, all]);
+      const { id: driverId } = await h.prisma.driver.create({
+        data: { userId: driver.sub, tenantId: t.tenantId } as never,
+      });
+      const routeId = await t.plan([t.a]);
+      const { id: routeRunId } = await h.prisma.routeRun.create({
+        data: { routeId, driverId, scheduledDate: new Date(), tenantId: t.tenantId },
+      });
+      await h.prisma.order.update({ where: { id: s.orderId }, data: { routeRunId } });
+      expect(await onOrder(driver)).toEqual(all);
+    }, 60_000); // prettier-ignore
+
+    it.each([false, true])("the moved draft is deleted afterwards (moved, back and moved again first: %p)", async (undo) => {
+      const { t, s, ask, sees } = await asking();
+      await ask(t.a, "a1");
+      const { customerMoveId } = await t.move(s, t.b);
+      if (undo) {
+        await t.move(s, t.a, { undoOf: customerMoveId });
+        await t.move(s, t.b);
+      }
+      const b1 = await ask(t.b, "b1");
+      await t.run(() => h.invoicesService.deleteInvoice(s.invoiceId, t.user));
+      expect(await h.prisma.invoice.count({ where: { orderId: s.orderId } })).toBe(0);
+      expect(await sees(t.b)).toEqual([...b1].sort());
+    }, 60_000); // prettier-ignore
+
+    it("moved, its draft deleted and made again, moved on to c and back: b reads b's own", async () => {
+      const { t, s, ask, sees } = await asking();
+      await ask(t.a, "a1");
+      await t.move(s, t.b);
+      await t.run(() => h.invoicesService.deleteInvoice(s.invoiceId, t.user));
+      const b1 = await ask(t.b, "b1");
+      await t.run(() => h.invoicesService.createInvoiceFromOrder(s.orderId));
+      const { id: invoiceId } = await h.prisma.invoice.findFirstOrThrow({
+        where: { orderId: s.orderId },
+      });
+      const again = { ...s, invoiceId };
+      const { customerMoveId } = await t.move(again, t.c);
+      expect(await sees(t.c)).toEqual([]);
+      await t.move(again, t.b, { undoOf: customerMoveId });
+      expect(await sees(t.b)).toEqual([...b1].sort());
+    }, 60_000);
+
+    it("moved, back by Undo, then the draft is deleted: a reads a's own, not b's", async () => {
+      const { t, s, ask, sees } = await asking();
+      const a1 = await ask(t.a, "a1");
+      const { customerMoveId } = await t.move(s, t.b);
+      await ask(t.b, "b1");
+      await t.move(s, t.a, { undoOf: customerMoveId });
+      await t.run(() => h.invoicesService.deleteInvoice(s.invoiceId, t.user));
+      expect(await sees(t.a)).toEqual([...a1].sort());
+    }, 60_000);
+
+    it("an earlier move with only its invoice's row, then a new move and its Undo", async () => {
+      const { t, s, ask, sees } = await asking();
+      const a1 = await ask(t.a, "a1");
+      await t.move(s, t.b);
+      const own = { tenantId: t.tenantId, action: "order.customer-moved" };
+      expect((await h.prisma.auditLog.deleteMany({ where: own })).count).toBe(1); // as moves were written before
+      const b1 = await ask(t.b, "b1");
+      const { customerMoveId } = await t.move(s, t.c);
+      expect(await sees(t.c)).toEqual([]);
+      await t.move(s, t.b, { undoOf: customerMoveId });
+      expect(await sees(t.b)).toEqual([...b1].sort());
+      const b2 = await ask(t.b, "b2");
+      await t.move(s, t.a);
+      expect(await sees(t.a)).toEqual([...a1].sort());
+      await t.move(s, t.b);
+      expect(await sees(t.b)).toEqual([...b1, ...b2].sort());
+    }, 60_000);
+
+    it("one line per move in Activity and in each record's History, the Undo too", async () => {
+      const { t, s } = await asking();
+      const { customerMoveId } = await t.move(s, t.b);
+      await t.move(s, t.a, { undoOf: customerMoveId });
+      const moves = async (entity?: { type: AuditEntityType; id: string }) =>
+        (
+          await readAuditHistory(h.prisma, {
+            tenantId: t.tenantId, tenantContext: null, entity, limit: 50, costVisible: true,
+          } as never)
+        ).entries.map((e) => e.label).filter((l) => /moved/i.test(l)); // prettier-ignore
+      expect({
+        activity: await moves(),
+        invoice: await moves({ type: "invoice", id: s.invoiceId }),
+        order: await moves({ type: "Order", id: s.orderId }),
+        a: await moves({ type: "Customer", id: t.a }),
+        b: await moves({ type: "Customer", id: t.b }),
+      }).toEqual({
+        activity: Array(2).fill("Invoice moved to another customer"),
+        invoice: Array(2).fill("Invoice moved to another customer"),
+        order: Array(2).fill("Order moved to another customer"),
+        a: [],
+        b: [],
+      });
+    }, 60_000);
+
+    it("a void invoice that follows the order later is no move of the order", async () => {
+      const { t, s, ask, sees } = await asking();
+      await t.run(() => h.invoicesService.voidInvoice(s.invoiceId, t.user as never));
+      await t.run(() => h.invoicesService.createInvoiceFromOrder(s.orderId));
+      const live = await h.prisma.invoice.findFirstOrThrow({
+        where: { orderId: s.orderId, status: { not: "VOID" } },
+      });
+      await ask(t.a, "a1");
+      await t.move({ ...s, invoiceId: live.id }, t.b);
+      const b1 = await ask(t.b, "b1");
+      const { updatedAt } = await h.prisma.invoice.findUniqueOrThrow({ where: { id: live.id } });
+      const siblings = [{ invoiceId: live.id, expectedUpdatedAt: updatedAt.toISOString() }];
+      await t.move(s, t.b, { siblings });
+      expect(await sees(t.b)).toEqual([...b1].sort());
+      // The order has a row of its own only for the move it took part in.
+      const rows = await h.prisma.auditLog.findMany({
+        where: { tenantId: t.tenantId, action: "order.customer-moved" },
+      });
+      expect(rows.map((r) => [r.entityType, r.entityId, (r.meta as any).before, (r.meta as any).after])).toEqual([
+        ["Order", s.orderId, { customerId: t.a }, { customerId: t.b }],
+      ]); // prettier-ignore
+    }, 60_000);
+  });
+
+  describe("W-3910: the sale came from somewhere else, and the customer can still change", () => {
+    const DAY = 86_400_000;
+    const ago = (days: number) => new Date(Date.now() - days * DAY);
+
+    /** An issued invoice moves to b and is issued to b. Every live invoice of an order ends with its order. */
+    const toB = async (t: Biz, s: Sale, more = {}) => {
+      const issue = async () => {
+        if ((await t.invoice(s)).status === "DRAFT")
+          await t.run(() => h.invoicesService.send(s.invoiceId));
+      };
+      await issue();
+      const answer = await t.move(s, t.b, more);
+      await together(t);
+      await issue();
+      return answer;
+    };
+    const together = async (t: Biz) => {
+      const live = await h.prisma.invoice.findMany({
+        where: { tenantId: t.tenantId, orderId: { not: null }, status: { not: "VOID" } },
+        include: { order: { select: { customerId: true } } },
+      });
+      expect(live.filter((i) => i.customerId !== i.order!.customerId)).toEqual([]);
+    };
+    const both = async (t: Biz) => ({ a: await t.owed(t.a), b: await t.owed(t.b) });
+    const buyer = async (t: Biz) =>
+      ({
+        ...t.user,
+        sub: (await h.prisma.customer.findUniqueOrThrow({ where: { id: t.a } })).userId,
+        role: "CUSTOMER",
+      }) as JwtPayload;
+    const invoiceOf = async (t: Biz, orderId: string): Promise<Sale> => {
+      await t.run(() => h.invoicesService.createInvoiceFromOrder(orderId));
+      const { id } = await h.prisma.invoice.findFirstOrThrow({ where: { orderId } });
+      return { orderId, invoiceId: id };
+    };
+
+    /** a's own order from the portal, delivered. */
+    async function portal(t: Biz, own: { notes?: string; line?: string; lines?: number; open?: boolean } = {}): Promise<Sale> {
+      const items = [{ productId: t.product, qty: 5, notes: own.line }];
+      if (own.lines === 2) {
+        const second = { name: "Gadget", unit: "ea", pricePerUnit: 10, currentStock: 100, tenantId: t.tenantId };
+        const { id } = await h.prisma.product.create({ data: second });
+        items.push({ productId: id, qty: 1, notes: own.line });
+      }
+      const dto = { customerId: t.a, notes: own.notes, items };
+      const who = await buyer(t);
+      const order: any = await t.run(() => h.orders.create(dto, who));
+      const row = await h.prisma.order.findUniqueOrThrow({ where: { id: order.id } });
+      expect([row.source, row.sourceRecorded]).toEqual(["APP", true]);
+      const s = await invoiceOf(t, order.id);
+      if (!own.open) await t.status(s, "CONFIRMED", "DELIVERED");
+      return s;
+    } // prettier-ignore
+
+    /** a's standing order of 5 for every day, made 30 days ago. */
+    async function standing(t: Biz, by: "TENANT_ADMIN" | null = "TENANT_ADMIN") {
+      const { prisma } = h;
+      // The daily run is for active businesses only.
+      await prisma.tenant.update({ where: { id: t.tenantId }, data: { status: "ACTIVE" } });
+      const { id } = await prisma.orderTemplate.create({
+        data: {
+          tenantId: t.tenantId, customerId: t.a, name: "acme every day", daysOfWeek: [1, 2, 3, 4, 5, 6, 7],
+          createdAt: ago(30), createdByRole: by, itemsEditedByRole: by,
+          items: { create: [{ tenantId: t.tenantId, productId: t.product, qty: 5 }] },
+        },
+      }); // prettier-ignore
+      const templates = new OrderTemplatesService(
+        prisma,
+        h.tenantCtx,
+        h.orders,
+        { checkAuthorized: async () => ({ blocked: [] }) } as never,
+        { sendToCustomer: async () => undefined, sendToTenantOperators: async () => undefined } as never,
+        { get: async () => "0" } as never,
+        h.orders.sellingRestrictions,
+        { read: async () => "off" } as never,
+        new RegulatedVisibilityService(prisma),
+      ); // prettier-ignore
+      const orders = () =>
+        prisma.order.findMany({ where: { templateId: id }, orderBy: { createdAt: "asc" } });
+      /** The daily run: today's, or the one of another day (its last run, 12:00 UTC). */
+      const daily = async (day = 0) => {
+        const at = new Date(Date.now() + day * DAY);
+        at.setUTCHours(12, 0, 0, 0);
+        await templates.generateDailyOrders(day ? at : undefined);
+        return orders();
+      };
+      const [first] = await daily();
+      const s = await invoiceOf(t, first.id);
+      await t.status(s, "CONFIRMED", "DELIVERED");
+      return { s, daily, id, templates, orders };
+    }
+
+    /** a's recurring invoice of 100.00, made 30 days ago, and its first run. */
+    async function recurring(t: Biz) {
+      const { prisma } = h;
+      const { id } = await prisma.recurringInvoice.create({
+        data: {
+          tenantId: t.tenantId, customerId: t.a, frequency: "WEEKLY", dayOfWeek: 1, nextRunAt: ago(0), createdAt: ago(30),
+          items: { create: [{ tenantId: t.tenantId, productId: t.product, description: "Widget", qty: 5, unitPrice: 20 }] },
+        },
+      }); // prettier-ignore
+      const schedules = new RecurringInvoicesService(
+        prisma,
+        h.tenantCtx,
+        h.invoicesService,
+        h.orders.sellingRestrictions,
+        { sendToTenantOperators: async () => undefined } as never,
+        { hasFlag: async () => true } as never,
+      );
+      const run = async (): Promise<Sale> => {
+        const made: any = await t.run(() => schedules.runNow(id, t.user));
+        return { orderId: "", invoiceId: made.id };
+      };
+      return { s: await run(), run, id };
+    }
+
+    it("R1 a portal order: a owes 0.00, b 100.00; it is in b's list, gone from a's, and nobody is told", async () => {
+      const t = await business("orders-first");
+      const s = await portal(t);
+      await t.run(() => h.invoicesService.send(s.invoiceId));
+      t.told();
+      await t.move(s, t.b);
+      expect(t.told()).toEqual([]);
+      await together(t);
+      await t.run(() => h.invoicesService.send(s.invoiceId));
+      expect(await both(t)).toEqual({ a: 0, b: 100 });
+      const listed = async (customerId: string) =>
+        ((await t.run(() => h.orders.findAll({ customerId } as never, t.user))) as any).data.map(
+          (x: any) => x.id,
+        );
+      expect([await listed(t.a), await listed(t.b)]).toEqual([[], [s.orderId]]);
+    }, 60_000);
+
+    it("R2 today's standing order: b owes 100.00, the daily run makes no second one today, and the next day's is a's", async () => {
+      const t = await business("orders-first");
+      const { s, daily } = await standing(t);
+      await toB(t, s);
+      expect(await both(t)).toEqual({ a: 0, b: 100 });
+      expect((await daily()).map((o) => o.customerId)).toEqual([t.b]);
+      expect((await daily(1)).map((o) => o.customerId)).toEqual([t.b, t.a]);
+    }, 60_000);
+
+    it.each(["the store's Reorder", "Generate now"])("%s, pressed after the order moved: a new order for a, once", async (door) => {
+      const t = await business("orders-first");
+      const { s, daily, id, templates, orders } = await standing(t);
+      const store = Object.assign(Object.create(BuyerController.prototype), {
+        prisma: h.prisma, templatesService: templates, oversellReader: (templates as any).oversellReader,
+      });
+      const press = async (): Promise<string> => {
+        const made: any = await t.run(() =>
+          door === "Generate now"
+            ? templates.generateOrderForUser(id, t.user)
+            : store.reorderFromTemplate(id, { tenantId: t.tenantId, customerId: t.a }),
+        );
+        return made.id;
+      };
+      /** The moved order is as new as a press that came just before this one. */
+      const justMade = () => h.prisma.order.update({ where: { id: s.orderId }, data: { createdAt: new Date() } });
+      const book = async () => (await orders()).map((o) => [o.id, o.customerId]).sort();
+      const { customerMoveId } = await t.move(s, t.b);
+      await justMade();
+      const made = await press();
+      expect(made).not.toBe(s.orderId);
+      const two = [[s.orderId, t.b], [made, t.a]].sort();
+      expect([await press(), await book()]).toEqual([made, two]);
+      await daily();
+      expect(await book()).toEqual(two);
+      await t.move(s, t.a, { undoOf: customerMoveId });
+      expect(await book()).toEqual([[s.orderId, t.a], [made, t.a]].sort());
+    }, 60_000); // prettier-ignore
+
+    it("two presses at once after the order moved: one new order for a, and both get it", async () => {
+      const t = await business("orders-first");
+      const { s, id, templates, orders } = await standing(t);
+      await t.move(s, t.b);
+      await h.prisma.order.update({ where: { id: s.orderId }, data: { createdAt: new Date() } });
+      const press = () => t.run(() => templates.generateOrderForUser(id, t.user)) as Promise<any>;
+      const made = await Promise.all([press(), press()]);
+      const own = (await orders()).filter((o) => o.customerId === t.a).map((o) => o.id);
+      expect(made.map((o) => o.id)).toEqual([own[0], own[0]]);
+      expect(own).toHaveLength(1);
+    }, 60_000);
+
+    it("a standing order's order moved to b and back to a answers the next press again", async () => {
+      const t = await business("orders-first");
+      const { s, id, templates, orders } = await standing(t);
+      await t.move(s, t.b);
+      await t.move(s, t.a);
+      await h.prisma.order.update({ where: { id: s.orderId }, data: { createdAt: new Date() } });
+      const again: any = await t.run(() => templates.generateOrderForUser(id, t.user));
+      expect([again.id, (await orders()).length]).toEqual([s.orderId, 1]);
+    }, 60_000);
+
+    it("the daily order of a standing order nobody is recorded for: known by its standing order", async () => {
+      const t = await business("orders-first");
+      const { s, id } = await standing(t, null);
+      const order: any = await t.run(() => h.orders.findOne(s.orderId, t.user));
+      expect(order).toMatchObject({ source: "APP", sourceRecorded: true, templateId: id });
+      await t.move(s, t.b);
+      const { meta } = await h.prisma.auditLog.findFirstOrThrow({
+        where: { entityId: s.orderId, action: "order.customer-moved" },
+      });
+      expect((meta as any).extra).toEqual({ notes: "[]" });
+    }, 60_000);
+
+    it.each(["an office sale", "a portal order"])("%s with a void invoice that stayed: a customer's order lists their own invoices, staff all", async (what) => {
+      const t = await business("orders-first");
+      const s = what === "a portal order" ? await portal(t) : await t.sell(t.a);
+      if (what !== "a portal order") await t.status(s, "CONFIRMED", "DELIVERED");
+      await t.run(() => h.invoicesService.send(s.invoiceId));
+      await t.run(() => h.invoicesService.voidInvoice(s.invoiceId, t.user as never));
+      await t.run(() => h.invoicesService.createInvoiceFromOrder(s.orderId));
+      const { id: live } = await h.prisma.invoice.findFirstOrThrow({ where: { orderId: s.orderId, status: { not: "VOID" } } });
+      const sale = { ...s, invoiceId: live };
+      const page = async (customerId: string) => {
+        if ((await t.invoice(sale)).status === "DRAFT") await t.run(() => h.invoicesService.send(live));
+        const { userId } = await h.prisma.customer.findUniqueOrThrow({ where: { id: customerId } });
+        const read = async (who: JwtPayload) =>
+          ((await t.run(() => h.orders.findOne(s.orderId, who))) as any).invoices.map((i: any) => i.id).sort();
+        return [await read({ ...t.user, sub: userId, role: "CUSTOMER" } as JwtPayload), await read(t.user)];
+      };
+      const all = [s.invoiceId, live].sort();
+      expect(await page(t.a)).toEqual([all, all]);
+      await t.move(sale, t.b);
+      expect((await t.invoice(s)).customerId).toBe(t.a);
+      expect(await page(t.b)).toEqual([[live], all]);
+      await t.move(sale, t.a);
+      expect(await page(t.a)).toEqual([all, all]);
+    }, 60_000); // prettier-ignore
+
+    it("R3 an invoice of a recurring schedule: b owes 100.00, the next one is a's", async () => {
+      const t = await business("orders-first");
+      const { s, run } = await recurring(t);
+      await toB(t, s);
+      expect(await both(t)).toEqual({ a: 0, b: 100 });
+      const next = await t.invoice(await run());
+      expect([next.customerId, Number(next.total)]).toEqual([t.a, 100]);
+    }, 60_000);
+
+    it("R4 an invoice made from an estimate: b owes 100.00, the estimate stays a's and keeps its invoice", async () => {
+      const t = await business("orders-first");
+      const { id } = await h.prisma.estimate.create({
+        data: {
+          tenantId: t.tenantId, estimateNumber: "EST-1", customerId: t.a, status: "ACCEPTED", subtotal: 100, total: 100,
+          items: { create: [{ tenantId: t.tenantId, productId: t.product, description: "Widget", qty: 5, unitPrice: 20, subtotal: 100 }] },
+        },
+      }); // prettier-ignore
+      await t.run(() => h.module.get(EstimatesService).convertToInvoice(id, t.user));
+      const estimate = () => h.prisma.estimate.findUniqueOrThrow({ where: { id } });
+      const invoiceId = (await estimate()).invoiceId!;
+      await toB(t, { orderId: "", invoiceId });
+      expect(await both(t)).toEqual({ a: 0, b: 100 });
+      expect(await estimate()).toMatchObject({ customerId: t.a, invoiceId, status: "CONVERTED" });
+    }, 60_000);
+
+    it("R5 an open review flag goes along and stays open", async () => {
+      const t = await business("orders-first");
+      const s = await t.sell(t.a);
+      await t.status(s, "CONFIRMED", "DELIVERED");
+      await t.run(() => h.invoicesService.send(s.invoiceId));
+      const flag = { tenantId: t.tenantId, orderId: s.orderId, kind: "PRICE_CHANGED_OFFLINE" as const };
+      await h.prisma.orderReviewFlag.create({ data: { ...flag, detail: {} } });
+      await t.move(s, t.b);
+      await together(t);
+      expect(await t.book(s)).toMatchObject({ customers: [t.b], live: 1, total: 100 });
+      expect(await h.prisma.orderReviewFlag.count({ where: { ...flag, resolvedAt: null } })).toBe(1);
+    }, 60_000); // prettier-ignore
+
+    it("R5b an open change request still stops it", async () => {
+      const t = await business("orders-first");
+      const s = await t.sell(t.a);
+      await t.status(s, "CONFIRMED", "DELIVERED");
+      await h.prisma.changeRequest.create({
+        data: {
+          tenantId: t.tenantId, orderId: s.orderId, type: "NOTE", status: "PENDING", payload: {},
+          requestedById: t.user.sub, requestedByRole: "TENANT_ADMIN",
+        } as never,
+      }); // prettier-ignore
+      await expect(toB(t, s)).rejects.toMatchObject({
+        response: { reason: "ORDER_LINKED", detail: "OPEN_REVIEW" },
+      });
+      expect(await both(t)).toEqual({ a: 100, b: 0 });
+    }, 60_000);
+
+    it.each(["an office sale", "a portal order"])("%s, moved and then saved twice as it is: still b's 100.00", async (what) => {
+      const t = await business("orders-first");
+      const s = what === "an office sale" ? await t.sell(t.a) : await portal(t);
+      await t.move(s, t.b);
+      const line = await h.prisma.orderItem.findFirstOrThrow({ where: { orderId: s.orderId } });
+      for (const _save of [1, 2])
+        await t.run(() => h.orders.updateOrderItems(s.orderId, { items: [{ id: line.id, qty: 5 }] }, t.user));
+      await together(t);
+      expect(await t.book(s)).toMatchObject({ customers: [t.b], live: 1, total: 100 });
+      expect(await t.onShelf()).toBe(95);
+    }, 60_000); // prettier-ignore
+
+    /** Which of the note lines each door gives: to `reader` (a customer), and on every paper, which goes to the customer. */
+    async function doorsOf(t: Biz, s: Sale, reader: string) {
+      const { prisma } = h;
+      const { userId } = await prisma.customer.findUniqueOrThrow({ where: { id: reader } });
+      const login = { ...t.user, sub: userId, role: "CUSTOMER" } as JwtPayload;
+      const ctx = { tenantId: t.tenantId, tenantSlug: t.user.tenantSlug, customerId: reader, userId };
+      const store = Object.assign(Object.create(BuyerController.prototype), {
+        prisma, invoicesService: h.invoicesService, invoicePdfService: pdfs, ordersService: h.orders,
+      }); // prettier-ignore
+      const staffRoute = Object.assign(Object.create(OrdersController.prototype), { ordersService: h.orders });
+      const customers = Object.assign(Object.create(CustomersService.prototype), { prisma });
+      const sheets = { upload: async (_key: string, pdf: Buffer) => void (slip = pdf), presignedUrl: async () => "slip" };
+      const all = { resolve: async (_t: string, key: string) => (key.endsWith("Notes") ? "show" : "all_paths") };
+      const slips = new PackingSlipService(prisma, sheets as never, all as never);
+      let slip: Buffer = Buffer.alloc(0);
+      let mail = "";
+      const send = async (m: { html: string; text: string }) => ((mail = m.html + m.text), { delivered: true });
+      const receipts = new ReceiptService(prisma, { send, tenantLook: async () => ({ kind: "neutral" }) } as never);
+      const doors: Record<string, () => Promise<unknown>> = {
+        "order page": () => store.getOrder(s.orderId, ctx),
+        "order list": () => store.getOrders(ctx, {}),
+        "order list, own login": () => h.orders.findAll({} as never, login),
+        "customer's orders": () => customers.findOrders(reader, login),
+        "order answer": async () => staffRoute.forCaller(login, await prisma.order.findUniqueOrThrow({ where: { id: s.orderId }, include: { lineItems: true } })),
+        "invoice page": () => store.getInvoice(s.invoiceId, ctx),
+        "invoice page, own login": () => h.invoicesService.findOne(s.invoiceId, login),
+        "invoice list": () => store.getInvoices(ctx, {}),
+        "invoice list, own login": () => h.invoicesService.findAll({} as never, login),
+        "invoice PDF": async () => (await pdfs.getOrGenerate(s.invoiceId), pdfText(printed)),
+        "slip of the order": async () => (await slips.generate([s.orderId]), slip.toString()),
+        "slip of the invoice": async () => (await slips.generate([], [s.invoiceId]), slip.toString()),
+        receipt: async () => (await receipts.send(s.orderId, { channel: "email", to: "x@example.invalid" } as never), mail),
+        "staff's order page": () => h.orders.findOne(s.orderId, t.user),
+        "staff's invoice page": () => h.invoicesService.findOne(s.invoiceId, t.user),
+      };
+      const out: Record<string, string> = {};
+      for (const [door, read] of Object.entries(doors)) {
+        const text = JSON.stringify(await t.run(read));
+        out[door] = ["a-order", "a-line", "office", "our-own"].filter((w) => text.includes(w)).join(" ");
+      }
+      return out;
+    } // prettier-ignore
+
+    /** The doors with each line kept or left out; the business's own words on the invoice always stay. */
+    const give = (order: string, line: string, staff = `${order} ${line}`) => {
+      const both = `${order} ${line}`.trim();
+      const bill = `${line} our-own`.trim();
+      return {
+        "order page": both,
+        "order list": both,
+        "order list, own login": both,
+        "customer's orders": order,
+        "order answer": both,
+        "invoice page": bill,
+        "invoice page, own login": bill,
+        "invoice list": "our-own",
+        "invoice list, own login": "our-own",
+        "invoice PDF": bill,
+        "slip of the order": order,
+        "slip of the invoice": order,
+        receipt: line,
+        "staff's order page": staff,
+        "staff's invoice page": "a-line our-own",
+      };
+    };
+
+    /** a's delivered online order with a note on it and the same note on two lines, and the business's words on its invoice. */
+    async function noted(t: Biz) {
+      const s = await portal(t, { notes: "a-order", line: "a-line", lines: 2 });
+      await h.prisma.invoice.update({ where: { id: s.invoiceId }, data: { notes: "our-own" } });
+      const issue = () => t.run(() => h.invoicesService.send(s.invoiceId));
+      await issue();
+      const to = async (customer: string, more = {}) => {
+        const answer = await t.move(s, customer, more);
+        await issue();
+        return answer;
+      };
+      return { s, to };
+    }
+
+    it("the notes follow the customer they were written for, at every door, and come back with Undo", async () => {
+      const t = await business("orders-first");
+      const { s, to } = await noted(t);
+      const stored = () =>
+        h.prisma.order.findUniqueOrThrow({ where: { id: s.orderId }, include: { lineItems: { select: { notes: true } } } }); // prettier-ignore
+      const before = await stored();
+      expect(await doorsOf(t, s, t.a)).toEqual(give("a-order", "a-line"));
+      const { customerMoveId } = await to(t.b);
+      expect(await doorsOf(t, s, t.b)).toEqual(give("", "", "a-order a-line"));
+      // The office adds a line for the new customer.
+      await t.run(() => h.orders.updateOrderItems(s.orderId, { items: [], orderNotes: "office" }, t.user));
+      if ((await t.invoice(s)).status === "DRAFT") await t.run(() => h.invoicesService.send(s.invoiceId));
+      expect(await doorsOf(t, s, t.b)).toEqual(give("office", "", "a-order a-line office"));
+      expect([(await stored()).notes, (await stored()).lineItems]).toEqual([
+        `${before.notes}\noffice`,
+        before.lineItems,
+      ]);
+      await to(t.a, { undoOf: customerMoveId });
+      expect(await doorsOf(t, s, t.a)).toEqual(give("a-order", "a-line", "a-order a-line office"));
+    }, 240_000); // prettier-ignore
+
+    it("moved on to a third customer, and moved back: each reads their own lines", async () => {
+      const t = await business("orders-first");
+      const { s, to } = await noted(t);
+      await to(t.b);
+      const { notes } = await h.prisma.order.findUniqueOrThrow({ where: { id: s.orderId } });
+      await h.prisma.order.update({
+        where: { id: s.orderId },
+        data: { notes: `${notes}\noffice` },
+      });
+      const staff = "a-order a-line office";
+      expect(await doorsOf(t, s, t.b)).toEqual(give("office", "", staff));
+      await to(t.c);
+      expect(await doorsOf(t, s, t.c)).toEqual(give("", "", staff));
+      await to(t.b);
+      expect(await doorsOf(t, s, t.b)).toEqual(give("office", "", staff));
+      await to(t.a);
+      expect(await doorsOf(t, s, t.a)).toEqual(give("a-order", "a-line", staff));
+    }, 240_000);
+
+    it("an invoice made after the move takes the lines' notes along, and the rule with them", async () => {
+      const t = await business("orders-first");
+      const { s, to } = await noted(t);
+      await to(t.b);
+      await t.run(() => h.invoicesService.voidInvoice(s.invoiceId, t.user as never));
+      await t.run(() => h.invoicesService.createInvoiceFromOrder(s.orderId));
+      const made = await h.prisma.invoice.findFirstOrThrow({
+        where: { orderId: s.orderId, status: { not: "VOID" } },
+        include: { items: true },
+      });
+      expect(made.items.map((i) => i.notes)).toEqual(["a-line", "a-line"]);
+      await h.prisma.invoice.update({ where: { id: made.id }, data: { notes: "our-own" } });
+      await t.run(() => h.invoicesService.send(made.id));
+      expect(await doorsOf(t, { ...s, invoiceId: made.id }, t.b)).toEqual(
+        give("", "", "a-order a-line"),
+      );
+    }, 120_000);
+
+    it("an order's invoice has no duplicate, moved or not: the line notes stay with the order", async () => {
+      const t = await business("orders-first");
+      const { s, to } = await noted(t);
+      const copy = () => t.run(() => h.invoicesService.duplicate(s.invoiceId, t.user));
+      await expect(copy()).rejects.toThrow("Cannot duplicate an order-linked invoice");
+      await to(t.b);
+      await expect(copy()).rejects.toThrow("Cannot duplicate an order-linked invoice");
+      expect(await h.prisma.invoice.count({ where: { tenantId: t.tenantId } })).toBe(1);
+    }, 60_000);
+
+    it("an open order: the cart's read, the saved edit and the running-low button follow it too", async () => {
+      const t = await business("orders-first");
+      const s = await portal(t, { notes: "a-order", line: "a-line", open: true });
+      const read = async (reader: string) => {
+        const { userId } = await h.prisma.customer.findUniqueOrThrow({ where: { id: reader } });
+        const ctx = { tenantId: t.tenantId, tenantSlug: t.user.tenantSlug, customerId: reader, userId };
+        const store = Object.assign(Object.create(BuyerController.prototype), {
+          prisma: h.prisma, ordersService: h.orders, shelfService: { lowItems: async () => [] },
+        });
+        const { id } = await h.prisma.orderItem.findFirstOrThrow({ where: { orderId: s.orderId } });
+        // A moved open order joins no cart; one that was moved delivered and opened again does.
+        await h.prisma.order.update({ where: { id: s.orderId }, data: { skipAutoMerge: false } });
+        const answers = [
+          await t.run(() => store.getActiveOrder(ctx)),
+          await t.run(() => store.addAllLow(ctx)),
+          await t.run(() => store.updateOrderItems(s.orderId, { items: [{ orderItemId: id, productId: t.product, qty: 5 }] }, ctx)),
+        ];
+        return answers.map((o: any) => [o.id === s.orderId, o.notes ?? null, o.lineItems[0].notes]);
+      }; // prettier-ignore
+      expect(await read(t.a)).toEqual(Array(3).fill([true, "a-order", "a-line"]));
+      await t.move(s, t.b);
+      expect(await read(t.b)).toEqual(Array(3).fill([true, null, null]));
+      await t.move(s, t.a);
+      expect(await read(t.a)).toEqual(Array(3).fill([true, "a-order", "a-line"]));
+    }, 120_000);
+
+    it("a moved order isn't joined by itself", async () => {
+      const t = await business("orders-first");
+      const s = await portal(t, { notes: "a-order", line: "a-line" });
+      await t.move(s, t.b);
+      await t.status(s, "CONFIRMED", "PENDING");
+      await t.run(() => h.invoicesService.deleteInvoice(s.invoiceId, t.user));
+      // An order with delivered counts is never joined: this one has none, as one delivered before they were kept.
+      await h.prisma.orderItem.updateMany({ where: { orderId: s.orderId }, data: { deliveredQty: 0 } });
+      const dto = { customerId: t.b, items: [{ productId: t.product, qty: 2 }] };
+      const made: any = await t.run(() => h.orders.create(dto, t.user));
+      await t.run(() => h.orders.mergeAllPendingForCustomer(t.b));
+      const orders = await h.prisma.order.findMany({
+        where: { tenantId: t.tenantId },
+        include: { lineItems: true },
+        orderBy: { createdAt: "asc" },
+      });
+      expect(orders.map((o) => [o.id, o.lineItems.map((l) => [Number(l.qty), l.notes])])).toEqual([
+        [s.orderId, [[5, "a-line"]]],
+        [made.id, [[2, null]]],
+      ]);
+    }, 60_000); // prettier-ignore
+
+    it.each([true, false])("the answer to a submit reads as the order page does (a new order asked for: %p)", async (forceNew) => {
+      const t = await business("orders-first");
+      const { userId } = await h.prisma.customer.findUniqueOrThrow({ where: { id: t.a } });
+      const ctx = { tenantId: t.tenantId, tenantSlug: t.user.tenantSlug, customerId: t.a, userId };
+      const store = Object.assign(Object.create(BuyerController.prototype), {
+        prisma: h.prisma, ordersService: h.orders,
+      });
+      const cart = { items: [{ productId: t.product, qty: 5, notes: "a-line" }], notes: "a-order", forceNew };
+      const key = randomUUID();
+      const submit = (): Promise<any> => t.run(() => store.createOrder(cart, ctx, key));
+      const { id } = await submit();
+      const s = await invoiceOf(t, id);
+      await t.status(s, "CONFIRMED", "DELIVERED");
+      await t.move(s, t.b);
+      const { notes } = await h.prisma.order.findUniqueOrThrow({ where: { id } });
+      await h.prisma.order.update({ where: { id }, data: { notes: `${notes}\noffice` } });
+      await t.move(s, t.a);
+      const again = await submit();
+      const page: any = await t.run(() => store.getOrder(id, ctx));
+      expect([again.id, again.replayed]).toEqual([id, true]);
+      expect(again.notes).toBe(page.notes);
+      expect(again.lineItems.map((l: any) => l.notes)).toEqual(["a-line"]);
+      expect(page.notes).toBe("a-order");
+    }, 60_000); // prettier-ignore
+
+    describe("a merged order keeps its own notes", () => {
+      /** The customer's newest order, 2 Widgets, and the one the merge leaves. */
+      const newer = async (t: Biz, customerId: string) => {
+        const dto = { customerId, items: [{ productId: t.product, qty: 2 }] };
+        return ((await t.run(() => h.orders.create(dto, t.user))) as any).id as string;
+      };
+      const left = async (t: Biz) => {
+        const orders = await h.prisma.order.findMany({
+          where: { tenantId: t.tenantId },
+          include: { lineItems: { orderBy: { position: "asc" } } },
+        });
+        return orders.map((o) => ({
+          id: o.id,
+          money: [Number(o.subtotal), Number(o.total)],
+          lines: o.lineItems.map((l) => [Number(l.qty), Number(l.unitPrice), Number(l.subtotal)]),
+          notes: o.lineItems.map((l) => l.notes),
+        }));
+      };
+      const NOTE = " a-line \n\n two  words ";
+
+      it.each([
+        ["by hand", "never moved", NOTE],
+        ["by hand", "moved", null],
+        ["by itself", "never moved", NOTE],
+        ["by itself", "moved", null],
+      ])("%s, %s: the same lines, counts and prices", async (road, past, note) => {
+        const t = await business("orders-first");
+        const s = await portal(t, { notes: "a-order", line: "a-line", lines: 2, open: true });
+        await h.prisma.orderItem.updateMany({ where: { orderId: s.orderId }, data: { notes: NOTE } });
+        const owner = past === "moved" ? t.b : t.a;
+        if (past === "moved") await t.move(s, t.b);
+        if (road === "by itself") {
+          await t.run(() => h.invoicesService.deleteInvoice(s.invoiceId, t.user));
+          await h.prisma.order.update({ where: { id: s.orderId }, data: { skipAutoMerge: false } });
+        }
+        const id = await newer(t, owner);
+        await t.run(() =>
+          road === "by hand" ? h.orders.forceConsolidateCustomer(owner) : h.orders.mergeAllPendingForCustomer(owner),
+        );
+        expect(await left(t)).toEqual([
+          { id, money: [150, 150], lines: [[7, 20, 140], [1, 10, 10]], notes: [null, note] },
+        ]);
+      }, 60_000);
+
+      it("moved and back by Undo: a line the office added in between stays out", async () => {
+        const t = await business("orders-first");
+        const s = await portal(t, { line: "a-line", lines: 2, open: true });
+        const { customerMoveId } = await t.move(s, t.b);
+        await h.prisma.orderItem.updateMany({ where: { orderId: s.orderId }, data: { notes: "a-line\noffice" } });
+        await t.move(s, t.a, { undoOf: customerMoveId });
+        const id = await newer(t, t.a);
+        await t.run(() => h.orders.forceConsolidateCustomer(t.a));
+        expect(await left(t)).toMatchObject([{ id, notes: [null, "a-line"] }]);
+      }, 60_000);
+    }); // prettier-ignore
+
+    it("an office order reads as before the move, and its audit row holds no notes", async () => {
+      const t = await business("orders-first");
+      const { s, to } = await noted(t);
+      await h.prisma.order.update({ where: { id: s.orderId }, data: { source: "PHONE" } });
+      await to(t.b);
+      expect(await doorsOf(t, s, t.b)).toEqual(give("a-order", "a-line"));
+      const { meta } = await h.prisma.auditLog.findFirstOrThrow({
+        where: { entityId: s.orderId, action: "order.customer-moved" },
+      });
+      expect((meta as any).extra).toEqual({ notes: "[]" });
+    }, 120_000);
+
+    it("the notes kept with a move are in no feed, no History and no platform log", async () => {
+      const t = await business("orders-first");
+      const { s, to } = await noted(t);
+      await to(t.b);
+      const kept = await h.prisma.auditLog.findFirstOrThrow({
+        where: { entityId: s.orderId, action: "order.customer-moved" },
+      });
+      expect((kept.meta as any).extra.notes).toBe(JSON.stringify(["a-order", ...Array(4).fill("a-line")]));
+      const feed = async (entity?: { type: AuditEntityType; id: string }) =>
+        readAuditHistory(h.prisma, {
+          tenantId: t.tenantId, tenantContext: null, entity, limit: 50, costVisible: true,
+        } as never);
+      const platform = Object.assign(Object.create(PlatformAdminService.prototype), { prisma: h.prisma });
+      const log = await platform.getAuditLogs({ tenantId: t.tenantId });
+      expect(log.data.some((l: any) => l.id === kept.id)).toBe(true);
+      const sent = [
+        await feed(),
+        await feed({ type: "Order", id: s.orderId }),
+        await feed({ type: "invoice", id: s.invoiceId }),
+        log,
+      ];
+      expect(JSON.stringify(sent)).not.toMatch(/a-order|a-line/);
+    }, 120_000); // prettier-ignore
+
+    /** Agents at 5% from 60 days ago: `of` names each customer's. Returns what each agent has on the sale. */
+    async function agents(t: Biz, of: { a: string; b: string }, stoppedAt?: Date) {
+      const { prisma } = h;
+      const { tenantId } = t;
+      paysAgents.add(tenantId);
+      const ids = new Map<string, string>();
+      for (const name of new Set([of.a, of.b])) {
+        const stop = name === "two" && stoppedAt;
+        const { id: agentId } = await prisma.salesAgent.create({
+          data: { tenantId, name, ...(stop && { status: "STOPPED_FOR_NEW", stopNewBusinessAt: stop }) },
+        }); // prettier-ignore
+        ids.set(name, agentId);
+        await prisma.salesAgentRate.create({
+          data: { tenantId, agentId, ratePct: 5, effectiveFrom: ago(60) },
+        });
+      }
+      for (const who of ["a", "b"] as const)
+        await prisma.agentAssignment.create({
+          data: {
+            tenantId,
+            customerId: t[who],
+            agentId: ids.get(of[who])!,
+            effectiveFrom: ago(60),
+          },
+        });
+      const statements = new CommissionStatementsService(prisma);
+      return {
+        /** The commission of a paid sale is paid out to agent one: 5.00. */
+        payOut: async (s: Sale, amount = 5) => {
+          await t.run(async () => {
+            await engine.syncInvoiceCommission(s.invoiceId);
+            const made: any = await statements.generate({ agentId: ids.get("one")! });
+            await statements.approve(made.id);
+            await statements.recordPayout(made.id, { amount, method: "CASH" as never });
+          });
+        },
+        /** `[payable, paid out, corrections]` of an agent on this sale, or null without a row. */
+        has: async (name: string, s: Sale) => {
+          const row = await prisma.commissionAccrual.findFirst({
+            where: { tenantId, invoiceId: s.invoiceId, agentId: ids.get(name)! },
+            include: { adjustments: true },
+          });
+          return (
+            row && [
+              Number(row.payableAmount),
+              Number(row.claimedAmount),
+              row.adjustments.map((x) => `${x.kind} ${Number(x.amount).toFixed(2)}`),
+            ]
+          );
+        },
+      };
+    }
+    const PAID = { paidBy: "NEW_CUSTOMER" };
+
+    async function paidOut(of: { a: string; b: string }) {
+      const t = await business("orders-first");
+      const own = await agents(t, of);
+      const s = await t.sell(t.a);
+      await t.status(s, "CONFIRMED", "DELIVERED");
+      await t.billAndPay(s);
+      await own.payOut(s);
+      expect(await own.has("one", s)).toEqual([5, 5, []]);
+      return { t, s, own };
+    }
+
+    it("R6, R7 a paid-out commission: taken back from one and owed to two; Undo puts it back", async () => {
+      const { t, s, own } = await paidOut({ a: "one", b: "two" });
+      const { customerMoveId } = await toB(t, s, PAID);
+      expect(await own.has("one", s)).toEqual([0, 5, ["REASSIGNMENT -5.00"]]);
+      expect(await own.has("two", s)).toEqual([5, 0, []]);
+      expect(await both(t)).toEqual({ a: 0, b: 0 });
+      await t.move(s, t.a, { undoOf: customerMoveId });
+      await together(t);
+      // one: 5.00 paid out, 5.00 taken back, 5.00 to pay again
+      expect(await own.has("one", s)).toEqual([5, 5, ["REASSIGNMENT -5.00"]]);
+      expect(await own.has("two", s)).toBeNull();
+    }, 60_000);
+
+    it("R6c two invoices, 60.00 with its commission paid out and 40.00: move, Undo, move", async () => {
+      const t = await business("orders-first");
+      const own = await agents(t, { a: "one", b: "two" });
+      const order: any = await t.run(async () =>
+        h.orders.create({ customerId: t.a, items: [{ productId: t.product, qty: 5 }] }, await buyer(t)),
+      );
+      const orderId: string = order.id;
+      await t.status({ orderId, invoiceId: "" }, "CONFIRMED");
+      const line = await h.prisma.orderItem.findFirstOrThrow({ where: { orderId } });
+      const bill = async (qty: number): Promise<Sale> => {
+        const items = [{ orderItemId: line.id, qty }];
+        await t.run(() => h.invoicesService.createPartialFromOrder(orderId, { items } as never));
+        const { id } = await h.prisma.invoice.findFirstOrThrow({ where: { orderId }, orderBy: { createdAt: "desc" } });
+        return { orderId, invoiceId: id };
+      };
+      const [paid, open] = [await bill(3), await bill(2)];
+      await t.status(paid, "DELIVERED");
+      for (const s of [paid, open]) await t.run(() => h.invoicesService.send(s.invoiceId));
+      const payment = { amount: 60, method: "CASH" } as never;
+      await t.run(() => h.invoicesService.recordPayment(paid.invoiceId, payment, { by: recorderOf(t.user, "STAFF") }));
+      await own.payOut(paid, 3);
+      const facts = async () => {
+        await together(t);
+        if ((await t.invoice(open)).status === "DRAFT") await t.run(() => h.invoicesService.send(open.invoiceId));
+        const of = async (s: Sale) => [(await t.invoice(s)).customerId === t.a ? "a" : "b", Number((await t.invoice(s)).total)];
+        return { bills: [await of(paid), await of(open)], owed: await both(t), one: await own.has("one", paid), two: await own.has("two", paid) };
+      };
+      const go = async (from: Sale, rest: Sale, to: string, more = {}) => {
+        const sibling = { invoiceId: rest.invoiceId, expectedUpdatedAt: (await t.invoice(rest)).updatedAt.toISOString() };
+        return t.move(from, to, { siblings: [sibling], ...more });
+      };
+      const ofA = { bills: [["a", 60], ["a", 40]], owed: { a: 40, b: 0 } };
+      const ofB = { bills: [["b", 60], ["b", 40]], owed: { a: 0, b: 40 } };
+      const seen = [await facts()];
+      const { customerMoveId } = await go(open, paid, t.b, PAID);
+      seen.push(await facts());
+      await t.move(open, t.a, { undoOf: customerMoveId });
+      seen.push(await facts());
+      await go(paid, open, t.b, PAID);
+      seen.push(await facts());
+      expect(seen).toEqual([
+        { ...ofA, one: [3, 3, []], two: null },
+        { ...ofB, one: [0, 3, ["REASSIGNMENT -3.00"]], two: [3, 0, []] },
+        { ...ofA, one: [3, 3, ["REASSIGNMENT -3.00"]], two: null },
+        { ...ofB, one: [0, 3, ["REASSIGNMENT -3.00"]], two: [3, 0, []] },
+      ]);
+    }, 120_000); // prettier-ignore
+
+    it("R6b the same agent for both: nothing changes", async () => {
+      const { t, s, own } = await paidOut({ a: "one", b: "one" });
+      await toB(t, s, PAID);
+      expect(await own.has("one", s)).toEqual([5, 5, []]);
+      expect(await h.prisma.commissionAccrual.count({ where: { tenantId: t.tenantId } })).toBe(1);
+    }, 60_000);
+
+    it.each([
+      ["R8 a's standing order", standing],
+      ["R8b a's recurring invoice", recurring],
+    ])("%s is older than two's stop on new business: two gets no row", async (_what, from) => {
+      const t = await business("orders-first");
+      const own = await agents(t, { a: "one", b: "two" }, ago(10));
+      const { s } = await from(t);
+      await t.billAndPay(s);
+      await own.payOut(s);
+      await toB(t, s, PAID);
+      expect(await own.has("one", s)).toEqual([0, 5, ["REASSIGNMENT -5.00"]]);
+      expect(await own.has("two", s)).toBeNull();
+    }, 60_000); // prettier-ignore
+  });
 
   it("L2 every table the list says moves has no row left on a: an open order, then a delivered route order", async () => {
     const { prisma } = h;

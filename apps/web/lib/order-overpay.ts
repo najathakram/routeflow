@@ -1,6 +1,12 @@
 import { roundMoney } from "@routeflow/pricing";
-import { API_ERROR_CODES } from "@routeflow/types";
+import {
+  API_ERROR_CODES,
+  EXCESS_HOLD_SENTENCES,
+  type ExcessHold,
+  type PaidCutChoices,
+} from "@routeflow/types";
 import { fmt } from "./formatting";
+import { paidCutAskOf } from "./paid-cut";
 
 /** `409 ORDER_EDIT_WOULD_OVERPAY {invoiceId, paid, projectedTotal, excess}`: the numbers are structured fields, never parsed text. */
 
@@ -9,6 +15,9 @@ export interface OrderOverpayInfo {
   paid: number | null;
   projectedTotal: number | null;
   excess: number | null;
+  /** W-3353: why this money can't be moved; and what the person can choose when it can. */
+  heldBy?: ExcessHold;
+  choices?: PaidCutChoices;
 }
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -22,7 +31,11 @@ function body409(err: unknown, code: string): Record<string, unknown> | null {
 export function parseOrderEditWouldOverpay(err: unknown): OrderOverpayInfo | null {
   const d = body409(err, API_ERROR_CODES.ORDER_EDIT_WOULD_OVERPAY);
   if (!d) return null;
+  const ask = paidCutAskOf(err);
+  const heldBy = String(d.heldBy);
   return {
+    ...(Object.hasOwn(EXCESS_HOLD_SENTENCES, heldBy) ? { heldBy: heldBy as ExcessHold } : {}),
+    ...(ask ? { choices: ask.choices } : {}),
     invoiceId: typeof d.invoiceId === "string" ? d.invoiceId : null,
     paid: num(d.paid),
     projectedTotal: num(d.projectedTotal),
@@ -32,6 +45,7 @@ export function parseOrderEditWouldOverpay(err: unknown): OrderOverpayInfo | nul
 
 /** Fixed copy: what happened and the next step. The server's own sentence is never shown. */
 export function orderOverpayCopy(info: OrderOverpayInfo, canRecordReturn = false): string {
+  if (info.heldBy) return EXCESS_HOLD_SENTENCES[info.heldBy];
   const lead =
     info.excess !== null && roundMoney(info.excess) > 0
       ? `This change would leave the customer ${fmt(roundMoney(info.excess))} overpaid on the invoice.`
