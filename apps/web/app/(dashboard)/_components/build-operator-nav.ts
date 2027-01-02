@@ -52,6 +52,10 @@ export type OperatorNavContext = {
   navLayout?: NavLayout;
   /** W-3531: one of the two invoicing accesses: Invoices, Customers and Products are the whole menu. */
   limited?: boolean;
+  /** W-2923: "Invoices only" is chosen: no Dispatch, and orders are one "Past orders" link. */
+  invoicesOnly?: boolean;
+  /** How many orders are still open; undefined while loading or when the read failed. */
+  openOrders?: number;
 };
 
 /** The group that holds orders: `orders` in the classic grouping, `sales` in Sales / Purchasing / Finance (W-1500). */
@@ -215,9 +219,35 @@ export function buildOperatorNavIndex(ctx: OperatorNavContext): NavEntry[] {
   return buildBaseNav(ctx);
 }
 
+const RUN_LISTS = ["/routes", "/deliveries"];
+
+/**
+ * The same index, for search and the g keys. W-2923: "Invoices only" still finds Routes and Order delivery, whoever finds
+ * them without that setting: a run stays open until its cash is settled on its own page, and these lists lead to it.
+ */
+export function buildSearchNav(ctx: OperatorNavContext): NavEntry[] {
+  const nav = buildOperatorNavIndex(ctx);
+  if (!ctx.invoicesOnly) return nav;
+  const have = new Set(navLeaves(nav).map((l) => l.href));
+  const full = navLeaves(buildOperatorNavIndex({ ...ctx, invoicesOnly: false }));
+  return [...nav, ...full.filter((l) => RUN_LISTS.includes(l.href) && !have.has(l.href))];
+}
+
 const LIMITED_NAV = ["/invoices", "/customers", "/products"].map((href) =>
   navLeaves(OPERATOR_NAV).find((l) => l.href === href)!,
 );
+
+/** W-2923: the orders group is called Sales and ends with Past orders, so open orders can still be finished. */
+function withPastOrders(nav: NavEntry[], openCount: number | undefined): NavEntry[] {
+  return nav.map((entry): NavEntry => {
+    if (entry.kind !== "group" || !isSalesGroup(entry)) return entry;
+    const others = entry.children.filter((c) => c.href !== "/orders");
+    const past = entry.children
+      .filter((c) => c.href === "/orders")
+      .map((c) => ({ ...c, label: "Past orders", openCount }));
+    return { ...entry, label: "Sales", children: [...others, ...past] };
+  });
+}
 
 function buildBaseNav(ctx: OperatorNavContext): NavEntry[] {
   if (ctx.limited) return LIMITED_NAV;
@@ -225,11 +255,16 @@ function buildBaseNav(ctx: OperatorNavContext): NavEntry[] {
   const isStaff = role !== "CUSTOMER" && role !== "DRIVER";
   // CUSTOMER/DRIVER menus have neither a Dispatch nor a Sales agents entry and never take a preset. The Dispatch
   // skeleton (add-ons still loading) is placed by getNavForRole, where Dispatch itself sits in either grouping.
+  // W-2923: "Invoices only" draws the menu of a business without Dispatch.
+  const noDispatch = isStaff && ctx.invoicesOnly === true;
   let base = getNavForRole(
     role,
     ctx.canActAsDriver,
-    { routesAccess: ctx.routesAccess, deliveryAccess: ctx.deliveryAccess },
-    addonsLoading,
+    {
+      routesAccess: ctx.routesAccess && !noDispatch,
+      deliveryAccess: ctx.deliveryAccess && !noDispatch,
+    },
+    addonsLoading && !noDispatch,
     isStaff ? ctx.navLayout?.preset : undefined,
   );
 
@@ -309,6 +344,7 @@ function buildBaseNav(ctx: OperatorNavContext): NavEntry[] {
   // is computed, so Regulated Items still lands in the right spot even when that group is hidden
   // (reports and analytics are both in PLAN_GATED_NAV).
   base = filterPlanGatedNav(withInsights(base, ctx.insightsAccess), ctx.plan, ctx.modes);
+  if (ctx.invoicesOnly) base = withPastOrders(base, ctx.openOrders);
 
   if (inject.length === 0) return base;
 
