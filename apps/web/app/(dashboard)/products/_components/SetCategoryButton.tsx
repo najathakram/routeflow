@@ -21,7 +21,13 @@ import { RESTRICT_MAX, RESTRICT_TOO_MANY, productsText } from "@/lib/rule-choose
 const PATH = "/products/bulk-category";
 const TAP = "max-sm:h-11";
 /** A product of this page; none for one that "Select all matching" ticked on another. */
-type Row = { category?: string | null; trackedSubcategoryId?: string | null } | undefined;
+type Row =
+  | {
+      category?: string | null;
+      trackedSubcategoryId?: string | null;
+      variants?: { id: string; category?: string | null }[];
+    }
+  | undefined;
 type Ticks = { selected: Set<string>; setSelected: (f: (now: Set<string>) => Set<string>) => void };
 type Props = Ticks & { rows: ReadonlyMap<string, Row> };
 
@@ -37,6 +43,9 @@ export function SetCategoryButton({ selected, rows, setSelected }: Props) {
   const ids = Array.from(selected);
   const category = value.trim(); // the server picks the spelling when the name is there in other capitals
   const key = JSON.stringify([category, ids]);
+  const variantsKeep = ids.some((id) =>
+    rows.get(id)?.variants?.some((v) => v.category?.trim() && !selected.has(v.id)),
+  );
   // true while the window shows the press that was sent; a failure at any other time is the app's message
   const shown = React.useRef(false);
   React.useEffect(() => {
@@ -124,6 +133,7 @@ export function SetCategoryButton({ selected, rows, setSelected }: Props) {
           </label>
           <CategoryCombobox exact id={field} value={value} onChange={setValue} className={TAP} />
           {ids.length > RESTRICT_MAX && <p className="text-danger">{RESTRICT_TOO_MANY}</p>}
+          {category && variantsKeep && <p>Variants with their own category keep it.</p>}
           <Consequences category={category} picked={ids.map((id) => rows.get(id))} />
           {error && (
             <p role="alert" className="text-danger">
