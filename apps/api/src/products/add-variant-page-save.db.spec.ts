@@ -25,16 +25,6 @@ import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
 
-const RUN_SUFFIX = randomUUID().slice(0, 8);
-let tenantSeq = 0;
-const freshTenantSlug = (label: string): string => {
-  tenantSeq += 1;
-  return assertTestTenant(
-    `qa-w4027a-${RUN_SUFFIX}-${tenantSeq}-${label}`,
-    "add-variant-page-save.db.spec.ts",
-  );
-};
-
 describeDb(
   "W-4027: a variant is added, then or meanwhile the page is saved (real Postgres)",
   () => {
@@ -55,36 +45,18 @@ describeDb(
           ProductFamiliesService,
           AuditService,
           { provide: PrismaService, useValue: prisma },
-          {
-            provide: StorageService,
-            useValue: {
-              presignedUrl: jest.fn().mockResolvedValue("http://mock-url"),
-              presignedUrls: jest
-                .fn()
-                .mockImplementation((keys: string[]) =>
-                  Promise.resolve(keys.map(() => "http://mock-url")),
-                ),
-              upload: jest.fn().mockResolvedValue(undefined),
-              delete: jest.fn().mockResolvedValue(undefined),
-            },
-          },
-          { provide: AddonService, useValue: { hasAddon: jest.fn().mockResolvedValue(false) } },
+          { provide: StorageService, useValue: { presignedUrls: jest.fn(async () => []) } },
+          { provide: AddonService, useValue: { hasAddon: jest.fn(async () => false) } },
           {
             provide: SystemConfigService,
-            useValue: {
-              get: jest.fn().mockResolvedValue(null),
-              getAll: jest.fn().mockResolvedValue({}),
-            },
+            useValue: { get: jest.fn(async () => null), getAll: jest.fn(async () => ({})) },
           },
-          {
-            provide: EntitlementsService,
-            useValue: { hasFlag: jest.fn().mockResolvedValue(false) },
-          },
-          { provide: FeatureOverrideService, useValue: { get: jest.fn().mockResolvedValue(null) } },
+          { provide: EntitlementsService, useValue: { hasFlag: jest.fn(async () => false) } },
+          { provide: FeatureOverrideService, useValue: { get: jest.fn(async () => null) } },
           entitlementAuthorityFromEntitlements,
           {
             provide: PlanCatalogService,
-            useValue: { upgradeTargetForFlag: jest.fn().mockResolvedValue(null) },
+            useValue: { upgradeTargetForFlag: jest.fn(async () => null) },
           },
           { provide: RouteFlowGateway, useValue: { emitProductUpdated: jest.fn() } },
         ],
@@ -104,20 +76,18 @@ describeDb(
     });
 
     async function cleanupTenant(tenantId: string): Promise<void> {
-      await prisma.stockMovement.deleteMany({ where: { tenantId } });
-      await prisma.stockLot.deleteMany({ where: { tenantId } });
       await prisma.auditLog.deleteMany({ where: { tenantId } });
-      await prisma.productCategoryLabel.deleteMany({ where: { tenantId } });
-      await prisma.productCategory.deleteMany({ where: { tenantId } });
       await prisma.product.deleteMany({ where: { tenantId, parentProductId: { not: null } } });
       await prisma.product.deleteMany({ where: { tenantId } });
-      await prisma.user.deleteMany({ where: { tenantId } });
       await prisma.tenant.delete({ where: { id: tenantId } });
     }
 
     async function seedTenant(label: string): Promise<string> {
-      const slug = freshTenantSlug(label);
-      const tenant = await prisma.tenant.create({ data: { slug, name: `w4027 ${slug}` } });
+      const slug = assertTestTenant(
+        `qa-w4027a-${randomUUID().slice(0, 8)}-${label}`,
+        "add-variant-page-save.db.spec.ts",
+      );
+      const tenant = await prisma.tenant.create({ data: { slug, name: slug } });
       createdTenantIds.push(tenant.id);
       return tenant.id;
     }
@@ -126,8 +96,8 @@ describeDb(
       prisma.product.create({
         data: { tenantId, name, unit: "each", pricePerUnit: "40.00", ...extra },
       });
-    const variant = (tenantId: string, parentProductId: string, extra: object = {}) =>
-      mk(tenantId, "Mint", { parentProductId, variantName: "Mint", sku: "MINT-1", ...extra });
+    const variant = (tenantId: string, parentProductId: string) =>
+      mk(tenantId, "Mint", { parentProductId, variantName: "Mint", sku: "MINT-1" });
     type Row = Awaited<ReturnType<typeof mk>>;
 
     /** What the product page's Save sends for a form opened on `p` with nothing else typed, through main.ts's pipe. */
@@ -137,13 +107,6 @@ describeDb(
           sku: p.sku,
           barcode: p.barcode,
           unitSku: p.unitSku,
-          category: p.category,
-          description: p.description,
-          trackedCategoryId: null,
-          trackedSubcategoryId: null,
-          regItemType: null,
-          regUomCase: null,
-          regUomUnit: null,
           expectedUnit: p.unit,
           expectedUnitsPerBox: p.unitsPerBox,
           variantName: p.variantName,

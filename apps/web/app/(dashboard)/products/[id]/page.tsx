@@ -1783,6 +1783,7 @@ export default function ProductDetailPage() {
                 familyId={product.id}
                 variants={product.variants ?? []}
                 familyName={product.name}
+                price={product.pricePerUnit}
                 onTakeOut={takeOut}
               />
             )}

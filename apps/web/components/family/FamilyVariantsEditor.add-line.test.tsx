@@ -1,0 +1,333 @@
+/** W-4027: the one-line add under a family's variants, through the editor that holds it. */
+import * as React from "react";
+import { useQuery } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { Providers } from "@/app/providers";
+import { UNCONFIRMED_COPY } from "@/lib/credit-note-error-copy";
+import { FamilyVariantsEditor } from "./FamilyVariantsEditor";
+
+const patch = jest.fn();
+const get = jest.fn();
+let role = "OPERATOR";
+let modes: Record<string, string> | undefined;
+jest.mock("next/navigation", () => ({ useRouter: () => ({ push: jest.fn() }) }));
+jest.mock("@/components/ReAuthProvider", () => ({
+  ReAuthProvider: ({ children }: any) => children,
+}));
+jest.mock("@/components/PlanGateNotice", () => ({ PlanGateNotice: () => null }));
+jest.mock("@/lib/auth-context", () => ({
+  ...jest.requireActual("@/lib/auth-context"),
+  useAuth: () => ({ user: { role } }),
+}));
+jest.mock("@/lib/api-client", () => ({
+  ...jest.requireActual("@/lib/api-client"),
+  apiClient: { patch: (...a: unknown[]) => patch(...a), get: (...a: unknown[]) => get(...a) },
+}));
+
+const variantOf = (id: string, variantName: string, extra = {}) => ({
+  id,
+  name: `Widget ${variantName}`,
+  variantName,
+  sku: null,
+  pricePerUnit: "1.50",
+  isActive: true,
+  ...extra,
+});
+const CHERRY = variantOf("v1", "Cherry");
+const listRead = jest.fn(async () => []);
+/** Stands for the page's product read. */
+function Page() {
+  useQuery({ queryKey: ["products", "fam1"], queryFn: listRead });
+  return null;
+}
+const ui = (variants: object[] = [CHERRY], price: string | number = "3.00", id = "fam1") => (
+  <Providers>
+    <Page />
+    <FamilyVariantsEditor
+      familyId={id}
+      variants={variants as never}
+      familyName="Widget"
+      price={price}
+    />
+  </Providers>
+);
+/** The page with its features read (or refused). */
+const mount = async (...args: Parameters<typeof ui>) => {
+  const page = render(ui(...args));
+  await act(async () => undefined);
+  return page;
+};
+const line = () => within(screen.getByRole("form", { name: "Add a variant" }));
+const box = (label: string) => line().getByLabelText(`New variant ${label}`) as HTMLInputElement;
+const sent = () => patch.mock.calls.map(([, body]) => body.add[0]);
+const refuse = (field: string, value: string, reason: string) => ({
+  response: {
+    status: 409,
+    data: { code: "FAMILY_ROWS_CONFLICT", rows: [{ row: 0, field, value, reason }] },
+  },
+});
+/** A slow server: each call waits until the test answers it. */
+const slow = () => {
+  const calls: Array<{ ok: () => Promise<void>; fail: (err: object) => Promise<void> }> = [];
+  patch.mockImplementation(
+    () =>
+      new Promise((resolve, reject) => {
+        calls.push({
+          ok: () => act(async () => resolve({ data: { added: ["x"] } })),
+          fail: (err) => act(async () => reject(err)),
+        });
+      }),
+  );
+  return calls;
+};
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  patch.mockReset();
+  patch.mockResolvedValue({ data: { added: ["x"] } });
+  role = "OPERATOR";
+  modes = { mixed_packs: "off" };
+  get.mockImplementation(async () => ({ data: { modes } }));
+});
+
+describe("one short line adds a variant", () => {
+  it("is open without a press; typing, Tab and Enter save it, and the line is ready again", async () => {
+    const user = userEvent.setup();
+    await mount();
+    await user.click(box("Name"));
+    await user.keyboard("Mint{Tab}1042{Tab}0400{Tab}{Enter}");
+    expect(patch.mock.calls).toEqual([
+      [
+        "/products/fam1/variants",
+        { add: [{ name: "Mint", sku: "1042", barcode: "0400", pricePerUnit: "3.00" }] },
+      ],
+    ]);
+    expect([box("Name"), box("SKU"), box("Barcode"), box("Price")].map((b) => b.value)).toEqual([
+      "",
+      "",
+      "",
+      "3.00",
+    ]);
+    expect(box("Name")).toHaveFocus();
+  });
+
+  it("ten in a row from the keyboard", async () => {
+    const user = userEvent.setup();
+    await mount();
+    await user.click(box("Name"));
+    const names = Array.from({ length: 10 }, (_, i) => `Mint ${i + 1}`);
+    await user.keyboard(names.map((n) => `${n}{Enter}`).join(""));
+    await waitFor(() => expect(sent().map((v) => v.name)).toEqual(names));
+  });
+
+  it("the Add button does the same, and a typed price goes along", async () => {
+    const user = userEvent.setup();
+    await mount();
+    await user.type(box("Name"), " Mint ");
+    await user.clear(box("Price"));
+    await user.type(box("Price"), "5.25");
+    await user.click(line().getByRole("button", { name: "Add" }));
+    expect(sent()).toEqual([{ name: "Mint", pricePerUnit: "5.25" }]);
+  });
+
+  it.each([["0"], [0]])("main price %p: the box is blank and says so", async (price) => {
+    const user = userEvent.setup();
+    render(ui([CHERRY], price));
+    await act(async () => undefined);
+    const none = price === undefined;
+    if (!none) expect(box("Price")).toHaveValue("");
+    await user.clear(box("Price"));
+    await user.type(box("Name"), "Mint{Enter}");
+    expect(line().getByText("Enter a price.")).toBeInTheDocument();
+    expect(box("Price")).toHaveFocus();
+    expect(box("Name")).toHaveValue("Mint");
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it("no name: the grid's message at Name, and nothing is sent", async () => {
+    const user = userEvent.setup();
+    await mount();
+    await user.type(box("SKU"), "1042{Enter}");
+    expect(line().getByText("Enter a name.")).toBeInTheDocument();
+    expect(box("Name")).toHaveFocus();
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it("isn't there for a person who can't edit", async () => {
+    role = "DRIVER";
+    await mount();
+    expect(screen.getByText("Cherry")).toBeInTheDocument();
+    expect(screen.queryByRole("form", { name: "Add a variant" })).toBeNull();
+  });
+});
+
+describe("the price is never a box that is ignored", () => {
+  it("family pricing on: the family's price as text, no box", async () => {
+    modes = { mixed_packs: "on" };
+    const user = userEvent.setup();
+    await mount();
+    expect(line().getByText("Family price")).toHaveTextContent("Family price$3.00");
+    expect(line().queryByLabelText("New variant Price")).toBeNull();
+    await user.type(box("Name"), "Mint{Enter}");
+    expect(sent()).toEqual([{ name: "Mint", pricePerUnit: "3.00" }]);
+  });
+
+  it("the setting couldn't be read: the family's price as text; a family without one keeps the box", async () => {
+    get.mockRejectedValue({ response: { status: 503, data: {} } });
+    const page = await mount();
+    expect(line().getByText("Family price")).toBeInTheDocument();
+    page.rerender(ui([CHERRY], "0"));
+    expect(box("Price")).toHaveValue("");
+  });
+});
+
+describe("one save after another", () => {
+  it("three typed and entered while the server is slow, the second refused: in order, one at a time, nothing lost", async () => {
+    const calls = slow();
+    const user = userEvent.setup();
+    await mount();
+    await user.click(box("Name"));
+    await user.keyboard("Mint{Enter}Lime{Tab}1042{Enter}Peach{Enter}Plum");
+    expect(sent().map((v) => v.name)).toEqual(["Mint"]);
+    await calls[0].ok();
+    expect(sent().map((v) => v.name)).toEqual(["Mint", "Lime"]);
+    await calls[1].fail(refuse("sku", "1042", "CODE_TAKEN"));
+    expect(sent().map((v) => v.name)).toEqual(["Mint", "Lime", "Peach"]);
+    await calls[2].ok();
+    expect(box("Name")).toHaveValue("Plum");
+    expect(line().getByRole("alert")).toHaveTextContent(
+      'Lime, SKU 1042, wasn\'t added: the SKU "1042" is already used by another product.',
+    );
+    await user.clear(box("Name"));
+    await user.type(box("Name"), "Lime{Enter}");
+    await calls[3].ok();
+    expect(line().queryByRole("alert")).toBeNull();
+  });
+
+  it("refused with the boxes still empty: the words come back, the message and the cursor at the right box", async () => {
+    const calls = slow();
+    const user = userEvent.setup();
+    await mount();
+    await user.type(box("Name"), "Mint");
+    await user.type(box("SKU"), "1042{Enter}");
+    expect(box("Name")).toHaveValue("");
+    await calls[0].fail(refuse("sku", "1042", "CODE_TAKEN"));
+    expect([box("Name").value, box("SKU").value]).toEqual(["Mint", "1042"]);
+    expect(box("SKU")).toHaveFocus();
+    expect(box("SKU")).toHaveAttribute("aria-invalid", "true");
+    await user.type(box("SKU"), "3");
+    expect(line().queryByRole("alert")).toBeNull();
+    await user.keyboard("{Enter}");
+    expect(sent()[1]).toMatchObject({ name: "Mint", sku: "10423" });
+  });
+
+  it("a refused line whose own price was typed brings that price back, or names it", async () => {
+    const calls = slow();
+    const user = userEvent.setup();
+    await mount();
+    for (const next of ["", "Lime"]) {
+      await user.clear(box("Name"));
+      await user.type(box("Name"), "Mint");
+      await user.clear(box("Price"));
+      await user.type(box("Price"), "5{Enter}");
+      if (next) await user.keyboard(next);
+      await calls[calls.length - 1].fail(refuse("name", "Mint", "NAME_TAKEN"));
+      if (!next) expect(box("Price")).toHaveValue("5");
+    }
+    expect(line().getByRole("alert")).toHaveTextContent(/^Mint, price 5, wasn't added: a product/);
+  });
+
+  it("the cursor is elsewhere when the refusal comes: it stays there", async () => {
+    const calls = slow();
+    const user = userEvent.setup();
+    await mount();
+    await user.type(box("Name"), "Mint{Enter}");
+    const edit = screen.getByRole("button", { name: "Edit variants" });
+    edit.focus();
+    await calls[0].fail(refuse("name", "Mint", "NAME_TAKEN"));
+    expect(box("Name")).toHaveValue("Mint");
+    expect(edit).toHaveFocus();
+  });
+
+  it("Enter twice on the same words sends one", async () => {
+    const calls = slow();
+    const user = userEvent.setup();
+    await mount();
+    await user.type(box("Name"), "Mint{Enter}{Enter}");
+    await calls[0].ok();
+    expect(sent()).toHaveLength(1);
+    expect(line().queryByRole("alert")).toBeNull();
+  });
+
+  it("the first try was saved but its answer was lost: the list is read again, and a second press meets the name", async () => {
+    const calls = slow();
+    const user = userEvent.setup();
+    await mount();
+    await user.type(box("Name"), "Mint{Enter}");
+    expect(listRead).toHaveBeenCalledTimes(1);
+    await calls[0].fail({ request: {} });
+    await waitFor(() => expect(listRead).toHaveBeenCalledTimes(2));
+    expect(line().getByRole("alert")).toHaveTextContent(UNCONFIRMED_COPY);
+    expect(box("Name")).toHaveValue("Mint");
+    await user.type(box("Name"), "{Enter}");
+    await calls[1].fail(refuse("name", "Mint", "NAME_TAKEN"));
+    expect(box("Name")).toHaveValue("Mint");
+    expect(box("Name")).toHaveAttribute("aria-invalid", "true");
+    expect(line().getByRole("alert")).toHaveTextContent('A product named "Mint" already exists.');
+    expect(sent()).toHaveLength(2);
+  });
+
+  it("a lost answer while the person typed on doesn't claim that it wasn't added", async () => {
+    const calls = slow();
+    const user = userEvent.setup();
+    await mount();
+    await user.type(box("Name"), "Mint{Enter}Li");
+    await calls[0].fail({ request: {} });
+    expect(line().getByRole("alert")).toHaveTextContent(`Mint: ${UNCONFIRMED_COPY}`);
+    expect(box("Name")).toHaveValue("Li");
+  });
+
+  it("any other refusal is said under the line, never with the server's own text", async () => {
+    patch.mockRejectedValue({ response: { status: 400, data: { message: "raw text" } } });
+    const user = userEvent.setup();
+    await mount();
+    await user.type(box("Name"), "Mint{Enter}");
+    expect(await line().findByRole("alert")).toHaveTextContent(
+      "Something went wrong. Please try again.",
+    );
+    expect(box("Name")).toHaveValue("Mint");
+  });
+
+  it("a save still waiting goes to the family it was typed under", async () => {
+    const calls = slow();
+    const user = userEvent.setup();
+    const page = await mount();
+    await user.type(box("Name"), "Mint{Enter}Lime{Enter}Pea");
+    page.rerender(ui([variantOf("w1", "Red")], "9.00", "fam2"));
+    await calls[0].ok();
+    expect(patch.mock.calls.map(([url]) => url)).toEqual([
+      "/products/fam1/variants",
+      "/products/fam1/variants",
+    ]);
+    expect(box("Name")).toHaveValue("");
+  });
+});
+
+describe("with Edit variants open", () => {
+  it("the new row joins the grid; a price typed before the add is saved after it", async () => {
+    const user = userEvent.setup();
+    const page = await mount();
+    await user.click(screen.getByRole("button", { name: "Edit variants" }));
+    const price = screen.getByLabelText("Variant 1 price");
+    await user.clear(price);
+    await user.type(price, "1.75");
+    await user.type(box("Name"), "Apple{Enter}");
+    // The server lists by name, so the new one comes back first.
+    page.rerender(ui([variantOf("v0", "Apple", { pricePerUnit: "3.00" }), CHERRY]));
+    expect(screen.getByLabelText("Variant 1 price")).toHaveValue("1.75");
+    expect(screen.getByLabelText("Variant 2 name")).toHaveValue("Apple");
+    await user.click(screen.getByRole("button", { name: "Save variants" }));
+    expect(patch.mock.calls[1][1]).toEqual({ update: [{ id: "v1", pricePerUnit: "1.75" }] });
+  });
+});
