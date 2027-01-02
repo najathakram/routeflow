@@ -66,7 +66,7 @@ describe("label sync hooks: families and stock-transfer variants", () => {
   it("createVariantRowInTx syncs the category the new variant copied from its parent", async () => {
     const created = { id: "v1", category: "Snacks" };
     const tx = {
-      product: { create: jest.fn().mockResolvedValue(created) },
+      product: { create: jest.fn().mockResolvedValue(created), findMany: async () => [] },
       auditLog: { create: jest.fn() },
     };
     const service = new InventoryService({ getTenantId: () => T } as never, {} as never);

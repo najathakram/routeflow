@@ -45,6 +45,7 @@ import { FamilyJoinService } from "../products/family-join.service";
 import {
   IMPORT_FAMILY_TOBACCO_HINT,
   ProductFamilyImportService,
+  applyPlannedMark,
   importFamilyTobaccoAddonReason,
   type FamilyDecision,
   type FamilyPlan,
@@ -2610,6 +2611,7 @@ export class ImportService {
     const familyRowNumbers = new Set<number>();
     let famRegroups = 0;
     let famPlan: FamilyPlan | null = null;
+    const catalog = productsImportCatalog(this.prisma);
     // SA-823 section 5: a big regrouping apply (~95 ms a row measured) runs as a background job. The HTTP apply decides
     // from a CHEAP count of rows with a Family or Variant Name cell and queues at once: the job re-plans from the stored
     // file and enforces every gate (row cap, family pricing). The preview is always synchronous.
@@ -2676,7 +2678,8 @@ export class ImportService {
       if (real.length > 0) {
         // The cap and the pricing 409 apply only to a file that really regroups or creates (SA-823 section 4/5).
         familyImport.assertRowCap(rawRows.length);
-        famPlan = await familyImport.planRows(real, { plainIntoTobaccoReason });
+        const file = parsedRows.map((p, i) => ({ ...p, ...famCells[i] }));
+        famPlan = await familyImport.planRows(real, { plainIntoTobaccoReason, file, catalog });
         const changesFamily = (d: FamilyDecision) => d.skip === undefined && d.regroups;
         famRegroups = [...famPlan.decisions.values()].filter(changesFamily).length;
         if (famRegroups > 0) {
@@ -2708,7 +2711,6 @@ export class ImportService {
     const claimedKeys = new Map<string, number>();
     const claimedNames = new Map<string, { row: number; sku: string | null }>();
     const claimedProductIds = new Map<string, number>();
-    const catalog = productsImportCatalog(this.prisma);
     const familyTiers = new Map<string, Record<string, unknown> | null>(); // B1580: a family's tiers, read once
     // new families this file creates, by lower-cased name: the name is claimed once, for the family's own rows
     const claimedFamilies = new Set<string>();
@@ -3143,6 +3145,7 @@ export class ImportService {
         });
         if (createNotes.costAbove) packCostAbovePiece += 1;
         Object.assign(createdPlan, createNotes.inherited);
+        const mark = applyPlannedMark(fam, dto, createdPlan, createNotes.notes);
         IN.addRowNotes(sink, rowNumber, label, createNotes.notes);
         const createPlan: ImportRowPlan = {
           row: rowNumber,
@@ -3177,6 +3180,7 @@ export class ImportService {
               nameIsWhole: true, // the plan's names, as previewed
               reparentVia: "import",
               actorId: userId,
+              mark,
             });
             this.familyImport!.markAssigned(famPlan!, fam, id);
             anyWrite = true;

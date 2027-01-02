@@ -599,6 +599,27 @@ describeDb("B1 / W-3743 every variant-name writer: whole name, bare flavor (real
     expect(await labels(created.id)).toEqual({ name: "Acme - Plum", variantName: "Plum" });
   });
 
+  it("import resolver: without the tobacco add-on a variant of a marked family is saved with its mark; flagging one stays refused (W-4043)", async () => {
+    const t = await seedTenant("import-mark");
+    const { id: type } = await prisma.trackedCategory.create({
+      data: { tenantId: t, name: "Tobacco" },
+    });
+    const parent = await mk(t, "Acme");
+    await prisma.product.update({
+      where: { id: parent.id },
+      data: { isTobacco: true, trackedCategoryId: type },
+    });
+    const made = await inTenant(t, () =>
+      resolver.createVariant({ parentProductId: parent.id, variantName: "Plum" }),
+    );
+    const saved = await prisma.product.findUniqueOrThrow({ where: { id: made.id } });
+    expect([saved.isTobacco, saved.trackedCategoryId]).toEqual([true, type]);
+    const dto = { name: "Acme Leaf", unit: "each", pricePerUnit: "1.00", isTobacco: true };
+    await expect(inTenant(t, () => products.create(dto as never))).rejects.toMatchObject({
+      status: 403,
+    });
+  });
+
   it("family create: variants named under the family get complete names and bare flavors", async () => {
     const t = await seedTenant("fam-create");
     const res = await inTenant(t, () =>

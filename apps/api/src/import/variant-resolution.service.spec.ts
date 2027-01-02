@@ -57,10 +57,11 @@ describe("VariantResolutionService", () => {
           unitsPerBox: 12,
           // SA-804 (1): the parent is still stored as FIFO; the variant takes the AVCO it is costed as.
           costingMethod: "AVCO",
-          isTobacco: false,
         }),
         { reparentVia: "import" },
       );
+      // W-4043: create() takes the flag from the parent; sent, it asks for the tobacco add-on.
+      expect(products.create.mock.calls[0][0]).not.toHaveProperty("isTobacco");
     });
 
     it("B990: a LEGACY formula-led parent category is NEUTRALISED (not inherited, not refused): the variant is still created", async () => {

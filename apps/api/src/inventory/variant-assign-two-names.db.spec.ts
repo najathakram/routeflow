@@ -61,6 +61,7 @@ describeDb("W-2482: two new variant names in one split", () => {
         .deleteMany({ where: { tenantId, parentProductId: { not: null } } })
         .catch(() => undefined);
       await prisma.product.deleteMany({ where: { tenantId } }).catch(() => undefined);
+      await prisma.trackedCategory.deleteMany({ where: { tenantId } }).catch(() => undefined);
       await prisma.user.deleteMany({ where: { tenantId } }).catch(() => undefined);
       await prisma.tenant.deleteMany({ where: { id: tenantId } }).catch(() => undefined);
     }
@@ -103,6 +104,32 @@ describeDb("W-2482: two new variant names in one split", () => {
       stockAfter: Number(m.stockAfter),
       reference: m.reference,
     }));
+
+  it("W-4043: both new variants take the main's own mark, else the one its active variants share", async () => {
+    const { id: type } = await prisma.trackedCategory.create({
+      data: { tenantId, name: "Tobacco" },
+    });
+    const TOBACCO = { isTobacco: true, trackedCategoryId: type };
+    const PLAIN = { isTobacco: false, trackedCategoryId: null };
+    for (const [label, main, variant] of [
+      ["MP", TOBACCO, PLAIN],
+      ["PT", PLAIN, TOBACCO],
+    ] as const) {
+      const { id } = await family(label);
+      await prisma.product.update({ where: { id }, data: main });
+      const old = { name: `Old ${label} ${run}`, unit: "each", pricePerUnit: "10.00" };
+      await prisma.product.create({ data: { tenantId, parentProductId: id, ...old, ...variant } });
+      await split(id, [
+        ["New", 2],
+        ["Next", 1],
+      ]);
+      const made = await prisma.product.findMany({
+        where: { tenantId, parentProductId: id, variantName: { in: ["New", "Next"] } },
+        select: { isTobacco: true, trackedCategoryId: true },
+      });
+      expect(made).toEqual([TOBACCO, TOBACCO]);
+    }
+  });
 
   it("creates both variants, takes the total off the parent and reconciles each ledger", async () => {
     const parent = await family("both");

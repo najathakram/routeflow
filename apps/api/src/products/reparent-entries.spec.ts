@@ -84,7 +84,7 @@ describe("every reparent entry names its door (SA-823 R11)", () => {
   it("inventory: the stock split's new variant writes one family_assigned row, via inventory, fromParentId null, in the same tx", async () => {
     const created = { id: "v1", variantName: "Salt", category: null };
     const tx = {
-      product: { create: jest.fn().mockResolvedValue(created) },
+      product: { create: jest.fn().mockResolvedValue(created), findMany: async () => [] },
       auditLog: { create: jest.fn().mockResolvedValue({}) },
     };
     const service = new InventoryService({ getTenantId: () => "t-1" } as never, {} as never);

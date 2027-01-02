@@ -147,6 +147,7 @@ import {
 import { boundedTenantTx, stockTxBounded } from "../common/stock-tx";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
 import { lockAndAssertRecipeGuards } from "./recipe-update-guard";
+import { withFamilyMark, type FamilyMark } from "./family-regulated";
 import { lockFlavorNames, renameFlavors, wholeNamed } from "./family-rename";
 import {
   applyFamilyPriceBeforeUpdate,
@@ -916,6 +917,8 @@ export class ProductsService {
       nameIsWhole?: boolean;
       /** W-4027: the import this belongs to. Its Undo leaves the product on its own. */
       linkId?: string;
+      /** W-4043: the mark an import's preview worked out; null = the file says No, and the variants give none. */
+      mark?: FamilyMark | null;
     },
   ) {
     // SA-823 R11: a product born under a parent is audited with its door; refuse before any read or write.
@@ -981,10 +984,11 @@ export class ProductsService {
     // DTO left unset — price tiers, category, case size, costing method, standard
     // cost, tobacco flag (mirrors the import module's variant resolution, so ALL
     // clients get the same behavior). DTO-explicit values always win.
-    const parent = dto.parentProductId
+    let parent = dto.parentProductId
       ? await this.prisma.forTenant().product.findFirst({
           where: { id: dto.parentProductId },
           select: {
+            id: true,
             priceTier2: true,
             priceTier3: true,
             priceTier4: true,
@@ -1005,6 +1009,14 @@ export class ProductsService {
     if (dto.parentProductId && !parent) {
       throw parentInvalid(PRODUCT_PARENT_REASONS.NOT_FOUND, "Parent product not found");
     }
+    const isInherited = dto.trackedCategoryId === undefined && options?.mark !== null;
+    // an import can take the main out of its type, or into another, after this row: then only the type is planned
+    const isOtherType =
+      !!options?.mark && options.mark.trackedCategoryId !== parent?.trackedCategoryId;
+    if (parent && isInherited && (options?.mark || dto.isTobacco !== true)) {
+      const tenant = this.prisma.getTenantId();
+      parent = await withFamilyMark(this.prisma.forTenant(), tenant, parent, options?.mark);
+    }
     // Phase 4: regulated section + subcategory. Explicit DTO wins; when the DTO
     // omits the section entirely, a variant inherits the parent family's pair
     // (kept together so they stay same-section). Absent/"" section → null.
@@ -1019,7 +1031,7 @@ export class ProductsService {
       regUomCase: string | null;
       regUomUnit: string | null;
     } =
-      dto.trackedCategoryId === undefined && parent
+      dto.trackedCategoryId === undefined && parent && !isOtherType
         ? {
             trackedCategoryId: parent.trackedCategoryId ?? null,
             trackedSubcategoryId: parent.trackedSubcategoryId ?? null,
@@ -1029,7 +1041,7 @@ export class ProductsService {
             regUomUnit: dto.regUomUnit !== undefined ? dto.regUomUnit : (parent.regUomUnit ?? null),
           }
         : {
-            trackedCategoryId: dto.trackedCategoryId ?? null,
+            trackedCategoryId: dto.trackedCategoryId ?? options?.mark?.trackedCategoryId ?? null,
             trackedSubcategoryId: dto.trackedSubcategoryId ?? null,
             regItemType: dto.regItemType ?? null,
             regUomCase: dto.regUomCase ?? null,
@@ -1059,7 +1071,8 @@ export class ProductsService {
         where: { id: regulated.trackedCategoryId },
         select: { name: true },
       });
-      isTobacco = isTobaccoCategoryName(cat?.name);
+      // a family's flag goes on as it is, also when the type has another name now
+      isTobacco = isTobaccoCategoryName(cat?.name) || (isInherited && !!parent?.isTobacco);
     }
     await this.assertSubcategoryInSection(
       regulated.trackedCategoryId,

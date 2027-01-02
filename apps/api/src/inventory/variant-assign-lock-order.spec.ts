@@ -65,6 +65,7 @@ async function run(mode: "on" | "off") {
     }),
     $executeRaw: jest.fn().mockResolvedValue(0),
     product: {
+      findMany: async () => [],
       findUnique: jest.fn(async () => {
         events.push("read:parent");
         return PARENT;

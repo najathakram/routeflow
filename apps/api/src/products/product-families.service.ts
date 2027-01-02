@@ -6,9 +6,9 @@ import {
   NotFoundException,
   Optional,
 } from "@nestjs/common";
-import { Prisma } from "@prisma/client";
+import { Prisma, type Product } from "@prisma/client";
 import type { FamilyRowConflict } from "@routeflow/types";
-import { mostUsed, roundMoney, roundUnitCost, type FamilyLadderRow } from "@routeflow/pricing";
+import { mostUsed, roundMoney, roundUnitCost } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { retryOnTxConflict, TX_CONFLICT_MAX_ATTEMPTS, txConflictState } from "../common/tx-retry";
 import { assertSafeProductNames } from "../common/text-cell-guards";
@@ -18,6 +18,7 @@ import { FeatureConfigService } from "../billing/feature-config.service";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { PrismaService } from "../prisma/prisma.service";
 import { writeCostChanged } from "./cost-audit";
+import { withFamilyMark } from "./family-regulated";
 import { recordKeptPack } from "./pack-intro-apply";
 import { priceActor, writePriceLines, type PriceChange } from "./price-audit";
 import {
@@ -468,7 +469,7 @@ export class ProductFamiliesService {
   }
 
   private variantData(
-    family: { id: string; name: string },
+    family: { id: string; name: string } & Partial<Product>,
     v: FamilyVariantDto,
     prices?: string | Record<FamilyPriceColumn, Prisma.Decimal>,
     familyCost?: string | null,
@@ -485,6 +486,12 @@ export class ProductFamiliesService {
       ...variantNameWrite(null, family.name, { variantName: v.name.trim() }),
       parentProductId: family.id,
       kind: "VARIANT",
+      isTobacco: family.isTobacco,
+      trackedCategoryId: family.trackedCategoryId,
+      trackedSubcategoryId: family.trackedSubcategoryId,
+      regItemType: family.regItemType,
+      regUomCase: family.regUomCase,
+      regUomUnit: family.regUomUnit,
       unit: "each",
       sku: blank(v.sku),
       barcode: blank(v.barcode),
@@ -611,28 +618,7 @@ export class ProductFamiliesService {
         await lockBarcodeCodes(tx, tenantId, lockList);
         const lockedCodes = new Set(lockList);
         await lockFamilyRow(tx, tenantId, familyId);
-        const family:
-          | ({
-              id: string;
-              name: string;
-              kind: string;
-              standardCost: Prisma.Decimal | null;
-            } & FamilyLadderRow)
-          | null = await tx.product.findFirst({
-          where: { id: familyId, tenantId },
-          select: {
-            id: true,
-            name: true,
-            kind: true,
-            standardCost: true,
-            pricePerUnit: true,
-            priceTier2: true,
-            priceTier3: true,
-            priceTier4: true,
-            priceTier5: true,
-            unitsPerBox: true,
-          },
-        });
+        const family = await tx.product.findFirst({ where: { id: familyId, tenantId } });
         if (!family) {
           throw new NotFoundException({
             code: API_ERROR_CODES.FAMILY_NOT_FOUND,
@@ -862,6 +848,7 @@ export class ProductFamiliesService {
           }
         }
         const added: string[] = [];
+        const marked = add.length > 0 ? await withFamilyMark(tx, tenantId, family) : family;
         for (const v of add) {
           // eslint-disable-next-line no-await-in-loop -- under the family's lock; one read per pack would do, this is rare
           const familyPrices = authority
@@ -875,7 +862,7 @@ export class ProductFamiliesService {
           // eslint-disable-next-line no-await-in-loop
           const created = await tx.product.create({
             data: this.variantData(
-              family,
+              marked,
               v,
               familyPrices,
               family.standardCost == null ? null : family.standardCost.toString(),

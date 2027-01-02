@@ -87,6 +87,7 @@ import {
   resolveReceiptKey,
   writeReceipt,
 } from "./po-receipt-writer";
+import { withFamilyMark } from "../products/family-regulated";
 import { bareVariantLabel, variantNameWrite } from "../products/product-variant-name";
 import { nameHolder } from "../products/product-name-rules";
 import { effectiveCostingMethod } from "./costing-method-policy";
@@ -986,6 +987,7 @@ export class InventoryService {
     // B1: the label is stripped of the parent's name first.
     // W-3743: it gets its complete name, with the flavor beside it.
     const bareName = bareVariantLabel(variantName, parent.name);
+    const { isTobacco, trackedCategoryId } = await withFamilyMark(tx, tenantId, parent);
     const created = await tx.product.create({
       data: {
         ...variantNameWrite(null, parent.name, { variantName: bareName }),
@@ -994,12 +996,12 @@ export class InventoryService {
         unit: parent.unit,
         ...priceColumns,
         category: parent.category ?? undefined,
-        isTobacco: parent.isTobacco ?? false,
+        isTobacco: isTobacco ?? false,
         // SA-804 (1): a variant never inherits a retired method; it takes the AVCO a stored FIFO/LIFO is costed as.
         costingMethod: effectiveCostingMethod(parent.costingMethod),
         standardCost: parent.standardCost ?? undefined,
         unitsPerBox: parent.unitsPerBox ?? undefined,
-        trackedCategoryId: parent.trackedCategoryId ?? null,
+        trackedCategoryId: trackedCategoryId ?? null,
         trackedSubcategoryId: parent.trackedSubcategoryId ?? null,
         regItemType: parent.regItemType ?? null,
         regUomCase: parent.regUomCase ?? null,

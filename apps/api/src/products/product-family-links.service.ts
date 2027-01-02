@@ -335,6 +335,8 @@ export class ProductFamilyLinksService {
     } catch (err) {
       const { code } = (err as { response?: { code?: string } }).response ?? {};
       if (code !== API_ERROR_CODES.FAMILY_ROWS_CONFLICT) throw err;
+      // the name can be its own: another Undo switched it on first
+      if (await db.product.findFirst({ where: { id, isActive: true } })) return false;
       const message = `The family can't come back: another product is already called "${off.name}"`;
       throw new ConflictException({ code, message });
     }
