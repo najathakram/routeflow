@@ -52,7 +52,7 @@ export interface PurchaseOrderReceipt {
   reversesId?: string;
 }
 
-/** The linked supplier bill, when one exists. */
+/** A linked supplier bill. */
 export interface PurchaseOrderBillLink {
   id: string;
   billNumber: string;
@@ -90,16 +90,20 @@ export interface PoReconciliationRow {
   variance: PoReconciliationQtyValue & { valueWithinCent: boolean; qtyMatched: boolean };
 }
 
+export interface PoReconciliationBill {
+  id: string;
+  billNumber: string;
+  status: VendorBillStatus;
+  taxAmount: number | null;
+}
+
 /** W-1477: `GET /vendor-bills/po-reconciliation/:poId` (FINANCE). `bill` is null, with no rows, when the PO has no live bill. */
 export interface PurchaseOrderReconciliation {
   poId: string;
   poNumber: string;
-  bill: {
-    id: string;
-    billNumber: string;
-    status: VendorBillStatus;
-    taxAmount: number | null;
-  } | null;
+  bill: PoReconciliationBill | null;
+  /** W-3633: every live bill, oldest first (`bill` is the first); absent from an older server. */
+  bills?: PoReconciliationBill[];
   rows: PoReconciliationRow[];
   notOnPo: Array<{ productId: string | null } & PoReconciliationQtyValue>;
   /** `roundingCents` is a signed integer: total variance minus rows and notOnPo lines, plus the case-price rounding of unlabelled rows (W-3081). `roundingOnly`: every difference is that rounding. */

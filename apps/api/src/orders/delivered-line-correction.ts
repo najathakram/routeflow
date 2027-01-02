@@ -105,6 +105,7 @@ import {
 import type { UpdateOrderItemsDto } from "./dto/update-order-items.dto";
 import { notesAlone } from "./note-alone";
 import { editReplacesLines } from "./order-edit-payload";
+import { markGoodsKept } from "./line-stock-record";
 import {
   bookedPieces,
   needsLivePack,
@@ -919,6 +920,9 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       recreatedCounts = recreated ? placed?.billed : undefined;
       if (i.sale || i.correction) saleBefore = await saleRowsByProduct(tx, i.order.id); // before the settle, under the Order lock
       if (i.sale && !i.sale.mirror) await stampAddedCharges(tx, i.order.id, held);
+      markGoodsKept(
+        (i.dto.items ?? []).filter((e) => e.billOnly).map((e) => e.id ?? e.orderItemId),
+      );
       const corrected = await applyLineCorrections(tx, i, modes, held);
       // W-3353: switch off, so never the invoice page's save: that one restates its sale and keeps the credit
       asks =
