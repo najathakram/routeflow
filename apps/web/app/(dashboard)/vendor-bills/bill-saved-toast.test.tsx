@@ -192,8 +192,8 @@ describe("the same numbers as the paper of a scanned bill (W-3053)", () => {
     expect(screen.getByText(said)).toBeInTheDocument();
   });
 
-  it.each(["the button", "an order", "a link"])(
-    "New bill opened from %s closes this message, and no other",
+  it.each(["the button", "an order", "a link", "the scan window"])(
+    "a window opened from %s closes this message, and no other",
     async (road) => {
       const Other = () => {
         const { toast } = useToast();
@@ -211,11 +211,14 @@ describe("the same numbers as the paper of a scanned bill (W-3053)", () => {
       expect(screen.getByText(text(", $30.00"))).toBeInTheDocument();
       if (road === "the button")
         fireEvent.click((await screen.findAllByRole("button", { name: "New bill" }))[0]);
+      else if (road === "the scan window")
+        fireEvent.click(screen.getByRole("button", { name: "Scan invoice" }));
       else {
         mockQuery = road === "an order" ? "tab=inventory&fromPo=po1" : "fromPo=po1";
         rerender(page());
       }
-      await screen.findByRole("dialog", { name: /New supplier bill/ });
+      if (road !== "the scan window")
+        await screen.findByRole("dialog", { name: /New supplier bill/ });
       await waitFor(() => expect(screen.queryByText(text(", $30.00"))).not.toBeInTheDocument());
       expect(screen.getByText("Other")).toBeInTheDocument();
     },
