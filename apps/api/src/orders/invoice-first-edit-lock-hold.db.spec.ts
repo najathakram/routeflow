@@ -41,9 +41,10 @@ const RUN = randomUUID().slice(0, 8);
 let tenantSeq = 0;
 const LINES = 50;
 const POLL_MS = 5;
-// Guards the product lock hold: a counter sale of the same product waits while these run (344 today: 94 + 5 per line),
+// Guards the product lock hold: a counter sale of the same product waits while these run (363 today: 113 + 5 per line),
 // so one new query per line under the lock (+50) must fail here. Raise it only on purpose.
-const MAX_STATEMENTS_UNDER_LOCK = 360;
+// W-3505 added 8 (each line records its own stock), the same 8 at 5, 50 and 200 lines: 138, 363 and 1,113 statements.
+const MAX_STATEMENTS_UNDER_LOCK = 363;
 
 /** What the locking transaction's own connection sent, first product row lock to COMMIT (the NOWAIT poller is not it). */
 function statementsUnderLock(sent: jest.SpyInstance): string[] {

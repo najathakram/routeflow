@@ -172,4 +172,4 @@
 - `packages/types/stop-completion-key.ts`: `newStopCompletionKey(stopId)`, `isLockUnavailable(err)`, `keepsStopCompletionKey(err)`, `LOCK_RETRY_DELAYS_MS`, `retryOnLockUnavailable(run, opts)`
 - `packages/types/submit-attempt.ts`: `type SubmitOutcome`, `createSubmitAttempt(mint, onChange?)`, `type SubmitAttempt`
 - `packages/types/trip-grouping.ts`: `interface TripGroupableOrder`, `interface TripStopGroup`, `interface TripSkippedOrder`, `interface TripGroupingResult`, `groupOrdersForTrip(orders)`
-- `packages/types/unvoid-amended-period.ts`: `interface FiledPeriod`, `interface UnvoidInvoiceResult`, `unvoidAmendedPeriodNote(amendedPeriod, now)`, `unvoidedNote(res, money)`, `undoAmendedPeriodNote(amendedPeriod, what, now)`
+- `packages/types/unvoid-amended-period.ts`: `interface FiledPeriod`, `interface SaleRestored`, `interface UnvoidInvoiceResult`, `unvoidAmendedPeriodNote(amendedPeriod, now)`, `unvoidedNote(res, money)`, `undoAmendedPeriodNote(amendedPeriod, what, now)`

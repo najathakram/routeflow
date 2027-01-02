@@ -32,6 +32,7 @@ import {
   type MergeLine,
   type MergeWarning,
 } from "./merge-line-writes";
+import { mergeLineFigures } from "./line-stock-proof";
 import { reportPackWarnings } from "./merge-pack-warnings";
 import type { MergePush, MergeWarnOpts } from "./merge-restriction-warning";
 import { collectUnlistedLoserItems, createUnlistedLoserLine } from "./merge-unlisted-lines";
@@ -42,7 +43,15 @@ import { carryStaffNote } from "../invoices/invoice-staff-note";
 import { noteLineWrites, shortLinesOf } from "./invoice-owed";
 import type { LineBeforeEdit } from "./held-short-counts";
 import { heldLinesOf } from "./order-edit-restrictions";
+import { STOCK_SETTLE_SELECT } from "./order-stock";
 import type { OrdersService } from "./orders.service";
+
+/** W-3345: the lines of the orders to merge, read under the merge's lock and before its writes. */
+const linesToMerge = (tx: any, orders: readonly { id: string }[]) =>
+  tx.orderItem.findMany({
+    where: { orderId: { in: orders.map((o) => o.id) } },
+    select: { ...STOCK_SETTLE_SELECT, orderId: true },
+  });
 
 /**
  * Consolidate every unassigned PENDING order for a customer into a single
@@ -200,11 +209,14 @@ export async function mergeAllPendingForCustomerImpl(
             focusOrderId: options.focusOrderId,
             pre: pendingOrders,
           });
+          const sold = await linesToMerge(tx, [winner, ...losers]);
+          const made = new Map<string, string[]>(); // W-3345: a line of the winner -> the lines it is folded from
           // 1/2. Apply every pack-group write: an UPDATE onto the winner's own existing line
           // for its own pack group, a CREATE for every other group (SA-101(1)(b)/(c)).
           for (const write of mergeWrites) {
             if (write.kind === "update") {
               await tx.orderItem.update({ where: { id: write.lineId }, data: write.data });
+              made.set(write.lineId, write.from);
             }
           }
           // W-1187 (D4): catalog creates and unlisted lines append TOGETHER in the losers' cart order, each in the next slot.
@@ -215,7 +227,7 @@ export async function mergeAllPendingForCustomerImpl(
               // trioVia AST check finds a regulated writer by scanning for a literal
               // `trackedCategoryId:` property in the object passed to `create()`; a spread
               // hides it behind a variable reference and makes this row invisible.
-              await tx.orderItem.create({
+              const line = await tx.orderItem.create({
                 data: {
                   orderId: winner.id,
                   status: ItemStatus.PENDING,
@@ -248,10 +260,12 @@ export async function mergeAllPendingForCustomerImpl(
                   position: await slots.next(), // W-1187: after the winner's lines, in the losers' order
                 },
               });
+              made.set(line.id, append.from);
             } else {
               await createUnlistedLoserLine(tx, winner.id, append.data, await slots.next()); // 2b
             }
           }
+          await mergeLineFigures(tx, sold, made);
 
           // 3. Drop loser orders and their items — carrying a loser's Idempotency-
           //    Key onto the winner FIRST when the winner's slot is free (R6): the
@@ -452,12 +466,15 @@ export async function forceConsolidateCustomerImpl(
 
         await withAfterCommit(self.prisma, async (tx, after) => {
           await lockAndRecheckMergeInputs(tx, { customerId, kind: "force", pre: orders });
+          const sold = await linesToMerge(tx, [winner, ...losers]);
+          const made = new Map<string, string[]>(); // W-3345: a line of the winner -> the lines it is folded from
           const before = await tx.orderItem.findMany(heldLinesOf(winner.id));
           const joined: LineBeforeEdit[] = [];
           for (const loser of losers) joined.push(...(await shortLinesOf(tx, loser.id)));
           for (const write of mergeWrites) {
             if (write.kind === "update") {
               await tx.orderItem.update({ where: { id: write.lineId }, data: write.data });
+              made.set(write.lineId, write.from);
             }
           }
           // W-1187 (D4): catalog creates and unlisted lines append TOGETHER in the losers' cart order, each in the next slot.
@@ -468,7 +485,7 @@ export async function forceConsolidateCustomerImpl(
               // trioVia AST check finds a regulated writer by scanning for a literal
               // `trackedCategoryId:` property in the object passed to `create()`; a spread
               // hides it behind a variable reference and makes this row invisible.
-              await tx.orderItem.create({
+              const line = await tx.orderItem.create({
                 data: {
                   orderId: winner.id,
                   status: ItemStatus.PENDING,
@@ -501,10 +518,12 @@ export async function forceConsolidateCustomerImpl(
                   position: await slots.next(), // W-1187: after the winner's lines, in the losers' order
                 },
               });
+              made.set(line.id, append.from);
             } else {
               await createUnlistedLoserLine(tx, winner.id, append.data, await slots.next()); // 2b
             }
           }
+          await mergeLineFigures(tx, sold, made);
           const tenantId = self.prisma.getTenantId();
           const notes = await mergeNotesOf(
             tx,

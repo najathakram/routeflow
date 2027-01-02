@@ -63,6 +63,7 @@
 - `apps/web/components/MovedToCredit.tsx`: `MovedToCredit({…})`
 - `apps/web/components/NoWheelNumberInputs.tsx`: `blockFocusedNumberWheel(e)`, `NoWheelNumberInputs()`
 - `apps/web/components/NumberWheelGuard.tsx`: `isFocusedNumberInput(target)`, `NumberWheelGuard()`
+- `apps/web/components/OldBoxNote.tsx`: `OldBoxNote({…})`
 - `apps/web/components/OrderLineUnitPicker.tsx`: `interface OrderLineUnitPickerLine`, `OrderLineUnitPicker(props)`
 - `apps/web/components/OrderStatusBadge.tsx`: `{useFulfilmentCaps, useOrderStatusLabel}`, `OrderStatusBadge({…})`
 - `apps/web/components/PackReadingAsk.tsx`: `type PackReading`, `type PackHeld`, `packHeld(p)`, `packReadingCopy(stock, n, cost, hideCost)`, `boxSizeCopy(stock, old, n, cost)`, `type PackAnswer`, `usePackReadingSave(mutation)`

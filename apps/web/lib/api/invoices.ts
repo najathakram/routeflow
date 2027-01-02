@@ -296,6 +296,8 @@ export interface Invoice extends Pick<
   issuedEditOn?: boolean;
   /** W-3138: the lines something was credited or returned on (staff only): never offered a family price. */
   creditedLineIds?: string[];
+  /** W-4004: the lines whose discount ends where a new price or count would leave the invoice at 0.00 (staff only). */
+  discountEnds?: string[];
   /** W-3621: after a customer change, each line's price before and this customer's own (staff only). */
   movedPrices?: MovedPrice[];
   /** IF-1S.5 PR 5b: the server's test for the "Void sale" menu item (never derived here). */
