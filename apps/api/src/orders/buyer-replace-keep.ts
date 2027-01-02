@@ -241,13 +241,12 @@ export function planPromos(
     const group = plan(pair, pack).get(added.productId!);
     if (group) groups.set(added.packLineId!, group);
   }
-  // W-2973: every entry of a product as it will be written, and the plain pack lines it had (`held` may know a line by
-  // two ids): `priceProduct` prices them together
+  // W-2973: a product's entries as they will be written, and its plain lines so far (`held` may know one by two ids)
   const stored = [...new Set(held.values())].filter(
     (l) => l.status !== "CANCELLED" && !l.unitLabel && !isAgreed(l),
   );
   const packs = new Map<string, SoldProduct>();
-  const products = new Map<object, SoldProduct>();
+  const products = new Map<SoldEntry["item"], SoldProduct>();
   for (const item of items) {
     const { productId, qty } = item;
     if (!qty || !productId) continue;
@@ -268,15 +267,16 @@ export function planPromos(
       denomination: { boxes: split?.boxes ?? null, pieces: split?.pieces ?? null, unitsPerBox },
     });
     packs.set(`${productId} ${unitsPerBox}`, product);
-    products.set(item, product);
+    products.set(item as SoldEntry["item"], product);
   }
   // a raise the category tax split in two, as one entry again: priced first, split afterwards
   const halves = items.filter((i) => i.raisedFrom);
-  const whole = items.flatMap((i) => {
-    if (i.raisedFrom) return [];
-    const half = halves.find((h) => h.raisedFrom === i.sourceLineId);
-    return half ? { ...i, qty: Number(i.qty) + Number(half.qty) } : i;
-  });
+  const whole = items
+    .filter((i) => !i.raisedFrom)
+    .map((i) => {
+      const half = halves.find((h) => h.raisedFrom === i.sourceLineId);
+      return half ? { ...i, qty: Number(i.qty) + Number(half.qty) } : i;
+    });
   const unsplit = halves.length
     ? planPromos(whole, held, lineItems, productMap, pieceDenominated, namesLines)
     : undefined;
@@ -322,7 +322,7 @@ type SoldEntry = { qty: number } & Pick<
 type SoldProduct = { entries: SoldEntry[]; was: HeldPriceLine[] };
 /** A customer's list: each entry's product in its pack, the answers once asked for, and the list with no raise split (W-2973). */
 type CustomerGroups = Map<string, SplitPromoGroup> & {
-  products: ReadonlyMap<object, SoldProduct>;
+  products: ReadonlyMap<SoldEntry["item"], SoldProduct>;
   priced: Map<object, ReplacedLine>;
   unsplit?: CustomerGroups;
 };
@@ -419,7 +419,7 @@ export function priceReplacedLine(a: ReplacedLineArgs): ReplacedLine {
   const product = products?.get(a.item);
   const livePack = a.product.unitsPerBox;
   if (!product || !priced) return priceAfresh(a, livePack);
-  if (!priced.has(a.item)) priceProduct(a, livePack, product, priced);
+  if (!priced.has(a.item)) priceProduct(a, livePack, product);
   return priced.get(a.item)!;
 }
 
@@ -428,13 +428,8 @@ export function priceReplacedLine(a: ReplacedLineArgs): ReplacedLine {
  * or what was agreed. Agreed: each line at the price it was sold at, unless today's is lower for that line alone. Free units,
  * and a break that only the lines together reach, belong to the product: there the old prices stay.
  */
-function priceProduct(
-  a: ReplacedLineArgs,
-  livePack: unknown,
-  { entries, was }: SoldProduct,
-  out: Map<object, ReplacedLine>,
-) {
-  const { unsplit } = a.groups;
+function priceProduct(a: ReplacedLineArgs, livePack: unknown, { entries, was }: SoldProduct) {
+  const { unsplit, priced: answers } = a.groups;
   const lines = entries.map((e) => {
     const of = { ...a, ...e };
     const own = ownLineOf(e.item, a.held);
@@ -451,7 +446,7 @@ function priceProduct(
     own != null &&
     ((changed && (own.boxes == null) !== (denomination.boxes == null)) ||
       (own.boxes != null && soldPackOf(own) == null));
-  if (unsplit) for (const l of lines) l.old = ofWhole(l, lines, unsplit);
+  if (unsplit) for (const l of lines) l.old = ofWhole(l, lines);
   else if (!lines.some(lost)) {
     const plain = lines.filter((l) => !l.agreed);
     const kept = plain.filter((l) => l.own);
@@ -466,8 +461,7 @@ function priceProduct(
     const shares = allocateFreeUnits(free, units);
     for (const l of lines) {
       if (!l.own) continue;
-      const shared = moved && !l.agreed;
-      const freeUnits = shared ? shares[kept.indexOf(l)] : earnedFreeUnits(l.of, l.own);
+      const freeUnits = moved && !l.agreed ? shares[kept.indexOf(l)] : earnedFreeUnits(l.of, l.own);
       const { overrideReason = null, overriddenBy = null } = l.own;
       const priced = { ...soldPriceOf(a, l.own, pieces, free), freeUnits };
       l.old = { priced, stamp: { overrideReason, overriddenBy } };
@@ -488,21 +482,17 @@ function priceProduct(
   }
   const total = (as: "now" | "old") => roundMoney(sum(lines.map((l) => cost(l, as))));
   const cheaper = total("now") < total("old") ? "now" : "old";
-  for (const l of lines) out.set(l.item, l[cheaper]);
+  for (const l of lines) answers!.set(l.item, l[cheaper]);
 }
 
 /** One half of a split raise, or any other line: priced in the list with no split, the free units then shared by the halves. */
-function ofWhole(
-  l: SoldEntry & { of: ReplacedLineArgs },
-  lines: SoldEntry[],
-  unsplit: CustomerGroups,
-): ReplacedLine {
+function ofWhole(l: SoldEntry & { of: ReplacedLineArgs }, lines: SoldEntry[]): ReplacedLine {
+  const unsplit = l.of.groups.unsplit!;
   const idOf = (i: PairedItem) => i.sourceLineId ?? i.raisedFrom ?? i;
-  const same = (e: SoldEntry) => idOf(e.item) === idOf(l.item);
-  const item = [...unsplit.products.keys()].find((i) => idOf(i) === idOf(l.item))!;
-  const whole = unsplit.products.get(item)!.entries.find(same)!;
-  const { priced, stamp } = priceReplacedLine({ ...l.of, ...whole, groups: unsplit });
-  const halves = lines.filter(same);
+  const same = (i: PairedItem) => idOf(i) === idOf(l.item);
+  const item = [...unsplit.products.keys()].find(same)!;
+  const { priced, stamp } = priceReplacedLine({ ...l.of, item, groups: unsplit });
+  const halves = lines.filter((h) => same(h.item));
   const units = halves.map((h) => h.qtyUnits);
   const freeUnits = allocateFreeUnits(priced.freeUnits, units)[halves.indexOf(l)];
   const from = l.of.held.get(l.item.raisedFrom ?? "") as PricedLine | undefined;

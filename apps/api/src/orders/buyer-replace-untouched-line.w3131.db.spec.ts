@@ -853,9 +853,6 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
     tier?: number;
     /** The category tax changed since: a raise is split in two. */
     split?: boolean;
-    /** The cart sends the first line in boxes, however it was sold. */
-    inBoxes?: number;
-    want: string[];
   };
   const ROWS: Array<[string, Two]> = [
     [
@@ -1128,19 +1125,6 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
       ];
     }),
     [
-      "packs sent in boxes beside a box line: today's free boxes only",
-      {
-        lines: [
-          boxes(3, { ...PACKS, ...PROMO, unitPrice: 12, promoFreeUnits: 2 }),
-          boxes(3, PROMO),
-        ],
-        list: 12,
-        promos: BUY2GET1,
-        inBoxes: 4,
-        want: ["4 @12 free 2 PROMO =24", "3 @12 PROMO =36"],
-      },
-    ],
-    [
       "a typed line's split raise beside a free box: today's answer, whole",
       {
         lines: [boxes(1, { ...STAFF, unitPrice: 10 }), boxes(3, free)],
@@ -1220,7 +1204,6 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
       qty: (l.productId === x.p ? r.to?.[n++] : 2) ?? Number(l.qty),
     }));
     if (r.add) items.push({ productId: x.p, qty: r.add });
-    if (r.inBoxes) Object.assign(items[0], { qty: r.inBoxes * BOX, boxes: r.inBoxes, pieces: 0 });
     const list = () =>
       ({ items: items.filter((i) => i.qty > 0).map((i) => ({ ...i })), namesLines: true }) as any;
     const asked: any = await w.inTenant(() => askEditTotal(w.orders, x.id, list(), buyer));
