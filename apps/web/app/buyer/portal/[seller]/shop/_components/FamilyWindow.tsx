@@ -19,7 +19,6 @@ export function FamilyWindow({
   onClose,
 }: {
   family: { id: string; name: string };
-  /** What an ordinary tile gets, one per variant: same price, same cart line, same alerts. */
   lines: ProductTileProps[];
   onClose: () => void;
 }) {
@@ -27,8 +26,7 @@ export function FamilyWindow({
   const focus = useFocusReturn(() => document.getElementById(`family-${family.id}`));
   React.useEffect(() => {
     // Messages (Undo) sit above Done, and the first Escape closes the window; a typed number counts.
-    const root = document.documentElement.style;
-    root.setProperty("--toast-bottom-inset", "calc(4vh + 7rem)");
+    document.documentElement.style.setProperty("--toast-bottom-inset", "calc(4vh + 7rem)");
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
@@ -37,7 +35,7 @@ export function FamilyWindow({
     };
     window.addEventListener("keydown", onKey, true);
     return () => {
-      root.removeProperty("--toast-bottom-inset");
+      document.documentElement.style.removeProperty("--toast-bottom-inset");
       window.removeEventListener("keydown", onKey, true);
     };
   }, [onClose]);
@@ -76,12 +74,13 @@ function VariantLine(line: ProductTileProps) {
   const priced = deriveTilePrice(product, line.promoRules, cartItem);
   const stock = stockLine(product);
   const chip = computeChip(line, priced);
-  // Add and the count take each other's place: the keyboard stays at this flavor instead of going to the window's top.
+  // Add and the count swap places: the focus goes to what was pressed, else it stays here, and no row changes height.
   const box = React.useRef<HTMLDivElement>(null);
-  const was = React.useRef(!cartItem);
+  const last = React.useRef({ out: !cartItem, pressed: null as HTMLElement | null });
   React.useLayoutEffect(() => {
-    if (was.current !== !cartItem && document.activeElement === document.body) box.current?.focus();
-    was.current = !cartItem;
+    if (last.current.out !== !cartItem && document.activeElement === document.body)
+      (last.current.pressed?.isConnected ? last.current.pressed : box.current)?.focus();
+    last.current.out = !cartItem;
   });
   return (
     <li className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:gap-4">
@@ -137,10 +136,25 @@ function VariantLine(line: ProductTileProps) {
           )}
           <p className="text-[11px] text-navy/70">{pricedPerLabel(product).perText}</p>
         </div>
-        <div ref={box} tabIndex={-1} className="flex w-36 shrink-0 flex-col gap-1.5 outline-none">
+        <div
+          ref={box}
+          role="group"
+          aria-label={product.name}
+          tabIndex={-1}
+          onBlurCapture={(e) => {
+            last.current.pressed = e.relatedTarget as HTMLElement | null;
+            setTimeout(() => (last.current.pressed = null));
+          }}
+          className="flex w-36 shrink-0 flex-col gap-1.5 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-buyer-500 focus-visible:ring-offset-2"
+        >
           <TileAction {...line} named />
-          {cartItem && onSetUnit && (
-            <CartLineUnit item={cartItem} name={product.name} onUnit={onSetUnit} />
+          {onSetUnit && (
+            <CartLineUnit
+              item={cartItem ?? { qty: 1, unitsPerBox: product.unitsPerBox }}
+              name={product.name}
+              onUnit={onSetUnit}
+              className={cartItem ? "" : "invisible"}
+            />
           )}
         </div>
       </div>

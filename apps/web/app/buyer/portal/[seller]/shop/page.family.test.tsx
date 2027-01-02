@@ -348,6 +348,31 @@ describe("shop: the window with one line per variant", () => {
     expect(w.getByRole("textbox", { name: "Quantity" })).toHaveValue("12");
   });
 
+  it("0 in one flavor, then a press on another's count or Add: the focus goes where the press goes", () => {
+    render(page());
+    const w = open();
+    add(w, "Mint");
+    add(w, "Grape");
+    const [mint, grape] = w.getAllByRole("textbox", { name: "Quantity" });
+    mint.focus();
+    fireEvent.change(mint, { target: { value: "0" } });
+    fireEvent.blur(mint, { relatedTarget: grape }); // the press on Grape: Mint's box goes before the focus arrives
+    expect(grape).toHaveFocus();
+    fireEvent.change(grape, { target: { value: "7" } });
+    fireEvent.blur(grape);
+    expect(cartLines()).toEqual([["grape", 7]]);
+  });
+
+  it("a flavor sold by the case keeps its height: the Case / Each switch has its place before Add", () => {
+    list[0] = flavor("Mint", { unitsPerBox: 12 });
+    render(page());
+    const w = open();
+    const unit = () => w.getByTestId("cart-line-unit");
+    expect(unit()).toHaveClass("invisible");
+    add(w, "Mint");
+    expect(unit()).not.toHaveClass("invisible");
+  });
+
   it("the keyboard stays at the flavor after Add, and after its number is set to 0", () => {
     render(page());
     const w = open();
@@ -357,6 +382,7 @@ describe("shop: the window with one line per variant", () => {
     button.focus();
     fireEvent.click(button);
     const at = document.activeElement as HTMLElement;
+    expect(at).toHaveAccessibleName(nameOf("Grape"));
     expect(rowOf("Grape")).toContainElement(at);
     expect(at).toContainElement(w.getByRole("button", { name: `Increase ${nameOf("Grape")}` }));
     const box = w.getByRole("textbox", { name: "Quantity" });
