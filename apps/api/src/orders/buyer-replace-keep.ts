@@ -351,7 +351,8 @@ function withEarnedFree(
  * Anyone else keeps the list price. A split-promo group (`planPromos`) shares one product's promotion across its lines.
  */
 export function priceReplacedLine(a: ReplacedLineArgs): ReplacedLine {
-  const now = priceAfresh(a);
+  const livePack = a.product.unitsPerBox;
+  const now = priceAfresh(a, livePack);
   const own = ownLineOf(a.item, a.held);
   const { twoLines } = a.groups;
   if (!own || !twoLines || twoLines.has(a.item.productId)) return now;
@@ -359,7 +360,6 @@ export function priceReplacedLine(a: ReplacedLineArgs): ReplacedLine {
   const raised = qty > Number(own.qty);
   const today = qty === Number(own.qty) ? now : withEarnedFree(a, own, qty, now);
   // W-2973: an agreed price, a repacked line (W-3100) and a line no longer counted as it was sold keep their own rule
-  const livePack = a.product.unitsPerBox;
   const ownRule =
     isStoredOverride(own) ||
     linePackOf(a.item, a.held, livePack) !== Number(livePack ?? 0) ||
@@ -380,9 +380,8 @@ export function priceReplacedLine(a: ReplacedLineArgs): ReplacedLine {
 }
 
 /** The line as a fresh sale of this edit would be written. */
-function priceAfresh(a: ReplacedLineArgs): ReplacedLine {
+function priceAfresh(a: ReplacedLineArgs, livePack: unknown): ReplacedLine {
   const driverEdit = !a.isBuyerEdit && isDriverCaller(a.user);
-  const livePack = a.product.unitsPerBox;
   const own = ownLineOf(a.item, a.held);
   const repacked = own != null && linePackOf(a.item, a.held, livePack) !== Number(livePack ?? 0);
   const pair = a.groups.get(a.item.sourceLineId ?? a.item.packLineId ?? "");

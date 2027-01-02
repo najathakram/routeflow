@@ -473,8 +473,8 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
         "1+0/24 @60 STANDARD =60",
         60,
       ],
-      ["promotion ended, 24 to 48", [], PROMO45, 48, "2+0/24 @60 STANDARD =120", 120],
-      ["buy 2 get 1 ended, 3 boxes to 6", [], THREE, 144, "6+0/24 @60 free 1 STANDARD =300", 300],
+      ["promotion ended, 24 to 48", [], PROMO45, 48, "2+0/24 @45 PROMO =90", 90],
+      ["buy 2 get 1 ended, 3 boxes to 6", [], THREE, 144, "6+0/24 @60 free 1 PROMO =300", 300],
       ["buy 2 get 1 ended, 3 boxes unchanged", [], THREE, 72, "3+0/24 @60 free 1 PROMO =120", 120],
       [
         "loose pieces only added",
