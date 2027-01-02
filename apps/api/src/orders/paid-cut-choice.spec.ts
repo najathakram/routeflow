@@ -217,6 +217,17 @@ describe("W-3353: paid 100.00, the price goes down to 80.00", () => {
 describe("W-3353: the figures changed since the page asked", () => {
   const SHOWN = { answer: "CREDIT", credit: 20 };
   it.each(DOORS)(
+    "%s, switch %s: credit 20.00 picked, then another price: no payment is said to have changed",
+    async (door, led) => {
+      const w = await world({ ...PAID, led });
+      const { said, body } = await save(w, door, 7, SHOWN);
+      expect(said).toBe(OVERPAY);
+      expect(body.message).toBe("The amounts changed, so nothing was saved. Choose again.");
+      expect(body.choices).toMatchObject({ credit: 30, changed: true });
+    },
+  );
+
+  it.each(DOORS)(
     "%s, switch %s: the credit shown was 20.00 and the payment is now another amount",
     async (door, led) => {
       for (const [now, credit] of [

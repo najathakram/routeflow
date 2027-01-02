@@ -70,8 +70,7 @@ export interface PaidCutChoice {
 }
 
 /** W-3353: a sent answer no longer fits; the same question comes back with today's figures. */
-export const PAYMENTS_CHANGED =
-  "The payments on this invoice changed, so nothing was saved. Choose again.";
+export const PAYMENTS_CHANGED = "The amounts changed, so nothing was saved. Choose again.";
 
 /** W-3353: what the person can choose: the credit, and the payment's correction or why its amount stays. */
 export interface PaidCutChoices {

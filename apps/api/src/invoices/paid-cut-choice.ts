@@ -15,8 +15,7 @@ import { receiptPaymentIds, receiptStillHoldsCredit } from "./payment-reopen-gua
  */
 
 /** The same words as in `@routeflow/types`, which the built API cannot load (pinned by paid-cut-choice.spec.ts). */
-const PAYMENTS_CHANGED =
-  "The payments on this invoice changed, so nothing was saved. Choose again.";
+const PAYMENTS_CHANGED = "The amounts changed, so nothing was saved. Choose again.";
 
 /** Why the payment's own amount stays, so credit is the only choice. */
 export const WHY_PAYMENT_STAYS = {
