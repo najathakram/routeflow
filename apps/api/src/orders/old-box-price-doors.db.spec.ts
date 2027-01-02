@@ -205,6 +205,7 @@ describeDb(
         };
       };
       return {
+        as,
         buyer,
         other,
         soda,
@@ -849,7 +850,93 @@ describeDb(
       await s.send(bill.id);
       return bill;
     };
+    /** W-4009: sold, billed, then answered, so the invoice line stores 24. `open`: a draft of an order still on its way. */
+    const billedBefore = async (s: Shop, stage: "open" | "sent", box = 12) => {
+      const { id } = await s.sell();
+      await s.status(id, stage === "open" ? "CONFIRMED" : "DELIVERED");
+      const bill = await s.bill(id);
+      if (stage === "sent") await s.send(bill.id);
+      await s.answer(box);
+      return bill;
+    };
+    // the invoice page says `priceTyped` only for the stored price typed again, never with another price
+    const TYPED_12_70 = { unitPrice: 12.7 };
+
     const AGAIN: Row[] = [
+      // W-4009: on an invoice line of the old box, whatever is typed is the price of 24
+      [
+        "12.60 typed again on the sent invoice of the old box",
+        6,
+        async (s) => {
+          await s.patchInvoice((await billedBefore(s, "sent")).id, { priceTyped: true });
+          return s.buyer;
+        },
+      ],
+      [
+        "the same, then a box of 24 again",
+        12.6,
+        async (s) => {
+          await s.patchInvoice((await billedBefore(s, "sent")).id, { priceTyped: true });
+          await s.answer(24);
+          return s.buyer;
+        },
+      ],
+      ...(["sent", "open"] as const).map((stage): Row => [
+        `12.70 typed on the ${stage} invoice of the old box`,
+        6,
+        async (s) => {
+          await s.patchInvoice((await billedBefore(s, stage)).id, TYPED_12_70);
+          return s.buyer;
+        },
+      ]),
+      [
+        "12.70 typed on the sent invoice of the old box, then 12.60 typed back",
+        6,
+        async (s) => {
+          const { id } = await billedBefore(s, "sent");
+          await s.patchInvoice(id, TYPED_12_70);
+          await s.patchInvoice(id, { unitPrice: 12.6 });
+          return s.buyer;
+        },
+      ],
+      [
+        "12.70 typed on the sent invoice of the old box, then a box of 24 again",
+        12.7,
+        async (s) => {
+          await s.patchInvoice((await billedBefore(s, "sent")).id, TYPED_12_70);
+          await s.answer(24);
+          return s.buyer;
+        },
+      ],
+      // W-4008
+      [
+        "12.60 typed again on the delivered order, then its older draft is saved with another count",
+        12.6,
+        async (s) => {
+          const { id } = await s.sell();
+          await s.status(id, "DELIVERED");
+          const bill = await s.bill(id);
+          await s.answer();
+          await s.patchOrder(id, { priceTyped: true });
+          await s.patchInvoice(bill.id, { qty: 2 });
+          return s.buyer;
+        },
+      ],
+      [
+        "an order at 12.60 whose invoice says 6.30: typed again with another count, then Undo",
+        6.3,
+        async (s) => {
+          const { id } = await s.sell();
+          await s.status(id, "DELIVERED");
+          await s.answer();
+          const bill = await s.bill(id);
+          // no page changes an invoice's price and leaves its order: written straight in
+          const data = { unitPrice: 6.3, pricedAt: new Date() };
+          await h.prisma.invoiceItem.updateMany({ where: { invoiceId: bill.id }, data });
+          for (const change of UNDONE) await s.patchInvoice(bill.id, change); // eslint-disable-line no-await-in-loop
+          return s.buyer;
+        },
+      ],
       ...(
         [
           ["", {}],
@@ -980,7 +1067,7 @@ describeDb(
       ]),
       ...([12.6, 12.7] as const).map((unitPrice): Row => [
         `${unitPrice} typed on the old order, which got its box of 24 from a saved invoice`,
-        unitPrice === 12.6 ? 6 : 12.7,
+        unitPrice,
         async (s) => {
           const { id } = await s.sell();
           await s.status(id, "DELIVERED");
@@ -1026,6 +1113,62 @@ describeDb(
     ];
 
     const oneBox = { qty: 24, boxes: 1, pieces: 0, unitPrice: 12.6 };
+
+    /** W-4007: one sale, two lines at 12.60 (old box) and 12.80. Their ids set by hand: the old line's sorts last or first. */
+    const setIds = async (table: "orderItem" | "invoiceItem", where: object, oldLast: boolean) => {
+      const model = h.prisma[table] as any;
+      const lines = await model.findMany({ where, orderBy: { unitPrice: "asc" } });
+      expect(lines.map((l: any) => Number(l.unitPrice))).toEqual([12.6, 12.8]);
+      const ids = [`${oldLast ? "z" : "0"}-${randomUUID()}`, `m-${randomUUID()}`];
+      for (const [i, id] of ids.entries()) {
+        await model.update({ where: { id: lines[i].id }, data: { id } }); // eslint-disable-line no-await-in-loop
+      }
+      return ids;
+    };
+    const twoLineOrder = async (s: Shop, oldLast: boolean) => {
+      const { id } = await s.sell();
+      await s.answer();
+      const items = [{ productId: s.soda, qty: 1, unitPrice: 12.8 }];
+      await s.as(() => h.orders.updateOrderItems(id, { items } as never, s.admin));
+      const [old] = await setIds("orderItem", { orderId: id }, oldLast);
+      return { id, old };
+    };
+    const TWO_LINES: Row[] = [
+      [
+        "two lines on one order, the old line's id last",
+        12.8,
+        async (s) => {
+          await twoLineOrder(s, true);
+          return s.buyer;
+        },
+      ],
+      [
+        "the same, its id first, then 12.60 typed again on the old line",
+        12.6,
+        async (s) => {
+          const { id, old } = await twoLineOrder(s, false);
+          await s.patchOrder(id, { id: old, priceTyped: true });
+          return s.buyer;
+        },
+      ],
+      ...([true, false] as const).map((oldLast): Row => [
+        `two lines on a plain invoice, 12.70 typed last on the one that stores 24, its id ${oldLast ? "last" : "first"}`,
+        12.8,
+        async (s) => {
+          await s.answer();
+          const line = { productId: s.soda, description: "Acme Soda", qty: 1 };
+          const items = [12.6, 12.8].map((unitPrice) => ({ ...line, unitPrice }));
+          const data = { customerId: s.buyer, items };
+          const { id }: any = await s.as(() => h.invoicesService.create(data, s.admin));
+          const [old] = await setIds("invoiceItem", { invoiceId: id }, oldLast);
+          await h.prisma.invoiceItem.update({ where: { id: old }, data: { unitsPerBox: 24 } });
+          await s.send(id);
+          const dto = { scope: "SINGLE", items: [{ itemId: old, newUnitPrice: 12.7 }] };
+          await s.as(() => h.invoicesService.applyPriceAdjustment(id, dto as never));
+          return s.buyer;
+        },
+      ]),
+    ];
     /** The old order is saved as 2 boxes of today's size: the line stores a box its price was never for. */
     const savedAsTwoBoxes = async (s: Shop, id: string, size = 12) => {
       await s.patchOrder(id, { boxes: 2, pieces: 0 });
@@ -1328,7 +1471,17 @@ describeDb(
       },
     );
 
+    it.each(["sent", "open"] as const)(
+      "12.70 typed on the %s invoice of the old box while the box is 48: the order page starts at 24",
+      async (stage) => {
+        const s = await shop();
+        await s.patchInvoice((await billedBefore(s, stage, 48)).id, TYPED_12_70);
+        expect(await s.pageStart(s.buyer)).toBe(24);
+      },
+    );
+
     describe.each([
+      ["two lines of one sale tie", TWO_LINES],
       ["someone types the same price again", AGAIN],
       ["the box a price was for", MARKS],
       ["the old line goes through a door", DOORS],

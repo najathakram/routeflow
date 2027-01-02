@@ -28,6 +28,7 @@ import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { NumberingService } from "../import/numbering.service";
 import { VariantResolutionService } from "../import/variant-resolution.service";
 import { latestEditRevisionNumber } from "../orders/order-revisions";
+import { OrdersController } from "../orders/orders.controller";
 import { stampTypedPrices } from "../orders/typed-prices";
 import { PrismaService } from "../prisma/prisma.service";
 import { ProductFamiliesService } from "../products/product-families.service";
@@ -1124,7 +1125,7 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
         await byOrder(s, { qty: 24 });
         return end(s, 24);
       },
-      [[[24, 4, 84]], [0.88, 21, 21]],
+      [[[24, 1, 84]], [3.5, 84, 84]],
     ],
     [
       "two orders of 24 merged after the size, then billed: 48 boxes for the same 168.00 (right: 48 pieces)",
@@ -1165,6 +1166,55 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
     async (_what, run, live) => expect(await run()).toEqual(live),
     90_000,
   );
+
+  /** The order page's save with the line's price typed again. */
+  const typedAgain = (s: Seeded, qty: number, unitPrice = 3.5) => {
+    const door: any = Object.assign(Object.create(OrdersController.prototype), {
+      ...{ ordersService: h.orders, prisma: db },
+    });
+    const items = [{ id: s.item.id, action: "UPDATE", qty, unitPrice, priceTyped: true }];
+    const dto = { items, ackSentRevert: true };
+    return s.run(() => door.updateOrderItems(s.order.id, dto, s.principal()));
+  };
+
+  it.each<[string, number, Press[]]>([
+    ["then billed", 24, [(s) => typedAgain(s, 24), bill]],
+    ["with a count of 20", 20, [(s) => typedAgain(s, 20), bill]],
+    ["then a count of 20", 20, [(s) => typedAgain(s, 24), (s) => byOrder(s, { qty: 20 }), bill]],
+    ["after a count of 20", 20, [(s) => byOrder(s, { qty: 20 }), (s) => typedAgain(s, 20), bill]],
+    [
+      "billed, then a count of 20",
+      20,
+      [(s) => typedAgain(s, 24), bill, (s) => byOrder(s, { qty: 20 })],
+    ],
+  ])(
+    "W-4009: 24 loose pieces, a size of 4, 3.50 typed again %s: returns give 3.50 a piece",
+    async (_what, qty, presses) => {
+      const s = await seed();
+      await size(s, "piece");
+      for (const press of presses) await press(s);
+      expect(await end(s, qty)).toEqual([[[qty, 1, qty * 3.5]], [3.5, qty * 3.5, qty * 3.5]]);
+    },
+    90_000,
+  );
+
+  it("W-4009 guard: the size answered for one box, 3.50 typed again: boxes, as before", async () => {
+    const s = await seed();
+    await size(s, "one box");
+    await typedAgain(s, 24);
+    await bill(s);
+    expect(await end(s, 24)).toEqual([[[24, 4, 84]], [0.88, 21, 21]]);
+  }, 90_000);
+
+  it("W-4009 guard: a box of 24 sold at 12.60, then 12 for one piece, 12.60 typed again: 0.53 a piece", async () => {
+    const line = { boxes: 1, pieces: 0, unitsPerBox: 24, unitPrice: 12.6, subtotal: 12.6 };
+    const s = await seed({ line, product: { unitsPerBox: 24, pricePerUnit: 12 } });
+    await save(s, { unitsPerBox: 12, packReading: "piece", priceAnswer: "piece" });
+    await typedAgain(s, 24, 12.6);
+    await bill(s);
+    await deliver(s);
+    expect([await quote(s, 1), await quote(s, 24)]).toEqual([0.53, 12.6]);
+  }, 90_000);
 
   it.each([
     // [what, once a size of 1, the order, the size the staff read names, count, price, tax and total as live]
