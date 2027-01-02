@@ -48,24 +48,39 @@ async function boxUsedAt(tx: any, productId: string, size: number) {
  */
 export async function recordBoxSize(
   tx: any,
-  change: { tenantId: string; productId: string; from: unknown; to: unknown },
+  /** `prices`: the answer about the prices, as sent; only "box" is kept (W-3985). */
+  change: { tenantId: string; productId: string; from: unknown; to: unknown; prices?: unknown },
   { userId, impersonatedBy }: AuditActor,
   piece?: Record<string, unknown>,
 ): Promise<void> {
   const { tenantId, productId } = change;
   const [from, to] = [sizeOf(change.from), sizeOf(change.to)];
-  if (change.to === undefined || from === to) return;
+  if (change.to === undefined) return;
+  const mark = (action: string, meta: object) =>
+    tx.auditLog.create({
+      data: {
+        tenantId,
+        userId,
+        impersonatedBy,
+        action,
+        entityType: "Product",
+        entityId: productId,
+        meta,
+      },
+    });
+  // W-3985: a size typed as 1 is no box, but bills made meanwhile store a 1 of their own
+  const was = change.from ?? null;
+  if (was !== change.to && (was === 1 || change.to === 1))
+    await mark(AUDIT_ACTIONS.PRODUCT_BOX_SIZE_ONE, { from: was, to: change.to });
+  if (from === to) return;
   const { PRODUCT_PRICES_PER_PIECE, PRODUCT_BOX_SIZE_CHANGED } = AUDIT_ACTIONS;
-  await tx.auditLog.create({
-    data: {
-      tenantId,
-      userId,
-      impersonatedBy,
-      action: piece ? PRODUCT_PRICES_PER_PIECE : PRODUCT_BOX_SIZE_CHANGED,
-      entityType: "Product",
-      entityId: productId,
-      meta: { from, to, usedAt: await boxUsedAt(tx, productId, to), ...piece },
-    },
+  const usedAt = await boxUsedAt(tx, productId, to);
+  await mark(piece ? PRODUCT_PRICES_PER_PIECE : PRODUCT_BOX_SIZE_CHANGED, {
+    from,
+    to,
+    usedAt,
+    ...(change.prices === "box" && { prices: "box" }),
+    ...piece,
   });
 }
 
@@ -95,7 +110,8 @@ export async function applyPiecePrices(
     select: { ...PRICE_SELECT, updatedAt: true, unitsPerBox: true },
   });
   // W-3965: the variants table changed the size meanwhile: these prices start from the size this person saw, so it goes back first.
-  await recordBoxSize(tx, { tenantId, productId, from: stored.unitsPerBox, to: from }, actor);
+  const back = { from: stored.unitsPerBox, to: size.from ?? null };
+  await recordBoxSize(tx, { tenantId, productId, ...back }, actor);
   // The product's time this answer replaces (a first box size has written the row by now, so its caller hands it over). The
   // answer's own time is always later, also after a write by a server whose clock is ahead.
   const readAt = product.readAt ?? stored.updatedAt;

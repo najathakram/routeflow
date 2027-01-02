@@ -1995,7 +1995,8 @@ export class ProductsService {
         }
       }
       if (size.to !== undefined && row.unitsPerBox !== size.to) {
-        const replaced = { ...product, from: row.unitsPerBox, to: size.to };
+        const { priceAnswer: prices } = dto;
+        const replaced = { ...product, from: row.unitsPerBox, to: size.to, prices };
         if (priceReading !== "piece") await recordBoxSize(tx, replaced, sizeActor);
         row = await tx.product.update({
           where: { id },
