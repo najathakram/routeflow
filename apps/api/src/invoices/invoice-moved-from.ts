@@ -60,11 +60,17 @@ export async function requestsOfCustomer<T extends { createdAt: Date }>(
     where: { orderId: order.id },
     select: { id: true },
   });
+  const ofOrder = { path: ["refs"], array_contains: [{ id: order.id }] };
+  const deleted: Array<{ entityId: string }> = await db.auditLog.findMany({
+    where: { action: "invoice.deleted", meta: ofOrder }, // its moves are still there
+    select: { entityId: true },
+  });
+  const ids = [order.id, ...invoices.map((i) => i.id), ...deleted.map((d) => d.entityId)];
   const rows: Array<{ createdAt: Date; meta: any }> = await db.auditLog.findMany({
     where: {
       entityType: { in: ["invoice", "Order"] },
       action: { in: [CUSTOMER_MOVE_ACTION, ORDER_MOVE_ACTION] },
-      entityId: { in: [order.id, ...invoices.map((i) => i.id)] },
+      entityId: { in: ids },
     },
     orderBy: { createdAt: "asc" },
     select: { createdAt: true, meta: true },
@@ -78,7 +84,7 @@ export async function requestsOfCustomer<T extends { createdAt: Date }>(
 }
 
 const noteLines = (row: any): string[] =>
-  `${notesWithoutStatusLines(row.notes) ?? ""}`.split("\n").filter((line) => line.trim());
+  (notesWithoutStatusLines(row.notes as string) ?? "").split("\n").filter((line) => line.trim());
 
 /** An order with its lines; of an invoice the lines only, its own note is the business's words. */
 const noted = (paper: any): any[] =>

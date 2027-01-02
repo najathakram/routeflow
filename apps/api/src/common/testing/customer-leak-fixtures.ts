@@ -87,6 +87,7 @@ export const leakyOrder = () => ({
     {
       id: "inv-draft",
       invoiceNumber: "INV-D",
+      customerId: "cust-1",
       status: "DRAFT",
       total: 10,
       ...filled(INVOICE_LEAK_KEYS),
@@ -94,6 +95,7 @@ export const leakyOrder = () => ({
     {
       id: "inv-sent",
       invoiceNumber: "INV-S",
+      customerId: "cust-1",
       status: "SENT",
       total: 10,
       ...filled(INVOICE_LEAK_KEYS),
