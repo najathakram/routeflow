@@ -99,6 +99,8 @@ const ALLOWED: Record<string, string> = {
     "writeFamilyAssigned: variantName is AUDIT META on product.family_assigned (SA-823b); writes no product row",
   "import/product-family-import.service.ts":
     "SA-823 PR-2: plans the import's Family rows read-only; name and flavor come from bareVariantLabel and variantNameWrite and are handed to assignToParent / create, so it writes no product row of its own",
+  "products/product-category-press.service.ts":
+    "W-4027: a select of variantName, to name a product in the answer (read); its updateMany writes only category",
   "products/family-price.ts":
     "propagates PRICE columns to recipes and moves named variants' PRICE columns; writes no name",
   "invoices/invoice-line-name.ts":

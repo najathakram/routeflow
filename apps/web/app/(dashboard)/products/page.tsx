@@ -88,6 +88,7 @@ import {
   PortalHiddenFilter,
   PortalHiddenFilterHelp,
 } from "./_components/PortalVisibilityControls";
+import { SetCategoryButton } from "./_components/SetCategoryButton";
 import { portalBadge, portalVisibleFilterParam } from "@/lib/product-portal-visibility-ui";
 import { NewFamilyButton } from "@/components/family/NewFamilyButton";
 import {
@@ -123,6 +124,8 @@ import {
   getProductStatus,
   initialStockFilter,
   stockFilterParams,
+  NO_CATEGORY,
+  categoryFilterParams,
   type ProductStockFilter,
 } from "./_components/product-status";
 
@@ -1265,7 +1268,7 @@ export default function ProductsPage() {
   // drift from the rows on screen.
   const listFilters = {
     search: debouncedSearch,
-    category: categoryFilter || undefined,
+    ...categoryFilterParams(categoryFilter),
     ...stockFilterParams(stockFilter),
     section: sectionFilter || undefined,
     ...portalVisibleFilterParam(hiddenOnly),
@@ -1339,7 +1342,7 @@ export default function ProductsPage() {
 
   // Row 509: "Select all matching" puts ids BEYOND this page in the selection. Derived from the ids themselves (not from
   // the banner's state), so deselecting one visible row cannot turn the other actions back on for ids the operator
-  // cannot see. Only Restrict… may act on such a selection; every other bulk action is off, with a hint.
+  // cannot see. Only Restrict… and Set category… act on such a selection; the others are off, with a hint.
   const { offPage: bannerSelected, hint: offPageHint } = useOffPageSelection(selected, (id) =>
     productById.has(id),
   );
@@ -1530,7 +1533,7 @@ export default function ProductsPage() {
                 loading={isLoading}
                 filters={{
                   search: debouncedSearch,
-                  category: categoryFilter,
+                  ...categoryFilterParams(categoryFilter),
                   ...stockFilterParams(stockFilter),
                   ...portalVisibleFilterParam(hiddenOnly),
                   section: sectionFilter,
@@ -1682,6 +1685,7 @@ export default function ProductsPage() {
             className="h-7 rounded-full font-medium"
             options={[
               { value: "", label: "All categories" },
+              { value: NO_CATEGORY, label: "No category" },
               ...categories.map((c) => ({ value: c, label: c })),
             ]}
             value={categoryFilter}
@@ -1803,6 +1807,7 @@ export default function ProductsPage() {
                 Assign to type…
               </Button>
             )}
+            <SetCategoryButton selected={selected} rows={productById} setSelected={setSelected} />
             <PortalBulkButtons
               selected={selected}
               onDone={() => setSelected(new Set())}

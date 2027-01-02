@@ -80,7 +80,7 @@ describe("families writers take ONE sorted code-lock set", () => {
     expect(h.tx.calls.indexOf("product.create")).toBeGreaterThan(-1);
   });
 
-  it("PATCH: the family row is locked FIRST, then ONE ascending code run (written + held codes), then name locks, then touched rows in id order", async () => {
+  it("PATCH: ONE ascending code run (written + held codes) FIRST, then the family row, then name locks, then touched rows in id order", async () => {
     const fam = { ...product({ id: "fam", name: "Soda" }), kind: "FAMILY" };
     const kid = (id: string, over: Record<string, unknown> = {}) => ({
       ...product({ id, name: `Kid ${id}`, ...over }),
@@ -106,9 +106,8 @@ describe("families writers take ONE sorted code-lock set", () => {
     );
     const codes = h.codeLocks();
     expectOneSortedRun(codes, ["Q-2", "B-1", "K-9", "K-1", "K-5"]);
-    // family row first, before the first code lock
-    expect(h.order[0]).toBe("row:fam");
-    expect(h.order.indexOf("row:fam")).toBeLessThan(h.order.indexOf("lock:code"));
+    // all five codes, then the family row, then the names
+    expect(h.order.slice(0, 7)).toEqual([...Array(5).fill("lock:code"), "row:fam", "lock:name"]);
     // the touched-row locks are taken in id order: k1, k5, k9
     const rows = h.order.filter((o) => /^row:k/.test(o));
     expect(rows.slice(0, 3)).toEqual(["row:k1", "row:k5", "row:k9"]);
@@ -124,7 +123,7 @@ describe("families PATCH hands its locked set to every release (#2860 r3 B1)", (
     expect(fn.indexOf("lockBarcodeCodes(tx, tenantId, lockList)")).toBeLessThan(
       fn.indexOf("releaseProductCodes("),
     );
-    expect(fn.indexOf("lockFamilyRow(")).toBeLessThan(fn.indexOf("lockBarcodeCodes("));
+    expect(fn.indexOf("lockBarcodeCodes(")).toBeLessThan(fn.indexOf("lockFamilyRow("));
   });
   it("POST takes exactly one code-lock call (never per row)", () => {
     const fn = src.slice(

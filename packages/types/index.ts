@@ -345,6 +345,7 @@ export * from "./api/invoice-text-field"; // B1579: a cleared prefilled note or 
 export * from "./api/product-name";
 export * from "./api/family-join";
 export * from "./api/family-rename";
+export * from "./api/bulk-category";
 
 // SA-1551 (row 38): the one receivables reader shared contract (kinds, aging buckets, row and summary DTOs).
 export * from "./api/receivables";

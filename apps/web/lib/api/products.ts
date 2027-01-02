@@ -21,6 +21,7 @@ export function useProducts(
      *  `search` is also set. */
     scanCode?: string;
     category?: string;
+    uncategorized?: boolean;
     isActive?: boolean;
     stockStatus?: "IN_STOCK" | "LOW" | "OUT_OF_STOCK";
     /** Regulated-section filter: "any" (any regulated), "none" (non-regulated), or a section id. */
