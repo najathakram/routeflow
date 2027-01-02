@@ -236,9 +236,9 @@ const ROWS: [string, (d: HTMLElement) => unknown, string, string, string][] = [
   ],
   [
     "the last price, untyped",
-    async (d) => (await line(d, 0, 2, 24, null), flip(d)),
-    "31.20",
-    "48 pcs 31.20",
+    async (d) => (await line(d, 0, 10, 24, null), flip(d)),
+    "155.00",
+    "240 pcs 155.00",
     "on",
   ],
   [
@@ -260,8 +260,8 @@ const ROWS: [string, (d: HTMLElement) => unknown, string, string, string][] = [
 describe("New supplier bill raises the purchase order (W-2994)", () => {
   it.each(ROWS)("%s", async (name, steps, bill, raised, shows) => {
     if (name.startsWith("the last price")) {
-      averageCost = "0.60"; // 14.40 a case: near the last price, and not the same
-      lastPrices = [{ productId: "p1", packSize: 24, unitCost: 15.6, billedOn: "2026-12-03" }];
+      averageCost = "0.6458"; // 15.50 / 24, rounded: by itself it fills 15.4992 a case, 154.99 in all
+      lastPrices = [{ productId: "p1", packSize: 24, unitCost: 15.5, billedOn: "2026-12-03" }];
     }
     const d = await started();
     await steps(d);
