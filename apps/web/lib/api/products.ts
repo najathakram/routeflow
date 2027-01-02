@@ -31,6 +31,8 @@ export function useProducts(
     page?: number;
     limit?: number;
     includeVariants?: boolean;
+    /** W-4027: one row per main product, its variants inside; `matches` says what the filters matched. */
+    topLevel?: boolean;
   },
   options?: { refetchInterval?: number; enabled?: boolean },
 ) {
