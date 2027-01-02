@@ -31,6 +31,44 @@ export async function priceReadingOf(
   return (await tx.recipe.findFirst({ where, select: { id: true } })) ? "box" : "piece";
 }
 
+/** W-3965: the newest price time on a sale or quote line by the box that stores this size already; null: none. One read, by product. */
+async function boxUsedAt(tx: any, productId: string, size: number) {
+  const [found] = await tx.$queryRaw`
+    SELECT MAX(at) AS "usedAt" FROM (
+      SELECT COALESCE("pricedAt", "createdAt") AS at FROM "OrderItem" WHERE "productId" = ${productId} AND "unitsPerBox" = ${size} AND "unitLabel" IS NULL
+      UNION ALL SELECT COALESCE("pricedAt", "createdAt") FROM "InvoiceItem" WHERE "productId" = ${productId} AND "unitsPerBox" = ${size} AND "unitLabel" IS NULL
+      UNION ALL SELECT "createdAt" FROM "EstimateItem" WHERE "productId" = ${productId} AND "unitsPerBox" = ${size} AND "unitLabel" IS NULL) l`;
+  return found?.usedAt;
+}
+
+/**
+ * W-3965: the row of a changed box size, so a price remembered from before can tell which box it was for. `piece` is what the
+ * answer "for one piece" adds; without it the prices were for a box, or nobody was asked. No row when the size isn't sent or
+ * stays. In the caller's transaction; `from` was read under the product's row lock.
+ */
+export async function recordBoxSize(
+  tx: any,
+  change: { tenantId: string; productId: string; from: unknown; to: unknown },
+  { userId, impersonatedBy }: AuditActor,
+  piece?: Record<string, unknown>,
+): Promise<void> {
+  const { tenantId, productId } = change;
+  const [from, to] = [sizeOf(change.from), sizeOf(change.to)];
+  if (change.to === undefined || from === to) return;
+  const { PRODUCT_PRICES_PER_PIECE, PRODUCT_BOX_SIZE_CHANGED } = AUDIT_ACTIONS;
+  await tx.auditLog.create({
+    data: {
+      tenantId,
+      userId,
+      impersonatedBy,
+      action: piece ? PRODUCT_PRICES_PER_PIECE : PRODUCT_BOX_SIZE_CHANGED,
+      entityType: "Product",
+      entityId: productId,
+      meta: { from, to, usedAt: await boxUsedAt(tx, productId, to), ...piece },
+    },
+  });
+}
+
 /**
  * W-3898: the prices were for one piece, so a piece costs the same in the new box: 0.50 is 12.00 for a box of 24, and 12.00
  * is 6.00 when 24 becomes 12. The product's prices go into the caller's `data` (one typed in this save stays), its
@@ -54,8 +92,10 @@ export async function applyPiecePrices(
   await lockProductRow(tx, tenantId, productId);
   const stored = await tx.product.findUniqueOrThrow({
     where: { id: productId },
-    select: { ...PRICE_SELECT, updatedAt: true },
+    select: { ...PRICE_SELECT, updatedAt: true, unitsPerBox: true },
   });
+  // W-3965: the variants table changed the size meanwhile: these prices start from the size this person saw, so it goes back first.
+  await recordBoxSize(tx, { tenantId, productId, from: stored.unitsPerBox, to: from }, actor);
   // The product's time this answer replaces (a first box size has written the row by now, so its caller hands it over). The
   // answer's own time is always later, also after a write by a server whose clock is ahead.
   const readAt = product.readAt ?? stored.updatedAt;
@@ -100,23 +140,12 @@ export async function applyPiecePrices(
       },
     });
   }
-  await tx.auditLog.create({
-    data: {
-      tenantId,
-      userId: actor.userId ?? null,
-      impersonatedBy: actor.impersonatedBy ?? null,
-      action: AUDIT_ACTIONS.PRODUCT_PRICES_PER_PIECE,
-      entityType: "Product",
-      entityId: productId,
-      meta: {
-        from,
-        to,
-        readAt: readAt.toISOString(),
-        customerPrices: moves.length,
-        standingLines: standing.count,
-        recurringLines: recurring.length,
-      },
-    },
+  await recordBoxSize(tx, { tenantId, productId, ...size }, actor, {
+    readAt: readAt.toISOString(),
+    list: data.pricePerUnit,
+    customerPrices: moves.length,
+    standingLines: standing.count,
+    recurringLines: recurring.length,
   });
 }
 

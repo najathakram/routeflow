@@ -39,3 +39,27 @@ export async function pricesMoved(
     return Math.abs(roundMoney((worth(old) * pieces(is)) / had) - worth(is)) > 0.011;
   });
 }
+
+/** What a line says about its goods: a change of any of these is more than a new price. */
+const GOODS = [
+  ...["id", "productId", "status", "unitLabel", "unitsPerBox", "qty", "promoFreeUnits"],
+  "deliveredQty",
+];
+
+/** W-3353: prices moved, and every line is still the same goods. */
+export async function onlyPricesMoved(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a transaction client
+  tx: any,
+  orderId: string,
+  before: readonly object[],
+): Promise<boolean> {
+  const goods = (lines: readonly object[]) =>
+    lines
+      .map((l: Record<string, unknown>) =>
+        GOODS.map((k) => String((l[k] as string | number | null) || 0)),
+      )
+      .sort()
+      .join("|");
+  const now = await tx.orderItem.findMany({ where: { orderId } });
+  return goods(before) === goods(now) && (await pricesMoved(tx, orderId, before));
+}

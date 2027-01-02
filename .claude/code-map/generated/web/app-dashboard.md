@@ -248,7 +248,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/line-levy.ts`: `lineLevy(it, priced, stored, category?)`, `useLineLevy(items, rows)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/mirror-edit.ts`: `mirrorLines(i)`, `savedDraftLines(i)`, `mirrorState(i)`, `headerOnlyBody(dto)`, `type MirrorStop`, `OWN_INVOICE_WORDS`, `mirrorStopOfAnswer(p)`, `mirrorStopOfError(err)`, `isBare400(err)`, `mirrorRefusalWords(err, mirror)`, `isEditStale(err)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/nothing-surprising.ts`: `movedCredit(a)`, `nothingSurprising(preview, shownTotal, exemptButTaxed)`, `interface SoldLine`, `interface Sold`, `soldAs(lines, match)`, `soldQty(pieces, {…})`, `stockCount(rows, lines)`, `stockWords(rows, lines)`
-- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/totals-line.ts`: `overDiscounted(it)`, `toTotalsLine(it)`
+- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/totals-line.ts`: `overDiscounted(it)`, `toTotalsLine(it)`, `lineTotal(it)`, `takenBack(lines, off, ofOrder, saved?)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/undo-save.ts`: `useCloseUndo()`, `undoOffer({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/useAnsweredPreview.ts`: `type ReviewBody`, `piecesBack(c)`, `useAnsweredPreview(body, preview, cuts)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/useMovedPrices.tsx`: `type MovedLine`, `useMovedPrices(o)`
@@ -430,6 +430,7 @@
 - `apps/web/app/(dashboard)/orders/_components/HandOverRows.tsx`: `handOverHeading(h)`, `handOverFigure(h)`, `HandOverRows({…})`
 - `apps/web/app/(dashboard)/orders/_components/LicenseGuardModal.tsx`: `LicenseGuardModal({…})`
 - `apps/web/app/(dashboard)/orders/_components/LineCountChip.tsx`: `LineCountChip({…})`
+- `apps/web/app/(dashboard)/orders/_components/MergeChanges.tsx`: `MergeChanges(props)`
 - `apps/web/app/(dashboard)/orders/_components/NewOrderButton.tsx`: `NewOrderButton({…})`
 - `apps/web/app/(dashboard)/orders/_components/OrderFulfilmentRow.tsx`: `fulfillPathErrorCopy(err)`, `OrderFulfilmentRow({…})`
 - `apps/web/app/(dashboard)/orders/_components/OrderInlineReturnsSection.tsx`: `interface OrderInlineReturnsDraft`, `interface OrderInlineReturnsSectionHandle`, `interface OrderInlineReturnsSectionProps`, `OrderInlineReturnsSection`
@@ -458,7 +459,7 @@
 - `apps/web/app/(dashboard)/orders/_components/net-of-return.ts`: `netOfReturn(saleTotal, credit)`
 - `apps/web/app/(dashboard)/orders/_components/order-again.ts`: `ORDER_AGAIN_COPY`, `unavailableMessage(n)`, `unclearMessage(n)`, `repackMessage(n)`, `interface OrderedQty`, `UNCLEAR_QTY`, `orderedQtyFields(line, product)`, `interface OrderedAdd`, `mergeOrderedIntoLine(line, ordered)`, `interface OrderAgainItem`, `interface OrderAgainPlan`, `planOrderAgain(order, products)`, `orderAgainSummary(order, products)`
 - `apps/web/app/(dashboard)/orders/_components/order-columns.ts`: `ORDER_COLUMNS`
-- `apps/web/app/(dashboard)/orders/_components/order-created-toast.ts`: `interface AddedLine`, `addedLineQty(li)`, `interface OrderCreatedToastInput`, `ACTION_TOAST_MS`, `orderCreatedToast({…})`, `showOrderCreatedToast(api, input)`, `dismissOrderCreatedToast(api)`
+- `apps/web/app/(dashboard)/orders/_components/order-created-toast.ts`: `interface AddedLine`, `addedLineQty(li)`, `interface OrderCreatedToastInput`, `ACTION_TOAST_MS`, `posFinishToast(created, viewOrder?)`, `orderCreatedToast({…})`, `showOrderCreatedToast(api, input)`, `dismissOrderCreatedToast(api)`
 - `apps/web/app/(dashboard)/orders/_components/paste-list/PasteListButton.tsx`: `PasteListButton({…})`
 - `apps/web/app/(dashboard)/orders/_components/paste-list/PasteListDialog.tsx`: `PasteListDialog({…})`
 - `apps/web/app/(dashboard)/orders/_components/paste-list/paste-list-copy.ts`: `PASTE_LIST_COPY`
@@ -658,5 +659,3 @@
 - `apps/web/app/(dashboard)/settings/_components/FulfillmentSettingsTab.tsx`: `FulfillmentSettingsTab()`
 - `apps/web/app/(dashboard)/settings/_components/GoHighLevelSettingsTab.tsx`: `interface CrmActivityRow`, `interface CrmConfigView`, `interface CrmImportPreviewView`, `interface GoHighLevelSettingsTabProps`, `GoHighLevelSettingsTab(props)`, `GoHighLevelSettingsTabConnected()`
 - `apps/web/app/(dashboard)/settings/_components/InterfacePresetSheet.tsx`: `InterfacePresetSheet({…})`
-- `apps/web/app/(dashboard)/settings/_components/InvoiceCcCard.tsx`: `CC_ADDRESS_RE`, `ccRowErrors(rows)`, `InvoiceCcCard()`
-- `apps/web/app/(dashboard)/settings/_components/InvoiceCopyCard.tsx`: `InvoiceCopyCard()`

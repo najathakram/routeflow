@@ -1,11 +1,14 @@
 import {
   computeLineSubtotal,
+  gaveWay,
+  giveWay,
   heldLineDiscount,
   keptDiscounts,
   roundMoney,
   type HeldLineMoney,
   type LineSubtotalInput,
 } from "@routeflow/pricing";
+import type { TypedLines } from "../invoices/correction/typed-figures";
 import { repriced, type PricedLine } from "./priced-at";
 
 /** The invoice rows of an order line, void ones too: they say whether it keeps its discount (`keepsDiscount`). */
@@ -100,7 +103,8 @@ export function billShare(
 ) {
   const own = (line.invoiceItems ?? []).find((r: any) => invoiceId && r.invoiceId === invoiceId);
   const whole = billsWhole(line, qty, invoiceId);
-  const recorded = whole ? fullDiscount(line) : recordedDiscount(line);
+  // what the line has itself comes first: the row being rebuilt may still show free units this save ended
+  const recorded = whole ? Number(line.lineDiscount ?? fullDiscount(line)) : recordedDiscount(line);
   const kept =
     whole || recorded == null
       ? recorded
@@ -116,18 +120,21 @@ export function billShare(
     goods,
     less: (part: number) => {
       if (kept == null) {
-        // the whole line billed again after a void bill: the box shows the discount its amount lacks, in full at 0.00
+        // the whole line billed again after a void bill, or rebuilt: the box shows the discount its amount lacks, in full at
+        // 0.00 and where the line gave way to the order's own
         const bills = line.invoiceItems ?? [];
         const again = bills.some((r: any) => r.invoice?.status === "VOID");
         const was = bills
-          .filter((r: any) => again && same(r.qty, line.qty))
+          .filter((r: any) => (again || r === own) && same(r.qty, line.qty))
           .map((r: any) => Number(r.lineDiscount ?? r.discount ?? 0));
         const had = Number(line.lineDiscount ?? was.findLast((n: number) => n > 0) ?? 0);
-        const off = same(qty, line.qty) ? takenDiscount(line, had) : 0;
+        const all = same(qty, line.qty);
+        const off = all ? takenDiscount(line, had) : 0;
+        const gave = all && off < Number(line.lineDiscount ?? 0);
         return {
           subtotal: part,
           discount: off,
-          lineDiscount: off && off < had && !part ? had : null,
+          lineDiscount: gave || (off && off < had && !part) ? had : null,
         };
       }
       const discount = Math.max(0, roundMoney(Math.min(Number(kept), part) - gaveWay));
@@ -188,26 +195,9 @@ export function gross(total: number, tax: number, lines: ReadonlyArray<any>): nu
 }
 
 /**
- * What each line comes to beside `off`, the order's own discount: lines give way as far as all of them are worth less than
- * it. `own` is a line's worth, `full` its discount; `again`: they had given way, so each takes its discount back first.
- */
-export function giveWay(
-  lines: ReadonlyArray<{ own: number; full: number; was: number }>,
-  off: number,
-  again: boolean,
-): number[] {
-  const to = lines.map((l) => (again ? lessDiscount(l.own, l.full).subtotal : l.was));
-  let short = roundMoney(to.reduce((n, t) => n - t, off));
-  return to.map((t, i) => {
-    const back = Math.max(0, Math.min(short, roundMoney(lines[i].own - t)));
-    short -= back;
-    return roundMoney(t + back);
-  });
-}
-
-/**
  * The order's live lines after an edit. Beside a discount of the order's own, its lines give way as far as their goods are
  * worth less than it, so no edit is refused over them; a line that had given way (to `was`) takes its discount back first.
+ * `sale`: the discounts typed on its invoice (W-3164), which replace what those lines had.
  */
 export async function refit(
   tx: any,
@@ -215,28 +205,57 @@ export async function refit(
   order: { discountAmount?: unknown },
   held: ReadonlyArray<any>,
   was: { discountAmount?: unknown } = order,
+  sale?: { typed?: { invoiceId?: string; lines?: TypedLines } },
 ): Promise<any[]> {
+  const typed = sale?.typed?.lines;
   const off = Number(order.discountAmount ?? 0);
   const had = Number(was.discountAmount ?? 0);
   const lines: any[] = await tx.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" } },
     include: LINE_DISCOUNT_INCLUDE,
   });
-  if (!(off > 0 || had > 0)) return lines;
+  if (!(off > 0 || had > 0 || typed?.size)) return lines;
   const before = held.filter((h) => h.status !== "CANCELLED");
-  const again = roundMoney(before.reduce((n, l) => n + Number(l.subtotal), 0)) <= had;
+  const again = gaveWay(before, had);
+  const asIs = ![...(typed?.values() ?? [])].some((t) => t.now !== t.before);
   const all = lines.map((l) => {
-    const own = l.lineDiscount == null ? (held.find((h) => h.id === l.id) ?? l) : l;
-    const full = recordedDiscount(l) ?? orderLineDiscount(own);
+    const h = held.find((x) => x.id === l.id) ?? l;
+    const full = recordedDiscount(l) ?? orderLineDiscount(l.lineDiscount == null ? h : l);
     const was = Number(l.subtotal);
-    return { l, full, was, own: roundMoney(was + takenDiscount(l, full)) };
+    const { now, before = 0 } = typed?.get(l.id) ?? {};
+    if (now === undefined) {
+      // one that gave way, on a line that doesn't record it (`keepsDiscount`): its bill has it, unless this edit changed it
+      const bill = l.invoiceItems?.find((r: any) => r.invoice?.status !== "VOID"); // scan-ok: draft-payment-not-void (invoices, not payments)
+      const gave =
+        again &&
+        !full &&
+        same(bill?.qty, l.qty) &&
+        same(l.subtotal, h.subtotal) &&
+        Number(bill.lineDiscount) > Number(bill.discount);
+      const all = gave ? Number(bill.lineDiscount) : full;
+      return { l, full: all, was, own: roundMoney(was + takenDiscount(l, all)) };
+    }
+    // the goods are worth what the line's count, packs, price and free units give now, whatever its amount was
+    const worth = roundMoney(was + heldLineDiscount(l, Math.max(full, before)));
+    // the box comes off that; where nobody typed one, a discount every save dropped before W-3164 may go (below)
+    const gone = asIs && (h.onlyBilled || !keepsDiscount(h));
+    return { l, full: now, was: lessDiscount(worth, now).subtotal, own: worth, typed: true, gone };
   });
+  // it goes only where that invoice would be left at 0.00, which can't be saved, as before W-3164
+  const on = (l: any, it = true) =>
+    l.invoiceItems?.some(
+      // scan-ok: draft-payment-not-void (an invoice's status, not a payment's)
+      (r: any) => r.invoice?.status !== "VOID" && (r.invoiceId === sale?.typed?.invoiceId) === it,
+    );
+  const its = lines.some((l) => on(l, false)) ? all.filter((x) => on(x.l)) : all;
+  if (roundMoney(its.reduce((n, x) => n + lessDiscount(x.own, x.full).subtotal, -off)) <= 0)
+    for (const x of all) if (x.gone) Object.assign(x, { full: 0, was: x.own });
   const to = giveWay(all, off, again);
-  for (const [i, { l, full, was }] of all.entries()) {
+  for (const [i, { l, full, was, typed }] of all.entries()) {
     const subtotal = to[i];
-    const lineDiscount = full || l.lineDiscount;
+    const lineDiscount = typed ? full : full || l.lineDiscount;
     Object.assign(l, { subtotal, lineDiscount });
-    if (subtotal !== was)
+    if (typed || subtotal !== was)
       await tx.orderItem.update({ where: { id: l.id }, data: { subtotal, lineDiscount } });
   }
   return lines;

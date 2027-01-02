@@ -174,6 +174,10 @@ const INVENTORY: Record<string, Row> = {
     kind: "FIELD_ONLY",
     why: "a line's notes only, under the order row lock (lockEditedOrder); never factor or price",
   },
+  "orders/typed-prices.ts::stampTypedPrices": {
+    kind: "FIELD_ONLY",
+    why: "W-3965: pricedAt only, when the price was chosen; never factor or price",
+  },
   "orders/held-short-counts.ts::carryBilledCounts": {
     kind: "FIELD_ONLY",
     why: "invoicedQty carried onto a re-created line; never factor or price",
@@ -471,6 +475,7 @@ const FREE_WRITER_FILES = [
   "orders/delivered-stamp.ts",
   "orders/held-short-counts.ts",
   "orders/note-alone.ts",
+  "orders/typed-prices.ts",
   "orders/office-evidence-completion.ts",
   "orders/recompute-line-category-taxes.ts",
   "orders/settle-split-free-units.ts",
@@ -580,6 +585,7 @@ const FREE_WRITER_DATA_KEYS: Record<string, string[]> = {
   "orders/delivered-stamp.ts::stampAddedCharges": ["deliveredQty"],
   "orders/held-short-counts.ts::carryBilledCounts": ["invoicedQty"],
   "orders/note-alone.ts::saveNotesAlone": ["notes"],
+  "orders/typed-prices.ts::stampTypedPrices": ["pricedAt"],
   "orders/office-evidence-completion.ts::completeOfficeEvidencedLines": ["deliveredQty"],
   "orders/settle-split-free-units.ts::settleSplitFreeUnits": [
     "lineDiscount",
@@ -1177,6 +1183,7 @@ const REVISION_CALLS = [
  */
 const STATUS_COLUMNS = new Set([
   "lineDiscount", // W-3647: alone it moves no amount; whoever writes `subtotal` with it is not STATUS_ONLY
+  "pricedAt", // W-3965: when the price was chosen; the sale itself is the same
   "deliveredQty",
   "invoicedQty",
   "backorderedPieces",
@@ -1325,6 +1332,9 @@ const REVISIONS: Record<string, RevisionRow> = {
   },
   "invoices/backsync-stock-settle.ts::settleBackSyncStock": statusOnly(
     "delivery evidence (deliveredQty) lowered with goods put back; its caller recomputeOrderFromInvoices holds the order row lock and moves the revision when the sale moved",
+  ),
+  "orders/typed-prices.ts::stampTypedPrices": statusOnly(
+    "W-3965: when the price was chosen (pricedAt); no amount moves, so an open page still saves",
   ),
   "orders/held-short-counts.ts::carryBilledCounts": statusOnly(
     "the billed count (invoicedQty) of a re-created line; the edit's own EDIT revision covers the sale",

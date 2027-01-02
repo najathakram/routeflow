@@ -744,6 +744,81 @@ describeDb("W-3415 the invoice that bills paid-out credit — real Postgres", ()
       60_000,
     );
 
+    describe("W-3353: the cash was typed wrong", () => {
+      const typo = (pay: Row, from: number, to: number) => ({
+        paidCut: { answer: "PAYMENT", paymentId: pay.id, from, to },
+      });
+      const amountOf = async (pay: Row) =>
+        n((await prisma.invoicePayment.findUniqueOrThrow({ where: { id: pay.id } })).amount);
+
+      it.each<[string, (s: Start) => Promise<unknown>, number, number, Row, number]>([
+        // beside it, the cash, what it becomes, what the answers say, what is free afterwards
+        ["alone", async () => undefined, 200, 120, {}, 0],
+        // only what the credit doesn't cover comes off the cash: 30.00, not the whole 80.00
+        ["beside credit", (s) => credited(s, 50), 150, 120, { creditReturned: 50 }, 50],
+        ["beside a credit memo", (s) => memo(s, 50), 150, 120, { creditReturned: 50 }, 50],
+        // the memo stays on the invoice, so it counts as paid beside the cash
+        ["beside the memo of a deleted invoice", (s) => goneMemo(s, 100), 100, 20, {}, 0],
+      ])(
+        "%s: the cash goes down, no new credit, as previewed",
+        async (_name, put, from, to, moved, left) => {
+          const s = await start("typo", TWO);
+          await put(s);
+          const pay = await cash(s, from);
+          const said: any = await s.preview(swap, typo(pay, from, to));
+          expect(said).toMatchObject({ ...moved, wouldRefuse: null, statusAfter: "PAID" });
+          const res = await s.save(swap, typo(pay, from, to));
+          expect(res).toMatchObject({ status: "PAID", invoicesRestated: [moved] });
+          for (const answer of [said, res.invoicesRestated[0]]) {
+            expect(answer.creditCreated).toBeUndefined();
+            expect(answer.creditReturned).toBe(moved.creditReturned);
+          }
+          expect([await amountOf(pay), await s.due(), await free(s)]).toEqual([to, [0, 80], left]);
+          await s.pure();
+        },
+        60_000,
+      );
+
+      row("the figures moved: today's words and the new choice, and nothing is saved", async () => {
+        const s = await start("typo-stale", TWO);
+        await credited(s, 50);
+        const pay = await cash(s, 150);
+        const correctPayment = { invoiceId: s.paidOut.id, paymentId: pay.id, from: 150, to: 120 };
+        await expect(s.save(swap, typo(pay, 150, 70))).rejects.toMatchObject({
+          response: {
+            code: API_ERROR_CODES.INVOICE_TOTAL_BELOW_PAID,
+            message: expect.stringContaining("already paid or credited"),
+            choices: { credit: 30, correctPayment },
+          },
+        });
+        expect(await s.preview(swap, typo(pay, 150, 70))).toMatchObject({
+          wouldRefuse: API_ERROR_CODES.INVOICE_TOTAL_BELOW_PAID,
+        });
+        expect([await amountOf(pay), await s.due(), await free(s)]).toEqual([150, [0], 0]);
+        expect(await s.goods()).toEqual([]);
+      });
+
+      row("only credit comes off: nothing is asked, and no payment changes", async () => {
+        const s = await start("typo-credit", TWO);
+        await credited(s, 150);
+        const pay = await cash(s, 50);
+        const res = await s.save(swap, typo(pay, 50, 10));
+        expect(res.invoicesRestated).toMatchObject([{ creditReturned: 80 }]);
+        expect([await amountOf(pay), await s.due(), await free(s)]).toEqual([50, [0, 80], 80]);
+      });
+
+      row("a check that clears after the save becomes credit, and nobody is asked", async () => {
+        const s = await start("typo-clears", TWO);
+        const check = await s.pay(s.paidOut.id, 200, { status: "DRAFT" });
+        await s.save(swap, typo(check, 200, 120));
+        const dto: any = { amount: 200, method: "CHECK", status: "PAID" };
+        await s.run(() =>
+          invoices.updatePayment(s.paidOut.id, check.id, dto, { user: TILL_ADMIN } as any),
+        );
+        expect([await amountOf(check), await s.due(), await free(s)]).toEqual([120, ...DONE]);
+      });
+    });
+
     row("two people swap the same line at once: that memo pays the goods once", async () => {
       const s = await start("gone-memo-two", TWO);
       const id = await goneMemo(s, 200);

@@ -1,5 +1,7 @@
 import {
   computeInvoiceLineTotal,
+  gaveWay,
+  giveWay,
   isNsfLine,
   roundMoney,
   storedUnitSplit,
@@ -51,4 +53,31 @@ export function toTotalsLine(it: LineItemState): InvoiceTotalsLine {
   if (computeInvoiceLineTotal(line) >= 0) return line;
   if (it.fullDiscount == null && line.discount === it.savedBelow) return line;
   return { ...line, discount: Math.max(0, computeInvoiceLineTotal({ ...line, discount: 0 })) };
+}
+
+/** Post-discount line total, boxed-aware, rounded — same basis the server stores. */
+export function lineTotal(it: LineItemState): number {
+  return computeInvoiceLineTotal(toTotalsLine(it));
+}
+
+/** What each line takes back beside `off`, the invoice's discount, as `refit` saves it: at most the discount in its box. */
+export function takenBack(
+  lines: LineItemState[],
+  off: number,
+  ofOrder: (it: LineItemState) => unknown, // a fee isn't
+  saved?: {
+    discount?: unknown;
+    items?: { orderItemId?: string | null; subtotal?: unknown }[];
+  } | null,
+): number[] {
+  const rows = lines.map((it) => {
+    if (!ofOrder(it)) return { was: 0, own: 0, full: 0 };
+    const [was, full] = [lineTotal(it), Number(it.discount)];
+    return { was, own: was + Math.max(0, Math.min(full, Number(toTotalsLine(it).discount))), full };
+  });
+  const again = gaveWay(
+    (saved?.items ?? []).filter((r) => r.orderItemId),
+    saved?.discount,
+  );
+  return giveWay(rows, off, again).map((to, i) => to - rows[i]!.was);
 }
