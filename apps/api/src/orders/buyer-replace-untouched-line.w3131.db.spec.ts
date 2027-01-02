@@ -359,6 +359,14 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
       "4 @12 free 1 PROMO =36",
     ],
     [
+      "an ended free-box deal, the price fell: today's price, the free box stays",
+      boxes(3, { ...PROMO, promoFreeUnits: 1 }),
+      48,
+      11,
+      [],
+      "4 @11 free 1 STANDARD =33",
+    ],
+    [
       "an ended free-box deal, 25% off now",
       boxes(3, { ...PROMO, promoFreeUnits: 1 }),
       72,
