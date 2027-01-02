@@ -22,6 +22,7 @@ import { lastGivenStart } from "@routeflow/pricing";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { STAFF_CAPABILITY_RULES } from "../auth/permissions/staff-capabilities";
 import { EntitlementsService } from "../billing/entitlements.service";
+import { EncryptionService } from "../common/encryption.service";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { describeDb } from "../common/testing/db-spec";
 import { CustomersService } from "../customers/customers.service";
@@ -36,6 +37,8 @@ import { InvoicesController } from "../invoices/invoices.controller";
 import { SIZES_MARKED_SINCE } from "../invoices/loose-line-pack";
 import { PolicyService } from "../policy/policy.service";
 import { PrismaService } from "../prisma/prisma.service";
+import { InlineReturnsQuoteService } from "../returns/inline-returns-quote.service";
+import { SystemConfigService } from "../system-config/system-config.service";
 import { recordBoxSize } from "../products/price-reading";
 import { ProductsService } from "../products/products.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
@@ -271,6 +274,20 @@ describeDb(
             [12, 24],
             [24, 12],
           ]);
+        },
+        /** Acme Soda carries 0.10 a bottle from its next sale on */
+        levy: async () => {
+          const data = { tenantId, name: "Levy", taxType: "EXCISE_PER_UNIT" as const, rate: 0.1 };
+          const { id } = await p.trackedCategory.create({ data });
+          await p.product.update({ where: { id: soda }, data: { trackedCategoryId: id } });
+        },
+        /** the credit for one bottle of Acme Soda handed back by the buyer */
+        bottleBack: async () => {
+          const key = new EncryptionService({ get: () => undefined } as never);
+          const quotes = new InlineReturnsQuoteService(p, new SystemConfigService(p, key));
+          const items = [{ productId: soda, boxes: 0, pieces: 1 }];
+          const dto = { customerId: buyer, items } as never;
+          return (await as(() => quotes.quote(dto, admin))).total;
         },
         /** straight to the table, as a change from before the marks */
         unmarked: (data: object) => p.product.update({ where: { id: soda }, data }),
@@ -908,10 +925,20 @@ describeDb(
           return s.buyer;
         },
       ],
-      // W-4008
+      ...(["sent", "open"] as const).map((stage): Row => [
+        `12.60 typed on the order for today's box, then 12.70 on its ${stage} invoice`,
+        6,
+        async (s) => {
+          const { id, orderId } = await billedBefore(s, stage);
+          await s.patchOrder(orderId!, { priceTyped: true });
+          await s.patchInvoice(id, TYPED_12_70);
+          return s.buyer;
+        },
+      ]),
+      // W-4008, not part of this change: the older draft's box still lands on the order line
       [
         "12.60 typed again on the delivered order, then its older draft is saved with another count",
-        12.6,
+        6,
         async (s) => {
           const { id } = await s.sell();
           await s.status(id, "DELIVERED");
@@ -1067,7 +1094,7 @@ describeDb(
       ]),
       ...([12.6, 12.7] as const).map((unitPrice): Row => [
         `${unitPrice} typed on the old order, which got its box of 24 from a saved invoice`,
-        unitPrice,
+        unitPrice === 12.6 ? 6 : 12.7,
         async (s) => {
           const { id } = await s.sell();
           await s.status(id, "DELIVERED");
@@ -1491,6 +1518,80 @@ describeDb(
       it.each(rows)("%s: the next box is %d", async (_name, right, play) => {
         const s = await shop();
         expect(await s.nextBox(await play(s))).toBe(right);
+      });
+    });
+
+    it.each([
+      ["", false, 10.5],
+      [", the box answered as 12 between", true, 6],
+    ])(
+      "a free line added after the paid one%s: the order page does not start at 0.00",
+      async (_which, answered, start) => {
+        const s = await shop();
+        const { id } = await s.sell(s.buyer, 10.5);
+        if (answered) await s.answer();
+        const items = [{ productId: s.soda, qty: 1, unitPrice: 0 }];
+        await s.as(() => h.orders.updateOrderItems(id, { items } as never, s.admin));
+        // its id last, so the higher id alone would pick it
+        const where = { orderId: id, unitPrice: 0 };
+        const data = { id: `z-${randomUUID()}` };
+        const moved = await h.prisma.orderItem.updateMany({ where, data });
+        expect([moved.count, await s.pageStart(s.buyer)]).toEqual([1, start]);
+      },
+    );
+
+    describe("2 boxes of 24, billed, keep their size when the price is typed again", () => {
+      /** One box, delivered and billed. `saved`: its draft was saved with 2, so the order line holds 2 and a box of 24. */
+      const billed = async (s: Shop, saved: boolean) => {
+        const { id } = await s.sell();
+        await s.status(id, "DELIVERED");
+        const bill = await s.bill(id);
+        if (saved) {
+          await s.patchInvoice(bill.id, { qty: 2 });
+          expect(await s.storedBox(id)).toBe(24);
+        }
+        await s.answer();
+        return { id, bill };
+      };
+      const fee = (s: Shop, orderId: string) => {
+        const items = [{ name: "Fee", qty: 1, unitPrice: 5 }];
+        const dto = { replaceAll: false, items, ackSentRevert: true };
+        return s.as(() => h.orders.updateOrderItems(orderId, dto as never, s.admin));
+      };
+      const levyOf = async (s: Shop, orderId: string) => {
+        const where = { orderId, productId: s.soda };
+        return Number((await h.prisma.orderItem.findFirstOrThrow({ where })).categoryTaxAmount);
+      };
+
+      it("a fee added to the order leaves the levy at 4.80", async () => {
+        const s = await shop();
+        await s.levy();
+        const { id } = await billed(s, true);
+        await s.patchOrder(id, { priceTyped: true });
+        await fee(s, id);
+        expect(await levyOf(s, id)).toBe(4.8);
+      });
+
+      it("the draft voided and billed again, one bottle comes back at 0.53", async () => {
+        const s = await shop();
+        const { id, bill } = await billed(s, true);
+        await s.patchOrder(id, { priceTyped: true });
+        await s.as(() => h.invoicesService.voidInvoice(bill.id, s.admin as never));
+        await s.as(() => h.invoicesService.createInvoiceFromOrder(id));
+        const where = { orderId: id, status: { not: "VOID" as const } };
+        await h.prisma.invoice.updateMany({ where, data: { status: "SENT" } });
+        await s.status(id, "DELIVERED");
+        expect(await s.bottleBack()).toBe(0.53);
+      });
+
+      it("the older draft saved with a count of 2 after it, then a fee: the levy is 4.80", async () => {
+        const s = await shop();
+        await s.levy();
+        const { id, bill } = await billed(s, false);
+        await s.patchOrder(id, { priceTyped: true });
+        await s.patchInvoice(bill.id, { qty: 2 });
+        await fee(s, id);
+        expect(await levyOf(s, id)).toBe(4.8);
       });
     });
 

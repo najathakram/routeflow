@@ -301,6 +301,6 @@ it("the price of an old box says so; a line in today's box, or sold by a unit, s
     cases("Kiwi", 4),
   ]);
   expect(screen.getAllByText(/^For a box of/).map((el) => el.textContent)).toEqual([
-    "For a box of 24. For today's box of 12, set the price on the next order.",
+    "For a box of 24. For today's box of 12, set the price on the next sale.",
   ]);
 });
