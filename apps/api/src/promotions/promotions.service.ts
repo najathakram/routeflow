@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
-import { PromotionScope } from "@prisma/client";
+import { type Prisma, PromotionScope } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   ruleCanZeroPrice,
@@ -273,8 +273,25 @@ export class PromotionsService {
     const tenantId = this.prisma.getTenantId();
     if (!tenantId) return [];
     if (!promotionsOn(await this.featureConfig.getEffectiveMode(tenantId, "promotions"))) return [];
+    return this.withProductIds({ isActive: true, startsAt: { lte: now }, endsAt: { gte: now } });
+  }
+
+  /**
+   * W-2973: every quantity break that ran at some time since `since`, ended or switched off included: it tells what an
+   * order's line was sold at, never what a new sale costs (so promotions switched off since don't matter here).
+   */
+  breaksSince(since: Date) {
+    return this.withProductIds({
+      type: "QTY_BREAK",
+      startsAt: { lte: new Date() },
+      endsAt: { gte: since },
+      OR: [{ isActive: true }, { updatedAt: { gte: since } }],
+    });
+  }
+
+  private async withProductIds(where: Prisma.PromotionWhereInput) {
     const promos = await this.prisma.forTenant().promotion.findMany({
-      where: { isActive: true, startsAt: { lte: now }, endsAt: { gte: now } },
+      where,
       include: { products: { select: { productId: true } } },
       orderBy: { endsAt: "asc" },
     });

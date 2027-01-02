@@ -10,6 +10,7 @@ import { assertSafeTextCell } from "../common/safe-text-cell";
 import { rescaleBogoFreeUnits, resolveBuyerLinePrice } from "./buyer-merge-pricing";
 import { isDriverCaller, linesPriceAtCustomerTier } from "./driver-line-price";
 import type { PromotionRule } from "@routeflow/pricing";
+import type { SalePromos } from "./promotion-rules";
 import { planSplitPromos, type SplitPromoGroup } from "./split-promo-group";
 
 /**
@@ -18,12 +19,12 @@ import { planSplitPromos, type SplitPromoGroup } from "./split-promo-group";
  * line the buyer left alone was lost. `keptOverrideFor` is the one answer to "does this entry keep its stored
  * price": only an UNCHANGED line (same product, same unit, paired to its stored line by the one pairing helper)
  * that carries an OVERRIDE keeps unitPrice / priceType / originalPrice / overrideReason / overriddenBy. A PLAIN
- * tier line (STANDARD, SPECIAL without a reason, PROMO) whose quantity went down re-prices at the current tier
- * (SA-507b; a Case line doesn't, W-2973, `buildUnitLine`), and a new line or a changed product / unit prices fresh.
+ * tier line (STANDARD, SPECIAL without a reason, PROMO) whose quantity changed keeps its price unless today's is
+ * lower (W-2973, below; a Case line: `buildUnitLine`), and a new line or a changed product / unit prices fresh.
  * W-3131: on a customer's save, the UNTOUCHED line of a product with ONE line (same quantity) never gets dearer
  * because prices, tiers, layers or deals changed: it stays as stored unless today's rules make it cheaper. W-2973: nor
- * does a RAISED one, the added units included. A product on two or more lines, stored or sent, is priced by today's
- * rules as before.
+ * does one with a NEW count, the added units included; a quantity break the lower count loses comes off the list price of
+ * then (`soldPriceOf`). A product on two or more lines, stored or sent, is priced by today's rules as before.
  * W-3100: a box line whose product was REPACKED since (`linePackOf`) keeps its pack and its price whatever the price type;
  * a new quantity of one without an agreed price is worked out from that price and today's promotions, in its own pack.
  * The subtotal is NOT decided here: the caller feeds the kept price through `computeLineSubtotal`, so a boxed
@@ -286,7 +287,7 @@ type ReplacedLineArgs = {
   tier: number;
   /** S19, flag.units_prices_v2 only: the pack's customer-layer price (above sticky history and the tier price). */
   layer?: CustomerLayerPrice | null;
-  buyerPromos: PromotionRule[];
+  buyerPromos: SalePromos;
   qtyPieces: number;
   qtyUnits: number;
   stickyPrice: number | null;
@@ -357,26 +358,49 @@ export function priceReplacedLine(a: ReplacedLineArgs): ReplacedLine {
   const { twoLines } = a.groups;
   if (!own || !twoLines || twoLines.has(a.item.productId)) return now;
   const qty = a.denomination.boxes != null ? a.qtyPieces : a.qtyUnits; // the quantity the line is written with
-  const raised = qty > Number(own.qty);
-  const today = qty === Number(own.qty) ? now : withEarnedFree(a, own, qty, now);
+  const changed = qty !== Number(own.qty);
+  const today = changed ? withEarnedFree(a, own, qty, now) : now;
   // W-2973: an agreed price, a repacked line (W-3100) and a line no longer counted as it was sold keep their own rule
   const ownRule =
     isStoredOverride(own) ||
     linePackOf(a.item, a.held, livePack) !== Number(livePack ?? 0) ||
     (own.boxes == null) !== (a.denomination.boxes == null);
-  if (qty < Number(own.qty) || (raised && ownRule)) return today;
+  if (changed && ownRule) return today;
   // a legacy split that cannot say its pack cannot be written back as it was: as before
   if (own.boxes != null && soldPackOf(own) == null) return today;
+  const freeUnits = changed
+    ? earnedFreeUnits(a, own)
+    : Math.max(0, Number(own.promoFreeUnits ?? 0));
   const asStored: ReplacedLine = {
-    priced: {
-      unitPrice: Number(own.unitPrice),
-      originalPrice: own.originalPrice == null ? null : Number(own.originalPrice),
-      priceType: own.priceType as PriceType,
-      freeUnits: raised ? earnedFreeUnits(a, own) : Math.max(0, Number(own.promoFreeUnits ?? 0)),
-    },
+    priced: { ...soldPriceOf(a, own, qty < Number(own.qty)), freeUnits },
     stamp: { overrideReason: own.overrideReason ?? null, overriddenBy: own.overriddenBy ?? null },
   };
   return amountOf(a, qty, today.priced) < amountOf(a, qty, asStored.priced) ? today : asStored;
+}
+
+/** The price a line was sold at. One that a quantity break gave is read again at a lower count, off its own list price. */
+function soldPriceOf(a: ReplacedLineArgs, own: HeldPriceLine, lowered: boolean) {
+  const unitPrice = Number(own.unitPrice);
+  const originalPrice = own.originalPrice == null ? null : Number(own.originalPrice);
+  const sold = { unitPrice, originalPrice, priceType: own.priceType as PriceType };
+  if (!lowered || own.priceType !== PriceType.PROMO) return sold;
+  // the last free unit went: a plain line again
+  if (originalPrice == null)
+    return earnedFreeUnits(a, own) > 0 ? sold : { ...sold, priceType: PriceType.STANDARD };
+  const at = (qtyPieces: number, rules: PromotionRule[]) =>
+    applyBestPromotion(originalPrice, rules, {
+      productId: a.product.id,
+      category: a.product.category,
+      qtyPieces,
+      qtyUnits: 1,
+    });
+  const breaks = a.buyerPromos.breaks ?? [];
+  const was = Number(own.qty) * (own.boxes == null ? Math.max(1, a.denomination.unitsPerBox) : 1);
+  const running = a.buyerPromos.filter((p) => p.type !== "QTY_BREAK");
+  const byBreak = breaks.some((p) => at(was, [p]).unitPrice === unitPrice);
+  if (!byBreak || at(a.qtyPieces, running).unitPrice === unitPrice) return sold;
+  const { appliedPromoId, ...price } = at(a.qtyPieces, breaks);
+  return { ...price, priceType: appliedPromoId ? PriceType.PROMO : PriceType.STANDARD };
 }
 
 /** The line as a fresh sale of this edit would be written. */

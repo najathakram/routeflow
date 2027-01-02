@@ -835,9 +835,9 @@ export class BuyerController {
             // it is an operator OVERRIDE (DISCOUNTED / MANUAL, or SPECIAL with a stored reason), the product and
             // unit are unchanged and its box size is unchanged; the subtotal is recomputed from the kept price
             // (@routeflow/pricing). W-3131: a line whose quantity this save does not change stays as stored unless
-            // today's rules make it cheaper. A changed quantity, a new line, a changed product and the extra
-            // quantity a fold SPLITS onto a new line price at the buyer's CURRENT tier (SA-507b), and that split
-            // quantity never inherits the override.
+            // today's rules make it cheaper. W-2973: so does the price of one whose quantity changes, if it is the product's
+            // only line, counted as it was sold. A new line, a changed product and the extra quantity a fold SPLITS
+            // onto a new line price at the buyer's CURRENT tier (SA-507b); that split never inherits the override.
             const foldResult = foldMergeItems(
               normalizeBoxUnawareSnapshots(lineItems, upbForStoredSnapshots),
               normalizedIncoming,
