@@ -315,7 +315,7 @@ describe("PickupCompleteService.complete", () => {
           handOver: true, // W-2168
         });
         expect(decrementStockForSale).not.toHaveBeenCalled();
-        expect(send).toHaveBeenCalledWith("inv-1", { suppressNotify: true, keepCredit: 37.25 }); // I-120: quiet for everyone
+        expect(send).toHaveBeenCalledWith("inv-1", { suppressNotify: true, paying: true }); // I-120: quiet for everyone
         expect(calls).toEqual(["claim", "changeStatus", "send", "recordPayment"]);
         expect(recordPayment).toHaveBeenCalledWith(
           "inv-1",
@@ -384,7 +384,6 @@ describe("PickupCompleteService.complete", () => {
       invoices = [inv("inv-1", 30, "DRAFT", [], 1), inv("inv-2", 10, "DRAFT", [], 2)];
       const res = await run();
       expect(send).toHaveBeenCalledTimes(2);
-      expect(send.mock.calls.map((c) => c[1].keepCredit)).toEqual([40, 10]); // W-3998: what is left of the tender
       expect(recordPayment.mock.calls.map((c) => [c[0], c[1].amount])).toEqual([
         ["inv-1", 30],
         ["inv-2", 10],
@@ -409,7 +408,7 @@ describe("PickupCompleteService.complete", () => {
     it("a walk-in's invoice is sent without the INVOICE_SENT message", async () => {
       order = orderRow("CONFIRMED", { customer: { isWalkIn: true } });
       await run();
-      expect(send).toHaveBeenCalledWith("inv-1", { suppressNotify: true, keepCredit: 37.25 });
+      expect(send).toHaveBeenCalledWith("inv-1", { suppressNotify: true, paying: true });
     });
   });
 
@@ -481,6 +480,7 @@ describe("PickupCompleteService.complete", () => {
   describe("on account", () => {
     it("ON_ACCOUNT records no payment; the invoice stays open for the customer's account", async () => {
       const res = await run({ payment: { method: "ON_ACCOUNT" } });
+      expect(send.mock.calls.every((c) => c[1].paying === false)).toBe(true); // W-3626 1b
       expect(changeStatus).toHaveBeenCalledTimes(1);
       expect(recordPayment).not.toHaveBeenCalled();
       expect(res).toMatchObject({

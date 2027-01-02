@@ -72,7 +72,6 @@ export async function buildSplitInvoicesService<T>(
         useValue: {
           autoApplyOldestCreditsInTx: jest.fn().mockResolvedValue({ applied: 0 }),
           settleOrderCreditsInTx: jest.fn().mockResolvedValue({ applied: 0, unapplied: 0 }),
-          putVoidedMoneyBackInTx: jest.fn().mockResolvedValue(null),
           releaseInvoiceCreditsInTx: jest.fn().mockResolvedValue([]),
         },
       },

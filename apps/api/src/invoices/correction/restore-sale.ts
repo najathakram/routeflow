@@ -1,9 +1,11 @@
 import { BadRequestException, ConflictException } from "@nestjs/common";
 import { InvoiceStatus, OrderStatus } from "@prisma/client";
+import { roundMoney } from "@routeflow/pricing";
 import type { RestrictionWarningError, SaleRestored, UnvoidInvoiceResult } from "@routeflow/types";
 import { AUDIT_ACTIONS } from "../../audit/audit-actions.constant";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
+import { advanceRemaining, creditNoteRemaining } from "../../customers/available-credit";
 import { markSaleDelivered } from "../../orders/delivered-stamp";
 import type { AskRestore } from "../../orders/order-reopen-claim";
 import { writeStatusIfUnchanged } from "../../orders/order-status-claim";
@@ -16,11 +18,12 @@ import { lockInvoiceRow } from "../invoice-send-guard";
 import type { InTx, UnvoidAck } from "../invoice-unvoid-gate";
 import { UNVOID_REFUSAL_COPY, UNVOID_REFUSAL_REASONS } from "../unvoid-billing-refusal";
 import type { InvoicesService } from "../invoices.service";
+import { takenByVoid, voidedMoneyOf } from "../unvoided-money";
 import type { VoidSaleRecord } from "./void-sale-record";
 
 type VoidedSale = { fromStatus: OrderStatus; voidSale: VoidSaleRecord };
 
-type Writes = (tx: any) => Promise<UnvoidInvoiceResult>;
+type Writes = (tx: any, taken: Record<string, number>) => Promise<UnvoidInvoiceResult>;
 /** The unvoid asks its questions and hands over its writes, to run in the reopen's transaction. */
 const keep = (async (writes: unknown) => writes) as unknown as InTx;
 
@@ -56,6 +59,35 @@ async function putBack(tx: any, orderId: string, { fromStatus, voidSale }: Voide
     await writeStatusIfUnchanged(tx, orderId, OrderStatus.PENDING, { status: fromStatus });
 }
 
+const sum = (of: unknown[]) => roundMoney(of.reduce<number>((s, a) => s + Number(a ?? 0), 0));
+
+/** What was on the invoice and stays the customer's: the payments the void made credit, and other credit used, if free now. */
+async function creditOf(tx: any, inv: { id: string; customerId: string }, record?: VoidSaleRecord) {
+  const emptied: Array<{ id: string }> =
+    record?.payments ??
+    (await tx.invoicePayment.findMany({ where: { invoiceId: inv.id, amount: 0 } }));
+  const made: any[] = await tx.advancePayment.findMany({
+    where: { sourcePaymentId: { in: emptied.map((p) => p.id) } },
+  });
+  const used = new Map<string, number>();
+  for (const p of record?.payments ?? []) {
+    const key = p.creditNoteId ?? p.advancePaymentId;
+    if (key && !made.some((c) => c.id === key)) used.set(key, (used.get(key) ?? 0) + p.amount);
+  }
+  for (const c of record?.orderCredits ?? [])
+    if (!used.has(c.creditNoteId)) used.set(c.creditNoteId, c.amount ?? 0);
+  const where = { customerId: inv.customerId, id: { in: [...used.keys()] } };
+  const memos: any[] = await tx.creditNote.findMany({ where });
+  const older: any[] = await tx.advancePayment.findMany({ where });
+  const left = (c: any) =>
+    "balance" in c ? advanceRemaining(c) : creditNoteRemaining(c, new Date());
+  return {
+    creditMade: sum(made.map((c) => c.amount)),
+    creditLeft: sum(made.map((c) => c.balance)),
+    otherCredit: sum([...memos, ...older].map((c) => Math.min(used.get(c.id)!, left(c)))),
+  };
+}
+
 const questionOf = (e: any): RestrictionWarningError | undefined =>
   e?.response?.code === API_ERROR_CODES.RESTRICTION_WARNING ? e.response : undefined;
 
@@ -86,8 +118,7 @@ async function askedOnce<T>(
 /**
  * W-3626: Unvoid on an invoice whose order was cancelled with it. Every question first, then ONE transaction, the order
  * reopen's: customer, order and invoice locked, the order reopened (its stock taken again), the invoice unvoided, then the
- * delivered counts and the status the void recorded. The invoice comes back as a draft; its
- * money goes back on it at the Send (W-3998).
+ * delivered counts and the status the void recorded. The invoice comes back as a draft; its money goes back at the Send.
  */
 export async function restoreSale(
   deps: {
@@ -139,11 +170,15 @@ export async function restoreSale(
         return found.was && { id: { in: found.was.voidSale.lines.map((l) => l.id) } };
       },
       after: async (tx) => {
-        const { amendedPeriod, invoicesRestated, credit } = await unvoid(tx);
+        const taken = takenByVoid(found.was?.voidSale);
+        const { amendedPeriod, invoicesRestated, credit } = await unvoid(tx, taken);
         if (found.was) await putBack(tx, orderId, found.was);
         const saleRestored: SaleRestored = {
           order: found.order,
           delivered: found.was?.fromStatus === OrderStatus.DELIVERED,
+          ...(await creditOf(tx, inv, found.was?.voidSale)),
+          taken: sum(Object.values(taken)),
+          goesBack: sum((await voidedMoneyOf(tx, id)).map((c) => c.balance)),
         };
         out = { amendedPeriod, invoicesRestated, credit, saleRestored };
       },

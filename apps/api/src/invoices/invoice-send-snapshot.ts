@@ -7,6 +7,7 @@ import { retryCreditTx } from "../common/tx-retry";
 import type { PrismaService } from "../prisma/prisma.service";
 import { lockInvoiceRow, sendRefusal, type SendOpts } from "./invoice-send-guard";
 import { assertInvoiceCurrent } from "./invoice-current";
+import { voidedMoneyOf } from "./unvoided-money";
 import type { InvoiceLedConfig } from "./invoice-led";
 import { assertSendInStep } from "./invoice-order-match";
 import { BILL_TO_ADDRESS_ORDER } from "./invoice-bill-to";
@@ -120,7 +121,7 @@ export async function runSendCredits(
   id: string,
   issuing: boolean,
   row: { orderId: string | null; customerId: string },
-  opts?: Pick<SendOpts, "keepCredit">,
+  opts?: Pick<SendOpts, "paying">,
 ): Promise<{ applied: number; invoiceStatus: InvoiceStatus | null }> {
   if (!issuing) return { applied: 0, invoiceStatus: null };
   // B108: an operator's explicit-amount OrderCreditNote intents are settled HERE, at their recorded amount, before the
@@ -140,12 +141,9 @@ export async function runSendCredits(
         })
       ).map((r: any) => r.creditNoteId)
     : [];
-  // W-3998: an invoice that was void takes back the money the void took off it, before any other credit is looked at.
-  const where = { entityType: "invoice", entityId: id, action: "invoice.unvoided" };
-  const unvoided = await tx.auditLog.findFirst({ where });
-  const back =
-    unvoided &&
-    (await creditNotes.putVoidedMoneyBackInTx(tx, id, SYSTEM_RECORDER, opts?.keepCredit));
+  // W-3626 1b: after the order's own choices, before any other credit is looked at
+  const back = opts?.paying ? [] : await voidedMoneyOf(tx, id);
+  const paid = back.length ? await creditNotes.putBackInTx(tx, id, back, SYSTEM_RECORDER) : null;
   const swept = await creditNotes.autoApplyOldestCreditsInTx(
     tx,
     id,
@@ -153,7 +151,7 @@ export async function runSendCredits(
     SYSTEM_RECORDER,
     { excludeCreditNoteIds: explicitIds },
   );
-  return back && !swept.invoiceStatus ? { ...swept, invoiceStatus: back } : swept;
+  return paid && !swept.invoiceStatus ? { ...swept, invoiceStatus: paid } : swept;
 }
 
 /**

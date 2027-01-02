@@ -455,26 +455,15 @@ function auditStatusMove(
   });
 }
 
-/** W-3998: what an order save can't rename a line by (it gives it a new id), and the quantity and amount billed under it. */
-export const lineKey = (i: any) => `${i.orderItemId ?? i.id} ${i.productId}`;
-export function billedByLine(items: any[]) {
-  const out: Record<string, [number, number]> = {};
-  for (const i of items) {
-    const [qty, subtotal] = out[lineKey(i)] ?? [0, 0];
-    out[lineKey(i)] = [qty + Number(i.qty), roundMoney(subtotal + Number(i.subtotal))];
-  }
-  return out;
-}
-
-/** Unvoid: VOID back to DRAFT, the total unchanged; the reason is the staff member's optional words. */
-export async function auditInvoiceUnvoided(
-  tx: Parameters<typeof writeAuditEvent>[0] & { invoiceItem: { findMany: (a: any) => any } },
+/** Unvoid: VOID back to DRAFT, the total unchanged; the reason is the staff member's optional words, `taken` what the void took (`takenByVoid`). */
+export function auditInvoiceUnvoided(
+  tx: Parameters<typeof writeAuditEvent>[0],
   inv: MovedInvoice & { total: unknown },
   actor: AuditActor,
   reason: string | null | undefined,
+  taken?: Record<string, number>,
 ) {
   const total = roundMoney(Number(inv.total));
-  const items: any[] = await tx.invoiceItem.findMany({ where: { invoiceId: inv.id } });
   return auditStatusMove(
     tx,
     "invoice.unvoided",
@@ -482,8 +471,7 @@ export async function auditInvoiceUnvoided(
     actor,
     { status: "VOID", total },
     { status: "DRAFT", total },
-    // W-3998: each line as it came back, for the Send. One text: a long invoice stays under the row's value cap
-    { reason, extra: { lines: JSON.stringify(billedByLine(items)) } },
+    { reason, extra: taken && { taken } },
   );
 }
 

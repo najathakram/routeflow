@@ -112,7 +112,7 @@ describe("W-702 the email snapshot (SA-860)", () => {
     );
     const { seen, hits } = walkClass(credits, [
       "settleOrderCreditsInTx",
-      "putVoidedMoneyBackInTx",
+      "putBackInTx",
       "autoApplyOldestCreditsInTx",
       "applyCreditInTx",
     ]);

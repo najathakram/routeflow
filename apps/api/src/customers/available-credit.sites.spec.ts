@@ -63,8 +63,6 @@ const CENSUS: Record<string, string> = {
     "operator-only autoApplyCredit (the sweep amount), not the wallet",
   "customers/customers.service.ts": "does the customer own any open note (delete guard)",
   "invoices/invoice-void-tx.ts": "credit-note payment edit headroom",
-  "invoices/unvoided-money.ts":
-    "W-3998: how much of a memo the void took off was used elsewhere since; what is left is creditNoteRemaining",
   "returns/cash-left.ts":
     "W-3361: is a returned credit's use fully explained by its pay-outs and payments",
   "returns/inline-returns.service.ts":
@@ -142,6 +140,8 @@ const ADVANCE_READERS: Record<string, string> = {
   "customers/customer-statement.ts": "OFFERS: the ledger rows and tiles, via the helper",
   "customers/customers.service.ts":
     "OFFERS: getAdvancePayments and the apply, via filterAvailableAdvances",
+  "invoices/correction/restore-sale.ts":
+    "W-3626: names the credit a void made from this invoice, so the person is told; offers and spends none",
   "invoices/credit-exposure.ts":
     "W-2174: the credit limit nets spendable advances, via filterAvailableAdvances",
   "invoices/kept-credit-undo.ts":
@@ -157,7 +157,7 @@ const ADVANCE_READERS: Record<string, string> = {
   "invoices/payment-receipt-group.ts": "receipt kept-credit line, via loadAdvanceSpendability",
   "invoices/payment-ref-dedupe.ts": "duplicate-reference check, not a balance",
   "invoices/unvoided-money.ts":
-    "W-3998: what of the credit a void took off this invoice can pay it again, via filterAvailableAdvances",
+    "W-3626 1b: what of the credit a voided sale had used can pay it again, via filterAvailableAdvances",
   "orders/order-delete-invoices.ts":
     "W-2588: does a payment here back open credit (order delete guard); reads no balance",
   "payment-requests/connect-charge-review.service.ts": "charge review, not an offer of credit",

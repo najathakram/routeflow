@@ -597,7 +597,7 @@ describeDb("SA-436/SA-436a credit-note auto-apply gate, blocks and exclusions (#
     expect(await blocksFor(noteId)).toHaveLength(0);
   }, 30_000);
 
-  it("11: a dropped intent on an order with two live invoices and one VOID writes 3 UNTICKED blocks (W-3998: an Unvoid's Send reads the third)", async () => {
+  it("11: a dropped intent on an order with TWO non-VOID invoices (+ one VOID) writes exactly 2 UNTICKED blocks", async () => {
     const { tenantId, customerId } = await seedTenant("p11", true);
     const order = await prisma.order.create({
       data: { tenantId, customerId, status: "PENDING", total: 80 },
@@ -629,10 +629,11 @@ describeDb("SA-436/SA-436a credit-note auto-apply gate, blocks and exclusions (#
     );
 
     const blocks = await blocksFor(noteId);
-    expect(blocks).toHaveLength(3);
+    expect(blocks).toHaveLength(2);
     expect(blocks.every((b) => b.reason === "UNTICKED")).toBe(true);
     const blockedInvoiceIds = blocks.map((b) => b.invoiceId).sort();
-    expect(blockedInvoiceIds).toEqual([invA, invB, invVoid].sort());
+    expect(blockedInvoiceIds).toEqual([invA, invB].sort());
+    expect(blockedInvoiceIds).not.toContain(invVoid);
   }, 30_000);
 
   it("12: every refusal writes nothing — setAutoApplyExcluded on a missing id 404s, no AuditLog", async () => {

@@ -90,7 +90,6 @@ export async function buildInvoiceLedHarness() {
             .fn()
             .mockResolvedValue({ applied: 0, invoiceStatus: null }),
           settleOrderCreditsInTx: jest.fn().mockResolvedValue({ applied: 0, unapplied: 0 }),
-          putVoidedMoneyBackInTx: jest.fn().mockResolvedValue(null),
           releaseInvoiceCreditsInTx: jest.fn().mockResolvedValue([]),
           previewOrderCreditRelease: jest.fn().mockResolvedValue([]),
           releaseOrderCreditsInTx: jest.fn().mockResolvedValue(undefined),

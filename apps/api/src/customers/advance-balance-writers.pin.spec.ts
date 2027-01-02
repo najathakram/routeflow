@@ -77,7 +77,7 @@ export const ADVANCE_BALANCE_WRITERS: readonly { id: string; calls: number; reas
     id: "invoices/own-credit.ts#drawCreditsInTx",
     calls: 1,
     reason:
-      "W-2591: a raised invoice uses the credit its own cut made, and the Send after an Unvoid (W-3998) the credit the void took off; refused (409 ADVANCE_BALANCE_CHANGED) when it was spent meanwhile",
+      "W-2591: a raised invoice uses the credit its own cut made, and the Send after the Unvoid of a voided sale (W-3626 1b) the credit the void took off; refused (409 ADVANCE_BALANCE_CHANGED) when it was spent meanwhile",
   },
   {
     id: "returns/cash-on-older-invoice.ts#payFromOlderInvoiceInTx",

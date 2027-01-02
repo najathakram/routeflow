@@ -119,12 +119,7 @@ export function usePaymentPlanForm({
   const markSent = (u: NonNullable<PaymentPreviewPlan["unsent"]>[number]) => {
     setTapped((t) => ({ ...t, [u.invoiceId]: true })); // one tap: the button is gone until a refusal
     const { updatedAt, balance: balanceDue } = u;
-    // W-3998: this payment goes to it first, above what the person pinned or issued here already; none typed yet = all of it
-    const placed = (plan?.rows ?? [])
-      .filter((r) => pins[r.invoiceId] || marked.current.some((m) => m.id === r.invoiceId))
-      .reduce((sum, r) => sum + r.amount, 0);
-    const keepCredit = total > 0 ? roundMoney(Math.max(0, total - placed)) : balanceDue;
-    const shown = { id: u.invoiceId, customerId, updatedAt, balanceDue, keepCredit };
+    const shown = { id: u.invoiceId, customerId, updatedAt, balanceDue, paying: true as const };
     const mark = (stopped?: true) => {
       const others = marked.current.filter((m) => m.id !== u.invoiceId);
       const { invoiceId: id, invoiceNumber: number, balance } = u;

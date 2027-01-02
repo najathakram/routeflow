@@ -14,24 +14,19 @@ export interface FiledPeriod {
   trackedCategoryId: string;
 }
 
-/** W-3626: what came back with an invoice whose order was cancelled. */
+/** W-3626: what came back with an invoice whose order was cancelled. Nothing is paid on the draft yet. */
 export interface SaleRestored {
   /** "as-was": as the void found it. Else reopened only, nothing delivered: changed since the void, or no record of it. */
   order: "as-was" | "changed" | "no-record";
   delivered: boolean;
-}
-
-/** What an unvoid says of the invoice's money. Nothing is on the draft yet. */
-export interface UnvoidedCredit {
-  /** The invoice's own credit memos: free credit this unvoid added (not `goesBack`), what the next Send adds, what stays away. */
-  back: number;
-  atSend: number;
-  notBack: number;
-  /** W-3998: of what had paid the invoice, what the next Send puts back, and what was used or paid out since. */
+  /** What the void made customer credit, and what is left of it. */
+  creditMade: number;
+  creditLeft: number;
+  /** Of the older credit and credit memos used on the sale, what is free now. */
+  otherCredit: number;
+  /** What the void took off the invoice, and how much of it the Send puts back if nothing changes before. */
+  taken: number;
   goesBack: number;
-  usedElsewhere: number;
-  /** Free credit of the customer the invoice had before. */
-  withEarlierCustomer: number;
 }
 
 /** POST /invoices/:id/unvoid: the restored DRAFT invoice plus the filed month of the void it undid. */
@@ -39,7 +34,8 @@ export interface UnvoidInvoiceResult {
   amendedPeriod?: FiledPeriod | null;
   /** W-2938: the open drafts that gave the restored goods back. */
   invoicesRestated?: InvoiceRestated[];
-  credit?: UnvoidedCredit;
+  /** W-3626: the invoice's credit memos: free credit this unvoid added, and what the void took that it did not. */
+  credit?: { back: number; notBack: number };
   saleRestored?: SaleRestored; // POST /invoices/:id/restore-sale only
 }
 
@@ -63,28 +59,18 @@ export function unvoidAmendedPeriodNote(
   return `Restored. The void was in ${voidMonth}, which is already filed. This sale is booked in ${bookedMonth}; an amended return for ${voidMonth} may be needed.`;
 }
 
-/** W-3626: how the sale came back, its credit memos, and its money. */
+/** W-3626: how the sale came back, its credit memos, and the money that is not on the invoice. */
 function saleRestoredNotes(
   { saleRestored: s, credit }: UnvoidInvoiceResult,
   money: (amount: number) => string,
 ): string[] {
-  const notes = [
+  const memos = [
     credit?.back ? `${money(credit.back)} credit is back.` : "",
     credit?.notBack
       ? `${money(credit.notBack)} of credit memos didn't come back. Send the invoice, then give the credit again if needed.`
       : "",
-    credit?.atSend
-      ? `${money(credit.atSend)} of credit memos comes back when you send the invoice, unless you lower it first.`
-      : "",
-    credit?.goesBack
-      ? `${money(credit.goesBack)} of the customer's credit goes back on the invoice when you send it, unless you take a payment or lower it first.`
-      : "",
-    credit?.usedElsewhere ? `${money(credit.usedElsewhere)} was used or paid out since.` : "",
-    credit?.withEarlierCustomer
-      ? `${money(credit.withEarlierCustomer)} stays as credit with the earlier customer.`
-      : "",
   ];
-  if (!s) return notes;
+  if (!s) return memos;
   const order = {
     "as-was": s.delivered
       ? "The sale is back, delivered as before."
@@ -93,7 +79,23 @@ function saleRestoredNotes(
     "no-record":
       "The sale is open again. How it was before isn't on record, so it isn't marked delivered.",
   }[s.order];
-  return [order, ...notes];
+  const left = s.creditLeft < s.creditMade ? `, ${money(s.creditLeft)} of it unused` : "";
+  if (s.goesBack > 0) {
+    const part = s.goesBack < s.taken ? `${money(s.goesBack)} of ` : "";
+    return [
+      order,
+      ...memos,
+      `Send it as it is, with no new payment, and ${part}the ${money(s.taken)} that paid it goes back on the invoice.`,
+    ];
+  }
+  return [
+    order,
+    ...memos,
+    s.creditMade > 0 ? `${money(s.creditMade)} paid stays as customer credit${left}.` : "",
+    s.otherCredit > 0
+      ? `${money(s.otherCredit)} of the credit this invoice used can be applied again after you send it.`
+      : "",
+  ];
 }
 
 /** The unvoid toast's text: the sale that came back (W-3626), the drafts that gave the goods back (W-2938), then the filed-month line. */

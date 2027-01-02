@@ -115,7 +115,7 @@ const TABLE: Row[] = [
     writers: [
       {
         where:
-          "drawCreditsInTx (W-2591: a raised invoice uses the credit its own cuts made; W-3998: the Send after an Unvoid)",
+          "drawCreditsInTx (W-2591: a raised invoice uses the credit its own cuts made; W-3626 1b: the Send after the Unvoid of a voided sale)",
         class: "non-till",
         reason: "method is always ADVANCE, never CASH (the cash was banked with the first payment)",
       },

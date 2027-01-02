@@ -86,7 +86,6 @@ export async function buildInvoicesService(
       {
         provide: CreditNotesService,
         useValue: {
-          putVoidedMoneyBackInTx: jest.fn().mockResolvedValue(null),
           autoApplyOldestCreditsInTx: jest
             .fn()
             .mockResolvedValue({ applied: 0, invoiceStatus: null }),
