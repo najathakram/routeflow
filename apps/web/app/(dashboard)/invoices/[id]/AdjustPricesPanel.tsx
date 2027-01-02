@@ -216,10 +216,10 @@ export function AdjustPricesPanel({
       onSuccess: (updated) => {
         const { notice } = (updated ?? {}) as { notice?: string }; // W-3647: the paid ones left as they are
         toast({
-          title: "Prices updated",
+          title: scope === "SINGLE" && notice ? "Prices not changed" : "Prices updated",
           description: [
             scope === "SINGLE"
-              ? "Invoice prices have been adjusted."
+              ? !notice && "Invoice prices have been adjusted."
               : leaveOutInvoiceIds?.includes(invoice.id)
                 ? "Prices updated on the other invoices. This invoice was not changed because it can't take the new price."
                 : (updated as { bulkSourceNotChanged?: boolean })?.bulkSourceNotChanged
@@ -231,7 +231,7 @@ export function AdjustPricesPanel({
           ]
             .filter(Boolean)
             .join(" "),
-          variant: "success",
+          variant: scope === "SINGLE" && notice ? "warning" : "success", // W-3453: none was set
         });
         onClose();
       },

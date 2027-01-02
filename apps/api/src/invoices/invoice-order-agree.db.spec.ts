@@ -8,6 +8,8 @@ jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 jest.mock("../notifications/notifications.service", () => ({
   NotificationsService: jest.fn().mockImplementation(() => ({})),
 }));
+import { roundMoney } from "@routeflow/pricing";
+import { latestEditRevisionNumber } from "../orders/order-revisions";
 import { prismaQueryable, waitUntilBlocked } from "../common/testing/blocked-wait";
 import { describeDb } from "../common/testing/db-spec";
 import {
@@ -288,17 +290,261 @@ describeDb("the invoice and its order agree after Adjust prices, real Postgres",
     T,
   );
 
-  // As on master, and open with the lead: Adjust prices never brings an issued invoice in step, so a price the order
-  // page saved in that moment goes when the order is written back from it.
-  it.each<[string, Opt["paid"]]>([
-    ["sent", undefined],
-    ["sent and partly paid", [100]],
+  /** 8.25 % tax; "SD" is delivered with its invoice still a draft. */
+  const taxed = async (state: State | "SD", off: number, switchesOff = true) => {
+    const w = await at(state === "SD" ? "SENT" : state, { off, switchesOff, taxRate: "8.25" });
+    if (state === "SD")
+      await w.p.invoice.update({ where: { id: (await w.inv()).id }, data: { status: "DRAFT" } });
+    return w;
+  };
+  /** What the invoices ask together, then what the order says. */
+  const sums = async (w: World) => [
+    roundMoney((await totals(w)).reduce((a: number, b: number) => a + b, 0)),
+    Number((await w.order()).total),
+  ];
+  const offB = { B: { action: "CANCEL" } };
+  /** The order page saved once more; the page of a draft is closed until the order is delivered. */
+  const orderAgain = async (w: World) => {
+    const same = (l: any) =>
+      l.unitLabel ? { qty: l.boxes, unitLabel: l.unitLabel, productId: l.productId } : {};
+    await w.edit(
+      Object.fromEntries((await w.order()).lineItems.map((l: any) => [w.nameOf(l), same(l)])),
+    );
+  };
+  const typeDiscount = async (w: World, discount: number) => {
+    const { id, updatedAt } = await w.inv();
+    const dto = { expectedUpdatedAt: updatedAt.toISOString(), discount };
+    return w.run(() => all.h.invoicesService.update(id, dto, w.users.TENANT_ADMIN));
+  };
+
+  it.each(["order", "between"] as const)(
+    "switches off, 480.00 off, B is taken off while A goes to 45.00, %s first: both are saved, no refusal",
+    async (how) => {
+      const w = await taxed("UNDELIVERED", 480);
+      expect(await atOnce(w, how, offB)).toEqual(["saved", "saved"]);
+      expect(await sums(w)).toEqual([21.65, 21.65]); // as on live, B is back
+      await plain(w);
+      await plain(w);
+      await w.adjust(45);
+      expect(await sums(w)).toEqual([21.65, 21.65]);
+      await w.adjust(60);
+      await plain(w);
+      expect(await sums(w)).toEqual([184.03, 184.03]);
+      await w.adjust(50);
+      expect(await sums(w)).toEqual([75.78, 75.78]);
+    },
+    T,
+  );
+
+  it.each(["order", "between"] as const)(
+    "switches off, 480.00 off, A and B on two drafts, B is taken off while A goes to 45.00, %s first: both are saved",
+    async (how) => {
+      const w = await taxed("NO_BILL", 480);
+      await part(w, { A: 10 });
+      await part(w, { B: 5 });
+      expect(await atOnce(w, how, offB)).toEqual(["saved", "saved"]);
+      expect(await sums(w)).toEqual([21.66, 21.66]);
+      for (let i = 0; i < 2; i++) {
+        await orderAgain(w);
+        expect(await sums(w)).toEqual([21.65, 21.65]);
+      }
+    },
+    T,
+  );
+
+  it.each([
+    [300, 530.43],
+    [480, 530.46],
   ])(
-    "switches off, %s, B gets 8.00, the order first: the order's 8.00 is lost, 45.00 stays and both agree",
-    async (_name, paid) => {
+    "delivered draft, %d.00 off, 10.00 typed on the invoice, then A goes to 45.00: %d on both",
+    async (off, total) => {
+      const w = await taxed("SD", off);
+      await typeDiscount(w, 10);
+      await w.adjust(45);
+      expect(await sums(w)).toEqual([total, total]);
+    },
+    T,
+  );
+
+  it(
+    "delivered draft, 300.00 off, 10.00 typed on the invoice while A goes to 45.00: both are saved and agree",
+    async () => {
+      const w = await taxed("SD", 300);
+      const done = await together(
+        w,
+        () => typeDiscount(w, 10),
+        () => w.adjust(45),
+      );
+      expect(answers(done)).toEqual(["saved", "saved"]);
+      expect(await sums(w)).toEqual([530.43, 530.43]);
+    },
+    T,
+  );
+
+  it.each([
+    ["one invoice", false],
+    ["all invoices", true],
+  ])(
+    "switches on, 480.00 off, B is taken off first and A goes to 45.00 on %s: nothing is refused, the answer says A kept its price",
+    async (_name, bulk) => {
+      const w = await taxed("UNDELIVERED", 480, false);
+      const { invoiceNumber } = await w.inv();
+      const done = await together(
+        w,
+        () => w.edit(offB),
+        () => w.adjust(45, { bulk }),
+      );
+      expect(answers(done)).toEqual(["saved", "saved"]);
+      expect((done[1] as PromiseFulfilledResult<any>).value.notice).toBe(
+        `${invoiceNumber} was changed at the same moment, so its prices stayed the same. Invoice discount ($480.00) cannot exceed subtotal ($450.00).`,
+      );
+      expect(await sums(w)).toEqual([21.65, 21.65]);
+      await orderAgain(w);
+      expect(await sums(w)).toEqual([21.65, 21.65]);
+      // nobody saved in between: refused, as on live
+      await expect(w.adjust(45)).rejects.toThrow("cannot exceed subtotal");
+    },
+    T,
+  );
+
+  it.each(["the order page", "Adjust prices, then a plain order save"])(
+    "20.00 off, A on two drafts at 5.00 from %s, then 55.00 on all: the tax is that of the goods, not of the cents before",
+    async (door) => {
+      const w = await taxed("NO_BILL", 20);
+      await part(w, { A: 6 });
+      await part(w, { A: 4 });
+      await w.edit(offB);
+      if (door === "the order page") await w.edit({ A: { unitPrice: 5 } });
+      else {
+        await w.adjust(5);
+        await orderAgain(w);
+      }
+      await w.adjust(55, { bulk: true });
+      const after = await sums(w);
+      expect(after[0]).toBe(after[1]);
+      // 530.00 at 8.25 %; a cent less where the drafts were at 50.00 again in between
+      expect([573.72, 573.73]).toContain(after[0]);
+      await orderAgain(w);
+      expect(await sums(w)).toEqual(after);
+    },
+    T,
+  );
+
+  const pack = { line: { pieces: 0, unitsPerBox: 12 }, product: { unitsPerBox: 12 } };
+  const UNITS: Record<string, (n: number, price: number) => Line> = {
+    loose: (n, price) => ({ qty: n, price, less: 0 }),
+    boxed: (n, price) => ({
+      qty: 12 * n,
+      price,
+      less: 0,
+      ...pack,
+      line: { ...pack.line, boxes: n },
+    }),
+    case: (n, price) => ({
+      ...{ qty: 12 * n, price, less: 0, ...pack },
+      line: { ...pack.line, boxes: n, unitLabel: "Case" },
+    }),
+  };
+  const PAGE = Object.keys(UNITS).flatMap((unit) =>
+    (["CONFIRMED", "DELIVERED"] as const).flatMap((status) =>
+      [ON, OFF].flatMap((off) =>
+        (["order", "prices"] as const).map(
+          (first) =>
+            [
+              `${unit}, ${status}, switches ${off ? "off" : "on"}, ${first} first`,
+              unit,
+              status,
+              off,
+              first,
+            ] as const,
+        ),
+      ),
+    ),
+  );
+  /** The bodies of the two pages (`buildItemUpdates`, `AdjustPricesPanel`): B gets 8.00 while A goes to 45.00. */
+  it.each(PAGE)(
+    "what the pages send, %s: the invoice and the order agree",
+    async (_name, unit, status, switchesOff, first) => {
+      const lines = [UNITS[unit](10, 50), UNITS[unit](5, 10)];
+      const state = status === "DELIVERED" ? "SENT" : "UNDELIVERED";
+      const w = await at(state, { lines, switchesOff });
+      const { tenantId } = w;
+      if (state === "SENT")
+        await w.p.invoice.updateMany({ where: { tenantId }, data: { status: "DRAFT" } });
+      if (unit === "case") {
+        const held = { where: { tenantId }, data: { unitLabel: "Case" } };
+        await w.p.orderItem.updateMany(held);
+        await w.p.invoiceItem.updateMany(held);
+        for (const [i, price] of [50, 10].entries())
+          await w.p.productUnit.create({
+            data: { tenantId, productId: w.products[i].id, label: "Case", factorToBase: 12, price },
+          });
+      }
+      await w.p.order.updateMany({ where: { tenantId }, data: { status } });
+      const { id } = await w.order();
+      const o = await w.run(() => all.h.orders.findOne(id, w.users.TENANT_ADMIN));
+      const b = o.lineItems.find((l: any) => w.nameOf(l) === "B");
+      const count = {
+        loose: { qty: 5 },
+        boxed: { qty: 60, boxes: 5, pieces: 0 },
+        case: { qty: 5 },
+      }[unit];
+      const item = {
+        ...{ id: b.id, action: "UPDATE" },
+        ...(b.lineEditMode === "CORRECT" ? {} : count), // a line it may correct: a new price names no quantity
+        ...(b.unitLabel ? { unitLabel: b.unitLabel, productId: b.productId } : {}),
+        unitPrice: 8,
+      };
+      const opened = async (): Promise<any> => ({
+        ...{ items: [item], replaceAll: false },
+        expectedRevisionNumber: await latestEditRevisionNumber(w.p, o.id),
+      });
+      const dto = await opened();
+      const order = (body = dto) =>
+        w.run(() => all.h.orders.updateOrderItems(o.id, body, w.users.TENANT_ADMIN));
+      const prices = () => w.adjust(45);
+      if (first === "order")
+        expect(answers(await together(w, order, prices))).toEqual(["saved", "saved"]);
+      else {
+        // the page was open before the prices moved: it asks for a reload, as on live
+        const [adjusted, late] = answers(await together(w, prices, order));
+        expect([adjusted, ...(await sums(w))]).toEqual(["saved", 500, 500]);
+        expect(late).toContain("This order changed since you opened it");
+        await order(await opened());
+      }
+      expect(await sums(w)).toEqual([490, 490]);
+      await orderAgain(w);
+      expect(await sums(w)).toEqual([490, 490]);
+    },
+    T,
+  );
+
+  /** W-3353: the order save moves a delivered sale's invoice itself. */
+  it.each<[string, Opt["paid"], any]>([
+    ["sent, B gets 8.00", undefined, { unitPrice: 8 }],
+    ["sent and partly paid, B gets 8.00", [100], { unitPrice: 8 }],
+    ["sent, 4 of B instead of 5", undefined, { qty: 4, correctDelivered: true }],
+  ])(
+    "switches off, delivered, %s, the order first: both are kept and both agree",
+    async (_name, paid, B) => {
       const w = await at("SENT", { switchesOff: true, paid });
-      expect(await atOnce(w, "order", { B: { unitPrice: 8 } })).toEqual(["saved", "saved"]);
-      expect(await seen(w)).toEqual(both("500 / 0"));
+      expect(await atOnce(w, "order", { B })).toEqual(["saved", "saved"]);
+      expect(await seen(w)).toEqual(both("490 / 0"));
+    },
+    T,
+  );
+
+  it.each([
+    ["490 / 0", "B gets 8.00", { B: { unitPrice: 8 } }],
+    ["185 / 0", "3 of A instead of 10", { A: { qty: 3 } }],
+  ])(
+    "switches off, %s on both: the invoice of an undelivered order is sent, %s, the order first",
+    async (figure, _name, change) => {
+      const w = await at("UNDELIVERED", { switchesOff: true });
+      const data = { status: "SENT" };
+      await w.p.invoice.update({ where: { id: (await w.inv()).id }, data });
+      expect(await atOnce(w, "order", change)).toEqual(["saved", "saved"]);
+      expect(await seen(w)).toEqual(both(figure));
     },
     T,
   );

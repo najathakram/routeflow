@@ -7,7 +7,7 @@ import { isNsfLine } from "./nsf-line";
 import { REVISION_SELECT } from "./invoice-audit";
 import { auditDiscount, handBack, shiftDiscount, unbilledDiscount } from "./order-discount-share";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
-import { keptDiscounts, roundMoney, type DiscountTaxBase } from "@routeflow/pricing";
+import { keptDiscounts, roundMoney, taxRateBaseOf, type DiscountTaxBase } from "@routeflow/pricing";
 import { discountModeOf } from "../common/discount-tax-mode";
 import { sumInvoiceTotalsStrict } from "../common/money-invariants.util";
 import { UnitLineSplitError } from "../orders/unit-line-split";
@@ -199,6 +199,10 @@ export async function planPartialPriceFollow(
       } else {
         await deps.applyMsrp(db, order.customerId, [...fresh.values()]);
         const rate = deps.taxRateOf(order, isTaxExempt, orderMode);
+        // W-3453: read back from a few cents of tax it is off, so a line keeps its own rate where that gives the order's tax
+        const base = taxRateBaseOf(+order.subtotal, +(order.discountAmount ?? 0), orderMode);
+        const rateOf = (own: number) =>
+          own > 0 && !isTaxExempt && roundMoney(base * own) === Number(order.tax) ? own : rate;
         const itemUpdates = [...fresh].map(([id, f]) => ({
           id,
           data: {
@@ -214,7 +218,7 @@ export async function planPartialPriceFollow(
             discount: f.discount,
             lineDiscount: f.lineDiscount,
             subtotal: f.subtotal,
-            taxRate: rate,
+            taxRate: rateOf(Number(inv.items.find((it: any) => it.id === id).taxRate)),
             categoryTaxAmount: isTaxExempt ? 0 : f.categoryTaxAmount,
             categoryTaxType: f.categoryTaxType,
             categoryTaxRate: f.categoryTaxRate,

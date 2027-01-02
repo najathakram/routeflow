@@ -4118,13 +4118,13 @@ export class InvoicesService {
           creditCheck: creditOn,
         });
       };
-      await saveWithOrder(this.prisma, syncOrder, async (tx: any) => {
+      const kept = await saveWithOrder(this.prisma, syncOrder, async (tx: any) => {
         if (!inv.orderId) return price(tx);
-        await lock(tx);
-        const step = () => bringDraftInStep(this, tx, inv);
-        return pricedInStep(tx, step, () => price(tx)); // W-3195: the order's own change first, then the prices
+        await lock(tx); // W-3195: then the order's own change first, and the prices after it
+        return pricedInStep(tx, () => bringDraftInStep(this, tx, inv), price, inv);
       });
       onCommitted?.();
+      if (kept) notice = [notice, kept].filter(Boolean).join(" ");
       // Sales agents & commissions: still OUTSIDE the transaction above on purpose (B662 wrapped only
       // the invoice + ledger writes). Pass no tx; the Safe wrapper opens its own transaction, and the
       // hourly reconciliation cron heals the gap if the process dies mid-loop.

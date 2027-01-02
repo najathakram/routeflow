@@ -296,6 +296,19 @@ describe("AdjustPricesPanel failure display (B1058)", () => {
 });
 
 describe("AdjustPricesPanel quantity (W-2862)", () => {
+  it("W-3453: an answer that kept the old prices is not announced as an update", async () => {
+    const notice = "INV-1 was changed at the same moment, so its prices stayed the same.";
+    post.mockResolvedValueOnce({ data: { id: "inv-1", notice } });
+    setup();
+    applySingle();
+    await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
+    expect(toast.mock.calls[0][0]).toEqual({
+      title: "Prices not changed",
+      description: notice,
+      variant: "warning",
+    });
+  });
+
   it("reads a boxed line as the invoice does, not as a bare piece count", () => {
     const boxed = {
       ...invoice,
