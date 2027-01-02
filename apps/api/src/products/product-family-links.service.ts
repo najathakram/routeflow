@@ -207,11 +207,15 @@ export class ProductFamilyLinksService {
     const part = rest.slice(0, MAX_ROWS);
     const done: string[] = [];
     const kept: { id: string; name: string; reason: string }[] = [];
+    const headings = new Map<string, boolean>(); // the families they go back to: did this Undo switch it on?
     for (const { id, labelIds, category, before, after, isUndone } of part) {
       try {
         if (!isUndone) {
+          const home = before.parentProductId;
+          // eslint-disable-next-line no-await-in-loop
+          if (home && !headings.has(home)) headings.set(home, await this.reopen(home, actor));
           // eslint-disable-next-line no-await-in-loop -- one at a time, each in its own transaction, as the link
-          await this.products.update(id, { parentProductId: before.parentProductId } as never, {
+          await this.products.update(id, { parentProductId: home } as never, {
             ...actor,
             packPrecondition: "internal",
             reparentVia: "undo",
@@ -231,11 +235,10 @@ export class ProductFamilyLinksService {
     }
     if (done.length > 0) this.products.emitCatalogBulkChanged();
     const left = rest.length - part.length;
-    if (left === 0) {
-      const made = new Set(presses.filter((p) => p.made).map((p) => p.familyId));
-      // eslint-disable-next-line no-await-in-loop
-      for (const id of made) await this.archiveIfEmpty(id);
-    }
+    const made = left === 0 ? presses.filter((p) => p.made).map((p) => p.familyId) : [];
+    const opened = [...headings.keys()].filter((id) => headings.get(id));
+    // eslint-disable-next-line no-await-in-loop
+    for (const id of new Set([...made, ...opened])) await this.archiveIfEmpty(id, actor);
     return { done, kept, left, next: left > 0 ? part[part.length - 1].id : null };
   }
 
@@ -318,15 +321,45 @@ export class ProductFamilyLinksService {
     return { presses, linked: [...linked.values()].sort((a, b) => (a.id < b.id ? -1 : 1)) };
   }
 
-  /** A heading a press made and nobody is in: archived, never deleted. */
-  private async archiveIfEmpty(id: string): Promise<void> {
+  /** Switches a heading on again that an Undo archived and nobody changed since. One a person archived stays off. */
+  private async reopen(id: string, { actorId }: Actor): Promise<boolean> {
+    const db = this.prisma.forTenant();
+    const off = await db.product.findFirst({ where: { id, isActive: false } });
+    if (!off) return false;
+    const action = AUDIT_ACTIONS.PRODUCT_FAMILY_UNDO_ARCHIVED;
+    const meta = { equals: { archivedAt: off.updatedAt.toISOString() } };
+    const where = { tenantId: this.tenant(), entityType: "Product", entityId: id, action, meta };
+    if (!(await db.auditLog.findFirst({ where, select: { id: true } }))) return false;
+    try {
+      await this.families.reactivateFamilyContainer(id, actorId, "undo");
+    } catch (err) {
+      const { code } = (err as { response?: { code?: string } }).response ?? {};
+      if (code !== API_ERROR_CODES.FAMILY_ROWS_CONFLICT) throw err;
+      throw new ConflictException(
+        `The family can't come back: another product is already called "${off.name}"`,
+      );
+    }
+    return true;
+  }
+
+  /** A heading a press made and nobody is in: archived, never deleted. An Undo leaves a row, so `reopen` knows it. */
+  private async archiveIfEmpty(id: string, undoneBy?: Actor): Promise<void> {
     const empty = await this.prisma.forTenant().product.findFirst({
       where: { id, isActive: true, variants: { none: {} } },
       select: { id: true },
     });
     if (!empty) return;
-    await this.products
-      .remove(id)
-      .catch((err: unknown) => this.products.failureReason("archive empty family", id, err));
+    try {
+      const { updatedAt } = await this.products.remove(id);
+      if (!undoneBy) return;
+      const meta = { archivedAt: updatedAt.toISOString() };
+      const action = AUDIT_ACTIONS.PRODUCT_FAMILY_UNDO_ARCHIVED;
+      const heading = { entityType: "Product", entityId: id };
+      await this.prisma.forTenant().auditLog.create({
+        data: { tenantId: this.tenant(), userId: undoneBy.actorId, action, ...heading, meta },
+      });
+    } catch (err) {
+      this.products.failureReason("archive empty family", id, err);
+    }
   }
 }
