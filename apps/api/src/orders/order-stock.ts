@@ -322,18 +322,29 @@ export async function singlesOnShelf<H, F>(
     return Math.abs(bookedPieces(own, [], packs.get(id)).before - out) < 0.0005;
   };
   const key = recreated ? "productId" : "id";
-  const own = (lines: any[], others: any[]) =>
+  const own = (lines: any[], others: any[], back: boolean) =>
     lines.map((l) => {
       if (!sold.has(l) || !proved(l.productId)) return l;
-      const other = others.find((o) => o[key] === l[key]);
-      const stays =
-        !other ||
-        (needsLivePack(other)
-          ? sold.has(other) && Number(other.unitPrice) === Number(l.unitPrice)
-          : priced.has(l) || !Number(l.deliveredQty ?? 0)); // nothing delivered: the order books what it says
+      const other = others.find((o) => o[key] === l[key] && o.productId === l.productId);
+      // no line to compare with: goods that come back as they left, goods that leave as the bill counts them
+      if (!other) return back || priced.has(l) ? { ...l, unitsPerBox: 1 } : l;
+      const stays = needsLivePack(other)
+        ? sold.has(other) && Number(other.unitPrice) === Number(l.unitPrice)
+        : priced.has(l) || !Number(l.deliveredQty ?? 0); // nothing delivered: the order books what it says
       return stays ? { ...l, unitsPerBox: 1 } : l;
     });
-  return [own(held, final), own(final, held)];
+  return [own(held, final, true), own(final, held, false)];
+}
+
+/**
+ * W-3985: the pieces the delivered floor compares. The page now sends a loose count in pieces; the floor still reads it at
+ * today's size, so it refuses only what it refused before. Such a cut lowers the bill: what was delivered stays delivered.
+ */
+export async function floorPieces(db: any, li: any, qty: number, split: boolean): Promise<number> {
+  if (split || !li.productId || !needsLivePack(li) || qty >= Number(li.qty)) return qty;
+  const unitsPerBox = (await loadLiveUnitsPerBoxByProduct(db, [li.productId])).get(li.productId);
+  const [own] = await withOwnSingles(db, [{ ...li, product: { unitsPerBox } }]);
+  return own.unitsPerBox === 1 ? toPieces(li, qty, unitsPerBox) : qty;
 }
 
 /** SA-696: the coded 409 for ANY non-zero delta of an order with the carrier (a reduction wins a mix). */

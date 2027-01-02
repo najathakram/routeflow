@@ -149,12 +149,23 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
     const pieces = { qty: 24, unitPrice: 3.5, subtotal: 84, createdAt: MINUTE_AGO() };
     const item = await addLine({ ...pieces, ...line });
     if (leftStock) await h.bookSale(tenantId, order.id, [{ productId, qty: leftStock }]);
-    const principal = (role = "TENANT_ADMIN"): any => ({
+    const as = { role: "TENANT_ADMIN" };
+    const principal = (role = as.role): any => ({
       ...{ sub: role === "CUSTOMER" ? buyer.id : staff.id, username: "a", role, status: "ACTIVE" },
       ...{ forcePasswordChange: false, tenantId, tenantSlug: slug },
     });
     const run = <T>(fn: () => Promise<T>) => h.tenantCtx.run(tenantId, fn) as Promise<T>;
-    return { tenantId, productId, customerId: customer.id, order, item, addLine, principal, run };
+    return {
+      as,
+      tenantId,
+      productId,
+      customerId: customer.id,
+      order,
+      item,
+      addLine,
+      principal,
+      run,
+    };
   }
   type Seeded = Awaited<ReturnType<typeof seed>>;
 
@@ -1250,8 +1261,75 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
   };
   const at340: Press = (s) => byOrder(s, { qty: 24, unitPrice: 3.4 });
   const retype: Press = (s) => onOrderPage(s, 20);
-  it.each<[string, string, Press[], number[][]]>([
-    // [what, the order's status, the presses, after each: pieces, total, stock on hand, pieces the order took]
+  const employee: Press = async (s) => void (s.as.role = "OPERATOR");
+  const driven: Press = async ({ tenantId, order, item, productId }) => {
+    const name = `driver-${RUN}-${++numbers}`;
+    const login = { email: `${name}@example.invalid`, username: name, role: "DRIVER", tenantId };
+    const { id: userId } = await db.user.create({ data: login });
+    const driver = await db.driver.create({ data: { userId, tenantId, contactName: "T" } });
+    const row = { type: "DELIVERED", quantityDelivered: 24, driverId: driver.id, tenantId };
+    await db.deliveryMutation.create({
+      data: { ...row, orderId: order.id, orderItemId: item.id, productId },
+    });
+  };
+  /** 10 more pieces of the same product, on the order from before the size rows. */
+  const older: Press = async (s) => {
+    const createdAt = new Date(Date.now() - 7_200_000);
+    await s.addLine({ qty: 10, unitPrice: 3.5, subtotal: 35, deliveredQty: 10, createdAt });
+    await h.bookSale(s.tenantId, s.order.id, [{ productId: s.productId, qty: 10 }]);
+  };
+  const mixed: Press = async (s) => {
+    SIZES_MARKED_SINCE.setTime(Date.now() - 3_600_000);
+    await onOrderPage(s, 20).finally(() => SIZES_MARKED_SINCE.setTime(0));
+  };
+  /** The line becomes a bare 2 of another product, whose size of 12 came after the line. */
+  const swapped: Press = async (s) => {
+    const goods = { name: "Acme gadget", unit: "ea", pricePerUnit: 3.5, currentStock: 500 };
+    const { id } = await db.product.create({ data: { ...goods, tenantId: s.tenantId } });
+    await size({ ...s, productId: id }, "piece", 12);
+    await byOrder(s, { substituteProductId: id, qty: 2 });
+  };
+  const lowered = [
+    [20, 70, 476, 24],
+    [20, 70, 476, 24],
+    [18, 63, 476, 24],
+  ];
+  it.each<[string, string, Press[], number[][], Press?]>([
+    // [what, the order's status, the presses, after each: pieces, total, stock on hand, pieces the order took, what came first]
+    [
+      "an employee: 20, 20, 18",
+      "DELIVERED",
+      [retype, retype, (s) => onOrderPage(s, 18)],
+      lowered,
+      employee,
+    ],
+    [
+      "a driver delivered it: 20, 20, 18",
+      "DELIVERED",
+      [retype, retype, (s) => onOrderPage(s, 18)],
+      lowered,
+      driven,
+    ],
+    [
+      "beside 10 from before the size rows: 20, 20",
+      "DELIVERED",
+      [mixed, mixed],
+      [
+        [20, 105, 466, 34],
+        [20, 105, 466, 34],
+      ],
+      older,
+    ],
+    [
+      "a draft changed to 4 at 21.00, placed",
+      "DRAFT",
+      [(s) => byOrder(s, { qty: 4, unitPrice: 21 }), to("PENDING")],
+      [
+        [4, 84, 500, 0],
+        [4, 84, 476, 24],
+      ],
+    ],
+    ["swapped for a bare 2 of another product", "CONFIRMED", [swapped], [[2, 7, 476, 24]]],
     [
       "20, 20 again, 18, 24, 30",
       "DELIVERED",
@@ -1309,8 +1387,9 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
   ])(
     "the order page after Pieces at 6, %s (%s): saved, and the stock",
     async (...row) => {
-      const [, status, presses, right] = row;
+      const [, status, presses, right, first] = row;
       const s = await seed({}, status === "DRAFT" ? 0 : 24);
+      if (first) await first(s);
       if (status !== "DRAFT") await bill(s);
       await size(s, "piece", 6);
       if (status === "DELIVERED") {
@@ -1322,7 +1401,7 @@ describeDb("W-3985: pieces ordered before the box size are billed in pieces", ()
         await press(s);
         const line = await db.orderItem.findUniqueOrThrow({ where: { id: s.item.id } });
         const order = await db.order.findUniqueOrThrow({ where: { id: s.order.id } });
-        const product = await db.product.findUniqueOrThrow({ where: { id: s.productId } });
+        const product = await db.product.findUniqueOrThrow({ where: { id: line.productId } });
         const { _sum } = await db.stockMovement.aggregate({
           where: { reference: `ORDER:${s.order.id}`, type: "SALE" },
           _sum: { quantity: true },
