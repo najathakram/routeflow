@@ -8,7 +8,10 @@ import NewExpensePage from "@/app/(dashboard)/finance/expenses/new/page";
 import { CreatePOModal } from "@/app/(dashboard)/inventory/_components/PurchaseOrdersCreateModal";
 import { emptyPOLine } from "@/app/(dashboard)/inventory/_components/purchase-orders-shared";
 import NewRecurringInvoicePage from "@/app/(dashboard)/invoices/recurring/new/page";
-import { CreditNotePicker } from "@/app/(dashboard)/orders/_components/CreditNotePicker";
+import {
+  CreditNotePicker,
+  type CreditSelection,
+} from "@/app/(dashboard)/orders/_components/CreditNotePicker";
 import { apiClient } from "@/lib/api-client";
 import { useUnapplyCreditNote } from "@/lib/api/credit-notes";
 import { forgetKey } from "@/lib/create-key";
@@ -42,6 +45,8 @@ let unread = false;
 /** What a colleague did meanwhile on another device: uses made (newest first), and uses taken off. */
 let theirs: { invoiceId: string; amount: number }[] = [];
 const takenOff = new Set<string>();
+/** The customer's open memos, as the list shows them. */
+let listed: object[] = [];
 /** A fresh use that the answer doesn't name. */
 let unnamed = false;
 const SAVED_ID: Record<string, string> = {
@@ -147,7 +152,7 @@ async function mockGet(url: string) {
   if (url === "/invoices") return { data: { data: [open("a"), open("b")] } };
   if (url.includes("expense-categories") || url.includes("categories"))
     return { data: [{ id: "fuel", name: "Acme Fuel" }] };
-  if (url === "/credit-notes") return { data: { data: [] } };
+  if (url === "/credit-notes") return { data: { data: listed } };
   throw new Error("not read here");
 }
 jest.mock("@/lib/api-client", () => {
@@ -405,6 +410,7 @@ beforeEach(() => {
   byKey = new Map();
   loseNext = dropNext = refuseNext = stuck = unread = unnamed = false;
   theirs = [];
+  listed = [];
   takenOff.clear();
   mockMemoId = "cn-1";
   mockCustomer = ACME;
@@ -625,6 +631,42 @@ describe.each(DOORS.filter((d) => d.turn))("$name, changed to somebody else", (d
     await turn(ACME);
     await press();
     await onePaper(ACME);
+  });
+});
+
+describe("credit memo on an order: the lost one shows up in the list, then Create is pressed again", () => {
+  const memo = (id: string, amount: number) => ({
+    ...{ id, ...MEMO, creditNoteNumber: `CM-${id}`, amount, amountUsed: 0, reason: "r" },
+  });
+  let picked: CreditSelection[] = [];
+  const Order = () => {
+    const [value, setValue] = React.useState<CreditSelection[]>([]);
+    picked = value;
+    return <CreditNotePicker customerId="c1" value={value} onChange={setValue} />;
+  };
+
+  it.each([
+    ["it is ticked", "p1", "", [{ creditNoteId: "p1" }], "−$11.00"],
+    ["it is ticked for a part", "p1", "4", [{ creditNoteId: "p1", amount: 4 }], "−$4.00"],
+    ["nothing is ticked", "", "", [{ creditNoteId: "p1" }], "−$11.00"],
+    ["another is ticked", "o", "", [{ creditNoteId: "o" }, { creditNoteId: "p1" }], "−$16.00"],
+  ])("%s: picked once", async (_, tick, part, selection, total) => {
+    const queryClient = createTestQueryClient();
+    listed = [memo("o", 5)];
+    renderWithProviders(<Order />, { queryClient });
+    await DOORS[0].ready();
+    fill(screen.getByPlaceholderText("0.00"), "11");
+    loseNext = true;
+    await pressUntil("Create", LOST);
+    listed = [memo("o", 5), memo("p1", 11)];
+    await act(() => queryClient.invalidateQueries());
+    const row = await screen.findByRole("checkbox", { name: /CM-p1/ });
+    if (tick) fireEvent.click(tick === "p1" ? row : screen.getByRole("checkbox", { name: /CM-o/ }));
+    if (part) fill(screen.getByPlaceholderText("up to remaining"), part);
+    await pressUntil("Create", () => expect(button("+ New credit memo")).toBeInTheDocument());
+    expect(papers).toHaveLength(1);
+    const sum = screen.getByText("Credits to apply at invoicing").nextSibling?.textContent;
+    expect({ picked, sum }).toEqual({ picked: selection, sum: total });
   });
 });
 
