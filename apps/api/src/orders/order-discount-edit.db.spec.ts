@@ -387,13 +387,25 @@ describeDb("W-3627: the discount of a saved order, real Postgres", () => {
   );
 
   it(
-    "row 16: a delivered order's draft, 10.00 typed on it: both 97.20",
+    "the sent invoice of an order not delivered yet, 10.00 typed on it: both 97.20",
+    async () => {
+      const w = await at("UNDELIVERED");
+      await invoiceTo(w, "SENT");
+      await w.save({}, { discount: 10 });
+      const want = { order: "97.2 / 10 / 7.2", invoices: ["SENT 97.2 (10)"] };
+      expect(await seen(w)).toMatchObject(want);
+    },
+    T,
+  );
+
+  it(
+    "row 16: a delivered order's draft, 10.00 typed on it: both 97.20, but the order's own discount stays 0, so the order page links to no draft",
     async () => {
       const w = await at("SENT");
       await w.p.invoice.update({ where: { id: (await w.inv()).id }, data: { status: "DRAFT" } });
       await w.save({}, { discount: 10 });
       expect(await seen(w)).toMatchObject({
-        order: "97.2 / 10 / 7.2",
+        order: "97.2 / 0 / 7.2",
         invoices: ["DRAFT 97.2 (10)"],
       });
     },
