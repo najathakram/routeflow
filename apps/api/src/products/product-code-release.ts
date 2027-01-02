@@ -260,7 +260,7 @@ export async function lockCodesOfProducts(
  * fields released. Call BEFORE the `isActive` write, never after it: it takes this product's code locks FIRST and then its row
  * lock (house order), so a row already locked by the `isActive` UPDATE would invert the order and deadlock (Opus #2860 B1).
  */
-const codesChanged = () =>
+export const codesChanged = () =>
   new ConflictException({
     code: API_ERROR_CODES.CODES_CHANGED,
     message: "This product's codes changed while it was being saved. Try again.",

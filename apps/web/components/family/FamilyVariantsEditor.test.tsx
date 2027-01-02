@@ -225,6 +225,33 @@ describe("FamilyVariantsEditor", () => {
     expect(JSON.stringify(toast.mock.calls)).not.toMatch(/RAW SERVER TEXT|set on the family/);
   });
 
+  it("W-3994 CODES_CHANGED: what was typed stays, added row included, and the same Save goes out again", async () => {
+    reject(409, { code: "CODES_CHANGED", message: "RAW SERVER TEXT" });
+    patch.mockResolvedValueOnce({ data: {} });
+    mount();
+    edit();
+    type("Variant 1 SKU", "C-2");
+    fireEvent.click(screen.getByRole("button", { name: "Add variant" }));
+    type("Variant 3 name", "Peach");
+    type("Variant 3 price", "2.00");
+    save();
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith({
+        title: "Couldn't save the variants. Please try again.",
+        variant: "error",
+      }),
+    );
+    expect(screen.getByLabelText("Variant 1 SKU")).toHaveValue("C-2");
+    expect(screen.getByLabelText("Variant 3 name")).toHaveValue("Peach");
+    expect(screen.getByLabelText("Variant 3 price")).toHaveValue("2.00");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Save variants" })).toBeEnabled(),
+    );
+    save();
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
+    expect(patch.mock.calls[1]).toEqual(patch.mock.calls[0]);
+  });
+
   it("more than 200 changes in one save: blocked client-side with a clear line, no request", () => {
     const many = Array.from({ length: 200 }, (_, i) => ({
       id: `m${i}`,
