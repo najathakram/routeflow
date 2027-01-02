@@ -620,7 +620,7 @@ describeDb("W-2968: buyer full-list edit of an order with a Case line, real Post
         .filter((l: any) => l.unitLabel === "Case")
         .map((l: any) => l.changedUnitPrice);
     });
-    expect(shown).toEqual([undefined, 100]);
+    expect(shown).toEqual([undefined, 90]);
   }, 60_000);
 
   /** The buyer's own order detail, as `getOrder` answers it. */
@@ -660,15 +660,16 @@ describeDb("W-2968: buyer full-list edit of an order with a Case line, real Post
     60_000,
   );
 
-  // W-2973: one number can't say both; the page asks the server for the total of the change itself
   it.each([
-    ["lowered: today's price, as shown", 24, 100],
-    ["raised: the price it had", 48, 90],
+    ["the price rose, lowered", 90, 24, 90],
+    ["the price rose, raised", 90, 48, 90],
+    ["the price fell, lowered", 110, 24, 100],
+    ["the price fell, raised", 110, 48, 100],
   ])(
-    "a list price that moved, %s",
-    async (_what, qty, price) => {
-      const s = await seed({ price: 90 });
-      expect((await detail(s)).changedUnitPrice).toBe(100);
+    "shown before Save = saved, %s (W-2973)",
+    async (_what, sold, qty, price) => {
+      const s = await seed({ price: sold });
+      expect((await detail(s)).changedUnitPrice).toBe(price);
       await save(s, [{ ...s.keep, qty }, s.other]);
       const { cases } = await read(s);
       expect(cases).toMatchObject({ price, subtotal: (price * qty) / 12 });
@@ -740,7 +741,7 @@ describeDb("W-2968: buyer full-list edit of an order with a Case line, real Post
       ),
     );
     const { changedUnitPrice, ...rest } = await detail(s);
-    expect(changedUnitPrice).toBe(100);
+    expect(changedUnitPrice).toBe(90);
     expect(rest).toEqual(plainDetail);
   }, 60_000);
 });

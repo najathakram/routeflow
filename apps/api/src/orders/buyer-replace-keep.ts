@@ -19,7 +19,7 @@ import { planSplitPromos, type SplitPromoGroup } from "./split-promo-group";
  * price": only an UNCHANGED line (same product, same unit, paired to its stored line by the one pairing helper)
  * that carries an OVERRIDE keeps unitPrice / priceType / originalPrice / overrideReason / overriddenBy. A PLAIN
  * tier line (STANDARD, SPECIAL without a reason, PROMO) whose quantity went down re-prices at the current tier
- * (SA-507b, as the unit buyer diff does in `buildUnitLine`), and a new line or a changed product / unit prices fresh.
+ * (SA-507b; a Case line doesn't, W-2973, `buildUnitLine`), and a new line or a changed product / unit prices fresh.
  * W-3131: on a customer's save, the UNTOUCHED line of a product with ONE line (same quantity) never gets dearer
  * because prices, tiers, layers or deals changed: it stays as stored unless today's rules make it cheaper. W-2973: nor
  * does a RAISED one, the added units included. A product on two or more lines, stored or sent, is priced by today's

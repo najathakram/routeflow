@@ -2619,6 +2619,51 @@
     }
   },
   {
+    "what": "3 Cases at 35.00 to 2, 36.00 now",
+    "by": [["1:2"]],
+    "products": { "p-1": { "unitsPerBox": 6, "price": 4, "casePrice": 36, "perPiece": 0 } },
+    "deal": null,
+    "taxRate": null,
+    "order": {
+      "subtotal": 105,
+      "tax": 0,
+      "categoryTax": 0,
+      "shippingFee": 0,
+      "discount": 0,
+      "total": 105
+    },
+    "lines": [
+      {
+        "id": "line-1",
+        "productId": "p-1",
+        "boxes": 3,
+        "pieces": 0,
+        "unitsPerBox": 12,
+        "unitLabel": "Case",
+        "promoFreeUnits": 0,
+        "categoryTaxAmount": 0,
+        "priceType": "STANDARD",
+        "qty": 36,
+        "unitPrice": 35,
+        "subtotal": 105
+      }
+    ],
+    "sends": {
+      "items": [{ "productId": "p-1", "qty": 24, "orderItemId": "line-1" }],
+      "namesLines": true,
+      "expectedRevisionNumber": 0
+    },
+    "answer": {
+      "subtotal": 70,
+      "tax": 0,
+      "categoryTax": 0,
+      "shippingFee": 0,
+      "discount": 0,
+      "total": 70,
+      "lines": [{ "productId": "p-1", "qty": 24, "freeUnits": 0, "unitPrice": 35, "subtotal": 70 }]
+    }
+  },
+  {
     "what": "2 boxes at 12.00 to 3, 15.00 now, tax 10 %, 0.10 a piece",
     "by": [["1:3"]],
     "products": { "p-1": { "unitsPerBox": 12, "price": 15, "casePrice": null, "perPiece": 0.1 } },

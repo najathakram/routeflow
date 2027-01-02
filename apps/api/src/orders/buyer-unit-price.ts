@@ -1,6 +1,5 @@
 /**
- * W-2968: today's price of a buyer's Case line, which a LOWERED count gets (W-2973: a raised one keeps its own when that
- * is lower; one number can't say both, so the page asks `items/total` for the change itself). Worked out by the writer that saves it
+ * W-2968: the price a buyer's Case line gets if its count changes, worked out by the writer that saves it
  * (`buildUnitLine`, one unit, the line's own unit and pack). Read-only; only this one number is added.
  */
 import { Logger } from "@nestjs/common";

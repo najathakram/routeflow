@@ -369,7 +369,7 @@ export interface UnitWriteContext {
   /** SA-1149 F1: the delivered floor per line id, from the one `heldAtBookedFloor` read in updateOrderItems (required: no second read, no second rule). */
   flooredDelivered: ReadonlyMap<string, unknown>;
   /**
-   * H3: the buyer's count diff re-prices a tier line at the current tier on a qty-only edit (SA-507b). Set exactly
+   * H3: the buyer's count diff takes a tier line to the current tier when that is lower (W-2973). Set exactly
    * when the editor is a CUSTOMER (orders.service.ts updateOrderItems' merge-branch context), so B1386's buyer line
    * cap in `updateUnitLine` keys on it too.
    */
@@ -463,17 +463,6 @@ export async function createUnitLine(
   });
 }
 
-/** W-2973: a held line's pieces when its product is on no other live line (two lines wait for W-3154). */
-function soleLineQty(ctx: Pick<UnitWriteContext, "held">, lineId: string): number | undefined {
-  const live = [...(ctx.held?.values() ?? [])].filter(
-    (l: any) => l.status !== "CANCELLED",
-  ) as any[];
-  const own = live.find((l) => l.id === lineId);
-  return own && live.every((l) => l === own || l.productId !== own.productId)
-    ? Number(own.qty)
-    : undefined;
-}
-
 /**
  * SUBSTITUTE + the qty/price UPDATE of an existing line — same product or a new one.
  *
@@ -536,7 +525,6 @@ export async function updateUnitLine(
     stored: isSubstitute ? null : (ctx.held?.get(lineId) as StoredUnitLine | undefined),
     lineDiscount: isSubstitute ? 0 : orderLineDiscount(ctx.held?.get(lineId)),
     repriceTierOnQtyOnly: ctx.repriceTierOnQtyOnly,
-    raisedFrom: isSubstitute ? undefined : soleLineQty(ctx, lineId),
     // units P0b: a SUBSTITUTE is a different product: the old line's snapshot says nothing about it
     existing: isSubstitute ? undefined : (ctx.held?.get(lineId) as UnitSnapshotLine | undefined),
     keptSplit: isSubstitute

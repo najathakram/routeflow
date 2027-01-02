@@ -1089,11 +1089,11 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
       expect(await w.read(x)).toEqual([after]);
     });
 
-    it("pack kept, list price now 72.00: a changed quantity re-prices (SA-507b)", async () => {
+    it("pack kept, list price now 72.00: a raised quantity keeps its price (W-2973)", async () => {
       const x = await w.sell();
       await w.repack(x, 24, 72);
       await w.page(x, [48]);
-      expect(await w.read(x)).toEqual(["2+0/24 @72 STANDARD =144"]);
+      expect(await w.read(x)).toEqual(["2+0/24 @60 STANDARD =120"]);
     });
   });
 
