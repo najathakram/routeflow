@@ -456,7 +456,7 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     });
     expect(
       screen.getByText(
-        "A payment of $50.00 came in. Your changes are kept. Check them and save again.",
+        "Nothing was saved yet. A payment of $50.00 came in. Your changes are kept. Check them and save again.",
       ),
     ).toBeInTheDocument();
     expect(toast).not.toHaveBeenCalled();
@@ -578,7 +578,7 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     expect(toast).not.toHaveBeenCalled();
     expect(
       screen.getByText(
-        "Orange juice already has this change. Check the new total, then save again.",
+        "Nothing was saved yet. Orange juice already has this change. Check the new total, then save again.",
       ),
     ).toBeInTheDocument();
   });
@@ -601,7 +601,7 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     await reviewedAgain();
     expect(
       screen.getByText(
-        "This invoice changed while you were editing. You see the newest version, with what you typed.",
+        "Nothing was saved yet. This invoice changed while you were editing. You see the newest version, with what you typed.",
       ),
     ).toBeInTheDocument();
   });
@@ -737,7 +737,7 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     expect(
       await screen.findByText(
-        "Orange juice is already lowered to 1 Case, and what went back on the shelf is already chosen.",
+        "Nothing was saved yet. Orange juice is already lowered to 1 Case, and what went back on the shelf is already chosen.",
       ),
     ).toBeInTheDocument();
   });
@@ -759,7 +759,7 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     expect(
       await screen.findByText(
-        "The due date and Orange juice changed while you were editing. Yours is kept. Check the new total, then save again.",
+        "Nothing was saved yet. The due date and Orange juice changed while you were editing. Yours is kept. Check the new total, then save again.",
       ),
     ).toBeInTheDocument();
   });
@@ -795,7 +795,7 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     expect(
       await screen.findByText(
-        "Orange juice is already taken off, and what went back on the shelf is already chosen.",
+        "Nothing was saved yet. Orange juice is already taken off, and what went back on the shelf is already chosen.",
       ),
     ).toBeInTheDocument();
   });
@@ -820,7 +820,7 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     expect(
       await screen.findByText(
-        "Orange juice is already taken off. Check the new total, then save again.",
+        "Nothing was saved yet. Orange juice is already taken off. Check the new total, then save again.",
       ),
     ).toBeInTheDocument();
   });
@@ -889,7 +889,7 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     ]);
     expect(
       screen.getByText(
-        "This invoice changed while you were editing. You see the newest version, with what you typed.",
+        "Nothing was saved yet. This invoice changed while you were editing. You see the newest version, with what you typed.",
       ),
     ).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole("button", { name: "Back to editing" }));
@@ -1248,6 +1248,12 @@ describe("W-3353: what the save sends for money left over", () => {
   it.each<[string, Record<string, unknown>, object, boolean[]]>([
     ["saved only a note: the payment stays chosen", { notes: "gate code" }, {}, [false, true]],
     [
+      "lowered the payment: nothing stays chosen",
+      { payments: [{ id: "pay-1", amount: 90, status: "PAID" }] },
+      { credit: 10, correctPayment: { ...correctPayment, from: 90 } },
+      [false, false],
+    ],
+    [
       "recorded a payment: nothing stays chosen",
       { payments: [{ id: "pay-2", amount: 10, status: "PAID" }] },
       { credit: 30 },
@@ -1269,6 +1275,8 @@ describe("W-3353: what the save sends for money left over", () => {
     const group = await screen.findByRole("radiogroup", { name: /customer paid/ });
     const on = within(group).getAllByRole<HTMLInputElement>("radio");
     expect(on.map((r) => r.checked)).toEqual(chosen);
+    expect(screen.getByRole("alert")).toHaveTextContent(/^Nothing was saved yet\. /);
+    expect(updateMutate).toHaveBeenCalledTimes(1);
   });
 
   it("the review's question goes with the save, beside the checked body", async () => {

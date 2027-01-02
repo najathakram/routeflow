@@ -32,7 +32,7 @@ export function useNoticeInView(refusal: object | null) {
   return noticeRef;
 }
 
-/** W-3353: which edit a save carries, to send an answer only with the one the server asked about. */
+/** W-3353: which edit a save carries: what was acknowledged goes again only with the very edit it was about. */
 const editOf = (b: Record<string, unknown>) =>
   JSON.stringify([b.items, b.shippingFee, b.appliedCreditNotes, b.expectedRevisionNumber]);
 
@@ -69,22 +69,23 @@ export function useOrderOverpayGuard(
   const [returnOpen, setReturnOpen] = React.useState(false);
   const hasInlineReturns = useHasAddon(ORDERS_INLINE_RETURNS_ADDON);
   const noticeRef = useNoticeInView(info ?? credit);
-  // W-3353: nothing is preselected, and only the notice's own button sends the answer.
+  // W-3353: nothing is preselected; a choice on screen goes with every save, and the server checks its figures.
   const [pick, setPick] = React.useState<PaidCutChoice["answer"]>();
   const lastEdit = React.useRef("");
   const asked = React.useRef<{ edit: string; carried: Record<string, unknown> } | undefined>(
     undefined,
   );
-  const sending = React.useRef<PaidCutChoice | undefined>(undefined);
   const ask = info?.choices && { ...info, choices: info.choices };
 
   // The notice belongs to edit mode: leaving it (Cancel, a successful save, a status change) must not leave a
   // stale "this edit would overpay" notice, or its open return dialog, on the read-only page.
-  React.useEffect(() => {
-    if (editing) return;
+  const reset = () => {
     setInfo(null);
     setCredit(null);
     setReturnOpen(false);
+  };
+  React.useEffect(() => {
+    if (!editing) reset();
   }, [editing]);
 
   const linked = (err: unknown) =>
@@ -111,14 +112,9 @@ export function useOrderOverpayGuard(
   /** The page's save spreads this into its body; `body` says which edit is being saved. */
   const ack = (body: Record<string, unknown> = {}) => {
     lastEdit.current = editOf(body);
-    const paidCut = asked.current?.edit === lastEdit.current ? sending.current : undefined;
-    return { ...sync.ack(), ...(paidCut ? { ...asked.current?.carried, paidCut } : {}) };
-  };
-  const saveWithChoice = () => {
-    if (!ask || !pick) return;
-    sending.current = paidCutOf(pick, ask.choices);
-    resave?.();
-    sending.current = undefined;
+    if (!ask || !pick) return sync.ack();
+    const carried = asked.current?.edit === lastEdit.current ? asked.current.carried : {};
+    return { ...sync.ack(), ...carried, paidCut: paidCutOf(pick, ask.choices) };
   };
 
   const overpayNode =
@@ -145,7 +141,7 @@ export function useOrderOverpayGuard(
         )}
         <div className="mt-2 flex flex-wrap gap-2">
           {ask && (
-            <Button size="sm" className="h-11" disabled={!pick} onClick={saveWithChoice}>
+            <Button size="sm" className="h-11" disabled={!pick} onClick={resave}>
               Save with this choice
             </Button>
           )}
@@ -198,5 +194,5 @@ export function useOrderOverpayGuard(
       {sync.node}
     </>
   );
-  return { capture, ownsToast, ack, node };
+  return { capture, ownsToast, ack, reset, node };
 }

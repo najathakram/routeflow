@@ -536,6 +536,13 @@ describe("W-3353: when only credit can be left", () => {
     const [a, b] = [await world(PAID), await world(PAID)];
     const moves = [a, b].map((w) => ({ invoiceId: w.invoice.id, excess: 20 }));
     expect(await paidCutChoices(prisma, moves, true)).toEqual({ credit: 40, whyNot: MORE });
+    // the page's sentence: what was paid, less the new total, is the credit it offers
+    const body = { code: "ORDER_EDIT_WOULD_OVERPAY", paid: 50, projectedTotal: 30, excess: 20 };
+    const pending = moves.map((m) => ({ ...m, rowId: "p", body }));
+    const asked = correctsPayment(prisma, { answer: undefined, pending, asks: true });
+    await expect(asked).rejects.toMatchObject({
+      response: { paid: 100, projectedTotal: 60, excess: 40, choices: { credit: 40 } },
+    });
   });
 
   it.each<[string, Setup, UserRole?]>([

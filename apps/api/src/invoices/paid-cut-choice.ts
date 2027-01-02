@@ -108,5 +108,10 @@ export async function correctsPayment(
   if (back) choices.creditReturned = back;
   const message = (!credit && choices.whyNot) || PAYMENTS_CHANGED;
   if (!first && message === PAYMENTS_CHANGED) choices.changed = true;
-  throw new ConflictException({ ...pending[0].body, ...(first ? {} : { message }), choices });
+  const body = { ...pending[0].body };
+  // over on more than one invoice: the sentence and the credit are about all of them
+  if (pending.length > 1)
+    for (const k of ["paid", "projectedTotal", "excess"])
+      body[k] = sumSignedMoney(pending.map((m) => Number(m.body[k] ?? 0)));
+  throw new ConflictException({ ...body, ...(first ? {} : { message }), choices });
 }

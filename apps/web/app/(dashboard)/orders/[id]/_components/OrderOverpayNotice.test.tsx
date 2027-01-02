@@ -277,15 +277,21 @@ describe("W-3353: a lower price on a paid invoice asks credit, or fix the paymen
     choose(name);
     press(SAVE);
     expect(lastSent()).toStrictEqual({ ...BODY, paidCut });
-    press("page save"); // the answer rode that one save only
+    press("page save"); // still on screen, so it goes again
+    expect(lastSent()).toStrictEqual({ ...BODY, paidCut });
+    press("Dismiss");
+    press("page save");
     expect(lastSent()).toStrictEqual(BODY);
   });
 
-  it("the page's own Save sends no choice, even with one picked", () => {
+  it("the page's own Save sends the choice on screen, and none when nothing is picked", () => {
     ask();
-    choose(/typed wrong/);
     press("page save");
     expect(lastSent()).toStrictEqual(BODY);
+    choose(/typed wrong/);
+    press("page save");
+    const paidCut = { answer: "PAYMENT", paymentId: "pay-1", from: 100, to: 80 };
+    expect(lastSent()).toStrictEqual({ ...BODY, paidCut });
   });
 
   it("only credit possible: the server's reason, and no second choice", () => {
@@ -353,13 +359,13 @@ describe("W-3353: a lower price on a paid invoice asks credit, or fix the paymen
     expect(lastSent().paidCut).toStrictEqual(now);
   });
 
-  it("the edit changed since the question: the answer stays behind, so the server asks again", () => {
+  it("the edit changed since the question: the choice goes along, and the server checks its figures", () => {
     const { rerender } = ask();
     choose(/as credit/);
     const changed = { ...BODY, items: [{ id: "li-1", unitPrice: 1 }] };
     rerender(<Page errors={[both]} body={changed} />);
     press(SAVE);
-    expect(lastSent()).toStrictEqual(changed);
+    expect(lastSent()).toStrictEqual({ ...changed, paidCut: { answer: "CREDIT", credit: 20 } });
   });
 
   it("a restriction the refused save had acknowledged goes with the answer", () => {

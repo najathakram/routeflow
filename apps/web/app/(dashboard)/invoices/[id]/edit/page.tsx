@@ -1440,6 +1440,7 @@ export default function EditInvoicePage() {
     header.discount = cents(header.discount);
     header.shippingFee = cents(header.shippingFee);
     const outcome = rebaseInvoiceEdit(opened.current, { header, lines }, now, unanswered.current);
+    const unsaved = noAnswer || unanswered.current ? "" : "Nothing was saved yet. ";
     // Once the invoice has moved, a request still on its way can no longer land.
     if (now.updatedAt !== opened.current.updatedAt) unanswered.current = false;
     if (outcome.kind === "unchanged") {
@@ -1472,14 +1473,14 @@ export default function EditInvoicePage() {
           // A unit line's form quantity counts its unit, not pieces.
           return sold ? soldQty(s.qty! * (line?.unitLabel ? sold.pack : 1), sold) : s.qty!;
         };
-        setNotice(changedNotice(outcome, new Set(cuts.map((c) => c.orderItemId)), count));
+        setNotice(unsaved + changedNotice(outcome, new Set(cuts.map((c) => c.orderItemId)), count));
       } else {
         const named = [
           outcome.paid && `A payment of ${fmt.format(outcome.paid)} came in.`,
           outcome.credit &&
             `Customer credit of ${fmt.format(outcome.credit)} was used on this invoice.`,
         ].filter(Boolean);
-        setNotice(`${named.join(" ")} Your changes are kept. Check them and save again.`);
+        setNotice(`${unsaved}${named.join(" ")} Your changes are kept. Check them and save again.`);
       }
     }
     return true;
