@@ -79,3 +79,23 @@ describe("W-2252: dispatch header actions are 44px tap targets on phones", () =>
     }
   });
 });
+
+describe("W-4039: the owner account gets the office's actions", () => {
+  it.each([
+    ["SCHEDULED", true],
+    ["IN_PROGRESS", true],
+    ["COMPLETED", false],
+    ["CANCELLED", false],
+  ])("%s: shown = %s", (status, shown) => {
+    mockRun.mockReturnValue(run(status));
+    mockAuth.mockReturnValue({ user: { role: "TENANT_ADMIN" } });
+    render(
+      <ToastProvider>
+        <DispatchPage />
+      </ToastProvider>,
+    );
+    for (const name of [/Optimize/, /Change driver/, /Cancel run/]) {
+      expect(screen.queryAllByRole("button", { name })).toHaveLength(shown ? 1 : 0);
+    }
+  });
+});
