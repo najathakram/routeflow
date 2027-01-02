@@ -1491,6 +1491,27 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
       },
     );
 
+    it.each(["the main", "its variant"])(
+      "a percent sign and an underscore are literal: the file's Yes finds %s by its name, not one that looks like it",
+      async (whose) => {
+        // first what a wildcard would also find: another family, and another product
+        const G = fresh();
+        await seed(`${G}-0`, `${G} 50`, { ...M.P, kind: "FAMILY" });
+        await seed(`${G}-1`, `${G} axb`, M.P);
+        const { F, id } = await family("P", ["P"]);
+        const [name, flavor] = [`${G} 5%`, `${G} a_b`];
+        await prisma.product.update({ where: { id }, data: { name } });
+        const v = await prisma.product.findFirstOrThrow({ where: { parentProductId: id } });
+        await prisma.product.update({ where: { id: v.id }, data: { name: flavor } });
+        const yes = `${whose === "the main" ? name : flavor},,,Yes,,\n`;
+        await blankGets(H + line(F, "New", "", name) + yes, F, 1, "T");
+        for (const n of [0, 1]) expect(await mark({ sku: `${G}-${n}` })).toBe("P");
+        // a family that isn't there yet is made, not taken for one that looks like it
+        await run(H + line(F, "Next", "", `${G} 5_`));
+        expect(await main(`${G} 5_`)).toMatchObject(M.P);
+      },
+    );
+
     it("a Yes row gets what the preview said too, above or below the main's own Yes", async () => {
       for (const isBelow of [true, false]) {
         const { F } = await family("V", []);
