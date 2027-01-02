@@ -2108,7 +2108,7 @@ export default function InvoiceDetailPage() {
               <ul className="-mx-6 -mb-6 divide-y divide-surface-border">
                 {payments.map((pmt) => {
                   const isVoided = pmt.status === "VOID";
-                  const isEditable = isPaymentEditable(pmt, status, hideReopen);
+                  const isEditable = isPaymentEditable(pmt, status);
                   const checkStatusForRow = effectiveCheckStatus(pmt);
                   // P5-12: available on any CHECK payment that isn't voided yet — a
                   // paid invoice can still have its check advanced/bounced.
@@ -2173,7 +2173,6 @@ export default function InvoiceDetailPage() {
                               payment={pmt}
                               invoiceStatus={status}
                               isStaff={isStaff}
-                              saleInvoice={hideReopen}
                               onEdit={setEditingPayment}
                               onVoid={setDeletingPayment}
                             />

@@ -97,4 +97,129 @@ describeDb("W-1899 editing a payment whose receipt kept credit — real Postgres
     await edit(s, { status: "VOID" });
     expect((await s.pay(s.rowA.id)).status).toBe("VOID");
   }, 60_000);
+
+  /** W-3635: the web page offers Edit and Void on every PAID invoice; this is what each one does to the money. */
+  describe.each(["no order", "an ordinary order"])("a PAID invoice of 100.00, %s", (kind) => {
+    /** Paid by `amounts` (the first is rowA), nothing kept as credit. */
+    async function paidBy(label: string, amounts: number[]) {
+      const s = await seed(label, { receipt: 100 });
+      const { tenantId } = s;
+      if (kind !== "no order") {
+        const order = await prisma.order.create({
+          data: {
+            tenantId,
+            customerId: s.customer.id,
+            status: "DELIVERED",
+            subtotal: 100,
+            tax: 0,
+            total: 100,
+          },
+        });
+        await prisma.invoice.update({ where: { id: s.invA.id }, data: { orderId: order.id } });
+      }
+      const ids = [s.rowA.id];
+      await prisma.invoicePayment.update({
+        where: { id: s.rowA.id },
+        data: { amount: amounts[0] },
+      });
+      for (const amount of amounts.slice(1)) {
+        const { id: _id, ...row } = s.rowA;
+        const made = await (prisma as any)["invoicePayment"].create({ data: { ...row, amount } });
+        ids.push(made.id);
+      }
+      /** The body the web form sends: every field, each time. */
+      const save = (over: Record<string, unknown> = {}, id = ids[0]) =>
+        s.asTenant(() =>
+          invoices.updatePayment(
+            s.invA.id,
+            id,
+            {
+              amount: 100,
+              method: "CASH",
+              paidAt: "2026-11-20",
+              settledAt: null,
+              reference: null,
+              notes: null,
+              ...over,
+            } as any,
+            { user: TILL_ADMIN } as any,
+          ),
+        );
+      const voidIt = (id: string) =>
+        s.asTenant(() => invoices.deletePayment(s.invA.id, id, TILL_ADMIN as any));
+      const money = async () => {
+        const inv = await prisma.invoice.findUniqueOrThrow({
+          where: { id: s.invA.id },
+          include: { payments: { where: { status: "PAID" } } },
+        });
+        const paid = inv.payments.reduce((t, p) => t + n(p.amount), 0);
+        return { status: inv.status, paid, due: n(inv.total) - paid, stamped: !!inv.paidAt };
+      };
+      const history = () =>
+        prisma.auditLog.count({
+          where: { tenantId, action: { in: ["payment.edited", "payment.voided"] } },
+        });
+      return { s, ids, save, voidIt, money, history };
+    }
+    const PAID = { status: "PAID", paid: 100, due: 0, stamped: true };
+
+    it("100.00 to 80.00, again, back to 100.00, again: the money follows, one history row per change", async () => {
+      const p = await paidBy("down", [100]);
+      const down = { status: "PARTIAL", paid: 80, due: 20, stamped: false };
+      await p.save({ amount: 80 });
+      expect([await p.money(), await p.history()]).toEqual([down, 1]);
+      await p.save({ amount: 80 });
+      expect([await p.money(), await p.history()]).toEqual([down, 1]);
+      await p.save();
+      expect([await p.money(), await p.history()]).toEqual([PAID, 2]);
+      await p.save();
+      expect([await p.money(), await p.history()]).toEqual([PAID, 2]);
+    }, 60_000);
+
+    it.each([
+      ["date", { paidAt: "2026-11-18" }],
+      ["method", { method: "ZELLE" }],
+      ["reference", { reference: "REF 7" }],
+    ])(
+      "only the %s: still Paid, 0.00 due",
+      async (_field, change) => {
+        const p = await paidBy("field", [100]);
+        await p.save(change);
+        expect([await p.money(), await p.history()]).toEqual([PAID, 1]);
+        await p.save(change);
+        expect([await p.money(), await p.history()]).toEqual([PAID, 1]);
+      },
+      60_000,
+    );
+
+    it("60.00 and 40.00, the 40.00 voided: 60.00 paid, 40.00 due; a save of the 60.00 moves nothing", async () => {
+      const p = await paidBy("two", [60, 40]);
+      await p.voidIt(p.ids[1]);
+      const left = { status: "PARTIAL", paid: 60, due: 40, stamped: false };
+      expect([await p.money(), await p.history()]).toEqual([left, 1]);
+      await p.save({ amount: 60 });
+      await p.voidIt(p.ids[1]);
+      expect([await p.money(), await p.history()]).toEqual([left, 1]);
+    }, 60_000);
+
+    it("the only payment voided: 0.00 paid, 100.00 due; voided again, nothing moves", async () => {
+      const p = await paidBy("only", [100]);
+      await p.voidIt(p.ids[0]);
+      const open = await p.money();
+      expect(open).toMatchObject({ paid: 0, due: 100, stamped: false });
+      expect(["SENT", "OVERDUE"]).toContain(open.status);
+      await p.voidIt(p.ids[0]);
+      expect([await p.money(), await p.history()]).toEqual([open, 1]);
+    }, 60_000);
+
+    it("130.00 is refused as on a paid sale, and nothing moves", async () => {
+      const p = await paidBy("up", [100]);
+      const refused = await p.s.refused(() => p.save({ amount: 130 }));
+      expect(refused).toMatchObject({ status: 400 });
+      expect([await p.money(), await p.history()]).toEqual([
+        { ...PAID, stamped: false }, // the seed has no stamp, and nothing wrote one
+        0,
+      ]);
+    }, 60_000);
+  });
 });
