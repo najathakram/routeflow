@@ -140,13 +140,13 @@ export function IssuedEditReview({
   /** A 409 INVOICE_STALE on save: the same notice the editor shows, here, since this step replaces it. */
   stale?: boolean;
   onReload?: () => void;
-  /** W-1721: the optional reason, trimmed; undefined when left empty. IF-1S.4 PR 4b: `shippedLines` only when a shipped line is cut. */
-  onSave: (
-    reason?: string,
-    shippedLines?: Array<{ orderItemId: string; answer: ShippedLineAnswerValue }>,
+  /** W-1721: the optional reason, trimmed; absent when left empty. IF-1S.4 PR 4b: `shippedLines` only when a shipped line is cut. */
+  onSave: (answers: {
+    revisionReason?: string;
+    shippedLines?: Array<{ orderItemId: string; answer: ShippedLineAnswerValue }>;
     /** W-3353: only when money left over was asked about. */
-    paidCut?: PaidCutChoice,
-  ) => void;
+    paidCut?: PaidCutChoice;
+  }) => void;
   onBack: () => void;
   /** W-1722: this invoice and its customer; with them a below-paid edit offers the credit memo for the difference. */
   creditMemo?: {
@@ -646,11 +646,13 @@ export function IssuedEditReview({
             onClick={() => {
               onStock?.(chosen?.stock ?? []);
               setAtSave(lineChanges);
-              const why = reason.trim() || undefined;
-              const lines = cuts.length > 0 ? answers.shippedLines : undefined;
-              if (question) onSave(why, lines, paidCutOf(answer!, question.choices));
-              else if (lines) onSave(why, lines);
-              else onSave(why);
+              const why = reason.trim();
+              const { shippedLines } = answers;
+              onSave({
+                ...(why ? { revisionReason: why } : {}),
+                ...(cuts.length > 0 && shippedLines ? { shippedLines } : {}),
+                ...(question ? { paidCut: paidCutOf(answer!, question.choices) } : {}),
+              });
             }}
             loading={saving}
             disabled={saving || !canSave || (!!question && !answer)}

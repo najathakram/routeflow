@@ -136,13 +136,13 @@ describe("IssuedEditReview optional reason (W-1721)", () => {
   it("saves with no reason when the field is left empty", async () => {
     const onSave = save();
     await userEvent.click(screen.getByRole("button", { name: /Save changes/ }));
-    expect(onSave).toHaveBeenCalledWith(undefined);
+    expect(onSave).toHaveBeenCalledWith({});
   });
   it("hands the trimmed reason to onSave", async () => {
     const onSave = save();
     await userEvent.type(field(), "  price was wrong ");
     await userEvent.click(screen.getByRole("button", { name: /Save changes/ }));
-    expect(onSave).toHaveBeenCalledWith("price was wrong");
+    expect(onSave).toHaveBeenCalledWith({ revisionReason: "price was wrong" });
   });
   it("is capped at 500 characters and never shown when the edit cannot save in place", () => {
     save();
@@ -253,7 +253,9 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
     expect(screen.getByText("2 pieces go back on the shelf")).toBeInTheDocument();
     expect(screen.getByText("$100.00 → $70.00")).toBeInTheDocument();
     await userEvent.setup().click(saveButton());
-    expect(onSave).toHaveBeenCalledWith(undefined, [{ orderItemId: "oi-1", answer: "CAME_BACK" }]);
+    expect(onSave).toHaveBeenCalledWith({
+      shippedLines: [{ orderItemId: "oi-1", answer: "CAME_BACK" }],
+    });
     expect(post).not.toHaveBeenCalled();
   });
   it("counts only what was still billed when pieces were kept earlier, and says 1 piece", () => {
@@ -269,7 +271,9 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
     expect(screen.queryByRole("radio")).toBeNull();
     expect(screen.getByText("Stock doesn't change.")).toBeInTheDocument();
     await userEvent.setup().click(saveButton());
-    expect(onSave).toHaveBeenCalledWith(undefined, [{ orderItemId: "oi-1", answer: "CAME_BACK" }]);
+    expect(onSave).toHaveBeenCalledWith({
+      shippedLines: [{ orderItemId: "oi-1", answer: "CAME_BACK" }],
+    });
   });
   it("does not ask when no shipped line is cut", () => {
     saleShow(salePreview({ shippedCuts: [], byAnswer: saleEdit().byAnswer }));
@@ -290,7 +294,7 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
       shippedLines: lines,
     });
     await user.click(saveButton());
-    expect(onSave).toHaveBeenCalledWith(undefined, lines);
+    expect(onSave).toHaveBeenCalledWith({ shippedLines: lines });
   });
   it("Save is off and no old total shows while checking; the typing stays", async () => {
     post.mockReturnValue(new Promise(() => {}));
@@ -1051,7 +1055,7 @@ describe("W-3353: the review asks credit, or fix the payment", () => {
     expect(screen.queryByTestId("paid-cut-credit")).toBeNull();
     expect(screen.queryByText(/becomes (customer )?credit/)).toBeNull();
     await save();
-    expect(onSave.mock.calls[0]).toStrictEqual([undefined, undefined, CREDIT]);
+    expect(onSave.mock.calls[0]).toStrictEqual([{ paidCut: CREDIT }]);
   });
 
   it("the payment chosen: the save carries the payment and both figures", async () => {
@@ -1059,16 +1063,14 @@ describe("W-3353: the review asks credit, or fix the payment", () => {
     await choose(/typed wrong/);
     await userEvent.setup().type(screen.getByLabelText(/Why are you changing/), "typo");
     await save();
-    expect(onSave.mock.calls[0]).toStrictEqual(["typo", undefined, PAYMENT]);
+    expect(onSave.mock.calls[0]).toStrictEqual([{ revisionReason: "typo", paidCut: PAYMENT }]);
   });
 
   it("with a shelf question the lines' answers and the choice go together", async () => {
     renderWithProviders(review(salePreview(saleEdit(one, one))));
     await save();
     expect(onSave.mock.calls[0]).toStrictEqual([
-      undefined,
-      [{ orderItemId: "oi-1", answer: "CAME_BACK" }],
-      CREDIT,
+      { shippedLines: [{ orderItemId: "oi-1", answer: "CAME_BACK" }], paidCut: CREDIT },
     ]);
   });
 
@@ -1078,27 +1080,23 @@ describe("W-3353: the review asks credit, or fix the payment", () => {
     expect(group()).toHaveAccessibleDescription(creditOnly.whyNot);
   });
 
-  it.each<[string, () => any, unknown[]]>([
+  it.each<[string, () => any, object]>([
     [
       "a sale that keeps credit with nothing to choose",
       () => salePreview(noCut({ ...one, choices: undefined })),
-      [undefined],
+      {},
     ],
-    [
-      "an invoice with no order, nothing to choose",
-      () => preview({ creditCreated: 20 }),
-      [undefined],
-    ],
+    ["an invoice with no order, nothing to choose", () => preview({ creditCreated: 20 }), {}],
     [
       "a shelf question, nothing to choose",
       () => salePreview(),
-      [undefined, [{ orderItemId: "oi-1", answer: "CAME_BACK" }]],
+      { shippedLines: [{ orderItemId: "oi-1", answer: "CAME_BACK" }] },
     ],
   ])("%s: no question, and the save sends no choice", async (_n, p, args) => {
     renderWithProviders(review(p()));
     expect(screen.queryByRole("radiogroup", { name: /customer paid/ })).toBeNull();
     await save();
-    expect(onSave.mock.calls[0]).toStrictEqual(args);
+    expect(onSave.mock.calls[0]).toStrictEqual([args]);
   });
 
   it("a save the server would refuse asks nothing", () => {
@@ -1137,7 +1135,7 @@ describe("W-3353: the review asks credit, or fix the payment", () => {
     );
     await choose(/typed wrong/);
     await save();
-    expect(onSave.mock.calls[0]).toStrictEqual([undefined, undefined, { ...PAYMENT, from: 90 }]);
+    expect(onSave.mock.calls[0]).toStrictEqual([{ paidCut: { ...PAYMENT, from: 90 } }]);
     rerender(review(p, { asked: asked(95) }));
     expect(radios().map(([, on]) => on)).toEqual([false, false]);
     expect(saveButton()).toBeDisabled();

@@ -1659,14 +1659,9 @@ export default function EditInvoicePage() {
           // "Back to editing" may have closed the review meanwhile; a late answer must not reopen it.
           setReview((r) => (r?.dto === dto ? { dto, preview } : r));
         }}
-        onSave={(reason, shippedLines, paidCut) => {
+        onSave={(answers) => {
           setNotice("");
-          saveDto({
-            ...review.dto,
-            ...(reason ? { revisionReason: reason } : {}),
-            ...(shippedLines ? { shippedLines } : {}),
-            ...(paidCut ? { paidCut } : {}),
-          });
+          saveDto({ ...review.dto, ...answers });
         }}
         onBack={() => {
           setNotice("");
