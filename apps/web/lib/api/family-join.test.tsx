@@ -135,7 +135,7 @@ describe("after an import", () => {
       { linkId: LINK, after: "p20" },
     ]);
     expect(note).toHaveTextContent(
-      "37 products are on their own again. 1 more product needs a family: choose one below.",
+      "37 products are back where they were. 1 more product needs a family: choose one below.",
     );
     expect(note).toHaveFocus();
   });
@@ -184,7 +184,7 @@ describe("after an import", () => {
     post.mockResolvedValueOnce({ data: { done: ids.slice(1), kept, next: null } });
     await press("Undo");
     expect(screen.getByRole("status")).toHaveTextContent(
-      "36 products are on their own again. 1 product stayed in its family.",
+      "36 products are back where they were. 1 product stayed in its family.",
     );
     expect(screen.getByText("Acme 3: It was changed after.")).toBeInTheDocument();
     expect(container.querySelector("details")).toHaveAttribute("open");
@@ -196,7 +196,7 @@ describe("after an import", () => {
       .mockResolvedValueOnce({ data: { done: ids.slice(0, 20), kept: [], next: "p20" } })
       .mockRejectedValueOnce(new Error("offline"));
     await press("Undo");
-    expect(screen.getByText(/^20 products are on their own again\./)).toBeInTheDocument();
+    expect(screen.getByText(/^20 products are back where they were\./)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
   });
 
