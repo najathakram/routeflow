@@ -13,6 +13,7 @@ import { customerIsTaxExempt } from "../orders/order-totals";
 import { recomputeLineCategoryTaxes } from "../orders/recompute-line-category-taxes";
 import { assertUnitLineSplit } from "../orders/unit-line-split";
 import { billedRaiseFrom, type DeliveredBasis } from "./delivered-basis-by-line";
+import { countsSingles } from "./loose-line-pack";
 import type { OrderBacksyncAgg } from "./order-backsync-aggregate";
 
 /**
@@ -70,13 +71,15 @@ function rawShape(
       ...(sample.unitLabel != null ? { unitLabel: sample.unitLabel } : {}),
     };
   }
+  // W-3985: single pieces on the bill are no box size for an order line that has none (a hand-set price would go with it)
+  const billed = existing && sample && countsSingles(sample) ? null : sample?.unitsPerBox;
   const shared = agg.packs?.size === 1 ? [...agg.packs][0] : 0;
   const upb =
     (agg.n ?? 1) > 1
       ? shared > 1
         ? shared
         : Number(existing?.unitsPerBox ?? 0)
-      : Number(existing?.unitsPerBox ?? sample?.unitsPerBox ?? 0);
+      : Number(existing?.unitsPerBox ?? billed ?? 0);
   const held = existing ?? sample;
   if (held?.boxes == null)
     return { qty: agg.qty, boxes: null, pieces: null, unitsPerBox: upb > 0 ? upb : null };

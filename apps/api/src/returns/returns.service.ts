@@ -300,6 +300,7 @@ const REFUND_RETURN_INCLUDE = {
               boxes: true,
               unitsPerBox: true,
               pieces: true,
+              unitLabel: true,
               product: { select: { unitsPerBox: true } },
             },
             orderBy: [{ createdAt: "asc" }, { id: "asc" }], // deterministic fill order (SA-628)
@@ -871,6 +872,7 @@ export class ReturnsService {
                       boxes: true,
                       unitsPerBox: true,
                       pieces: true,
+                      unitLabel: true,
                       product: { select: { unitsPerBox: true } },
                     },
                     orderBy: [{ createdAt: "asc" }, { id: "asc" }], // deterministic fill order (SA-628)
@@ -2494,6 +2496,7 @@ export class ReturnsService {
                     boxes: true,
                     unitsPerBox: true,
                     pieces: true,
+                    unitLabel: true,
                     product: { select: { unitsPerBox: true } },
                   },
                   orderBy: [{ createdAt: "asc" }, { id: "asc" }], // deterministic fill order (SA-628)

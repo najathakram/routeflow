@@ -13,12 +13,17 @@ import { BadRequestException } from "@nestjs/common";
  *     is a quantity that is not positive (0, negative, NaN), which the callers already drop.
  */
 export function billPackOf(
-  li: { unitLabel?: string | null; unitsPerBox?: unknown },
+  li: { unitLabel?: string | null; unitsPerBox?: unknown; boxes?: unknown; sizeKnown?: boolean },
   priorPack?: number | null,
   livePack?: unknown,
 ): number {
   if ((li.unitLabel ?? "").trim() !== "") return Number(li.unitsPerBox ?? 0);
-  return Number(priorPack ?? li.unitsPerBox ?? livePack ?? 0);
+  // W-3985: billed as single pieces, a line in boxes since counts in its own size
+  const prior =
+    priorPack === 1 && (li.sizeKnown || (li.boxes != null && Number(li.unitsPerBox) > 1))
+      ? null
+      : priorPack;
+  return Number(prior ?? li.unitsPerBox ?? livePack ?? 0);
 }
 
 export function assertIntegerPieces(
