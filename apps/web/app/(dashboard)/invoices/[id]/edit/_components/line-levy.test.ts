@@ -92,3 +92,16 @@ it("a new line, or an old one without a rate, takes today's rate; an unread rate
 it("no category, no tax", () => {
   expect(lineLevy(form({ id: undefined }), priced(), undefined, undefined)).toBe(0);
 });
+
+it.each([
+  // [what, the mark on the stored line, count, price, tax]; live shows the same, from the 4 it stored
+  ["6 at 14.00", 4, 6, 14, 2.4],
+  ["24 at 3.40", 4, 24, 3.4, 9.6],
+  ["20 at the same price", 4, 20, 3.5, 2],
+  ["24 at 3.40, the product's size was once really 1", undefined, 24, 3.4, 2.4],
+])("W-3985: 24 single pieces at 3.50, then %s", (_what, packAtNewPrice, qty, unitPrice, tax) => {
+  const sold = { ...perPiece, categoryTaxRate: "0.1", categoryTaxAmount: "2.4" };
+  const singles = { qty: 24, unitPrice: 3.5, subtotal: 84, unitsPerBox: 1, packAtNewPrice };
+  const typed = { qty, unitPrice };
+  expect(lineLevy(form(typed), priced(typed), row({ ...sold, ...singles }))).toBe(tax);
+});

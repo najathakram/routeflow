@@ -1948,7 +1948,11 @@ export class InventoryService {
             },
           },
         },
-        vendorBill: { select: { id: true, billNumber: true, status: true } },
+        vendorBills: {
+          where: tenantId ? { tenantId } : {},
+          select: { id: true, billNumber: true, status: true },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        },
         // W-1482 E0 / W-1483 B1: the live charges, expected (ESTIMATE) and actual (bill-backed). A nested include is
         // not tenant-filtered by forTenant, so the tenant is explicit; voided and reversed rows are not live.
         // getTenantId() is null only with no tenant context (SUPER_ADMIN), where forTenant() is unscoped too.
@@ -2069,7 +2073,16 @@ export class InventoryService {
         product: { ...product, parent: tenantSafeParentView(product.parent, tenantId) },
       };
     });
-    return { ...po, items, receipts, charges: (po.charges ?? []).map(toChargeRow) };
+    const vendorBills = po.vendorBills ?? [];
+    return {
+      ...po,
+      items,
+      receipts,
+      vendorBills,
+      // W-3633: the one bill older clients read: the oldest live one.
+      vendorBill: vendorBills.find((b) => b.status !== "VOID") ?? vendorBills[0] ?? null,
+      charges: (po.charges ?? []).map(toChargeRow),
+    };
   }
 
   async sendPurchaseOrder(id: string) {

@@ -4,6 +4,7 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import { piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
 import { carryProductCategoryLabels } from "./invoice-line-grouping";
 import { displayLineDescription, LINE_NAME_PRODUCT_SELECT } from "./invoice-line-name";
+import { countsSingles, isBareCount } from "./loose-line-pack";
 
 /**
  * B297 PR4 (SA-734r2 R6): which of a draft's existing InvoiceItem rows a rebuild may KEEP in place. B1600: every
@@ -139,9 +140,13 @@ function sameLine(row: Record<string, any>, data: Record<string, any>): boolean 
  * SA-401a), read the way the credit headroom reads it: the line's own snapshot first, then its product's pack. The product
  * rides on the stored side (`a.product`), and `b` is the SAME line after the edit, so it is read under that product too.
  * A plain "each" line (no snapshot) is axis 1, so "each to Case x12" is another axis and is refused, never converted.
+ * W-3985: a bare count billed before its product had a box size, and now as single pieces, was never in boxes.
  */
 export const sameAxis = (a: Record<string, any>, b: Record<string, any>): boolean =>
-  piecesPerQtyOf(a) === piecesPerQtyOf({ ...b, product: b.product ?? a.product });
+  piecesPerQtyOf(a) === piecesPerQtyOf({ ...b, product: b.product ?? a.product }) ||
+  (((a.unitsPerBox == null && isBareCount(a) && countsSingles(b)) ||
+    (countsSingles(a) && isBareCount(b))) &&
+    (b.productId ?? a.productId) === a.productId);
 
 /** An issued invoice keeps the text and suggested price it was sent with, on a line that is still the same order line and product. */
 export function keepSentWording<T extends Record<string, any>>(

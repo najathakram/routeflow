@@ -55,7 +55,11 @@ import {
 } from "@/lib/api/inventory";
 import { pickLineUpdate } from "@/lib/bill-case-prefill";
 import { billItemFromRow, prefillBillFromPO } from "@/lib/po-prefill";
-import type { POStatus, PurchaseOrder } from "../inventory/_components/purchase-orders-shared";
+import {
+  liveBillOf,
+  type POStatus,
+  type PurchaseOrder,
+} from "../inventory/_components/purchase-orders-shared";
 import { poStatusBadge } from "../inventory/_components/PurchaseOrdersTab";
 import { billablePurchaseOrders, PO_STATUS_FILTERS } from "./po-status";
 import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
@@ -147,15 +151,17 @@ const fillLine = (row: LineItemRow, product: ProductOption) =>
 function CreateBillModal({
   isOpen,
   onClose,
+  scanOpen,
   fromPo = null,
 }: {
   isOpen: boolean;
+  scanOpen: boolean;
   onClose: () => void;
   /** SA-1207 P2b: fill the bill from this purchase order (a "From PO" chip, quantities editable). */
   fromPo?: PurchaseOrder | null;
 }) {
   const { toast } = useToast();
-  const billSaved = useBillSaved(isOpen);
+  const billSaved = useBillSaved(isOpen || scanOpen);
   const createBill = useCreateVendorBill();
   const keys = React.useRef(newKeySet()); // W-3004: renewed for every new form
   const [saved, setSaved] = React.useState<SavedTry | null>(null);
@@ -951,8 +957,9 @@ function InventoryPurchasesTab() {
   React.useEffect(() => {
     if (!fromPo || fromPo.id !== fromPoId) return;
     // A PO with a live bill opens that bill instead (one bill per PO).
-    if (fromPo.vendorBill && fromPo.vendorBill.status !== "VOID") {
-      router.replace(`/vendor-bills/${fromPo.vendorBill.id}`);
+    const live = liveBillOf(fromPo);
+    if (live) {
+      router.replace(`/vendor-bills/${live.id}`);
       return;
     }
     setIsCreateOpen(true);
@@ -1551,6 +1558,7 @@ function InventoryPurchasesTab() {
 
       <CreateBillModal
         isOpen={isCreateOpen}
+        scanOpen={scanOpen}
         fromPo={fromPo}
         onClose={() => {
           setIsCreateOpen(false);

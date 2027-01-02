@@ -48,7 +48,7 @@ describe("payment PATCH refusals: fixed copy by code (W-1933)", () => {
       "This payment left credit, so it can't be voided from this screen yet.",
     );
     expect(copy(API_ERROR_CODES.KEPT_CREDIT_AMOUNT_LOCKED)).toBe(
-      "This payment left credit, so its amount can't be changed from this screen yet.",
+      "This payment left credit, so its amount can't be changed here yet. Void it, then use Record again with the right amount.",
     );
     expect(copy(API_ERROR_CODES.PAYMENT_VOID_LOCKED)).toBe(
       "This payment was voided. Refresh the page.",

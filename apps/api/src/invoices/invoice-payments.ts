@@ -26,7 +26,7 @@ import { CONFIRMED_PAYMENT, CONFIRMED_STATUS, sumConfirmed } from "./payment-pre
 import { assertOrderReviewed } from "../orders/offline/order-review-gate";
 import { CheckStatus, InvoiceStatus } from "@prisma/client";
 import { CHECK_TRANSITIONS } from "../common/check-transitions";
-import { withPaymentEditRef, type RefCtx } from "./payment-edit-ref";
+import { withPaymentEditRef, withStored, type RefCtx } from "./payment-edit-ref";
 import {
   RecordInvoicePaymentDto,
   type RecordPaymentOpts,
@@ -228,10 +228,11 @@ export async function updatePayment(
 
     const payment = inv.payments.find((p) => p.id === paymentId);
     if (!payment) throw new NotFoundException("Payment not found");
+    const full = withStored(dto, payment); // W-3635: under the lock
     // B1618 Addendum 3: the check details are resolved ONCE, before any 409, so CHECK_REFERENCE_MISMATCH and an
     // impossible check date answer first; the VOID lock compares, and a non-VOID write writes, exactly this.
-    const checkEdit = resolveCheckEdit(dto, payment);
-    const dated = await resolveEditedPaymentDates(tx, dto, payment, tz);
+    const checkEdit = resolveCheckEdit(full, payment);
+    const dated = await resolveEditedPaymentDates(tx, full, payment, tz);
     await counterPay.assertEditDated(tx, till, inv.orderId, payment, dated.datedDto); // per-row closed window, then till-CASH before the close
 
     // F03/R5/T-B81: read the STORED method, not just the incoming dto — the same
@@ -253,7 +254,7 @@ export async function updatePayment(
     }
 
     const newPaymentStatus = dto.status ?? payment.status ?? "PAID";
-    const amount = roundMoney(dto.amount); // #2293: ONE rounded value — guard, status, write
+    const amount = roundMoney(full.amount); // #2293: ONE rounded value — guard, status, write
     // W-1929: voidThroughOpener read this row OUTSIDE the transaction. A void that reaches here on the LOCKED row is a
     // PATCH whose outside read saw VOID while a reopen committed: this branch would write VOID unstamped and skip the kept-credit
     // undo and the wallet return. Refuse before any write; the opener is the only door into VOID.
@@ -293,7 +294,7 @@ export async function updatePayment(
     const clears = ["DRAFT", "PENDING"].includes(payment.status) && newPaymentStatus === "PAID";
     const spare = clears && isPaidBackCharge(inv) && amount <= Number(payment.amount);
     assertEditFits(spare ? { ...fits, total: total + amount } : fits);
-    assertVoidRowLocked(payment, dto, dated, checkEdit); // B1618: after C6, before M2 and any write
+    assertVoidRowLocked(payment, full, dated, checkEdit); // B1618: after C6, before M2 and any write
     // W-1503 H-3 M2: after C6, before any write. A void that reversed the stop's advance is final.
     if (payment.status === "VOID" && newPaymentStatus !== "VOID")
       await assertReopenKeepsRunAdvance(tx, inv.orderId, payment);
@@ -308,7 +309,7 @@ export async function updatePayment(
         ? { notes: dto.notes, status: newPaymentStatus }
         : {
             amount,
-            method: dto.method,
+            method: full.method,
             ...checkEdit, // W-1474 R2: a check number moves with the reference
             notes: dto.notes,
             ...(dated.movedPaidAt && { paidAt: dated.movedPaidAt }),
@@ -324,7 +325,13 @@ export async function updatePayment(
     if (newPaymentStatus === "PAID") await flagUnconfirmedOverReserved(tx, inv, paymentId); // W-769: what this confirm displaced
 
     const newPaid = Math.min(othersTotal + effectiveAmount, spare ? total : Infinity);
-    const newStatus = statusFromPayments(newPaid, total, inv.dueDate, inv.status, tz, "NOT_PAID");
+    // W-3635: a save that moves no money leaves a PAID invoice Paid, also an older one paid above its total
+    const moved =
+      newPaymentStatus !== payment.status || amount !== roundMoney(Number(payment.amount));
+    const newStatus =
+      !moved && inv.status === InvoiceStatus.PAID
+        ? inv.status
+        : statusFromPayments(newPaid, total, inv.dueDate, inv.status, tz, "NOT_PAID");
     const updated = await tx.invoice.update({
       where: { id: invoiceId },
       data: {
@@ -806,9 +813,10 @@ async function voidThroughOpener(
     .invoicePayment.findFirst({ where: { id: paymentId, invoiceId } });
   // scan-ok: draft-payment-not-void — one row's own status (stored -> written), never a sibling sum.
   if (!stored || stored.status === "VOID") return null;
+  const asked = withStored(dto, stored);
   const same =
-    roundMoney(dto.amount) === roundMoney(Number(stored.amount)) &&
-    dto.method === stored.method &&
+    roundMoney(asked.amount) === roundMoney(Number(stored.amount)) &&
+    asked.method === stored.method &&
     !EDIT_FIELDS_WITH_VOID.some(
       (k) => (dto as unknown as Record<string, unknown>)[k] !== undefined,
     );
