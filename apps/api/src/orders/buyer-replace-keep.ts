@@ -229,7 +229,7 @@ export function planPromos(
   productMap: ReadonlyMap<string, { unitsPerBox?: unknown }>,
   pieceDenominated: ReadonlySet<string>,
   namesLines: boolean,
-) {
+): CustomerGroups {
   const plan = (of: typeof items, packs: typeof productMap) =>
     planSplitPromos(of, lineItems ?? [], packs, pieceDenominated, namesLines);
   const groups = plan(dropKeptOverrides(items, held, productMap), productMap);
@@ -246,17 +246,20 @@ export function planPromos(
   const stored = [...new Set(held.values())].filter(
     (l) => l.status !== "CANCELLED" && !l.unitLabel && !isAgreed(l),
   );
-  const products = new Map<string, SoldProduct>();
+  const packs = new Map<string, SoldProduct>();
+  const products = new Map<object, SoldProduct>();
   for (const item of items) {
     const { productId, qty } = item;
     if (!qty || !productId) continue;
-    const unitsPerBox = linePackOf(item, held, livePackOf(productMap, productId));
+    const livePack = livePackOf(productMap, productId);
+    const unitsPerBox = linePackOf(item, held, livePack);
     const split =
       unitsPerBox > 1 && piecesDenominated(lineItems, item, pieceDenominated, true, namesLines)
         ? normalizeBoxesPieces({ qty, unitsPerBox })
         : null;
-    const was = stored.filter((l) => l.productId === productId);
-    const product = products.get(productId) ?? { entries: [], was };
+    const inPack = (l: HeldPriceLine) => (soldPackOf(l) ?? Number(livePack ?? 0)) === unitsPerBox;
+    const was = stored.filter((l) => l.productId === productId && inPack(l));
+    const product = packs.get(`${productId} ${unitsPerBox}`) ?? { entries: [], was };
     product.entries.push({
       item: item as SoldEntry["item"],
       qty: split?.qty ?? qty,
@@ -264,9 +267,20 @@ export function planPromos(
       qtyUnits: split?.boxes ?? qty,
       denomination: { boxes: split?.boxes ?? null, pieces: split?.pieces ?? null, unitsPerBox },
     });
-    products.set(productId, product);
+    packs.set(`${productId} ${unitsPerBox}`, product);
+    products.set(item, product);
   }
-  return Object.assign(groups, { products, priced: new Map<object, ReplacedLine>() });
+  // a raise the category tax split in two, as one entry again: priced first, split afterwards
+  const halves = items.filter((i) => i.raisedFrom);
+  const whole = items.flatMap((i) => {
+    if (i.raisedFrom) return [];
+    const half = halves.find((h) => h.raisedFrom === i.sourceLineId);
+    return half ? { ...i, qty: Number(i.qty) + Number(half.qty) } : i;
+  });
+  const unsplit = halves.length
+    ? planPromos(whole, held, lineItems, productMap, pieceDenominated, namesLines)
+    : undefined;
+  return Object.assign(groups, { products, priced: new Map<object, ReplacedLine>(), unsplit });
 }
 
 /**
@@ -301,18 +315,21 @@ export function assertSafeOverrideReasons(
 }
 
 /** One entry of a customer's list, as it will be written. */
-interface SoldEntry {
-  item: PairedItem & { productId: string };
-  qty: number;
-  qtyPieces: number;
-  qtyUnits: number;
-  denomination: ReplacedLineArgs["denomination"];
-}
+type SoldEntry = { qty: number } & Pick<
+  ReplacedLineArgs,
+  "item" | "qtyPieces" | "qtyUnits" | "denomination"
+>;
 type SoldProduct = { entries: SoldEntry[]; was: HeldPriceLine[] };
+/** A customer's list: each entry's product in its pack, the answers once asked for, and the list with no raise split (W-2973). */
+type CustomerGroups = Map<string, SplitPromoGroup> & {
+  products: ReadonlyMap<object, SoldProduct>;
+  priced: Map<object, ReplacedLine>;
+  unsplit?: CustomerGroups;
+};
 
 type ReplacedLineArgs = {
   product: { id: string; category: string | null; pricePerUnit: unknown; unitsPerBox?: unknown };
-  item: { productId: string; sourceLineId?: string; packLineId?: string };
+  item: PairedItem & { productId: string };
   held: ReadonlyMap<string, HeldPriceLine>;
   isBuyerEdit: boolean;
   /**
@@ -322,11 +339,8 @@ type ReplacedLineArgs = {
   user?: { role?: string } | null;
   /** The live BUY_N_GET_M promotions the diff qty edit rescales with (orders.service.ts `bogoPromos`). */
   bogoPromos?: PromotionRule[];
-  /** `products` and the answers in `priced` come with `planPromos`, so only a customer's list has them (W-2973). */
-  groups: ReadonlyMap<string, SplitPromoGroup> & {
-    products?: ReadonlyMap<string, SoldProduct>;
-    priced?: Map<object, ReplacedLine>;
-  };
+  /** From `planPromos` for a customer's list; a plain map for everybody else's. */
+  groups: ReadonlyMap<string, SplitPromoGroup> & Partial<CustomerGroups>;
   tier: number;
   /** S19, flag.units_prices_v2 only: the pack's customer-layer price (above sticky history and the tier price). */
   layer?: CustomerLayerPrice | null;
@@ -402,7 +416,7 @@ function withEarnedFree(
  */
 export function priceReplacedLine(a: ReplacedLineArgs): ReplacedLine {
   const { products, priced } = a.groups;
-  const product = products?.get(a.item.productId);
+  const product = products?.get(a.item);
   const livePack = a.product.unitsPerBox;
   if (!product || !priced) return priceAfresh(a, livePack);
   if (!priced.has(a.item)) priceProduct(a, livePack, product, priced);
@@ -410,8 +424,9 @@ export function priceReplacedLine(a: ReplacedLineArgs): ReplacedLine {
 }
 
 /**
- * W-2973: each line of a product in a customer's save keeps the price it was sold at, unless today's rules cost less. Free
- * units, and a break that only the lines together reach, belong to the product: there it takes the one or the other whole.
+ * W-2973: a product in a customer's save has two whole answers, and the cheaper one is saved: today's rules for every line,
+ * or what was agreed. Agreed: each line at the price it was sold at, unless today's is lower for that line alone. Free units,
+ * and a break that only the lines together reach, belong to the product: there the old prices stay.
  */
 function priceProduct(
   a: ReplacedLineArgs,
@@ -419,68 +434,80 @@ function priceProduct(
   { entries, was }: SoldProduct,
   out: Map<object, ReplacedLine>,
 ) {
+  const { unsplit } = a.groups;
   const lines = entries.map((e) => {
     const of = { ...a, ...e };
-    const from = e.item.raisedFrom;
-    const own = ownLineOf(from ? { ...e.item, sourceLineId: from } : e.item, a.held);
+    const own = ownLineOf(e.item, a.held);
     const changed = e.qty !== Number(own?.qty);
     const fresh = priceAfresh(of, livePack);
     const now =
-      own && changed && !from && was.length < 2 ? withEarnedFree(of, own, e.qty, fresh) : fresh;
-    // priced by today's rules: a new line, a line no longer counted as it was sold, and a legacy split that cannot say
-    // its pack (it cannot be written back as it was)
-    const asSold =
-      own &&
-      !(changed && (own.boxes == null) !== (e.denomination.boxes == null)) &&
-      !(own.boxes != null && soldPackOf(own) == null);
-    return { ...e, of, from, now, sold: asSold ? own : null, agreed: own != null && isAgreed(own) };
+      own && changed && !unsplit && was.length < 2 ? withEarnedFree(of, own, e.qty, fresh) : fresh;
+    return { ...e, of, own, changed, now, old: now, agreed: own != null && isAgreed(own) };
   });
-  const plain = lines.filter((l) => !l.agreed);
-  const kept = plain.filter((l) => l.sold);
-  const moved = kept.length !== was.length || kept.some((l) => l.qty !== Number(l.sold!.qty));
-  const pack = Math.max(1, Number(livePack ?? 0));
-  const pieces = {
-    was: sum(was.map((l) => Number(l.qty) * (l.boxes == null ? pack : 1))),
-    now: sum(plain.map((l) => l.qtyPieces)),
-  };
-  const free = kept.length ? earnedOf(a, was, sum(kept.map((l) => l.qtyUnits))) : 0;
-  const shares = allocateFreeUnits(
-    free,
-    kept.map((l) => l.qtyUnits),
-  );
-  const both = lines.map((l) => {
-    const { sold, of, from, now } = l;
-    if (!sold) return { ...l, old: now };
-    const stored = Math.max(0, Number(sold.promoFreeUnits ?? 0));
-    const own = l.agreed ? (from ? 0 : earnedFreeUnits(of, sold)) : stored;
-    const freeUnits = moved && !l.agreed ? shares[kept.indexOf(l)] : own;
-    const stamp = {
-      overrideReason: sold.overrideReason ?? null,
-      overriddenBy: sold.overriddenBy ?? null,
-      ...(from ? { pricedAt: pricedAtOf(sold as PricedLine) } : {}),
+  type Line = (typeof lines)[number];
+  const cost = (l: Line, as: "now" | "old") => amountOf(l.of, l.qty, l[as].priced);
+  // no longer counted as it was sold, or a legacy split that cannot say its pack (it cannot be written back as it was)
+  const lost = ({ own, changed, denomination }: Line) =>
+    own != null &&
+    ((changed && (own.boxes == null) !== (denomination.boxes == null)) ||
+      (own.boxes != null && soldPackOf(own) == null));
+  if (unsplit) for (const l of lines) l.old = ofWhole(l, lines, unsplit);
+  else if (!lines.some(lost)) {
+    const plain = lines.filter((l) => !l.agreed);
+    const kept = plain.filter((l) => l.own);
+    const moved = kept.length !== was.length || kept.some((l) => l.changed);
+    const pack = Math.max(1, Number(livePack ?? 0));
+    const pieces = {
+      was: sum(was.map((l) => Number(l.qty) * (l.boxes == null ? pack : 1))),
+      now: sum(plain.map((l) => l.qtyPieces)),
     };
-    return { ...l, old: { priced: { ...soldPriceOf(a, sold, pieces, free), freeUnits }, stamp } };
-  });
-  type Both = (typeof both)[number];
-  const cost = (of: Both[], as: "now" | "old") =>
-    roundMoney(sum(of.map((l) => amountOf(l.of, l.qty, l[as].priced))));
-  const cheaper = (of: Both[]) => cost(of, "now") < cost(of, "old");
-  const shared = both.filter((l) => !l.agreed);
-  const alone = sum(shared.filter((l) => cheaper([l])).map((l) => l.qtyPieces));
-  const ctx = { productId: a.product.id, category: a.product.category, qtyUnits: 0 };
-  const together =
-    shared.some((l) => l.now.priced.freeUnits > 0 || l.old.priced.freeUnits > 0) ||
-    a.buyerPromos.some(
-      (p) =>
-        p.type === "QTY_BREAK" &&
-        alone < Number(p.minQty) &&
-        pieces.now >= Number(p.minQty) &&
-        promotionMatchesProduct(p, { ...ctx, qtyPieces: pieces.now }),
-    );
-  for (const l of both) {
-    const judged = together && !l.agreed ? shared : [l];
-    out.set(l.item, cheaper(judged) ? l.now : l.old);
+    const units = kept.map((l) => l.qtyUnits);
+    const free = kept.length ? earnedOf(a, was, sum(units)) : 0;
+    const shares = allocateFreeUnits(free, units);
+    for (const l of lines) {
+      if (!l.own) continue;
+      const shared = moved && !l.agreed;
+      const freeUnits = shared ? shares[kept.indexOf(l)] : earnedFreeUnits(l.of, l.own);
+      const { overrideReason = null, overriddenBy = null } = l.own;
+      const priced = { ...soldPriceOf(a, l.own, pieces, free), freeUnits };
+      l.old = { priced, stamp: { overrideReason, overriddenBy } };
+    }
+    const isLower = (l: Line) => cost(l, "now") < cost(l, "old");
+    const alone = sum(plain.filter(isLower).map((l) => l.qtyPieces));
+    const ctx = { productId: a.product.id, category: a.product.category, qtyUnits: 0 };
+    const together =
+      plain.some((l) => l.now.priced.freeUnits > 0 || l.old.priced.freeUnits > 0) ||
+      a.buyerPromos.some(
+        (p) =>
+          p.type === "QTY_BREAK" &&
+          alone < Number(p.minQty) &&
+          pieces.now >= Number(p.minQty) &&
+          promotionMatchesProduct(p, { ...ctx, qtyPieces: pieces.now }),
+      );
+    for (const l of lines) if ((l.agreed || !together) && isLower(l)) l.old = l.now;
   }
+  const total = (as: "now" | "old") => roundMoney(sum(lines.map((l) => cost(l, as))));
+  const cheaper = total("now") < total("old") ? "now" : "old";
+  for (const l of lines) out.set(l.item, l[cheaper]);
+}
+
+/** One half of a split raise, or any other line: priced in the list with no split, the free units then shared by the halves. */
+function ofWhole(
+  l: SoldEntry & { of: ReplacedLineArgs },
+  lines: SoldEntry[],
+  unsplit: CustomerGroups,
+): ReplacedLine {
+  const idOf = (i: PairedItem) => i.sourceLineId ?? i.raisedFrom ?? i;
+  const same = (e: SoldEntry) => idOf(e.item) === idOf(l.item);
+  const item = [...unsplit.products.keys()].find((i) => idOf(i) === idOf(l.item))!;
+  const whole = unsplit.products.get(item)!.entries.find(same)!;
+  const { priced, stamp } = priceReplacedLine({ ...l.of, ...whole, groups: unsplit });
+  const halves = lines.filter(same);
+  const units = halves.map((h) => h.qtyUnits);
+  const freeUnits = allocateFreeUnits(priced.freeUnits, units)[halves.indexOf(l)];
+  const from = l.of.held.get(l.item.raisedFrom ?? "") as PricedLine | undefined;
+  const pricedAt = from && { pricedAt: pricedAtOf(from) };
+  return { priced: { ...priced, freeUnits }, stamp: stamp && { ...stamp, ...pricedAt } };
 }
 
 /** The price a line was sold at. One that a quantity break gave is read again when the product's count went down. */

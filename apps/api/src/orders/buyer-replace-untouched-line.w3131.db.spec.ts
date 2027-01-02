@@ -853,6 +853,8 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
     tier?: number;
     /** The category tax changed since: a raise is split in two. */
     split?: boolean;
+    /** The cart sends the first line in boxes, however it was sold. */
+    inBoxes?: number;
     want: string[];
   };
   const ROWS: Array<[string, Two]> = [
@@ -1097,6 +1099,100 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
         want: ["3 @8 free 1 DISCOUNTED =16", "3 @8 DISCOUNTED =24"],
       },
     ],
+    // #6386, the second round: two whole answers, never the free boxes of both
+    ...[BUY2GET1, []].flatMap((promos): Array<[string, Two]> => {
+      const deal = promos.length ? "the deal runs" : "the deal ended";
+      return [
+        [
+          `the same, 2 boxes with 2 free to 4, the other line off, ${deal}`,
+          {
+            lines: [boxes(2, { ...PROMO, promoFreeUnits: 2 }), boxes(4, PROMO)],
+            list: 12,
+            promos,
+            to: [48, 0],
+            split: true,
+            want: ["2 @12 free 1 PROMO =12", "2 @12 PROMO =24"],
+          },
+        ],
+        [
+          `the same, 3 boxes with 2 free to 6, the other line off, ${deal}`,
+          {
+            lines: [boxes(3, { ...PROMO, promoFreeUnits: 2 }), boxes(3, PROMO)],
+            list: 12,
+            promos,
+            to: [72, 0],
+            split: true,
+            want: ["3 @12 free 2 PROMO =12", "3 @12 PROMO =36"],
+          },
+        ],
+      ];
+    }),
+    [
+      "packs sent in boxes beside a box line: today's free boxes only",
+      {
+        lines: [
+          boxes(3, { ...PACKS, ...PROMO, unitPrice: 12, promoFreeUnits: 2 }),
+          boxes(3, PROMO),
+        ],
+        list: 12,
+        promos: BUY2GET1,
+        inBoxes: 4,
+        want: ["4 @12 free 2 PROMO =24", "3 @12 PROMO =36"],
+      },
+    ],
+    [
+      "a typed line's split raise beside a free box: today's answer, whole",
+      {
+        lines: [boxes(1, { ...STAFF, unitPrice: 10 }), boxes(3, free)],
+        list: 12,
+        promos: BUY2GET1,
+        to: [48, 36],
+        split: true,
+        want: ["1 @10 DISCOUNTED =10", "3 @12 PROMO =36", "3 @12 free 2 PROMO =12"],
+      },
+    ],
+    [
+      "a typed line's split raise that reaches a break: today's answer, whole",
+      {
+        lines: [boxes(3), boxes(2, STAFF)],
+        list: 12,
+        promos: FROM4,
+        to: [36, 36],
+        split: true,
+        want: ["3 @9 PROMO =27", "2 @8 DISCOUNTED =16", "1 @9 PROMO =9"],
+      },
+    ],
+    [
+      "a typed line's split raise, two deals: the second save moves nothing",
+      {
+        lines: [boxes(6, { ...STAFF, unitPrice: 10 }), boxes(8, { unitPrice: 13 })],
+        list: 15,
+        promos: [...PERCENT, ...BUY2GET1],
+        to: [96, 36],
+        split: true,
+        want: ["6 @10 DISCOUNTED =60", "2 @10 DISCOUNTED =20", "3 @15 free 1 PROMO =30"],
+      },
+    ],
+    [
+      "a split raise, the free box earned stays when the price fell",
+      {
+        lines: [boxes(3, free)],
+        list: 11,
+        to: [48],
+        split: true,
+        want: ["3 @11 free 1 STANDARD =22", "1 @11 STANDARD =11"],
+      },
+    ],
+    [
+      "a new line reaches a break beside boxes that keep their price",
+      {
+        lines: [boxes(3, { unitPrice: 10 })],
+        list: 15,
+        promos: FROM4,
+        add: 1,
+        want: ["3 @10 STANDARD =30", "null @11.25 PROMO =11.25"],
+      },
+    ],
   ];
   it.each(ROWS)("several lines, %s: page, save, second save and invoice alike", async (_n, r) => {
     const x = await sell(r.lines);
@@ -1124,6 +1220,7 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
       qty: (l.productId === x.p ? r.to?.[n++] : 2) ?? Number(l.qty),
     }));
     if (r.add) items.push({ productId: x.p, qty: r.add });
+    if (r.inBoxes) Object.assign(items[0], { qty: r.inBoxes * BOX, boxes: r.inBoxes, pieces: 0 });
     const list = () =>
       ({ items: items.filter((i) => i.qty > 0).map((i) => ({ ...i })), namesLines: true }) as any;
     const asked: any = await w.inTenant(() => askEditTotal(w.orders, x.id, list(), buyer));
