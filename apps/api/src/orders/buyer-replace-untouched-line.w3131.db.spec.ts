@@ -982,7 +982,7 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
       {
         lines: [boxes(3), boxes(1, caseOf)],
         list: 15,
-        to: [48, 1],
+        to: [48, 12],
         want: ["4 @12 STANDARD =48", "1 @35 STANDARD =35"],
       },
     ],
@@ -1121,10 +1121,11 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
     const items: any[] = (await linesOf(x)).map((l) => ({
       orderItemId: l.id,
       productId: l.productId!,
-      qty: (l.productId === x.p ? r.to?.[n++] : 2) ?? Number(l.unitLabel ? l.boxes : l.qty),
+      qty: (l.productId === x.p ? r.to?.[n++] : 2) ?? Number(l.qty),
     }));
     if (r.add) items.push({ productId: x.p, qty: r.add });
-    const list = () => ({ items: items.filter((i) => i.qty > 0).map((i) => ({ ...i })), namesLines: true }) as any;
+    const list = () =>
+      ({ items: items.filter((i) => i.qty > 0).map((i) => ({ ...i })), namesLines: true }) as any;
     const asked: any = await w.inTenant(() => askEditTotal(w.orders, x.id, list(), buyer));
     await w.inTenant(() => w.orders.updateOrderItems(x.id, list(), buyer, { buyerLineIds: true }));
     expect(await read(x)).toEqual(r.want);
@@ -1135,7 +1136,7 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
     const again = (await linesOf(x)).map((l) => ({
       orderItemId: l.id,
       productId: l.productId!,
-      qty: l.productId === x.p ? Number(l.unitLabel ? l.boxes : l.qty) : 3,
+      qty: l.productId === x.p ? Number(l.qty) : 3,
     }));
     await w.inTenant(() =>
       w.orders.updateOrderItems(x.id, { items: again, namesLines: true } as any, buyer, {
