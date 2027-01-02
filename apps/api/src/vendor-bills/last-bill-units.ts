@@ -82,9 +82,7 @@ export async function lastBilledPrices(
 function receivedLines(prisma: PrismaService, supplierId: string) {
   const tenantId = prisma.getTenantId();
   if (!tenantId || !supplierId)
-    throw new BadRequestException(
-      tenantId ? "supplierId is required." : "No tenant in this request.",
-    );
+    throw new BadRequestException("No tenant or no supplierId in this request.");
   return Prisma.sql`
       b."tenantId" = ${tenantId}
       AND b."supplierId" = ${supplierId}
